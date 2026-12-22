@@ -207,6 +207,9 @@
     <string name="passbook_accounts_total_limit_label">Total credit limit (₹)</string>
     <string name="passbook_accounts_total_limit_placeholder">e.g. 150000</string>
     <string name="passbook_accounts_total_limit_error">Enter a valid positive limit in rupees, or leave blank.</string>
+    <string name="passbook_accounts_total_limit_privacy_reveal_cd">Reveal hidden credit limit</string>
+    <string name="passbook_accounts_total_limit_privacy_hide_cd">Hide saved credit limit</string>
+    <string name="passbook_accounts_total_limit_privacy_preserved_hint">Saved credit limit hidden. Leave blank to keep existing limit.</string>
     <string name="passbook_accounts_billing_cycle_label">Billing cycle start day (1–28)</string>
     <string name="passbook_accounts_billing_cycle_placeholder">e.g. 15 (blank for calendar month)</string>
     <string name="passbook_accounts_billing_cycle_error">Enter a day between 1 and 28, or leave blank.</string>
@@ -236,6 +239,8 @@
     <string name="passbook_recurring_cadence_annual">Annual</string>
     <string name="passbook_recurring_cadence_irregular">Irregular</string>
     <string name="passbook_recurring_group_all">All</string>
+    <string name="passbook_recurring_filter_empty">No recurring commitments match this filter.</string>
+    <string name="passbook_recurring_filter_show_all">Show all</string>
     <string name="passbook_recurring_group_subscriptions">Subscriptions</string>
     <string name="passbook_recurring_group_emis">EMIs</string>
     <string name="passbook_recurring_group_sips">SIPs</string>
@@ -262,9 +267,13 @@
     <string name="passbook_recurring_sheet_status_hint">Paused and cancelled commitments are excluded from monthly and annual totals.</string>
     <string name="passbook_recurring_sheet_emi_label">Remaining EMI installments (optional)</string>
     <string name="passbook_recurring_sheet_emi_placeholder">e.g. 12</string>
-    <string name="passbook_recurring_sheet_emi_error">Enter a whole number 0 or higher, or leave blank.</string>
+    <string name="passbook_recurring_sheet_emi_hint">Enter a whole number from 0 to 600</string>
+    <string name="passbook_recurring_sheet_emi_error">Enter a whole number from 0 to 600, or leave blank.</string>
     <string name="passbook_recurring_sheet_save">Save</string>
-    <string name="passbook_recurring_sheet_reset">Reset</string>
+    <string name="passbook_recurring_sheet_reset">Reset to defaults</string>
+    <string name="passbook_recurring_sheet_reset_confirm_title">Reset commitment overrides?</string>
+    <string name="passbook_recurring_sheet_reset_confirm_body">This will restore default tracking status and clear any custom EMI count for %1$s.</string>
+    <string name="passbook_recurring_sheet_reset_confirm_action">Reset</string>
     <string name="passbook_recurring_sheet_cancel">Cancel</string>
     <string name="passbook_as_per_last_sms">as per last SMS on %1$s</string>
     <string name="passbook_as_per_sms_compact">as per SMS on %1$s</string>

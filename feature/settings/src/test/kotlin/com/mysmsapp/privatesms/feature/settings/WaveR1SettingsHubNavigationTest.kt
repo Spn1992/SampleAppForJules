@@ -64,7 +64,8 @@ class WaveR1SettingsHubNavigationTest {
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_CONTACTS_CARD).assertDoesNotExist()
 
-        // All 5 category hub cards are present
+        // All 6 category hub cards are present
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY).assertIsDisplayed()
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE).assertIsDisplayed()
@@ -248,11 +249,12 @@ class WaveR1SettingsHubNavigationTest {
 
         val messagingKeys =
             settingsSubScreenItemKeys(
-                subScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                subScreen = SettingsSubScreen.MESSAGING_SIM,
                 uiState = stateWithConditionalCards,
             )
-        assertEquals(1, messagingKeys.indexOf("msg_restricted_unlock"))
-        assertEquals(10, messagingKeys.indexOf("msg_mms_auto_download"))
+        assertEquals(1, messagingKeys.indexOf(SettingsItemKeys.MSG_RESTRICTED_UNLOCK))
+        assertEquals(6, messagingKeys.indexOf(SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME))
+        assertEquals(7, messagingKeys.indexOf(SettingsItemKeys.MSG_MMS_AUTO_DOWNLOAD))
 
         val notificationsKeys =
             settingsSubScreenItemKeys(

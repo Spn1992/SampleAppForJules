@@ -9,11 +9,16 @@ import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.UserManager
 import android.provider.BaseColumns
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -386,25 +391,29 @@ interface TelephonyThreadRepository {
 }
 
 @Singleton
-@Suppress("LargeClass")
+@Suppress("LargeClass", "LongParameterList")
 class AndroidTelephonyThreadRepository(
     private val context: Context,
     private val accessGuard: TelephonyAccessGuard,
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val observerDebounceMs: Long = DEFAULT_OBSERVER_DEBOUNCE_MS,
+    private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+    private val isUserUnlocked: () -> Boolean = { isDeviceUserUnlocked(context) },
 ) : TelephonyThreadRepository {
     @Inject
     constructor(
         @ApplicationContext context: Context,
         accessGuard: TelephonyAccessGuard,
         backgroundInboxSorter: BackgroundInboxSorter,
+        vaultTrashDao: Lazy<VaultTrashDao>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
         backgroundInboxSorter = backgroundInboxSorter,
         ioDispatcher = Dispatchers.IO,
         observerDebounceMs = DEFAULT_OBSERVER_DEBOUNCE_MS,
+        vaultTrashDaoProvider = { vaultTrashDao.get() },
     )
 
     internal var clockMs: () -> Long = System::currentTimeMillis
@@ -1049,6 +1058,15 @@ class AndroidTelephonyThreadRepository(
             val totalUpdated = updatedSms + updatedMms
 
             if (totalUpdated > 0) {
+                syncThreadsMarkedReadInMessageMeta(
+                    threadIds = if (threadId > 0L) listOf(threadId) else emptyList(),
+                    fallbackAddresses =
+                        if (threadId <= 0L && normalizedFallback.isNotEmpty()) {
+                            listOf(normalizedFallback)
+                        } else {
+                            emptyList()
+                        },
+                )
                 backgroundInboxSorter.markThreadReadInPlace(
                     threadId = threadId,
                     fallbackAddress = normalizedFallback.ifEmpty { null },
@@ -1089,6 +1107,10 @@ class AndroidTelephonyThreadRepository(
             }
 
             if (totalUpdated > 0) {
+                syncThreadsMarkedReadInMessageMeta(
+                    threadIds = partitioned.positiveThreadIds,
+                    fallbackAddresses = partitioned.fallbackAddresses,
+                )
                 backgroundInboxSorter.markThreadsReadInPlace(partitioned.validTargets)
             }
             totalUpdated
@@ -1134,11 +1156,15 @@ class AndroidTelephonyThreadRepository(
                 return@withContext 0
             }
 
-            val updated = markSingleTargetAsUnreadWithoutRefresh(threadId, normalizedFallback)
-            if (updated > 0) {
+            val updateResult = markSingleTargetAsUnreadWithoutRefresh(threadId, normalizedFallback)
+            if (updateResult.updatedCount > 0) {
+                syncMessagesMarkedUnreadInMessageMeta(
+                    smsIds = updateResult.smsIds,
+                    mmsIds = updateResult.mmsIds,
+                )
                 backgroundInboxSorter.refreshInboxIfAuthorized()
             }
-            updated
+            updateResult.updatedCount
         }
 
     override suspend fun markThreadsAsUnread(targets: List<ThreadReadTarget>): Int =
@@ -1151,43 +1177,131 @@ class AndroidTelephonyThreadRepository(
                 return@withContext 0
             }
 
-            var totalUpdated = markThreadIdsAsUnread(partitioned.positiveThreadIds)
+            val updatedSmsIds = ArrayList<Long>()
+            val updatedMmsIds = ArrayList<Long>()
+            val threadResult = markThreadIdsAsUnread(partitioned.positiveThreadIds)
+            var totalUpdated = threadResult.updatedCount
+            updatedSmsIds += threadResult.smsIds
+            updatedMmsIds += threadResult.mmsIds
             for (address in partitioned.fallbackAddresses) {
-                totalUpdated += markSingleTargetAsUnreadWithoutRefresh(threadId = -1L, normalizedFallback = address)
+                val fallbackResult =
+                    markSingleTargetAsUnreadWithoutRefresh(
+                        threadId = -1L,
+                        normalizedFallback = address,
+                    )
+                totalUpdated += fallbackResult.updatedCount
+                updatedSmsIds += fallbackResult.smsIds
+                updatedMmsIds += fallbackResult.mmsIds
             }
 
             if (totalUpdated > 0) {
+                syncMessagesMarkedUnreadInMessageMeta(
+                    smsIds = updatedSmsIds,
+                    mmsIds = updatedMmsIds,
+                )
                 backgroundInboxSorter.refreshInboxIfAuthorized()
             }
             totalUpdated
         }
 
-    private fun markThreadIdsAsUnread(positiveThreadIds: List<Long>): Int {
-        if (positiveThreadIds.isEmpty()) return 0
+    private data class UnreadProviderUpdateResult(
+        val updatedCount: Int,
+        val smsIds: List<Long> = emptyList(),
+        val mmsIds: List<Long> = emptyList(),
+    )
+
+    private suspend fun syncThreadsMarkedReadInMessageMeta(
+        threadIds: List<Long>,
+        fallbackAddresses: List<String>,
+    ) {
+        if ((threadIds.isEmpty() && fallbackAddresses.isEmpty()) || !isUserUnlocked()) return
+        val dao = resolveUnlockedVaultTrashDao() ?: return
+        val now = clockMs()
+        runCatching {
+            if (threadIds.isNotEmpty()) {
+                dao.markProviderBackedThreadsAsRead(threadIds, now)
+            }
+            if (fallbackAddresses.isNotEmpty()) {
+                dao.markProviderBackedAddressesAsRead(fallbackAddresses, now)
+            }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }
+    }
+
+    private suspend fun syncMessagesMarkedUnreadInMessageMeta(
+        smsIds: List<Long>,
+        mmsIds: List<Long>,
+    ) {
+        if ((smsIds.isEmpty() && mmsIds.isEmpty()) || !isUserUnlocked()) return
+        val dao = resolveUnlockedVaultTrashDao() ?: return
+        val now = clockMs()
+        runCatching {
+            if (smsIds.isNotEmpty()) {
+                dao.updateProviderBackedReadStateByProviderIds(
+                    protocol = MessageProtocol.SMS,
+                    providerMessageIds = smsIds,
+                    isRead = false,
+                    updatedAtMillis = now,
+                )
+            }
+            if (mmsIds.isNotEmpty()) {
+                dao.updateProviderBackedReadStateByProviderIds(
+                    protocol = MessageProtocol.MMS,
+                    providerMessageIds = mmsIds,
+                    isRead = false,
+                    updatedAtMillis = now,
+                )
+            }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }
+    }
+
+    private fun resolveUnlockedVaultTrashDao(): VaultTrashDao? =
+        runCatching { vaultTrashDaoProvider?.invoke() }
+            .onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrNull()
+
+    private fun markThreadIdsAsUnread(positiveThreadIds: List<Long>): UnreadProviderUpdateResult {
+        if (positiveThreadIds.isEmpty()) return UnreadProviderUpdateResult(updatedCount = 0)
         val smsValues = ContentValues().apply { put(Telephony.Sms.READ, 0) }
         val mmsValues = ContentValues().apply { put(Telephony.Mms.READ, 0) }
         var totalUpdated = 0
+        val updatedSmsIds = ArrayList<Long>()
+        val updatedMmsIds = ArrayList<Long>()
         val updatedViaSmsThreads = HashSet<Long>()
         for (chunk in positiveThreadIds.chunked(BULK_PROVIDER_IN_CHUNK_SIZE)) {
             val latestSmsByThread = queryLatestInboundSmsIdsForThreads(chunk)
-            val smsUpdated = updateSmsIdsUnreadChunk(latestSmsByThread.values.toList(), smsValues)
+            val (smsUpdated, chunkSmsIds) = updateSmsIdsUnreadChunk(latestSmsByThread.values.toList(), smsValues)
             if (smsUpdated > 0) {
                 totalUpdated += smsUpdated
-                updatedViaSmsThreads.addAll(latestSmsByThread.keys)
+                updatedSmsIds += chunkSmsIds
+                val updatedSmsIdSet = chunkSmsIds.toHashSet()
+                updatedViaSmsThreads += latestSmsByThread.filterValues { it in updatedSmsIdSet }.keys
             }
         }
         val remainingForMms = positiveThreadIds.filter { it !in updatedViaSmsThreads }
         for (chunk in remainingForMms.chunked(BULK_PROVIDER_IN_CHUNK_SIZE)) {
             val latestMmsByThread = queryLatestInboundMmsIdsForThreads(chunk)
-            totalUpdated += updateMmsIdsUnreadChunk(latestMmsByThread.values.toList(), mmsValues)
+            val (mmsUpdated, chunkMmsIds) = updateMmsIdsUnreadChunk(latestMmsByThread.values.toList(), mmsValues)
+            if (mmsUpdated > 0) {
+                totalUpdated += mmsUpdated
+                updatedMmsIds += chunkMmsIds
+            }
         }
-        return totalUpdated
+        return UnreadProviderUpdateResult(
+            updatedCount = totalUpdated,
+            smsIds = updatedSmsIds,
+            mmsIds = updatedMmsIds,
+        )
     }
 
     private fun markSingleTargetAsUnreadWithoutRefresh(
         threadId: Long,
         normalizedFallback: String,
-    ): Int {
+    ): UnreadProviderUpdateResult {
         val latestInboundSmsId = queryLatestInboundSmsId(threadId, normalizedFallback)
         var updated = 0
         if (latestInboundSmsId != null) {
@@ -1204,26 +1318,36 @@ class AndroidTelephonyThreadRepository(
                         null,
                     )
                 }.getOrDefault(0)
-        }
-        if (updated == 0) {
-            val latestInboundMmsId = queryLatestInboundMmsId(threadId, normalizedFallback)
-            if (latestInboundMmsId != null) {
-                val mmsValues =
-                    ContentValues().apply {
-                        put(Telephony.Mms.READ, 0)
-                    }
-                updated =
-                    runCatching {
-                        context.contentResolver.update(
-                            ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, latestInboundMmsId),
-                            mmsValues,
-                            null,
-                            null,
-                        )
-                    }.getOrDefault(0)
+            if (updated > 0) {
+                return UnreadProviderUpdateResult(
+                    updatedCount = updated,
+                    smsIds = listOf(latestInboundSmsId),
+                )
             }
         }
-        return updated
+        val latestInboundMmsId = queryLatestInboundMmsId(threadId, normalizedFallback)
+        if (latestInboundMmsId != null) {
+            val mmsValues =
+                ContentValues().apply {
+                    put(Telephony.Mms.READ, 0)
+                }
+            updated =
+                runCatching {
+                    context.contentResolver.update(
+                        ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, latestInboundMmsId),
+                        mmsValues,
+                        null,
+                        null,
+                    )
+                }.getOrDefault(0)
+            if (updated > 0) {
+                return UnreadProviderUpdateResult(
+                    updatedCount = updated,
+                    mmsIds = listOf(latestInboundMmsId),
+                )
+            }
+        }
+        return UnreadProviderUpdateResult(updatedCount = 0)
     }
 
     private fun updateSmsReadForThreadChunk(
@@ -1405,29 +1529,31 @@ class AndroidTelephonyThreadRepository(
     private fun updateSmsIdsUnreadChunk(
         smsIds: List<Long>,
         smsValues: ContentValues,
-    ): Int {
-        if (smsIds.isEmpty()) return 0
+    ): Pair<Int, List<Long>> {
+        if (smsIds.isEmpty()) return 0 to emptyList()
         val placeholders = List(smsIds.size) { "?" }.joinToString(",")
         val selection = "${Telephony.Sms._ID} IN ($placeholders)"
         val args = Array(smsIds.size) { idx -> smsIds[idx].toString() }
         return try {
-            context.contentResolver.update(Telephony.Sms.CONTENT_URI, smsValues, selection, args)
+            val updated = context.contentResolver.update(Telephony.Sms.CONTENT_URI, smsValues, selection, args)
+            if (updated > 0) updated to smsIds else 0 to emptyList()
         } catch (_: IllegalArgumentException) {
             updateSmsIdsUnreadPerRowFallback(smsIds, smsValues)
         } catch (_: SQLiteException) {
             updateSmsIdsUnreadPerRowFallback(smsIds, smsValues)
         } catch (_: Throwable) {
-            0
+            0 to emptyList()
         }
     }
 
     private fun updateSmsIdsUnreadPerRowFallback(
         smsIds: List<Long>,
         smsValues: ContentValues,
-    ): Int {
+    ): Pair<Int, List<Long>> {
         var total = 0
+        val updatedIds = ArrayList<Long>(smsIds.size)
         for (smsId in smsIds) {
-            total +=
+            val rows =
                 runCatching {
                     context.contentResolver.update(
                         ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, smsId),
@@ -1436,8 +1562,12 @@ class AndroidTelephonyThreadRepository(
                         null,
                     )
                 }.getOrDefault(0)
+            if (rows > 0) {
+                total += rows
+                updatedIds += smsId
+            }
         }
-        return total
+        return total to updatedIds
     }
 
     private fun queryLatestInboundMmsIdsForThreads(threadIds: List<Long>): Map<Long, Long> {
@@ -1499,29 +1629,31 @@ class AndroidTelephonyThreadRepository(
     private fun updateMmsIdsUnreadChunk(
         mmsIds: List<Long>,
         mmsValues: ContentValues,
-    ): Int {
-        if (mmsIds.isEmpty()) return 0
+    ): Pair<Int, List<Long>> {
+        if (mmsIds.isEmpty()) return 0 to emptyList()
         val placeholders = List(mmsIds.size) { "?" }.joinToString(",")
         val selection = "${BaseColumns._ID} IN ($placeholders)"
         val args = Array(mmsIds.size) { idx -> mmsIds[idx].toString() }
         return try {
-            context.contentResolver.update(Telephony.Mms.CONTENT_URI, mmsValues, selection, args)
+            val updated = context.contentResolver.update(Telephony.Mms.CONTENT_URI, mmsValues, selection, args)
+            if (updated > 0) updated to mmsIds else 0 to emptyList()
         } catch (_: IllegalArgumentException) {
             updateMmsIdsUnreadPerRowFallback(mmsIds, mmsValues)
         } catch (_: SQLiteException) {
             updateMmsIdsUnreadPerRowFallback(mmsIds, mmsValues)
         } catch (_: Throwable) {
-            0
+            0 to emptyList()
         }
     }
 
     private fun updateMmsIdsUnreadPerRowFallback(
         mmsIds: List<Long>,
         mmsValues: ContentValues,
-    ): Int {
+    ): Pair<Int, List<Long>> {
         var total = 0
+        val updatedIds = ArrayList<Long>(mmsIds.size)
         for (mmsId in mmsIds) {
-            total +=
+            val rows =
                 runCatching {
                     context.contentResolver.update(
                         ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId),
@@ -1530,8 +1662,12 @@ class AndroidTelephonyThreadRepository(
                         null,
                     )
                 }.getOrDefault(0)
+            if (rows > 0) {
+                total += rows
+                updatedIds += mmsId
+            }
         }
-        return total
+        return total to updatedIds
     }
 
     private fun queryLatestInboundSmsId(
@@ -2140,6 +2276,11 @@ class AndroidTelephonyThreadRepository(
         internal fun isSmsContentUri(uri: Uri): Boolean {
             val value = uri.toString()
             return value == SMS_URI_PREFIX || value.startsWith("$SMS_URI_PREFIX/")
+        }
+
+        private fun isDeviceUserUnlocked(context: Context): Boolean {
+            val userManager = context.getSystemService(UserManager::class.java)
+            return userManager?.isUserUnlocked != false
         }
 
         private const val SIGNATURE_HASH_GOLDEN_RATIO = -0x61c88647 // 0x9E3779B9

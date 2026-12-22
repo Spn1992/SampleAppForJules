@@ -26,8 +26,8 @@
 
     <string name="vault_stealth_card_title">Stealth Entry &amp; Decoy PIN</string>
     <string name="vault_stealth_toggle_title">Hide Private Vault entry points</string>
-    <string name="vault_stealth_toggle_subtitle">Hides the inbox lock icon, Privacy settings card, and settings search item. Long-press the app title in your inbox to open Private Vault.</string>
-    <string name="vault_stealth_status_enabled">Stealth Entry enabled. Long-press the app title in your inbox to open Private Vault, or use App Lock settings to recover access.</string>
+    <string name="vault_stealth_toggle_subtitle">Hides the inbox lock icon, Privacy settings card, and settings search item. To open Private Vault, long-press the app title in your inbox, or focus it on a keyboard and press Shift+Enter, Shift+Space, or Menu.</string>
+    <string name="vault_stealth_status_enabled">Stealth Entry enabled. Long-press the app title in your inbox, or focus it on a keyboard and press Shift+Enter, Shift+Space, or Menu to open Private Vault, or use App Lock settings to recover access.</string>
     <string name="vault_stealth_status_disabled">Visible Private Vault entry points restored.</string>
     <string name="vault_stealth_error_requires_real_unlock">Unlock Private Vault with your primary credential before changing Stealth Entry.</string>
     <string name="vault_decoy_pin_title">Decoy Vault PIN</string>
@@ -494,7 +494,8 @@
     <string name="settings_search_placeholder">Search privacy, backups, signatures…</string>
     <string name="settings_search_clear_cd">Clear search</string>
     <string name="settings_search_empty_state">No settings match \"%1$s\".</string>
-    <string name="settings_section_messaging">Messaging &amp; Appearance</string>
+    <string name="settings_section_appearance_inbox">Appearance &amp; Inbox</string>
+    <string name="settings_section_messaging">Messaging &amp; SIM</string>
     <string name="settings_section_notifications_privacy">Notifications &amp; Privacy</string>
     <string name="settings_section_backup_storage">Backup &amp; Storage</string>
     <string name="settings_section_advanced">Advanced &amp; Maintenance</string>
@@ -838,7 +839,13 @@
     </plurals>
 
     <!-- Wave R1: Categorized Settings Hub & Sub-Screens -->
-    <string name="settings_hub_messaging_summary_format">%1$s • %2$s • Default tab: %3$s</string>
+    <string name="settings_hub_appearance_inbox_summary_format">%1$s • %2$s • Default tab: %3$s</string>
+    <string name="settings_hub_messaging_sim_summary_format">Delivery reports %1$s • Ask SIM %2$s • %3$s</string>
+    <plurals name="settings_hub_shortcuts_count">
+        <item quantity="one">%1$d shortcut</item>
+        <item quantity="other">%1$d shortcuts</item>
+    </plurals>
+    <string name="settings_restricted_unlock_guide_title">Restricted settings unlock guide</string>
     <string name="settings_hub_notifications_summary_format">Notifications %1$s • Screen block %2$s</string>
     <string name="settings_hub_advanced_summary">Database encryption, key rotation, and storage maintenance</string>
     <string name="settings_hub_about_summary_format">Version %1$s • Privacy policy, FAQ &amp; diagnostics</string>

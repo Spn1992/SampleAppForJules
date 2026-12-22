@@ -284,6 +284,55 @@ class WaveV6BackupPerfTest {
         }
 
     @Test
+    fun pendingScheduledSms_excludesVaultedFormattedAndGroupMmsSchedules() =
+        runBlocking {
+            val now = 1_765_000_250_000L
+            database.vaultTrashDao().upsertVaultedThread(
+                com.mysmsapp.privatesms.core.database
+                    .VaultedThreadEntity(42L, "+15550100123", now),
+            )
+            val dao = database.scheduledMessageLedgerDao()
+            val groupJson =
+                com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
+                    .encode(listOf("+15550199999", "+1 (555) 010-0123"))
+            val base =
+                ScheduledMessageEntity(
+                    scheduleUuid = "base",
+                    conversationId = 0L,
+                    recipientAddress = "+15550199999",
+                    recipientDisplayName = "Contact",
+                    bodyText = "Scheduled body",
+                    scheduledForEpochMillis = now + 60_000L,
+                    exactAlarmGranted = true,
+                    state = ScheduledMessageState.SCHEDULED.name,
+                    attemptCount = 0,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                )
+            dao.upsertMessage(base.copy(scheduleUuid = "vaulted-formatted-backup", recipientAddress = "+1 (555) 010-0123"))
+            dao.upsertMessage(
+                base.copy(
+                    scheduleUuid = "vaulted-group-backup",
+                    conversationId = 77L,
+                    isMms = true,
+                    groupRecipientsJson = groupJson,
+                ),
+            )
+            dao.upsertMessage(base.copy(scheduleUuid = "public-control-backup", conversationId = 99L))
+
+            val pending =
+                StreamingDeviceBackupDataSource(
+                    context = application,
+                    database = database,
+                    providerGateway = null,
+                    attachmentCrypto = null,
+                    createdAtEpochMs = now,
+                ).use { it.pendingScheduledSms().toList() }
+
+            assertEquals(listOf("public-control-backup"), pending.map { it.scheduleUuid })
+        }
+
+    @Test
     fun savedOfferBookmarks_filtersSavedInSqliteAndPreservesOutputBeyond500UnsavedOffers() =
         runBlocking {
             val now = 1_765_000_300_000L

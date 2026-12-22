@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.offers
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Insets
@@ -35,9 +37,16 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -52,6 +61,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -520,6 +533,122 @@ class OffersViewModelAndScreenTest {
         assertNull(viewModel.uiState.value.errorMessage)
         composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `offersViewModel defers SharedPreferences hydration to ioDispatcher and preserves pre-hydration toggle`() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val realPrefs =
+            baseContext.getSharedPreferences(OffersViewModel.OFFERS_PREFS_NAME, Context.MODE_PRIVATE)
+        realPrefs.edit().putBoolean(OffersViewModel.KEY_AUTO_REMIND_BOOKMARKED_OFFERS, false).commit()
+
+        val getPrefsCalls = AtomicInteger(0)
+        val spyContext =
+            object : ContextWrapper(baseContext) {
+                override fun getSharedPreferences(
+                    name: String?,
+                    mode: Int,
+                ): SharedPreferences {
+                    getPrefsCalls.incrementAndGet()
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+
+        val hydrationDispatcher = StandardTestDispatcher()
+        val hydratingVm = createSpyPrefsViewModel(spyContext, hydrationDispatcher)
+        assertEquals("Constructor must not read SharedPreferences synchronously", 0, getPrefsCalls.get())
+
+        val hydratingCollector = CoroutineScope(Dispatchers.Unconfined).launch { hydratingVm.uiState.collect {} }
+        try {
+            assertTrue(hydratingVm.uiState.value.autoRemindBookmarkedOffers)
+            hydrationDispatcher.scheduler.advanceUntilIdle()
+            waitUntilState { !hydratingVm.uiState.value.autoRemindBookmarkedOffers }
+            assertEquals(1, getPrefsCalls.get())
+            assertFalse(hydratingVm.uiState.value.autoRemindBookmarkedOffers)
+        } finally {
+            hydratingCollector.cancel()
+        }
+
+        // Pre-hydration toggle to true must win over stale persisted false once IO hydration runs.
+        getPrefsCalls.set(0)
+        val preToggleDispatcher = StandardTestDispatcher()
+        val preToggleVm = createSpyPrefsViewModel(spyContext, preToggleDispatcher)
+        val preToggleCollector = CoroutineScope(Dispatchers.Unconfined).launch { preToggleVm.uiState.collect {} }
+        try {
+            preToggleVm.setAutoRemindBookmarkedOffers(true)
+            assertEquals("Toggle persistence must be deferred to ioDispatcher", 0, getPrefsCalls.get())
+            preToggleDispatcher.scheduler.advanceUntilIdle()
+            ShadowLooper.idleMainLooper()
+            assertTrue(preToggleVm.uiState.value.autoRemindBookmarkedOffers)
+            assertTrue(realPrefs.getBoolean(OffersViewModel.KEY_AUTO_REMIND_BOOKMARKED_OFFERS, false))
+        } finally {
+            preToggleCollector.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `offersViewModel inject constructor reads SharedPreferences off main thread and handles errors safely`() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val mainThread = Thread.currentThread()
+        val prefsThread = AtomicReference<Thread?>(null)
+        val latch = CountDownLatch(1)
+        val spyContext =
+            object : ContextWrapper(baseContext) {
+                override fun getSharedPreferences(
+                    name: String?,
+                    mode: Int,
+                ): SharedPreferences {
+                    prefsThread.set(Thread.currentThread())
+                    latch.countDown()
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+
+        OffersViewModel(
+            extractedOfferDao = database.extractedOfferDao(),
+            bookmarkStore = InMemoryOfferBookmarkStore(),
+            context = spyContext,
+        )
+        assertTrue("Expected async SharedPreferences read on IO thread", latch.await(5, TimeUnit.SECONDS))
+        assertNotEquals("Inject constructor must not read SharedPreferences on caller thread", mainThread, prefsThread.get())
+
+        val failingContext =
+            object : ContextWrapper(baseContext) {
+                override fun getSharedPreferences(
+                    name: String?,
+                    mode: Int,
+                ): SharedPreferences = throw SecurityException("simulated direct-boot prefs failure")
+            }
+        val failingDispatcher = StandardTestDispatcher()
+        val failingVm = createSpyPrefsViewModel(failingContext, failingDispatcher)
+        val collector = CoroutineScope(Dispatchers.Unconfined).launch { failingVm.uiState.collect {} }
+        try {
+            failingDispatcher.scheduler.advanceUntilIdle()
+            ShadowLooper.idleMainLooper()
+            assertTrue(failingVm.uiState.value.autoRemindBookmarkedOffers)
+            failingVm.setAutoRemindBookmarkedOffers(false)
+            failingDispatcher.scheduler.advanceUntilIdle()
+            assertTrue(OffersViewModel.readAutoRemindPreference(failingContext))
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    private fun createSpyPrefsViewModel(
+        context: Context,
+        ioDispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    ): OffersViewModel =
+        OffersViewModel(
+            extractedOfferDao = database.extractedOfferDao(),
+            clockMillis = { nowMillis },
+            zoneId = { istZone },
+            ioDispatcher = ioDispatcher,
+            loadAutoRemindBookmarkedOffers = { OffersViewModel.readAutoRemindPreference(context) },
+            persistAutoRemindBookmarkedOffers = { enabled ->
+                OffersViewModel.writeAutoRemindPreference(context, enabled)
+            },
+        )
 
     private fun createViewModel(dao: ExtractedOfferDao = database.extractedOfferDao()): OffersViewModel =
         OffersViewModel(

@@ -1128,6 +1128,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         pageDecisions: MutableMap<String, ClassificationDecision>,
         passResolvedContacts: MutableMap<String, ContactSummary?>? = null,
     ): List<Pair<MessageCacheKey, ClassificationDecision>> {
+        if (uncachedMessages.isEmpty()) return emptyList()
         val sendersToResolve =
             uncachedIngested
                 .filter { item -> !persistedDecisions.containsKey(item.smsId) }
@@ -1150,34 +1151,61 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         if (passResolvedContacts != null && newlyResolvedContacts.isNotEmpty()) {
             passResolvedContacts.putAll(newlyResolvedContacts)
         }
+        val fallbackInputs =
+            buildFallbackSmsInputs(
+                uncachedIngested = uncachedIngested,
+                persistedDecisions = persistedDecisions,
+                passResolvedContacts = passResolvedContacts,
+                newlyResolvedContacts = newlyResolvedContacts,
+            )
+        val fallbackDecisions =
+            if (fallbackInputs.isNotEmpty()) {
+                scorer.classifyBatch(
+                    messages = fallbackInputs,
+                    includeTemplateHash = false,
+                    keywordRules = activeKeywordRules,
+                )
+            } else {
+                emptyList()
+            }
         val newCacheEntries = ArrayList<Pair<MessageCacheKey, ClassificationDecision>>(uncachedMessages.size)
+        var fallbackIndex = 0
         for (index in uncachedMessages.indices) {
             val msg = uncachedMessages[index]
             val item = uncachedIngested[index]
+            val decision = persistedDecisions[item.smsId] ?: fallbackDecisions[fallbackIndex++]
+            pageDecisions[item.smsId] = decision
+            newCacheEntries += msg.cacheKey to decision
+        }
+        return newCacheEntries
+    }
+
+    private fun buildFallbackSmsInputs(
+        uncachedIngested: List<IngestedTelephonyMessage>,
+        persistedDecisions: Map<String, ClassificationDecision>,
+        passResolvedContacts: Map<String, ContactSummary?>?,
+        newlyResolvedContacts: Map<String, ContactSummary?>,
+    ): List<IncomingSms> {
+        val fallbackInputs = ArrayList<IncomingSms>()
+        for (item in uncachedIngested) {
+            if (persistedDecisions[item.smsId] != null) continue
             val resolvedContact =
                 if (passResolvedContacts != null) {
                     passResolvedContacts[item.senderAddress]
                 } else {
                     newlyResolvedContacts[item.senderAddress]
                 }
-            val decision =
-                persistedDecisions[item.smsId] ?: scorer.classify(
-                    sms =
-                        IncomingSms(
-                            messageId = item.smsId,
-                            sender = item.senderAddress,
-                            body = item.body,
-                            timestampEpochMs = item.timestampEpochMs,
-                            formattedTime = item.formattedTime,
-                            isSavedContact = resolvedContact != null,
-                        ),
-                    includeTemplateHash = false,
-                    keywordRules = activeKeywordRules,
+            fallbackInputs +=
+                IncomingSms(
+                    messageId = item.smsId,
+                    sender = item.senderAddress,
+                    body = item.body,
+                    timestampEpochMs = item.timestampEpochMs,
+                    formattedTime = item.formattedTime,
+                    isSavedContact = resolvedContact != null,
                 )
-            pageDecisions[item.smsId] = decision
-            newCacheEntries += msg.cacheKey to decision
         }
-        return newCacheEntries
+        return fallbackInputs
     }
 
     private suspend fun loadActiveKeywordRules(hasUnclassifiedSenders: Boolean): List<KeywordRuleMatchSpec> {

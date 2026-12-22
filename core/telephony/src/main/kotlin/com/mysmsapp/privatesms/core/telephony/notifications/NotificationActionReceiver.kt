@@ -136,7 +136,14 @@ private object NotificationActionDependencyResolver {
         return TelephonyMetadataPreferenceReader.defaultDisabled()
     }
 
-    fun resolve(context: Context): ResolvedNotificationActionDependencies {
+    fun resolve(
+        context: Context,
+        fallbackVaultTrashDao: VaultTrashDao? = null,
+        isUserUnlocked: () -> Boolean = {
+            val userManager = context.getSystemService(UserManager::class.java)
+            userManager?.isUserUnlocked ?: true
+        },
+    ): ResolvedNotificationActionDependencies {
         val appContext = context.applicationContext ?: context
         if (appContext is GeneratedComponentManagerHolder) {
             val ep =
@@ -180,10 +187,13 @@ private object NotificationActionDependencyResolver {
                     context = appContext,
                     accessGuard = fallback.accessGuard,
                     backgroundInboxSorter = fallback.backgroundInboxSorter,
+                    vaultTrashDaoProvider = fallbackVaultTrashDao?.let { dao -> { dao } },
+                    isUserUnlocked = isUserUnlocked,
                 ),
             notificationDispatcher = fallback.notificationDispatcher,
             vaultAuthSessionManager = fallback.vaultAuthSessionManager,
             contactsResolver = contactsResolver,
+            vaultTrashDao = fallbackVaultTrashDao,
             backgroundInboxSorter = fallback.backgroundInboxSorter,
         )
     }
@@ -374,14 +384,26 @@ class NotificationActionReceiver(
                         if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
                             null
                         } else {
-                            NotificationActionDependencyResolver.resolve(context)
+                            NotificationActionDependencyResolver.resolve(
+                                context = context,
+                                fallbackVaultTrashDao = vaultTrashDaoOverride,
+                                isUserUnlocked = { isUserUnlocked(context) },
+                            )
                         }
                     val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
                     val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
-                    threadRepo.markThreadAsRead(
-                        threadId = threadId,
-                        fallbackAddress = sender.ifBlank { null },
-                    )
+                    val updated =
+                        threadRepo.markThreadAsRead(
+                            threadId = threadId,
+                            fallbackAddress = sender.ifBlank { null },
+                        )
+                    if (updated > 0 && isUserUnlocked(context)) {
+                        syncNotificationMarkReadToMessageMeta(
+                            dao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao,
+                            threadId = threadId,
+                            fallbackAddress = sender.ifBlank { null },
+                        )
+                    }
                     if (notificationId > 0) {
                         dispatcher.cancelThreadNotification(notificationId)
                     }
@@ -415,7 +437,11 @@ class NotificationActionReceiver(
                         if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
                             null
                         } else {
-                            NotificationActionDependencyResolver.resolve(context)
+                            NotificationActionDependencyResolver.resolve(
+                                context = context,
+                                fallbackVaultTrashDao = vaultTrashDaoOverride,
+                                isUserUnlocked = { isUserUnlocked(context) },
+                            )
                         }
                     val autoClearDelaySeconds =
                         resolveClipboardAutoClearDelaySeconds(
@@ -430,10 +456,18 @@ class NotificationActionReceiver(
                     )
                     val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
                     val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
-                    threadRepo.markThreadAsRead(
-                        threadId = threadId,
-                        fallbackAddress = sender.ifBlank { null },
-                    )
+                    val updated =
+                        threadRepo.markThreadAsRead(
+                            threadId = threadId,
+                            fallbackAddress = sender.ifBlank { null },
+                        )
+                    if (updated > 0 && isUserUnlocked(context)) {
+                        syncNotificationMarkReadToMessageMeta(
+                            dao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao,
+                            threadId = threadId,
+                            fallbackAddress = sender.ifBlank { null },
+                        )
+                    }
                     if (notificationId > 0) {
                         dispatcher.cancelThreadNotification(notificationId)
                     }
@@ -867,6 +901,26 @@ private fun resolveValidatedSnoozeDurationMillis(intent: Intent): Long {
         requestedDurationMillis
     } else {
         NotificationActionReceiver.DEFAULT_REMINDER_SNOOZE_MILLIS
+    }
+}
+
+private suspend fun syncNotificationMarkReadToMessageMeta(
+    dao: VaultTrashDao?,
+    threadId: Long,
+    fallbackAddress: String?,
+) {
+    if (dao == null) return
+    val normalizedFallback = fallbackAddress?.trim().orEmpty()
+    if (threadId <= 0L && normalizedFallback.isEmpty()) return
+    val now = System.currentTimeMillis()
+    runCatching {
+        if (threadId > 0L) {
+            dao.markProviderBackedThreadsAsRead(listOf(threadId), now)
+        } else {
+            dao.markProviderBackedAddressesAsRead(listOf(normalizedFallback), now)
+        }
+    }.onFailure { throwable ->
+        if (throwable is CancellationException) throw throwable
     }
 }
 

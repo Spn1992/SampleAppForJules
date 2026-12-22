@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
 import com.mysmsapp.privatesms.core.model.ExactAlarmDeliveryMode
@@ -1889,7 +1890,6 @@ class DirectBootScheduleCoordinator(
      *   `DISPATCHED_TO_RADIO` so `SmsManager` `PendingIntent` delivery updates completed segments
      *   to `SENT` instead of flagging `NEEDS_ATTENTION`.
      */
-    @Suppress("LongMethod")
     private suspend fun reconcileInFlightRadioMessages(
         ledgerDao: ScheduledMessageLedgerDao,
         reason: ReconcileReason,
@@ -1898,70 +1898,97 @@ class DirectBootScheduleCoordinator(
         val isRebootOrUnlockRecovery =
             reason == ReconcileReason.BOOT_COMPLETED || reason == ReconcileReason.USER_UNLOCKED
         val inFlightMessages = ledgerDao.getInFlightSendingMessagesWithParts()
+        if (inFlightMessages.isEmpty()) return
+        val vaultedThreads = ledgerDao.getAllVaultedThreadsForDispatch()
         for (bundle in inFlightMessages) {
             val inFlightParts =
                 bundle.orderedParts.filter {
                     it.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
                 }
             if (inFlightParts.isEmpty()) continue
-
             val isStale =
                 inFlightParts.any { part ->
                     val dispatchedAt = part.dispatchedAtEpochMillis ?: bundle.message.updatedAtEpochMillis
                     (nowEpochMillis - dispatchedAt) >= RADIO_CALLBACK_GRACE_WINDOW_MILLIS
                 }
-
             if (isRebootOrUnlockRecovery || isStale) {
-                val failureReason =
-                    if (isRebootOrUnlockRecovery) {
-                        "Interrupted by reboot before carrier confirmation"
-                    } else {
-                        "Carrier confirmation timed out"
-                    }
-                for (part in inFlightParts) {
-                    ledgerDao.updatePartRadioOutcome(
-                        scheduleUuid = bundle.message.scheduleUuid,
-                        partIndex = part.partIndex,
-                        state = ScheduledMessagePartState.FAILED.name,
-                        completedAtEpochMillis = nowEpochMillis,
-                        radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
-                        failureReason = failureReason,
+                val isVaultedConversation =
+                    ScheduledMessageVaultMatcher.isVaulted(
+                        message = bundle.message,
+                        vaultedThreads = vaultedThreads,
                     )
-                }
-                ledgerDao.updateMessageState(
-                    scheduleUuid = bundle.message.scheduleUuid,
-                    state = ScheduledMessageState.NEEDS_ATTENTION.name,
-                    updatedAtEpochMillis = nowEpochMillis,
-                )
-                bundle.message.providerMessageUri?.let { rawUri ->
-                    runCatching {
-                        radioDispatcherProvider.get().markOutboxRowFailedIfAuthorized(Uri.parse(rawUri))
-                    }
-                }
-                bundle.message.providerMmsId?.takeIf { it > 0L }?.let { mmsId ->
-                    runCatching {
-                        radioDispatcherProvider.get().markMmsOutboxRowFailedIfAuthorized(mmsId)
-                    }
-                }
-                val totalParts = bundle.orderedParts.size.coerceAtLeast(1)
-                val failedCount =
-                    bundle.orderedParts
-                        .count { part ->
-                            part.state == ScheduledMessagePartState.FAILED.name ||
-                                part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
-                        }.coerceAtLeast(inFlightParts.size)
-                notificationHelper.postScheduledSmsOutcomeAlert(
-                    scheduleUuid = bundle.message.scheduleUuid,
-                    succeeded = false,
-                    summaryText =
-                        context.getString(
-                            R.string.telephony_scheduled_sms_interrupted_summary,
-                            failedCount,
-                            totalParts,
-                        ),
+                reconcileInterruptedInFlightBundle(
+                    ledgerDao = ledgerDao,
+                    bundle = bundle,
+                    inFlightParts = inFlightParts,
+                    isRebootOrUnlockRecovery = isRebootOrUnlockRecovery,
+                    isVaultedConversation = isVaultedConversation,
+                    nowEpochMillis = nowEpochMillis,
                 )
             }
         }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun reconcileInterruptedInFlightBundle(
+        ledgerDao: ScheduledMessageLedgerDao,
+        bundle: com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts,
+        inFlightParts: List<com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity>,
+        isRebootOrUnlockRecovery: Boolean,
+        isVaultedConversation: Boolean,
+        nowEpochMillis: Long,
+    ) {
+        val failureReason =
+            if (isRebootOrUnlockRecovery) {
+                "Interrupted by reboot before carrier confirmation"
+            } else {
+                "Carrier confirmation timed out"
+            }
+        for (part in inFlightParts) {
+            ledgerDao.updatePartRadioOutcome(
+                scheduleUuid = bundle.message.scheduleUuid,
+                partIndex = part.partIndex,
+                state = ScheduledMessagePartState.FAILED.name,
+                completedAtEpochMillis = nowEpochMillis,
+                radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                failureReason = failureReason,
+            )
+        }
+        ledgerDao.updateMessageState(
+            scheduleUuid = bundle.message.scheduleUuid,
+            state = ScheduledMessageState.NEEDS_ATTENTION.name,
+            updatedAtEpochMillis = nowEpochMillis,
+        )
+        if (!isVaultedConversation) {
+            bundle.message.providerMessageUri?.let { rawUri ->
+                runCatching {
+                    radioDispatcherProvider.get().markOutboxRowFailedIfAuthorized(Uri.parse(rawUri))
+                }
+            }
+            bundle.message.providerMmsId?.takeIf { it > 0L }?.let { mmsId ->
+                runCatching {
+                    radioDispatcherProvider.get().markMmsOutboxRowFailedIfAuthorized(mmsId)
+                }
+            }
+        }
+        val totalParts = bundle.orderedParts.size.coerceAtLeast(1)
+        val failedCount =
+            bundle.orderedParts
+                .count { part ->
+                    part.state == ScheduledMessagePartState.FAILED.name ||
+                        part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
+                }.coerceAtLeast(inFlightParts.size)
+        notificationHelper.postScheduledSmsOutcomeAlert(
+            scheduleUuid = bundle.message.scheduleUuid,
+            succeeded = false,
+            summaryText =
+                context.getString(
+                    R.string.telephony_scheduled_sms_interrupted_summary,
+                    failedCount,
+                    totalParts,
+                ),
+            isVaultedConversation = isVaultedConversation,
+        )
     }
 
     private sealed interface ReminderTriggerOutcome {

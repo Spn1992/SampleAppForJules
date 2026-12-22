@@ -250,6 +250,38 @@ object ScheduledMessageRecipientsCodec {
 }
 
 /**
+ * Normalized recipient lookup rows for [ScheduledMessageEntity] (`docs/DATABASE_SCHEMA.md`).
+ *
+ * Stores one row per distinct normalized recipient address across `recipient_address` and decoded
+ * `group_recipients_json` using [SenderAddressNormalizer.DEFAULT] so SQLite `NOT EXISTS` vault
+ * isolation queries match formatted phone variants and Group MMS members via indexed lookups.
+ */
+@Entity(
+    tableName = "scheduled_message_recipients",
+    primaryKeys = ["schedule_uuid", "normalized_address_key"],
+    foreignKeys = [
+        ForeignKey(
+            entity = ScheduledMessageEntity::class,
+            parentColumns = ["schedule_uuid"],
+            childColumns = ["schedule_uuid"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(
+            value = ["normalized_address_key", "schedule_uuid"],
+            name = "idx_sched_recip_addr_uuid",
+        ),
+    ],
+)
+data class ScheduledMessageRecipientEntity(
+    @ColumnInfo(name = "schedule_uuid")
+    val scheduleUuid: String,
+    @ColumnInfo(name = "normalized_address_key")
+    val normalizedAddressKey: String,
+)
+
+/**
  * Metadata for an encrypted staged MMS attachment belonging to a scheduled message.
  * Binary payloads reside in app-private files storage encrypted via `TinkStreamingAttachmentCrypto`.
  */
@@ -853,7 +885,46 @@ interface ReminderScheduleDao {
 @Suppress("TooManyFunctions")
 interface ScheduledMessageLedgerDao {
     @Upsert
-    suspend fun upsertMessage(message: ScheduledMessageEntity)
+    suspend fun upsertMessageRow(message: ScheduledMessageEntity)
+
+    @Upsert
+    suspend fun upsertRecipients(recipients: List<ScheduledMessageRecipientEntity>)
+
+    @Query("DELETE FROM scheduled_message_recipients WHERE schedule_uuid = :scheduleUuid")
+    suspend fun deleteRecipientsForMessage(scheduleUuid: String)
+
+    @Query(
+        """
+        SELECT * FROM scheduled_message_recipients
+        WHERE schedule_uuid = :scheduleUuid
+        ORDER BY normalized_address_key ASC
+        """,
+    )
+    suspend fun getRecipientsForMessage(scheduleUuid: String): List<ScheduledMessageRecipientEntity>
+
+    @Transaction
+    suspend fun upsertMessage(message: ScheduledMessageEntity) {
+        upsertMessageRow(message)
+        replaceRecipientsForMessage(message)
+    }
+
+    suspend fun replaceRecipientsForMessage(message: ScheduledMessageEntity) {
+        deleteRecipientsForMessage(message.scheduleUuid)
+        val recipients =
+            ScheduledMessageVaultMatcher
+                .extractNormalizedRecipientKeys(
+                    recipientAddress = message.recipientAddress,
+                    groupRecipientsJson = message.groupRecipientsJson,
+                ).map { normalizedKey ->
+                    ScheduledMessageRecipientEntity(
+                        scheduleUuid = message.scheduleUuid,
+                        normalizedAddressKey = normalizedKey,
+                    )
+                }
+        if (recipients.isNotEmpty()) {
+            upsertRecipients(recipients)
+        }
+    }
 
     @Upsert
     suspend fun upsertParts(parts: List<ScheduledMessagePartEntity>)
@@ -927,9 +998,12 @@ interface ScheduledMessageLedgerDao {
               AND vtr.thread_id = sm.conversation_id
         )
           AND NOT EXISTS (
-            SELECT 1 FROM vaulted_thread_rule vtr
-            WHERE vtr.normalized_address_key != ''
-              AND vtr.normalized_address_key = sm.recipient_address
+            SELECT 1
+            FROM scheduled_message_recipients smr
+            INNER JOIN vaulted_thread_rule vtr
+              ON vtr.normalized_address_key = smr.normalized_address_key
+            WHERE smr.schedule_uuid = sm.schedule_uuid
+              AND vtr.normalized_address_key != ''
           )
         ORDER BY sm.scheduled_for_epoch_millis ASC
         """,
@@ -947,9 +1021,12 @@ interface ScheduledMessageLedgerDao {
               AND vtr.thread_id = scheduled_messages.conversation_id
           )
           AND NOT EXISTS (
-            SELECT 1 FROM vaulted_thread_rule vtr
-            WHERE vtr.normalized_address_key != ''
-              AND vtr.normalized_address_key = scheduled_messages.recipient_address
+            SELECT 1
+            FROM scheduled_message_recipients smr
+            INNER JOIN vaulted_thread_rule vtr
+              ON vtr.normalized_address_key = smr.normalized_address_key
+            WHERE smr.schedule_uuid = scheduled_messages.schedule_uuid
+              AND vtr.normalized_address_key != ''
           )
         ORDER BY scheduled_for_epoch_millis ASC
         """,
@@ -974,9 +1051,12 @@ interface ScheduledMessageLedgerDao {
               AND vtr.thread_id = sm.conversation_id
         )
           AND NOT EXISTS (
-            SELECT 1 FROM vaulted_thread_rule vtr
-            WHERE vtr.normalized_address_key != ''
-              AND vtr.normalized_address_key = sm.recipient_address
+            SELECT 1
+            FROM scheduled_message_recipients smr
+            INNER JOIN vaulted_thread_rule vtr
+              ON vtr.normalized_address_key = smr.normalized_address_key
+            WHERE smr.schedule_uuid = sm.schedule_uuid
+              AND vtr.normalized_address_key != ''
           )
         ORDER BY sm.scheduled_for_epoch_millis ASC
         """,
@@ -996,9 +1076,12 @@ interface ScheduledMessageLedgerDao {
               AND vtr.thread_id = sm.conversation_id
           )
           AND NOT EXISTS (
-            SELECT 1 FROM vaulted_thread_rule vtr
-            WHERE vtr.normalized_address_key != ''
-              AND vtr.normalized_address_key = sm.recipient_address
+            SELECT 1
+            FROM scheduled_message_recipients smr
+            INNER JOIN vaulted_thread_rule vtr
+              ON vtr.normalized_address_key = smr.normalized_address_key
+            WHERE smr.schedule_uuid = sm.schedule_uuid
+              AND vtr.normalized_address_key != ''
           )
         ORDER BY sm.scheduled_for_epoch_millis ASC
         """,
@@ -1036,9 +1119,12 @@ interface ScheduledMessageLedgerDao {
               AND vtr.thread_id = scheduled_messages.conversation_id
           )
           AND NOT EXISTS (
-            SELECT 1 FROM vaulted_thread_rule vtr
-            WHERE vtr.normalized_address_key != ''
-              AND vtr.normalized_address_key = scheduled_messages.recipient_address
+            SELECT 1
+            FROM scheduled_message_recipients smr
+            INNER JOIN vaulted_thread_rule vtr
+              ON vtr.normalized_address_key = smr.normalized_address_key
+            WHERE smr.schedule_uuid = scheduled_messages.schedule_uuid
+              AND vtr.normalized_address_key != ''
           )
         ORDER BY scheduled_for_epoch_millis ASC
         """,
@@ -1214,6 +1300,27 @@ interface ScheduledMessageLedgerDao {
  * using [SenderAddressNormalizer.DEFAULT].
  */
 object ScheduledMessageVaultMatcher {
+    fun extractNormalizedRecipientKeys(
+        recipientAddress: String,
+        groupRecipientsJson: String?,
+    ): Set<String> {
+        val keys = LinkedHashSet<String>()
+        val normalizedPrimary = SenderAddressNormalizer.DEFAULT.normalize(recipientAddress)
+        if (normalizedPrimary.isNotEmpty()) {
+            keys += normalizedPrimary
+        }
+        val groupRecipients =
+            runCatching { ScheduledMessageRecipientsCodec.decode(groupRecipientsJson) }
+                .getOrDefault(emptyList())
+        for (recipient in groupRecipients) {
+            val normalizedRecipient = SenderAddressNormalizer.DEFAULT.normalize(recipient)
+            if (normalizedRecipient.isNotEmpty()) {
+                keys += normalizedRecipient
+            }
+        }
+        return keys
+    }
+
     fun isVaulted(
         message: ScheduledMessageEntity,
         vaultedThreads: Collection<VaultedThreadEntity>,

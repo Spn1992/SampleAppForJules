@@ -24,7 +24,7 @@ data class ProviderBackedSearchRow(
  * strictly preserving `PROVIDER_BACKED` privacy isolation.
  */
 @Dao
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 interface BoundedMessageQueryDao {
     @Query(SEARCH_PROVIDER_BACKED_FTS_FOR_THREAD_PAGE_SQL)
     @Suppress("LongParameterList")
@@ -306,6 +306,40 @@ interface BoundedMessageQueryDao {
         afterMessageMetaId: Long = 0L,
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
+
+    @Query(GET_AUDIT_MESSAGE_IDS_BY_WINNING_RULE_IDS_PAGE_SQL)
+    suspend fun getAuditMessageIdsByWinningRuleIdsPage(
+        winningRuleIds: List<String>,
+        afterMessageId: String = "",
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<String>
+
+    @Query(GET_PASSBOOK_SMS_MATCHING_BODY_PAGE_SQL)
+    suspend fun getPassbookSmsMatchingBodyPage(
+        likePattern: String,
+        afterSmsId: String = "",
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<SmsMessageMetaEntity>
+
+    @Query(GET_PROVIDER_BACKED_SMS_FTS_EXCLUDING_PASSBOOK_PAGE_SQL)
+    suspend fun getProviderBackedSmsFtsPageExcludingPassbook(
+        ftsQuery: String,
+        afterMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Query(GET_PROVIDER_BACKED_SMS_SUBSTRING_EXCLUDING_PASSBOOK_PAGE_SQL)
+    suspend fun getProviderBackedSmsSubstringPageExcludingPassbook(
+        likePattern: String,
+        afterMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Query(GET_PROVIDER_BACKED_SMS_EXCLUDING_PASSBOOK_PAGE_SQL)
+    suspend fun getProviderBackedSmsPageExcludingPassbook(
+        afterMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
 
     @Query(GET_PROVIDER_BACKED_BY_THREAD_IDS_SQL)
     suspend fun getProviderBackedByThreadIds(threadIds: List<Long>): List<MessageMetaEntity>
@@ -764,6 +798,79 @@ $EFFECTIVE_CATEGORY_FILTER_SQL
               OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
           )
         ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
+
+        internal const val GET_AUDIT_MESSAGE_IDS_BY_WINNING_RULE_IDS_PAGE_SQL =
+            """
+        SELECT messageId
+        FROM classification_audit_records
+        WHERE winningRuleId IN (:winningRuleIds)
+          AND messageId > :afterMessageId
+        ORDER BY messageId ASC
+        LIMIT :limit
+        """
+
+        internal const val GET_PASSBOOK_SMS_MATCHING_BODY_PAGE_SQL =
+            """
+        SELECT *
+        FROM sms_message_meta
+        WHERE previewBody LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          AND smsId > :afterSmsId
+        ORDER BY smsId ASC
+        LIMIT :limit
+        """
+
+        internal const val GET_PROVIDER_BACKED_SMS_FTS_EXCLUDING_PASSBOOK_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_search_fts AS fts
+        CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
+        WHERE fts.searchable_body MATCH :ftsQuery
+          AND m.storage_state = 'PROVIDER_BACKED'
+          AND m.protocol = 'SMS'
+          AND m.provider_message_id IS NOT NULL
+          AND m.message_meta_id > :afterMessageMetaId
+          AND NOT EXISTS (
+              SELECT 1 FROM sms_message_meta AS s
+              WHERE s.smsId = 'sms:' || m.provider_message_id
+          )
+        ORDER BY m.message_meta_id ASC
+        LIMIT :limit
+        """
+
+        internal const val GET_PROVIDER_BACKED_SMS_SUBSTRING_EXCLUDING_PASSBOOK_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.protocol = 'SMS'
+          AND m.provider_message_id IS NOT NULL
+          AND m.message_meta_id > :afterMessageMetaId
+          AND NOT EXISTS (
+              SELECT 1 FROM sms_message_meta AS s
+              WHERE s.smsId = 'sms:' || m.provider_message_id
+          )
+          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+        ORDER BY m.message_meta_id ASC
+        LIMIT :limit
+        """
+
+        internal const val GET_PROVIDER_BACKED_SMS_EXCLUDING_PASSBOOK_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.protocol = 'SMS'
+          AND m.provider_message_id IS NOT NULL
+          AND m.message_meta_id > :afterMessageMetaId
+          AND NOT EXISTS (
+              SELECT 1 FROM sms_message_meta AS s
+              WHERE s.smsId = 'sms:' || m.provider_message_id
+          )
+        ORDER BY m.message_meta_id ASC
         LIMIT :limit
         """
     }

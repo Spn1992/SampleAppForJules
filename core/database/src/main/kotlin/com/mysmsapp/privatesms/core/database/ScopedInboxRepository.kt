@@ -19,8 +19,11 @@ import com.mysmsapp.privatesms.intelligence.extractors.DeterministicCouponExtrac
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.OtpExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
+import com.mysmsapp.privatesms.intelligence.rules.CompiledKeywordRuleMatcher
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
+import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
 import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
+import com.mysmsapp.privatesms.intelligence.rules.KeywordSortingRuleMatcher
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
@@ -36,6 +39,33 @@ data class EvaluatedSmsMessage(
     val sms: IncomingSms,
     val decision: ClassificationDecision,
     val financialTransaction: FinancialTransaction?,
+)
+
+/**
+ * Match strategy for [KeywordRematerializationSpec], mirroring [KeywordMatchMode] without
+ * leaking `:intelligence:rules` across module boundaries.
+ */
+enum class KeywordRematerializationMatchMode {
+    CONTAINS,
+    WHOLE_WORD,
+    ;
+
+    internal fun toRuleMatchMode(): KeywordMatchMode =
+        when (this) {
+            CONTAINS -> KeywordMatchMode.CONTAINS
+            WHOLE_WORD -> KeywordMatchMode.WHOLE_WORD
+        }
+}
+
+/**
+ * Candidate filter specification for keyword-rule rematerialization.
+ *
+ * Raw keyword patterns are never logged.
+ */
+data class KeywordRematerializationSpec(
+    val ruleId: String,
+    val keyword: String,
+    val matchMode: KeywordRematerializationMatchMode,
 )
 
 /**
@@ -683,29 +713,41 @@ class ScopedInboxRepository(
      * Re-materializes `classification_audit_records` off the main thread in bounded batches using
      * the authoritative [JointSmsScorer] precedence and safety guards.
      */
+    @Suppress("LongParameterList")
     suspend fun rematerializeEffectiveCategories(
         targetNormalizedSenders: Set<String>? = null,
         targetCustomFolderName: String? = null,
         targetWinningRuleId: String? = null,
+        targetWinningRuleIds: Set<String>? = null,
+        targetKeywordSpecs: List<KeywordRematerializationSpec>? = null,
         nowEpochMs: Long = System.currentTimeMillis(),
     ): Int =
         withContext(ioDispatcher) {
             val filter =
-                RematerializationFilter(
-                    targetNormalizedSenders =
-                        targetNormalizedSenders
-                            ?.map { it.uppercase(Locale.ROOT) }
-                            ?.toHashSet(),
-                    targetCustomFolderName = targetCustomFolderName?.trim()?.takeIf { it.isNotEmpty() },
-                    targetWinningRuleId = targetWinningRuleId?.trim()?.takeIf { it.isNotEmpty() },
+                buildRematerializationFilter(
+                    targetNormalizedSenders = targetNormalizedSenders,
+                    targetCustomFolderName = targetCustomFolderName,
+                    targetWinningRuleId = targetWinningRuleId,
+                    targetWinningRuleIds = targetWinningRuleIds,
+                    targetKeywordSpecs = targetKeywordSpecs,
                 )
             val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
             val keywordRules = keywordSortingRuleDao.getEnabledSnapshot().map { it.toMatchSpec() }
-            val processedIds = HashSet<String>()
-            var updatedCount = 0
-            updatedCount += rematerializeFromPassbookMeta(filter, rules, keywordRules, processedIds, nowEpochMs)
-            updatedCount += rematerializeFromProviderBackedMeta(filter, rules, keywordRules, processedIds, nowEpochMs)
-            updatedCount
+            if (filter.isKeywordOrRuleScopedOnly) {
+                var updatedCount = 0
+                filter.targetWinningRuleIds?.let { winningIds ->
+                    updatedCount += rematerializeByWinningRuleIds(winningIds, rules, keywordRules, nowEpochMs)
+                }
+                filter.targetKeywordSpecs?.let { specs ->
+                    updatedCount += rematerializeByKeywordSpecs(specs, rules, keywordRules, nowEpochMs)
+                }
+                updatedCount
+            } else {
+                var updatedCount = 0
+                updatedCount += rematerializeFromPassbookMeta(filter, rules, keywordRules, nowEpochMs)
+                updatedCount += rematerializeFromProviderBackedMeta(filter, rules, keywordRules, nowEpochMs)
+                updatedCount
+            }
         }
 
     suspend fun getRulesRevisionToken(): String =
@@ -766,11 +808,186 @@ class ScopedInboxRepository(
         }
     }
 
+    private suspend fun rematerializeByWinningRuleIds(
+        winningRuleIds: Set<String>,
+        rules: List<ScopedMoveRule>,
+        keywordRules: List<KeywordRuleMatchSpec>,
+        nowEpochMs: Long,
+    ): Int {
+        val boundedDao = database.boundedMessageQueryDao()
+        val passbookDao = database.passbookDao()
+        var updatedCount = 0
+        for (ruleIdChunk in winningRuleIds.toList().chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
+            var afterMessageId = ""
+            while (true) {
+                val idPage =
+                    boundedDao.getAuditMessageIdsByWinningRuleIdsPage(
+                        winningRuleIds = ruleIdChunk,
+                        afterMessageId = afterMessageId,
+                        limit = REMATERIALIZATION_BATCH_SIZE,
+                    )
+                if (idPage.isEmpty()) break
+                afterMessageId = idPage.last()
+                val batch = loadMessagesByCanonicalIds(idPage, passbookDao, boundedDao)
+                updatedCount += rematerializeBatch(batch, filter = null, rules, keywordRules, nowEpochMs)
+                yield()
+                if (idPage.size < REMATERIALIZATION_BATCH_SIZE) break
+            }
+        }
+        return updatedCount
+    }
+
+    private suspend fun loadMessagesByCanonicalIds(
+        canonicalIds: List<String>,
+        passbookDao: PassbookDao,
+        boundedDao: BoundedMessageQueryDao,
+    ): List<IncomingSms> {
+        val passbookRows = passbookDao.getSmsByIds(canonicalIds)
+        val batch = ArrayList<IncomingSms>(canonicalIds.size)
+        val foundInPassbook = HashSet<String>(passbookRows.size)
+        for (row in passbookRows) {
+            foundInPassbook += row.smsId
+            batch += row.toIncomingSms()
+        }
+        val remainingProviderIds =
+            canonicalIds.mapNotNull { id ->
+                if (id in foundInPassbook || !id.startsWith(SMS_CANONICAL_PREFIX)) {
+                    null
+                } else {
+                    id.removePrefix(SMS_CANONICAL_PREFIX).toLongOrNull()
+                }
+            }
+        if (remainingProviderIds.isNotEmpty()) {
+            val providerRows =
+                boundedDao.getProviderBackedWithBodyByProtocolAndProviderIds(
+                    protocol = MessageProtocol.SMS,
+                    providerIds = remainingProviderIds,
+                )
+            for (row in providerRows) {
+                row.toIncomingSmsOrNull()?.let { sms -> batch += sms }
+            }
+        }
+        return batch.distinctBy { it.messageId }
+    }
+
+    private suspend fun rematerializeByKeywordSpecs(
+        keywordSpecs: List<KeywordRematerializationSpec>,
+        rules: List<ScopedMoveRule>,
+        keywordRules: List<KeywordRuleMatchSpec>,
+        nowEpochMs: Long,
+    ): Int {
+        val distinctSpecs =
+            keywordSpecs.distinctBy { spec ->
+                spec.keyword.trim().lowercase(Locale.ROOT) to spec.matchMode
+            }
+        var updatedCount = 0
+        for (spec in distinctSpecs) {
+            val specMatcher = compileSingleKeywordSpecMatcher(spec)
+            if (specMatcher.isEmpty) continue
+            updatedCount += rematerializePassbookByKeywordSpec(spec, specMatcher, rules, keywordRules, nowEpochMs)
+            updatedCount += rematerializeProviderBackedByKeywordSpec(spec, specMatcher, rules, keywordRules, nowEpochMs)
+        }
+        return updatedCount
+    }
+
+    private suspend fun rematerializePassbookByKeywordSpec(
+        spec: KeywordRematerializationSpec,
+        specMatcher: CompiledKeywordRuleMatcher,
+        rules: List<ScopedMoveRule>,
+        keywordRules: List<KeywordRuleMatchSpec>,
+        nowEpochMs: Long,
+    ): Int {
+        val trimmed = spec.keyword.trim()
+        val boundedDao = database.boundedMessageQueryDao()
+        val passbookDao = database.passbookDao()
+        val useSqlLike = isSqlLikeCaseFoldSafe(trimmed)
+        val likePattern = if (useSqlLike) buildEscapedLikeContainsPattern(trimmed) else ""
+        var afterSmsId = ""
+        var updatedCount = 0
+        while (true) {
+            val rows =
+                if (useSqlLike) {
+                    boundedDao.getPassbookSmsMatchingBodyPage(
+                        likePattern = likePattern,
+                        afterSmsId = afterSmsId,
+                        limit = REMATERIALIZATION_BATCH_SIZE,
+                    )
+                } else {
+                    val idPage = passbookDao.getSmsIdsPage(afterSmsId, REMATERIALIZATION_BATCH_SIZE)
+                    if (idPage.isEmpty()) emptyList() else passbookDao.getSmsByIds(idPage)
+                }
+            if (rows.isEmpty()) break
+            afterSmsId = rows.last().smsId
+            val matchedBatch =
+                rows.mapNotNull { row ->
+                    val sms = row.toIncomingSms()
+                    if (specMatcher.findFirstMatch(sms.body) != null) sms else null
+                }
+            updatedCount += rematerializeBatch(matchedBatch, filter = null, rules, keywordRules, nowEpochMs)
+            yield()
+            if (rows.size < REMATERIALIZATION_BATCH_SIZE) break
+        }
+        return updatedCount
+    }
+
+    private suspend fun rematerializeProviderBackedByKeywordSpec(
+        spec: KeywordRematerializationSpec,
+        specMatcher: CompiledKeywordRuleMatcher,
+        rules: List<ScopedMoveRule>,
+        keywordRules: List<KeywordRuleMatchSpec>,
+        nowEpochMs: Long,
+    ): Int {
+        val trimmed = spec.keyword.trim()
+        val boundedDao = database.boundedMessageQueryDao()
+        val ftsQuery = buildFtsWholeWordQuery(spec)
+        val likePattern =
+            if (ftsQuery == null && isSqlLikeCaseFoldSafe(trimmed)) {
+                buildEscapedLikeContainsPattern(trimmed)
+            } else {
+                null
+            }
+        var afterMetaId = 0L
+        var updatedCount = 0
+        while (true) {
+            val rows =
+                when {
+                    ftsQuery != null ->
+                        boundedDao.getProviderBackedSmsFtsPageExcludingPassbook(
+                            ftsQuery = ftsQuery,
+                            afterMessageMetaId = afterMetaId,
+                            limit = REMATERIALIZATION_BATCH_SIZE,
+                        )
+                    likePattern != null ->
+                        boundedDao.getProviderBackedSmsSubstringPageExcludingPassbook(
+                            likePattern = likePattern,
+                            afterMessageMetaId = afterMetaId,
+                            limit = REMATERIALIZATION_BATCH_SIZE,
+                        )
+                    else ->
+                        boundedDao.getProviderBackedSmsPageExcludingPassbook(
+                            afterMessageMetaId = afterMetaId,
+                            limit = REMATERIALIZATION_BATCH_SIZE,
+                        )
+                }
+            if (rows.isEmpty()) break
+            afterMetaId = rows.last().meta.messageMetaId
+            val matchedBatch =
+                rows
+                    .mapNotNull { row ->
+                        val sms = row.toIncomingSmsOrNull() ?: return@mapNotNull null
+                        if (specMatcher.findFirstMatch(sms.body) != null) sms else null
+                    }.distinctBy { it.messageId }
+            updatedCount += rematerializeBatch(matchedBatch, filter = null, rules, keywordRules, nowEpochMs)
+            yield()
+            if (rows.size < REMATERIALIZATION_BATCH_SIZE) break
+        }
+        return updatedCount
+    }
+
     private suspend fun rematerializeFromPassbookMeta(
         filter: RematerializationFilter,
         rules: List<ScopedMoveRule>,
         keywordRules: List<KeywordRuleMatchSpec>,
-        processedIds: MutableSet<String>,
         nowEpochMs: Long,
     ): Int {
         val passbookDao = database.passbookDao()
@@ -780,20 +997,10 @@ class ScopedInboxRepository(
             val idPage = passbookDao.getSmsIdsPage(afterSmsId, REMATERIALIZATION_BATCH_SIZE)
             if (idPage.isEmpty()) break
             afterSmsId = idPage.last()
-            val rows = passbookDao.getSmsByIds(idPage)
-            val batch =
-                rows.map { row ->
-                    processedIds += row.smsId
-                    IncomingSms(
-                        messageId = row.smsId,
-                        sender = row.senderAddress,
-                        body = row.previewBody,
-                        timestampEpochMs = row.timestampEpochMillis,
-                        simSlot = row.simSlot,
-                    )
-                }
+            val batch = passbookDao.getSmsByIds(idPage).map { it.toIncomingSms() }
             updatedCount += rematerializeBatch(batch, filter, rules, keywordRules, nowEpochMs)
             yield()
+            if (idPage.size < REMATERIALIZATION_BATCH_SIZE) break
         }
         return updatedCount
     }
@@ -802,51 +1009,30 @@ class ScopedInboxRepository(
         filter: RematerializationFilter,
         rules: List<ScopedMoveRule>,
         keywordRules: List<KeywordRuleMatchSpec>,
-        processedIds: MutableSet<String>,
         nowEpochMs: Long,
     ): Int {
         val boundedDao = database.boundedMessageQueryDao()
-        val vaultDao = database.vaultTrashDao()
         var afterMetaId = 0L
         var updatedCount = 0
         while (true) {
-            val metaPage = boundedDao.getProviderBackedPageById(afterMetaId, REMATERIALIZATION_BATCH_SIZE)
+            val metaPage =
+                boundedDao.getProviderBackedSmsPageExcludingPassbook(
+                    afterMessageMetaId = afterMetaId,
+                    limit = REMATERIALIZATION_BATCH_SIZE,
+                )
             if (metaPage.isEmpty()) break
-            afterMetaId = metaPage.last().messageMetaId
-            val unprocessed =
-                metaPage.mapNotNull { entity ->
-                    val providerId = entity.providerMessageId
-                    if (entity.protocol != MessageProtocol.SMS || providerId == null) return@mapNotNull null
-                    val canonicalId = "sms:$providerId"
-                    if (canonicalId in processedIds) return@mapNotNull null
-                    canonicalId to entity
-                }
-            if (unprocessed.isNotEmpty()) {
-                val ftsBodies =
-                    vaultDao
-                        .getFtsSearchableBodiesByIds(unprocessed.map { it.second.messageMetaId })
-                        .associate { it.messageMetaId to it.searchableBody }
-                val batch =
-                    unprocessed.map { (canonicalId, entity) ->
-                        processedIds += canonicalId
-                        IncomingSms(
-                            messageId = canonicalId,
-                            sender = entity.address,
-                            body = ftsBodies[entity.messageMetaId] ?: entity.previewSummary,
-                            timestampEpochMs = entity.timestampMillis,
-                            simSlot = entity.simSlot ?: 0,
-                        )
-                    }
-                updatedCount += rematerializeBatch(batch, filter, rules, keywordRules, nowEpochMs)
-            }
+            afterMetaId = metaPage.last().meta.messageMetaId
+            val batch = metaPage.mapNotNull { it.toIncomingSmsOrNull() }.distinctBy { it.messageId }
+            updatedCount += rematerializeBatch(batch, filter, rules, keywordRules, nowEpochMs)
             yield()
+            if (metaPage.size < REMATERIALIZATION_BATCH_SIZE) break
         }
         return updatedCount
     }
 
     private suspend fun rematerializeBatch(
         batch: List<IncomingSms>,
-        filter: RematerializationFilter,
+        filter: RematerializationFilter?,
         rules: List<ScopedMoveRule>,
         keywordRules: List<KeywordRuleMatchSpec>,
         nowEpochMs: Long,
@@ -854,7 +1040,7 @@ class ScopedInboxRepository(
         if (batch.isEmpty()) return 0
         val existingAudits = loadAuditRecordsForMessages(batch)
         val candidates =
-            if (filter.isBroad) {
+            if (filter == null || filter.isBroad) {
                 batch
             } else {
                 batch.filter { sms -> filter.matches(sms, existingAudits[sms.messageId]) }
@@ -898,13 +1084,76 @@ class ScopedInboxRepository(
             .associateBy { it.messageId }
     }
 
+    private fun buildRematerializationFilter(
+        targetNormalizedSenders: Set<String>?,
+        targetCustomFolderName: String?,
+        targetWinningRuleId: String?,
+        targetWinningRuleIds: Set<String>?,
+        targetKeywordSpecs: List<KeywordRematerializationSpec>?,
+    ): RematerializationFilter {
+        val normalizedSenders =
+            targetNormalizedSenders
+                ?.map { it.uppercase(Locale.ROOT) }
+                ?.toHashSet()
+                ?.takeIf { it.isNotEmpty() }
+        val customFolder = targetCustomFolderName?.trim()?.takeIf { it.isNotEmpty() }
+        val validKeywordSpecs =
+            targetKeywordSpecs
+                ?.filter { KeywordRuleMatchSpec.isValidKeyword(it.keyword) }
+                ?.takeIf { it.isNotEmpty() }
+        val winningRuleIds =
+            buildSet {
+                targetWinningRuleId?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+                targetWinningRuleIds?.forEach { id -> id.trim().takeIf { it.isNotEmpty() }?.let(::add) }
+                targetKeywordSpecs?.forEach { spec ->
+                    spec.ruleId
+                        .trim()
+                        .takeIf { it.isNotEmpty() }
+                        ?.let(::add)
+                }
+            }.takeIf { it.isNotEmpty() }
+        val compiledKeywordFilter =
+            validKeywordSpecs?.let { specs ->
+                KeywordSortingRuleMatcher.compile(
+                    specs.mapIndexed { idx, spec ->
+                        KeywordRuleMatchSpec(
+                            ruleId = spec.ruleId.ifBlank { "kw_filter_$idx" },
+                            keyword = spec.keyword.trim(),
+                            targetCategory = SmsCategory.PERSONAL,
+                            matchMode = spec.matchMode.toRuleMatchMode(),
+                            isEnabled = true,
+                        )
+                    },
+                )
+            }
+        return RematerializationFilter(
+            targetNormalizedSenders = normalizedSenders,
+            targetCustomFolderName = customFolder,
+            targetWinningRuleIds = winningRuleIds,
+            targetKeywordSpecs = validKeywordSpecs,
+            compiledKeywordFilter = compiledKeywordFilter,
+        )
+    }
+
     private data class RematerializationFilter(
         val targetNormalizedSenders: Set<String>? = null,
         val targetCustomFolderName: String? = null,
-        val targetWinningRuleId: String? = null,
+        val targetWinningRuleIds: Set<String>? = null,
+        val targetKeywordSpecs: List<KeywordRematerializationSpec>? = null,
+        val compiledKeywordFilter: CompiledKeywordRuleMatcher? = null,
     ) {
         val isBroad: Boolean
-            get() = targetNormalizedSenders == null && targetCustomFolderName == null && targetWinningRuleId == null
+            get() =
+                targetNormalizedSenders == null &&
+                    targetCustomFolderName == null &&
+                    targetWinningRuleIds == null &&
+                    targetKeywordSpecs == null
+
+        val isKeywordOrRuleScopedOnly: Boolean
+            get() =
+                targetNormalizedSenders == null &&
+                    targetCustomFolderName == null &&
+                    (targetWinningRuleIds != null || targetKeywordSpecs != null)
 
         fun matches(
             sms: IncomingSms,
@@ -917,10 +1166,34 @@ class ScopedInboxRepository(
                 targetCustomFolderName != null &&
                     existingAudit?.customFolderName.equals(targetCustomFolderName, ignoreCase = true)
             val ruleMatch =
-                targetWinningRuleId != null &&
-                    existingAudit?.winningRuleId == targetWinningRuleId
-            return senderMatch || folderMatch || ruleMatch
+                targetWinningRuleIds != null &&
+                    existingAudit?.winningRuleId in targetWinningRuleIds
+            val keywordMatch =
+                compiledKeywordFilter != null &&
+                    compiledKeywordFilter.findFirstMatch(sms.body) != null
+            return senderMatch || folderMatch || ruleMatch || keywordMatch
         }
+    }
+
+    private fun SmsMessageMetaEntity.toIncomingSms(): IncomingSms =
+        IncomingSms(
+            messageId = smsId,
+            sender = senderAddress,
+            body = previewBody,
+            timestampEpochMs = timestampEpochMillis,
+            simSlot = simSlot,
+        )
+
+    private fun ProviderBackedSearchRow.toIncomingSmsOrNull(): IncomingSms? {
+        val providerId = meta.providerMessageId ?: return null
+        if (meta.protocol != MessageProtocol.SMS) return null
+        return IncomingSms(
+            messageId = "$SMS_CANONICAL_PREFIX$providerId",
+            sender = meta.address,
+            body = searchableBody ?: meta.previewSummary,
+            timestampEpochMs = meta.timestampMillis,
+            simSlot = meta.simSlot ?: 0,
+        )
     }
 
     private suspend fun loadOverridesForMessages(messages: List<IncomingSms>): Map<String, SingleMessageOverride> {
@@ -939,5 +1212,64 @@ class ScopedInboxRepository(
     companion object {
         private const val OVERRIDE_LOOKUP_CHUNK_SIZE = 500
         private const val REMATERIALIZATION_BATCH_SIZE = 200
+        private const val SMS_CANONICAL_PREFIX = "sms:"
+        private const val ASCII_MAX_CODE = 0x7F
+
+        private fun compileSingleKeywordSpecMatcher(spec: KeywordRematerializationSpec): CompiledKeywordRuleMatcher {
+            val trimmed = spec.keyword.trim()
+            if (!KeywordRuleMatchSpec.isValidKeyword(trimmed)) return CompiledKeywordRuleMatcher.EMPTY
+            return KeywordSortingRuleMatcher.compile(
+                listOf(
+                    KeywordRuleMatchSpec(
+                        ruleId = spec.ruleId.ifBlank { "kw_candidate" },
+                        keyword = trimmed,
+                        targetCategory = SmsCategory.PERSONAL,
+                        matchMode = spec.matchMode.toRuleMatchMode(),
+                        isEnabled = true,
+                    ),
+                ),
+            )
+        }
+
+        /**
+         * Builds a column-scoped FTS4 phrase query for `WHOLE_WORD` rules whose normalized tokens
+         * are strictly ASCII alphanumeric separated by single spaces. Returns `null` for `CONTAINS`
+         * rules or keywords containing punctuation, underscores, consecutive spaces, or non-ASCII
+         * characters so callers fall back to bounded SQL substring filtering.
+         */
+        internal fun buildFtsWholeWordQuery(spec: KeywordRematerializationSpec): String? {
+            if (spec.matchMode != KeywordRematerializationMatchMode.WHOLE_WORD) return null
+            val trimmed = spec.keyword.trim()
+            if (!KeywordRuleMatchSpec.isValidKeyword(trimmed)) return null
+            var previousWasSpace = false
+            for (ch in trimmed) {
+                val isAsciiAlphaNum = ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9'
+                if (isAsciiAlphaNum) {
+                    previousWasSpace = false
+                } else if (ch == ' ' && !previousWasSpace) {
+                    previousWasSpace = true
+                } else {
+                    return null
+                }
+            }
+            return "\"${trimmed.lowercase(Locale.ROOT)}\""
+        }
+
+        internal fun isSqlLikeCaseFoldSafe(trimmedKeyword: String): Boolean =
+            trimmedKeyword.all { ch ->
+                ch.code <= ASCII_MAX_CODE || ch.lowercaseChar() == ch.uppercaseChar()
+            }
+
+        internal fun buildEscapedLikeContainsPattern(trimmedKeyword: String): String =
+            buildString(trimmedKeyword.length + 2) {
+                append('%')
+                for (ch in trimmedKeyword) {
+                    if (ch == '\\' || ch == '%' || ch == '_') {
+                        append('\\')
+                    }
+                    append(ch)
+                }
+                append('%')
+            }
     }
 }

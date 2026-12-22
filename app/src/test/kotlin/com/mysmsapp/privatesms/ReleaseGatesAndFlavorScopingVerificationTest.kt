@@ -802,6 +802,84 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         )
     }
 
+    private fun parseWorkflowJobs(workflowFile: File): Map<String, String> {
+        val lines = workflowFile.readLines()
+        val jobsStart = lines.indexOfFirst { it.trimEnd() == "jobs:" }
+        assertTrue(jobsStart >= 0, "${workflowFile.name} must define a jobs: section")
+
+        val jobHeaderRegex = Regex("""^  ([A-Za-z0-9_-]+):\s*$""")
+        val topLevelKeyRegex = Regex("""^[A-Za-z0-9_-]+:""")
+        val jobs = linkedMapOf<String, MutableList<String>>()
+        var currentJob: String? = null
+        for (line in lines.drop(jobsStart + 1)) {
+            if (topLevelKeyRegex.containsMatchIn(line)) break
+            val match = jobHeaderRegex.matchEntire(line)
+            if (match != null) {
+                currentJob = match.groupValues[1]
+                jobs[currentJob] = mutableListOf()
+            } else if (currentJob != null) {
+                jobs.getValue(currentJob).add(line)
+            }
+        }
+        return jobs.mapValues { (_, jobLines) -> jobLines.joinToString("\n") }
+    }
+
+    @Test
+    fun `setup-android-gradle defaults to read-only caching and only two CI jobs write Gradle caches on default branch`() {
+        val actionYml = File(repoRoot, ".github/actions/setup-android-gradle/action.yml").readText()
+        assertTrue(
+            Regex("""(?m)^inputs:\s*\n\s+cache-read-only:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+default:\s*['"]?true['"]?\s*$""")
+                .containsMatchIn(actionYml),
+            "setup-android-gradle/action.yml must declare inputs.cache-read-only with default 'true'",
+        )
+        assertTrue(
+            Regex(
+                """uses:\s*gradle/actions/setup-gradle@[0-9a-f]{40}\s+#\s*v[0-9.]+\s*\n""" +
+                    """\s+with:\s*\n\s+cache-read-only:\s*\$\{\{\s*inputs\.cache-read-only\s*\}\}""",
+            ).containsMatchIn(actionYml),
+            "setup-android-gradle/action.yml must forward inputs.cache-read-only to SHA-pinned gradle/actions/setup-gradle",
+        )
+
+        val workflowFiles =
+            File(repoRoot, ".github/workflows")
+                .listFiles { file -> file.isFile && (file.extension == "yml" || file.extension == "yaml") }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        assertTrue(workflowFiles.isNotEmpty(), "Expected workflow files under .github/workflows")
+
+        val cacheWriterJobs = linkedMapOf<String, String>()
+        workflowFiles.forEach { workflowFile ->
+            assertFalse(
+                workflowFile.readText().contains("gradle/actions/setup-gradle"),
+                "${workflowFile.name} must reuse ./.github/actions/setup-android-gradle instead of calling setup-gradle directly",
+            )
+            parseWorkflowJobs(workflowFile).forEach { (jobName, block) ->
+                if (block.contains("cache-read-only:")) {
+                    cacheWriterJobs["${workflowFile.name}:$jobName"] = block
+                }
+            }
+        }
+
+        assertEquals(
+            setOf("ci.yml:unit-tests", "ci.yml:static-analysis-and-sbom"),
+            cacheWriterJobs.keys,
+            "Only ci.yml:unit-tests and ci.yml:static-analysis-and-sbom may override cache-read-only across .github/workflows/",
+        )
+        val defaultBranchGuard = "github.event.repository != null && github.ref_name != github.event.repository.default_branch"
+        assertTrue(
+            cacheWriterJobs.getValue("ci.yml:unit-tests").let {
+                it.contains("matrix.shard != 'app-and-core' ||") && it.contains(defaultBranchGuard)
+            },
+            "ci.yml:unit-tests must restrict Gradle cache writes to the app-and-core shard on the default branch",
+        )
+        assertTrue(
+            cacheWriterJobs
+                .getValue("ci.yml:static-analysis-and-sbom")
+                .contains("cache-read-only: \${{ $defaultBranchGuard }}"),
+            "ci.yml:static-analysis-and-sbom must restrict Gradle cache writes to the default branch",
+        )
+    }
+
     @Test
     fun `licensee removes stale Android SDK URL and CycloneDX 1_5 SBOMs include metadata, licenses, and hashes`() {
         val appGradle = File(repoRoot, "app/build.gradle.kts").readText()

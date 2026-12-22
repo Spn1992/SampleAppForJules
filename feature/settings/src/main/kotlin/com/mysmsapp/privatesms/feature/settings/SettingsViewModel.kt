@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.DefaultInboxTabPreferencesStore
+import com.mysmsapp.privatesms.core.database.KeywordRematerializationSpec
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -53,11 +54,14 @@ import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatusNotifier
+import com.mysmsapp.privatesms.feature.settings.KeywordSortingRulesStore.Companion.toRematerializationSpec
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -440,6 +444,11 @@ class SettingsViewModel private constructor(
 
     private val initialSkin = installSourceDetector.detectOemSkin()
     private val initialTheme = themePreferenceStore.currentThemeStateSync()
+    private val keywordRematerializationLock = Any()
+    private val pendingKeywordWinningRuleIds = LinkedHashSet<String>()
+    private val pendingKeywordSpecsByRuleId = LinkedHashMap<String, KeywordRematerializationSpec>()
+    private var keywordRematerializationGeneration = 0L
+    private var keywordRematerializationJob: Job? = null
 
     private val _uiState =
         MutableStateFlow(
@@ -2342,33 +2351,36 @@ class SettingsViewModel private constructor(
             )
         viewModelScope.launch {
             val updated =
-                if (keywordSortingRulesStore != null) {
-                    keywordSortingRulesStore.upsertRule(savedRule)
+                keywordSortingRulesStore?.upsertRule(savedRule, rematerialize = false)
+                    ?: upsertKeywordRuleInMemory(savedRule)
+            val statusMessage =
+                if (isEditing) {
+                    context.getString(R.string.settings_status_keyword_rule_updated)
                 } else {
-                    val current = _uiState.value.savedKeywordRules.toMutableList()
-                    val existingIdx = current.indexOfFirst { it.ruleId == effectiveId }
-                    if (existingIdx >= 0) {
-                        current[existingIdx] = savedRule
-                    } else {
-                        current.add(0, savedRule)
-                    }
-                    current
+                    context.getString(R.string.settings_status_keyword_rule_created)
                 }
             _uiState.update {
                 it.copy(
                     savedKeywordRules = updated,
-                    snackbarEvent =
-                        newSnackbarEvent(
-                            if (isEditing) {
-                                context.getString(R.string.settings_status_keyword_rule_updated)
-                            } else {
-                                context.getString(R.string.settings_status_keyword_rule_created)
-                            },
-                        ),
+                    snackbarEvent = newSnackbarEvent(statusMessage),
                 )
             }
-            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+            scheduleKeywordRematerialization(
+                ruleId = effectiveId,
+                keywordSpec = if (savedRule.isEnabled) savedRule.toRematerializationSpec() else null,
+            )
         }
+    }
+
+    private fun upsertKeywordRuleInMemory(savedRule: SavedKeywordRuleSummary): List<SavedKeywordRuleSummary> {
+        val current = _uiState.value.savedKeywordRules.toMutableList()
+        val existingIdx = current.indexOfFirst { it.ruleId == savedRule.ruleId }
+        if (existingIdx >= 0) {
+            current[existingIdx] = savedRule
+        } else {
+            current.add(0, savedRule)
+        }
+        return current
     }
 
     fun onToggleKeywordRuleEnabled(
@@ -2378,7 +2390,11 @@ class SettingsViewModel private constructor(
         viewModelScope.launch {
             val updated =
                 if (keywordSortingRulesStore != null) {
-                    keywordSortingRulesStore.setRuleEnabled(ruleId = ruleId, isEnabled = isEnabled)
+                    keywordSortingRulesStore.setRuleEnabled(
+                        ruleId = ruleId,
+                        isEnabled = isEnabled,
+                        rematerialize = false,
+                    )
                 } else {
                     _uiState.value.savedKeywordRules.map { existing ->
                         if (existing.ruleId == ruleId) existing.copy(isEnabled = isEnabled) else existing
@@ -2397,7 +2413,16 @@ class SettingsViewModel private constructor(
                         ),
                 )
             }
-            backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+            val toggledSpec =
+                if (isEnabled) {
+                    updated.firstOrNull { it.ruleId == ruleId }?.toRematerializationSpec()
+                } else {
+                    null
+                }
+            scheduleKeywordRematerialization(
+                ruleId = ruleId,
+                keywordSpec = toggledSpec,
+            )
         }
     }
 
@@ -2405,7 +2430,7 @@ class SettingsViewModel private constructor(
         viewModelScope.launch {
             val updated =
                 if (keywordSortingRulesStore != null) {
-                    keywordSortingRulesStore.deleteRule(ruleId)
+                    keywordSortingRulesStore.deleteRule(ruleId, rematerialize = false)
                 } else {
                     _uiState.value.savedKeywordRules.filterNot { it.ruleId == ruleId }
                 }
@@ -2415,7 +2440,67 @@ class SettingsViewModel private constructor(
                     snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_keyword_rule_deleted)),
                 )
             }
+            scheduleKeywordRematerialization(
+                ruleId = ruleId,
+                keywordSpec = null,
+            )
+        }
+    }
+
+    private fun scheduleKeywordRematerialization(
+        ruleId: String,
+        keywordSpec: KeywordRematerializationSpec?,
+    ) {
+        val store = keywordSortingRulesStore
+        if (store == null) {
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+            return
+        }
+        val jobToStart: Job
+        synchronized(keywordRematerializationLock) {
+            pendingKeywordWinningRuleIds += ruleId
+            if (keywordSpec != null) {
+                pendingKeywordSpecsByRuleId[ruleId] = keywordSpec
+            } else {
+                pendingKeywordSpecsByRuleId.remove(ruleId)
+            }
+            keywordRematerializationGeneration += 1L
+            val generation = keywordRematerializationGeneration
+            val winningRuleIdsSnapshot = pendingKeywordWinningRuleIds.toSet()
+            val keywordSpecsSnapshot = pendingKeywordSpecsByRuleId.values.toList()
+            keywordRematerializationJob?.cancel()
+            val newJob =
+                viewModelScope.launch(context = ioDispatcher, start = CoroutineStart.LAZY) {
+                    store.rematerializeKeywordMutations(
+                        targetWinningRuleIds = winningRuleIdsSnapshot,
+                        targetKeywordSpecs = keywordSpecsSnapshot,
+                    )
+                    val shouldRefresh =
+                        synchronized(keywordRematerializationLock) {
+                            if (keywordRematerializationGeneration == generation) {
+                                pendingKeywordWinningRuleIds.clear()
+                                pendingKeywordSpecsByRuleId.clear()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    if (shouldRefresh) {
+                        backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+                    }
+                }
+            keywordRematerializationJob = newJob
+            jobToStart = newJob
+        }
+        jobToStart.start()
+    }
+
+    internal suspend fun awaitPendingKeywordRematerialization() {
+        while (true) {
+            val activeJob = synchronized(keywordRematerializationLock) { keywordRematerializationJob } ?: return
+            activeJob.join()
+            val nextJob = synchronized(keywordRematerializationLock) { keywordRematerializationJob }
+            if (nextJob === activeJob) return
         }
     }
 

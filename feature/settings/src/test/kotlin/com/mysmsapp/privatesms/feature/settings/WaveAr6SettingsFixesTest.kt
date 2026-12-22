@@ -221,7 +221,7 @@ class WaveAr6SettingsFixesTest {
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_STATUS_ANNOUNCEMENT).assertIsDisplayed()
 
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
         composeRule
             .scrollToSettingsTag(SettingsTestTags.chatFontSizeOption(ChatFontSizeOption.LARGE))
             .performClick()
@@ -232,6 +232,8 @@ class WaveAr6SettingsFixesTest {
             .performClick()
         assertEquals(SwipeActionUiOption.PIN, selectedLeftSwipe)
 
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
         composeRule
             .scrollToSettingsTag(SettingsTestTags.SETTINGS_SIMPLE_CHARACTERS_SWITCH)
             .performClick()

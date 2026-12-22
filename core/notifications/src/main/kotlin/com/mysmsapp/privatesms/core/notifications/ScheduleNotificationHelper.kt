@@ -249,7 +249,7 @@ class ScheduleNotificationHelper private constructor(
         scheduleUuid: String,
         succeeded: Boolean,
         summaryText: String,
-        isVaultedConversation: Boolean = false,
+        isVaultedConversation: Boolean,
     ): Boolean {
         val notificationId =
             PendingIntentRequestCodes.forNotification(

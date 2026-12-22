@@ -270,11 +270,13 @@ class WaveENotificationsTest {
             scheduleUuid = failedScheduleUuid,
             succeeded = false,
             summaryText = "Tap Retry to resend",
+            isVaultedConversation = false,
         )
         helper.postScheduledSmsOutcomeAlert(
             scheduleUuid = UUID.randomUUID().toString(),
             succeeded = true,
             summaryText = "Delivered to outbox",
+            isVaultedConversation = false,
         )
 
         val all = shadowOf(context.getSystemService(NotificationManager::class.java)!!).allNotifications

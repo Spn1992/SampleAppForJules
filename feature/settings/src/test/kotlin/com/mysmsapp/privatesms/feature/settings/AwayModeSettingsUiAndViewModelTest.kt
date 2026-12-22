@@ -110,9 +110,9 @@ class AwayModeSettingsUiAndViewModelTest {
     }
 
     @Test
-    fun `SettingsHubNavigation exposes AUTO_REPLY under Messaging and Appearance and in search`() {
+    fun `SettingsHubNavigation exposes AUTO_REPLY under Messaging and SIM and in search`() {
         assertEquals(
-            SettingsSubScreen.MESSAGING_APPEARANCE,
+            SettingsSubScreen.MESSAGING_SIM,
             SettingsSubScreen.AUTO_REPLY.defaultParent(),
         )
         composeRule.setContent {

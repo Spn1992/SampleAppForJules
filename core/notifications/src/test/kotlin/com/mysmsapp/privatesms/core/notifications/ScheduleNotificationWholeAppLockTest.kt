@@ -125,11 +125,13 @@ class ScheduleNotificationWholeAppLockTest {
             scheduleUuid = UUID.randomUUID().toString(),
             succeeded = true,
             summaryText = "Sent to +15551234567: Happy birthday secret!",
+            isVaultedConversation = false,
         )
         helper.postScheduledSmsOutcomeAlert(
             scheduleUuid = UUID.randomUUID().toString(),
             succeeded = false,
             summaryText = "Failed sending to Aanya Sharma (+15559876543)",
+            isVaultedConversation = false,
         )
 
         val notifications = manager.activeNotifications.map { it.notification }
@@ -178,6 +180,7 @@ class ScheduleNotificationWholeAppLockTest {
             scheduleUuid = UUID.randomUUID().toString(),
             succeeded = true,
             summaryText = "Delivered to outbox",
+            isVaultedConversation = false,
         )
         assertEquals(3, manager.activeNotifications.size)
 

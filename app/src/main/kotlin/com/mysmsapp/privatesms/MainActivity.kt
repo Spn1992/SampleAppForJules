@@ -105,9 +105,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -4093,12 +4096,22 @@ fun InboxHomeScreen(
                 ) {
                     val stealthTitleModifier =
                         if (hideVaultEntryPoints && onOpenVaultAndRecycleBinClick != null) {
-                            Modifier.combinedClickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                                onLongClick = onOpenVaultAndRecycleBinClick,
-                            )
+                            Modifier
+                                .onPreviewKeyEvent { keyEvent ->
+                                    if (!isStealthVaultTriggerKey(keyEvent)) {
+                                        false
+                                    } else {
+                                        if (keyEvent.type == KeyEventType.KeyUp) {
+                                            onOpenVaultAndRecycleBinClick()
+                                        }
+                                        keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp
+                                    }
+                                }.combinedClickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {},
+                                    onLongClick = onOpenVaultAndRecycleBinClick,
+                                )
                         } else {
                             Modifier
                         }
@@ -5533,6 +5546,17 @@ private fun avatarPaletteFor(index: Int): Pair<Color, Color> {
         else -> extended.avatarCoralContainer to extended.onAvatarCoralContainer
     }
 }
+
+private fun isStealthVaultTriggerKey(keyEvent: KeyEvent): Boolean =
+    keyEvent.key == Key.Menu ||
+        (
+            keyEvent.isShiftPressed &&
+                (
+                    keyEvent.key == Key.Enter ||
+                        keyEvent.key == Key.NumPadEnter ||
+                        keyEvent.key == Key.Spacebar
+                )
+        )
 
 internal fun NavController.navigateToInboxHub() {
     navigate(AppRoutes.INBOX) {
