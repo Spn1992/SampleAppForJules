@@ -15,6 +15,8 @@ internal data class PinCredentialSnapshot(
     val pbkdf2Iterations: Int,
     val failedAttempts: Int,
     val throttledUntilMillis: Long,
+    val unacknowledgedFailedAttempts: Int = 0,
+    val intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
 )
 
 internal interface PinSessionAdapter<R : Any> {
@@ -64,11 +66,14 @@ internal class PinAuthSessionCore<R : Any>(
     private var storedIterations: Int = pbkdf2Iterations
     private var failedAttemptsCount: Int = 0
     private var throttledUntilMs: Long = 0L
+    private var unacknowledgedFailedAttemptsCount: Int = 0
+    private var intrusionAuditLog: List<PinIntrusionAuditEntry> = emptyList()
     private var persistedReadError: Boolean = false
     private var requestedWriteGeneration: Long = 0L
     private var hydratedOnce: Boolean = false
     private var pinMutatedBeforeHydration: Boolean = false
     private var throttleMutatedBeforeHydration: Boolean = false
+    private var auditMutatedBeforeHydration: Boolean = false
 
     private val _isPinConfigured = MutableStateFlow(false)
     val isPinConfigured: StateFlow<Boolean> = _isPinConfigured.asStateFlow()
@@ -81,6 +86,12 @@ internal class PinAuthSessionCore<R : Any>(
 
     private val _throttledUntilMillis = MutableStateFlow(0L)
     val throttledUntilMillis: StateFlow<Long> = _throttledUntilMillis.asStateFlow()
+
+    private val _unacknowledgedFailedAttempts = MutableStateFlow(0)
+    val unacknowledgedFailedAttempts: StateFlow<Int> = _unacknowledgedFailedAttempts.asStateFlow()
+
+    private val _intrusionAuditEntries = MutableStateFlow<List<PinIntrusionAuditEntry>>(emptyList())
+    val intrusionAuditEntries: StateFlow<List<PinIntrusionAuditEntry>> = _intrusionAuditEntries.asStateFlow()
 
     private val persistenceActor =
         SerializedPinStoreActor(
@@ -171,6 +182,8 @@ internal class PinAuthSessionCore<R : Any>(
                                 pbkdf2Iterations = pbkdf2Iterations,
                                 failedAttempts = 0,
                                 throttledUntilMillis = 0L,
+                                unacknowledgedFailedAttempts = unacknowledgedFailedAttemptsCount,
+                                intrusionAuditEntries = intrusionAuditLog,
                             )
                         requestedWriteGeneration to adapter.buildRecord(snapshot)
                     }
@@ -240,6 +253,7 @@ internal class PinAuthSessionCore<R : Any>(
 
     fun verifyPin(
         pin: CharArray,
+        surface: PinIntrusionSurface = PinIntrusionSurface.VAULT,
         onResultLocked: (matched: Boolean, nowMillis: Long) -> Unit,
     ): Boolean {
         try {
@@ -269,6 +283,9 @@ internal class PinAuthSessionCore<R : Any>(
                 synchronized(lock) {
                     if (!hydratedOnce) {
                         throttleMutatedBeforeHydration = true
+                        if (!matched) {
+                            auditMutatedBeforeHydration = true
+                        }
                     }
                     if (matched) {
                         failedAttemptsCount = 0
@@ -277,6 +294,10 @@ internal class PinAuthSessionCore<R : Any>(
                         failedAttemptsCount += 1
                         val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(MAX_BACKOFF_SHIFT))
                         throttledUntilMs = postNow + backoffSeconds * MILLIS_PER_SECOND
+                        unacknowledgedFailedAttemptsCount += 1
+                        intrusionAuditLog =
+                            (intrusionAuditLog + PinIntrusionAuditEntry(timestampMillis = postNow, surface = surface))
+                                .takeLast(MAX_INTRUSION_AUDIT_ENTRIES)
                     }
                     publishStateLocked()
                     onResultLocked(matched, postNow)
@@ -288,6 +309,43 @@ internal class PinAuthSessionCore<R : Any>(
             return matched
         } finally {
             SecretMemory.zeroize(pin)
+        }
+    }
+
+    fun acknowledgeIntrusionAlerts() {
+        val shouldPersist =
+            synchronized(lock) {
+                if (persistedReadError) return@synchronized false
+                if (hydratedOnce && unacknowledgedFailedAttemptsCount == 0) return@synchronized false
+                unacknowledgedFailedAttemptsCount = 0
+                if (!hydratedOnce) {
+                    auditMutatedBeforeHydration = true
+                }
+                publishStateLocked()
+                queueWriteIfWritableLocked()
+            }
+        if (shouldPersist) {
+            persistenceActor.enqueueWrite()
+        }
+    }
+
+    fun clearIntrusionAuditLog() {
+        val shouldPersist =
+            synchronized(lock) {
+                if (persistedReadError) return@synchronized false
+                if (hydratedOnce && unacknowledgedFailedAttemptsCount == 0 && intrusionAuditLog.isEmpty()) {
+                    return@synchronized false
+                }
+                unacknowledgedFailedAttemptsCount = 0
+                intrusionAuditLog = emptyList()
+                if (!hydratedOnce) {
+                    auditMutatedBeforeHydration = true
+                }
+                publishStateLocked()
+                queueWriteIfWritableLocked()
+            }
+        if (shouldPersist) {
+            persistenceActor.enqueueWrite()
         }
     }
 
@@ -307,10 +365,13 @@ internal class PinAuthSessionCore<R : Any>(
                 storedIterations = pbkdf2Iterations
                 failedAttemptsCount = 0
                 throttledUntilMs = 0L
+                unacknowledgedFailedAttemptsCount = 0
+                intrusionAuditLog = emptyList()
                 persistedReadError = false
                 if (!hydratedOnce) {
                     pinMutatedBeforeHydration = true
                     throttleMutatedBeforeHydration = true
+                    auditMutatedBeforeHydration = true
                 }
                 persistenceActor.markPersistedUpTo(requestedWriteGeneration)
                 onClearedLocked()
@@ -345,6 +406,10 @@ internal class PinAuthSessionCore<R : Any>(
             failedAttemptsCount = 0
             throttledUntilMs = 0L
         }
+        if (!auditMutatedBeforeHydration) {
+            unacknowledgedFailedAttemptsCount = 0
+            intrusionAuditLog = emptyList()
+        }
         adapter.onHydratedFailureLocked()
     }
 
@@ -358,6 +423,7 @@ internal class PinAuthSessionCore<R : Any>(
             storedIterations = if (snapshot.pbkdf2Iterations > 0) snapshot.pbkdf2Iterations else pbkdf2Iterations
         }
         applyHydratedThrottleLocked(snapshot)
+        applyHydratedAuditLocked(snapshot)
         adapter.onHydratedRecordLocked(record = record, hasReadError = decoded.hasReadError)
     }
 
@@ -374,6 +440,23 @@ internal class PinAuthSessionCore<R : Any>(
                 hasPinMaterial = hasPinMaterialLocked,
             )
         if (diskHadThrottle && hasPersistedCredential) {
+            requestedWriteGeneration += 1L
+        }
+    }
+
+    private fun applyHydratedAuditLocked(snapshot: PinCredentialSnapshot) {
+        if (!auditMutatedBeforeHydration) {
+            unacknowledgedFailedAttemptsCount = snapshot.unacknowledgedFailedAttempts.coerceAtLeast(0)
+            intrusionAuditLog = snapshot.intrusionAuditEntries.takeLast(MAX_INTRUSION_AUDIT_ENTRIES)
+            return
+        }
+        val diskHadAudit = snapshot.unacknowledgedFailedAttempts > 0 || snapshot.intrusionAuditEntries.isNotEmpty()
+        val hasPersistedCredential =
+            adapter.hasPersistedCredentialLocked(
+                hasReadError = persistedReadError,
+                hasPinMaterial = hasPinMaterialLocked,
+            )
+        if (diskHadAudit && hasPersistedCredential) {
             requestedWriteGeneration += 1L
         }
     }
@@ -402,6 +485,8 @@ internal class PinAuthSessionCore<R : Any>(
                 pbkdf2Iterations = storedIterations,
                 failedAttempts = failedAttemptsCount,
                 throttledUntilMillis = throttledUntilMs,
+                unacknowledgedFailedAttempts = unacknowledgedFailedAttemptsCount,
+                intrusionAuditEntries = intrusionAuditLog,
             ),
         )
     }
@@ -412,6 +497,8 @@ internal class PinAuthSessionCore<R : Any>(
         _isPinConfigured.value = persistedReadError || hasPinMaterialLocked
         _failedAttempts.value = failedAttemptsCount
         _throttledUntilMillis.value = throttledUntilMs
+        _unacknowledgedFailedAttempts.value = unacknowledgedFailedAttemptsCount
+        _intrusionAuditEntries.value = intrusionAuditLog
         adapter.onStatePublishedLocked(persistedReadError)
     }
 
@@ -437,6 +524,7 @@ internal class PinAuthSessionCore<R : Any>(
     companion object {
         const val MIN_PIN_LENGTH = 4
         const val MAX_PIN_LENGTH = 8
+        const val MAX_INTRUSION_AUDIT_ENTRIES = PinIntrusionAuditEntry.MAX_AUDIT_ENTRIES
         const val DEFAULT_INACTIVITY_TIMEOUT_MILLIS = 5L * 60L * 1000L
         const val DEFAULT_PBKDF2_ITERATIONS = 600_000
         private const val SALT_BYTES = 16

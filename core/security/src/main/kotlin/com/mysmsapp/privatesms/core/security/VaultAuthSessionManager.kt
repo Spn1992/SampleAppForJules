@@ -73,7 +73,17 @@ class VaultAuthSessionManager(
     val hasPinStorageReadError: StateFlow<Boolean> = sessionCore.hasPinStorageReadError
     val failedAttempts: StateFlow<Int> = sessionCore.failedAttempts
     val throttledUntilMillis: StateFlow<Long> = sessionCore.throttledUntilMillis
+    val unacknowledgedFailedAttempts: StateFlow<Int> = sessionCore.unacknowledgedFailedAttempts
+    val intrusionAuditEntries: StateFlow<List<PinIntrusionAuditEntry>> = sessionCore.intrusionAuditEntries
     val isAuthStateHydrated: StateFlow<Boolean> = sessionCore.isAuthStateHydrated
+
+    fun acknowledgeIntrusionAlerts() {
+        sessionCore.acknowledgeIntrusionAlerts()
+    }
+
+    fun clearIntrusionAuditLog() {
+        sessionCore.clearIntrusionAuditLog()
+    }
 
     suspend fun awaitHydration() {
         sessionCore.awaitHydration()
@@ -206,7 +216,15 @@ class VaultAuthSessionManager(
         pin: CharArray,
         scope: PinVerificationScope,
     ): Boolean =
-        sessionCore.verifyPin(pin) { matched, postNow ->
+        sessionCore.verifyPin(
+            pin = pin,
+            surface =
+                when (scope) {
+                    PinVerificationScope.VAULT -> PinIntrusionSurface.VAULT
+                    PinVerificationScope.APP -> PinIntrusionSurface.APP_LOCK
+                    PinVerificationScope.ACTION_ONLY -> PinIntrusionSurface.ACTION_ONLY
+                },
+        ) { matched, postNow ->
             if (!sessionCore.isHydratedOnceLocked && matched && scope != PinVerificationScope.ACTION_ONLY) {
                 sessionUnlockedBeforeHydration = true
             }
@@ -385,6 +403,8 @@ class VaultAuthSessionManager(
                 pbkdf2Iterations = record.pbkdf2Iterations,
                 failedAttempts = record.failedAttempts,
                 throttledUntilMillis = record.throttledUntilMillis,
+                unacknowledgedFailedAttempts = record.unacknowledgedFailedAttempts,
+                intrusionAuditEntries = record.intrusionAuditEntries,
             )
 
         override fun buildRecord(snapshot: PinCredentialSnapshot): VaultPinRecord =
@@ -396,6 +416,8 @@ class VaultAuthSessionManager(
                 throttledUntilMillis = snapshot.throttledUntilMillis,
                 appLockEnabled = persistedAppLockEnabled,
                 inactivityTimeoutMillis = persistedInactivityTimeoutMillis,
+                unacknowledgedFailedAttempts = snapshot.unacknowledgedFailedAttempts,
+                intrusionAuditEntries = snapshot.intrusionAuditEntries,
             )
 
         override fun onHydratedFailureLocked() {
