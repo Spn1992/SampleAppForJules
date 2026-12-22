@@ -265,10 +265,31 @@ class CiVerificationAndSbomGuardrailsTest {
         val activeShards = parseShellArrayItems(gradleGatesScript, "UNIT_TEST_SHARD_NAMES")
 
         assertTrue(activeShards.isNotEmpty(), "Expected active shards in UNIT_TEST_SHARD_NAMES")
+        val shardGroupingLine =
+            agentsDoc
+                .lineSequence()
+                .firstOrNull { it.contains("Shard module grouping:") }
+                ?: error("AGENTS.md must contain a 'Shard module grouping:' summary line")
         activeShards.forEach { shard ->
             assertTrue(
                 agentsDoc.contains("`$shard`"),
                 "AGENTS.md must document active unit-test shard `$shard` from verify_gradle_gates.sh",
+            )
+            val arrayName = "UNIT_TEST_SHARD_${shard.uppercase().replace('-', '_')}_MODULES"
+            val expectedModules = parseShellArrayItems(gradleGatesScript, arrayName)
+            val shardEntryMatch =
+                Regex("""`${Regex.escape(shard)}`\s*\(([^)]+)\)""")
+                    .find(shardGroupingLine)
+                    ?: error("AGENTS.md must list module grouping for shard `$shard`")
+            val documentedModules =
+                Regex("""`(:[a-z0-9:_-]+)`""")
+                    .findAll(shardEntryMatch.groupValues[1])
+                    .map { it.groupValues[1] }
+                    .toList()
+            assertEquals(
+                expectedModules,
+                documentedModules,
+                "AGENTS.md module grouping for shard `$shard` must match $arrayName in verify_gradle_gates.sh",
             )
         }
         assertFalse(
@@ -805,6 +826,34 @@ class CiVerificationAndSbomGuardrailsTest {
             allHeavyShards.toSet().size,
             "Heavy modules $heavyModules must be assigned to disjoint shards, got $heavyModuleShardSets",
         )
+
+        assertShardModuleConcentration(modulesByShard)
+    }
+
+    private fun assertShardModuleConcentration(modulesByShard: Map<String, List<String>>) {
+        val globalMaxModulesPerShard = 9
+        val perShardMaxModules =
+            mapOf(
+                "app-and-core" to 8,
+                "backup-standard" to 5,
+                "backup-offline-and-security" to 9,
+                "settings-and-features" to 3,
+                "telephony-and-messaging" to 6,
+            )
+
+        modulesByShard.forEach { (shard, modules) ->
+            assertTrue(
+                modules.size <= globalMaxModulesPerShard,
+                "Shard '$shard' exceeds global concentration cap of $globalMaxModulesPerShard modules " +
+                    "(got ${modules.size}: $modules)",
+            )
+            val shardCap = perShardMaxModules.getValue(shard)
+            assertTrue(
+                modules.size <= shardCap,
+                "Shard '$shard' exceeds its per-shard concentration cap of $shardCap modules " +
+                    "(got ${modules.size}: $modules)",
+            )
+        }
     }
 
     private fun assertBackupFlavorShardSplit(script: String) {
