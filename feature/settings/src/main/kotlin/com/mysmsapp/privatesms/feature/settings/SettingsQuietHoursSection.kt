@@ -29,12 +29,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveStepperRow
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
 import java.time.DayOfWeek
@@ -271,44 +271,15 @@ private fun QuietHoursStepperRow(
 ) {
     val decCd = stringResource(R.string.settings_quiet_hours_decrease_format, label)
     val incCd = stringResource(R.string.settings_quiet_hours_increase_format, label)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        OutlinedButton(
-            onClick = onDecrement,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = decCd }
-                    .testTag("${tagPrefix}_dec"),
-        ) {
-            Text(text = "-")
-        }
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.testTag("${tagPrefix}_value"),
-        )
-        OutlinedButton(
-            onClick = onIncrement,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = incCd }
-                    .testTag("${tagPrefix}_inc"),
-        ) {
-            Text(text = "+")
-        }
-    }
+    AdaptiveStepperRow(
+        label = label,
+        value = value,
+        onDecrement = onDecrement,
+        onIncrement = onIncrement,
+        decrementContentDescription = decCd,
+        incrementContentDescription = incCd,
+        testTagPrefix = tagPrefix,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

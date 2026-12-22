@@ -54,14 +54,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveStepperRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
@@ -398,7 +399,6 @@ private fun ActiveMuteExpiryBanner(
     mutedUntilEpochMillis: Long?,
     onUnmute: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val locale = LocalLocale.current.platformLocale
     val statusText =
         if (mutedUntilEpochMillis != null && mutedUntilEpochMillis > 0L) {
@@ -407,29 +407,12 @@ private fun ActiveMuteExpiryBanner(
         } else {
             stringResource(R.string.inbox_notif_mute_indefinite)
         }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = colors.secondaryContainer,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite }
-                .testTag("chat_notif_mute_expiry_banner"),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = colors.onSecondaryContainer,
-                modifier = Modifier.weight(1f),
-            )
+    AccessibleStatusBanner(
+        message = statusText,
+        severity = AccessibleStatusBannerSeverity.Info,
+        liveRegionMode = LiveRegionMode.Polite,
+        modifier = Modifier.testTag("chat_notif_mute_expiry_banner"),
+        trailingContent = {
             OutlinedButton(
                 onClick = onUnmute,
                 modifier =
@@ -439,8 +422,8 @@ private fun ActiveMuteExpiryBanner(
             ) {
                 Text(text = stringResource(R.string.inbox_notif_unmute_cta))
             }
-        }
-    }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -602,44 +585,15 @@ private fun CustomMuteStepperControl(
 ) {
     val decreaseCd = stringResource(R.string.inbox_notif_custom_mute_decrease_format, label)
     val increaseCd = stringResource(R.string.inbox_notif_custom_mute_increase_format, label)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        OutlinedButton(
-            onClick = onDecrement,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = decreaseCd }
-                    .testTag("${testTagPrefix}_dec"),
-        ) {
-            Text(text = "-")
-        }
-        Text(
-            text = valueLabel,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.testTag("${testTagPrefix}_value"),
-        )
-        OutlinedButton(
-            onClick = onIncrement,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = increaseCd }
-                    .testTag("${testTagPrefix}_inc"),
-        ) {
-            Text(text = "+")
-        }
-    }
+    AdaptiveStepperRow(
+        label = label,
+        value = valueLabel,
+        onDecrement = onDecrement,
+        onIncrement = onIncrement,
+        decrementContentDescription = decreaseCd,
+        incrementContentDescription = increaseCd,
+        testTagPrefix = testTagPrefix,
+    )
 }
 
 @Composable
