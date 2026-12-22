@@ -144,24 +144,6 @@ class CiVerificationAndSbomGuardrailsTest {
                 "build.gradle.kts must declare resolvable audit configuration '$configName'",
             )
         }
-        assertTrue(
-            rootGradle.contains("com/android/build/gradle/internal/res/aapt2_version.properties") &&
-                rootGradle.contains("Version.ANDROID_GRADLE_PLUGIN_VERSION") &&
-                rootGradle.contains("SdkConstants.currentPlatform()") &&
-                rootGradle.contains("com.android.tools.build:aapt2:"),
-            "build.gradle.kts must dynamically resolve aapt2 version and platform classifier for androidAapt2VerificationAudit",
-        )
-        assertTrue(
-            rootGradle.contains("KSP_VERSION") &&
-                rootGradle.contains("KSP_KOTLIN_BASE_VERSION") &&
-                rootGradle.contains("KSP_COROUTINES_VERSION") &&
-                rootGradle.contains("com.google.devtools.ksp:symbol-processing-api:") &&
-                rootGradle.contains("com.google.devtools.ksp:symbol-processing-common-deps:") &&
-                rootGradle.contains("com.google.devtools.ksp:symbol-processing-aa-embeddable:") &&
-                rootGradle.contains("org.jetbrains.kotlin:kotlin-stdlib:") &&
-                rootGradle.contains("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:"),
-            "build.gradle.kts must dynamically resolve all 5 KspAATask runtime artifacts for kspVerificationAudit",
-        )
 
         val buildLogicGradle = File(repoRoot, "build-logic/convention/build.gradle.kts").readText()
         assertTrue(
@@ -186,6 +168,37 @@ class CiVerificationAndSbomGuardrailsTest {
             workflow.contains("dependabot[bot]") && workflow.contains("gradle/libs.versions.toml"),
             "refresh-gradle-verification.yml must preserve Dependabot PR author and file allowlist validations",
         )
+    }
+
+    @Test
+    fun `root build dynamically resolves aapt2 and KSP2 runtime artifacts for verification audit`() {
+        val rootGradle = File(repoRoot, "build.gradle.kts").readText()
+        listOf(
+            "com/android/build/gradle/internal/res/aapt2_version.properties",
+            "Version.ANDROID_GRADLE_PLUGIN_VERSION",
+            "SdkConstants.currentPlatform()",
+            "com.android.tools.build:aapt2:",
+        ).forEach { expectedToken ->
+            assertTrue(
+                rootGradle.contains(expectedToken),
+                "build.gradle.kts must reference '$expectedToken' for androidAapt2VerificationAudit",
+            )
+        }
+        listOf(
+            "KSP_VERSION",
+            "KSP_KOTLIN_BASE_VERSION",
+            "KSP_COROUTINES_VERSION",
+            "com.google.devtools.ksp:symbol-processing-api:",
+            "com.google.devtools.ksp:symbol-processing-common-deps:",
+            "com.google.devtools.ksp:symbol-processing-aa-embeddable:",
+            "org.jetbrains.kotlin:kotlin-stdlib:",
+            "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:",
+        ).forEach { expectedToken ->
+            assertTrue(
+                rootGradle.contains(expectedToken),
+                "build.gradle.kts must reference '$expectedToken' for kspVerificationAudit",
+            )
+        }
     }
 
     @Test
