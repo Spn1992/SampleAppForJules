@@ -36,7 +36,8 @@ sealed interface OnboardingUiText {
 
 /**
  * Explicit onboarding state machine states (`Requirement 2`):
- * Explanation -> RoleTrigger -> AppInfoUnlock -> FinalGrant -> Notifications -> Completed.
+ * Explanation -> RoleTrigger -> AppInfoUnlock -> FinalGrant -> Notifications -> Contacts ->
+ * BackupRestore -> QuickSetup -> Completed.
  */
 enum class OnboardingStep {
     EXPLANATION,
@@ -46,6 +47,7 @@ enum class OnboardingStep {
     NOTIFICATIONS,
     CONTACTS,
     BACKUP_RESTORE,
+    QUICK_SETUP,
     COMPLETED,
 }
 
@@ -65,6 +67,7 @@ data class OnboardingUiState(
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
     val cloudBackupEnabled: Boolean = false,
     val includesContactsStep: Boolean = !isContactsGranted,
+    val quickSetup: OnboardingQuickSetupPreferences = OnboardingQuickSetupPreferences(),
 ) {
     val hasContactsStep: Boolean
         get() = includesContactsStep || step == OnboardingStep.CONTACTS
@@ -101,7 +104,9 @@ data class OnboardingUiState(
 
                 OnboardingStep.CONTACTS -> notificationsStep + 1
 
-                OnboardingStep.BACKUP_RESTORE,
+                OnboardingStep.BACKUP_RESTORE -> totalSteps - 1
+
+                OnboardingStep.QUICK_SETUP,
                 OnboardingStep.COMPLETED,
                 -> totalSteps
             }
@@ -112,6 +117,7 @@ data class OnboardingUiState(
             when (step) {
                 OnboardingStep.CONTACTS,
                 OnboardingStep.BACKUP_RESTORE,
+                OnboardingStep.QUICK_SETUP,
                 ->
                     OnboardingUiText.Resource(
                         R.string.onboarding_step_optional_label_format,
@@ -132,8 +138,8 @@ data class OnboardingUiState(
         const val FIRST_STEP = 1
         const val SECOND_STEP = 2
         const val THIRD_STEP = 3
-        const val STANDARD_BASE_STEPS = 3
-        const val GUARDED_BASE_STEPS = 4
+        const val STANDARD_BASE_STEPS = 4
+        const val GUARDED_BASE_STEPS = 5
     }
 }
 

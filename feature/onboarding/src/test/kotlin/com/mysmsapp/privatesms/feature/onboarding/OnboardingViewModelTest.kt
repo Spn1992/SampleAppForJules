@@ -107,24 +107,21 @@ class OnboardingViewModelTest {
                 // Still zero Telephony provider queries until onboarding completes!
                 assertEquals(0, providerQueries.get())
 
-                // 6. Complete notifications -> transitions to optional BACKUP_RESTORE without querying Telephony
+                // 6. Complete notifications -> optional BACKUP_RESTORE -> optional QUICK_SETUP without querying Telephony
                 vm.onSkipNotificationsClicked()
-                assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
-                assertEquals(
-                    OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(4, 4)),
-                    vm.uiState.value.stepLabel,
-                )
+                assertStepState(vm, OnboardingStep.BACKUP_RESTORE, 4, 5, optional = true)
                 assertEquals(0, providerQueries.get())
 
-                // 7. Skip backup restore -> marks onboarding complete and starts background inbox sorting
                 vm.onSkipBackupRestoreClicked()
+                assertStepState(vm, OnboardingStep.QUICK_SETUP, 5, 5, optional = true)
+                assertEquals(0, providerQueries.get())
+
+                // 7. Finish quick setup -> marks onboarding complete and starts background inbox sorting
+                vm.onFinishQuickSetupClicked()
                 assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
                 assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
                 assertEquals(1, providerQueries.get())
-                assertEquals(
-                    InboxSortingState.UpToDate(categorizedMessages = 128),
-                    harness.sorter.sortingState.value,
-                )
+                assertEquals(InboxSortingState.UpToDate(categorizedMessages = 128), harness.sorter.sortingState.value)
             }
         }
 
@@ -174,67 +171,55 @@ class OnboardingViewModelTest {
         }
 
     @Test
-    fun `stepLabel uses honest 4-step scale for guarded installs and 3-step scale for standard installs without contacts step`() =
+    fun `stepLabel uses honest 5-step scale for guarded installs and 4-step scale for standard installs without contacts step`() =
         runTest {
             val guardedHarness =
-                createHarness(
-                    sdkInt = 34,
-                    rawPackageSource = 4,
-                    oemSkin = OemSkin.PIXEL,
-                    providerQueries = AtomicInteger(0),
-                )
+                createHarness(sdkInt = 34, rawPackageSource = 4, oemSkin = OemSkin.PIXEL, providerQueries = AtomicInteger(0))
             val guardedVm = guardedHarness.viewModel
 
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 4)), guardedVm.uiState.value.stepLabel)
+            assertStepState(guardedVm, OnboardingStep.EXPLANATION, 1, 5)
             guardedVm.onRequestInitialSmsRoleClicked()
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 4)), guardedVm.uiState.value.stepLabel)
-
+            assertStepState(guardedVm, OnboardingStep.ROLE_TRIGGER, 1, 5)
             guardedVm.onSmsRoleRequestResult()
-            assertEquals(OnboardingStep.APP_INFO_UNLOCK, guardedVm.uiState.value.step)
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 4)), guardedVm.uiState.value.stepLabel)
-
+            assertStepState(guardedVm, OnboardingStep.APP_INFO_UNLOCK, 2, 5)
             guardedVm.onOpenAppInfoClicked()
             guardedVm.onForegroundResume()
-            assertEquals(OnboardingStep.FINAL_GRANT, guardedVm.uiState.value.step)
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 4)), guardedVm.uiState.value.stepLabel)
-
+            assertStepState(guardedVm, OnboardingStep.FINAL_GRANT, 2, 5)
             guardedHarness.roleController.roleHeld = true
             guardedVm.onSmsRoleRequestResult()
-            assertEquals(OnboardingStep.NOTIFICATIONS, guardedVm.uiState.value.step)
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(3, 4)), guardedVm.uiState.value.stepLabel)
-
+            assertStepState(guardedVm, OnboardingStep.NOTIFICATIONS, 3, 5)
             guardedVm.onSkipNotificationsClicked()
-            assertEquals(OnboardingStep.BACKUP_RESTORE, guardedVm.uiState.value.step)
-            assertEquals(
-                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(4, 4)),
-                guardedVm.uiState.value.stepLabel,
-            )
+            assertStepState(guardedVm, OnboardingStep.BACKUP_RESTORE, 4, 5, optional = true)
+            guardedVm.onSkipBackupRestoreClicked()
+            assertStepState(guardedVm, OnboardingStep.QUICK_SETUP, 5, 5, optional = true)
 
             val standardHarness =
-                createHarness(
-                    sdkInt = 35,
-                    rawPackageSource = 2,
-                    oemSkin = OemSkin.SAMSUNG,
-                    providerQueries = AtomicInteger(0),
-                )
+                createHarness(sdkInt = 35, rawPackageSource = 2, oemSkin = OemSkin.SAMSUNG, providerQueries = AtomicInteger(0))
             val standardVm = standardHarness.viewModel
 
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 3)), standardVm.uiState.value.stepLabel)
+            assertStepState(standardVm, OnboardingStep.EXPLANATION, 1, 4)
             standardVm.onRequestInitialSmsRoleClicked()
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 3)), standardVm.uiState.value.stepLabel)
-
+            assertStepState(standardVm, OnboardingStep.ROLE_TRIGGER, 1, 4)
             standardHarness.roleController.roleHeld = true
             standardVm.onSmsRoleRequestResult()
-            assertEquals(OnboardingStep.NOTIFICATIONS, standardVm.uiState.value.step)
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 3)), standardVm.uiState.value.stepLabel)
-
+            assertStepState(standardVm, OnboardingStep.NOTIFICATIONS, 2, 4)
             standardVm.onSkipNotificationsClicked()
-            assertEquals(OnboardingStep.BACKUP_RESTORE, standardVm.uiState.value.step)
-            assertEquals(
-                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(3, 3)),
-                standardVm.uiState.value.stepLabel,
-            )
+            assertStepState(standardVm, OnboardingStep.BACKUP_RESTORE, 3, 4, optional = true)
+            standardVm.onSkipBackupRestoreClicked()
+            assertStepState(standardVm, OnboardingStep.QUICK_SETUP, 4, 4, optional = true)
         }
+
+    private fun assertStepState(
+        viewModel: OnboardingViewModel,
+        expectedStep: OnboardingStep,
+        stepNumber: Int,
+        totalSteps: Int,
+        optional: Boolean = false,
+    ) {
+        val labelRes = if (optional) R.string.onboarding_step_optional_label_format else R.string.onboarding_step_label_format
+        assertEquals(expectedStep, viewModel.uiState.value.step)
+        assertEquals(OnboardingUiText.Resource(labelRes, listOf(stepNumber, totalSteps)), viewModel.uiState.value.stepLabel)
+    }
 
     @Test
     fun `guarded install granting role on first prompt still displays honest remaining steps`() =
@@ -248,13 +233,13 @@ class OnboardingViewModelTest {
                 )
             val vm = harness.viewModel
 
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 4)), vm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 5)), vm.uiState.value.stepLabel)
             vm.onRequestInitialSmsRoleClicked()
             harness.roleController.roleHeld = true
             vm.onSmsRoleRequestResult()
 
             assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(3, 4)), vm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(3, 5)), vm.uiState.value.stepLabel)
         }
 
     @Test

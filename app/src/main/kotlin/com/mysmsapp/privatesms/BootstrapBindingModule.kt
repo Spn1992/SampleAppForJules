@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.domain.BootstrapMetadata
 import com.mysmsapp.privatesms.domain.BootstrapRepository
 import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupTransportPolicy
+import com.mysmsapp.privatesms.feature.onboarding.OnboardingQuickSetupPreferencesStore
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -61,4 +62,10 @@ abstract class BootstrapBindingModule {
     @IntoSet
     @Singleton
     abstract fun bindThemePreferenceBackupContributor(impl: ThemePreferenceBackupContributor): BackupExternalPreferencesContributor
+
+    @Binds
+    @Singleton
+    abstract fun bindOnboardingQuickSetupPreferencesStore(
+        impl: AppOnboardingQuickSetupPreferencesStore,
+    ): OnboardingQuickSetupPreferencesStore
 }

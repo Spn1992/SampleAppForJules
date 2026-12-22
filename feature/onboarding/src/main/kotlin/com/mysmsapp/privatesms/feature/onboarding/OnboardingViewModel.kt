@@ -3,8 +3,11 @@ package com.mysmsapp.privatesms.feature.onboarding
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
@@ -23,6 +26,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
+@Suppress("TooManyFunctions", "LongParameterList")
 class OnboardingViewModel private constructor(
     private val installSourceDetector: InstallSourceDetector,
     private val smsRoleController: SmsRoleController,
@@ -30,6 +34,7 @@ class OnboardingViewModel private constructor(
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val contactsResolver: ContactsResolver?,
     private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
+    private val quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -39,6 +44,7 @@ class OnboardingViewModel private constructor(
         backgroundInboxSorter: BackgroundInboxSorter,
         contactsResolver: ContactsResolver,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -46,6 +52,7 @@ class OnboardingViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         contactsResolver = contactsResolver,
         telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
+        quickSetupPreferencesStore = quickSetupPreferencesStore,
     )
 
     constructor(
@@ -55,6 +62,7 @@ class OnboardingViewModel private constructor(
         backgroundInboxSorter: BackgroundInboxSorter,
         contactsResolver: ContactsResolver? = null,
         telephonySyncReconciler: TelephonySyncReconciler? = null,
+        quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore = InMemoryOnboardingQuickSetupPreferencesStore(),
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -62,6 +70,7 @@ class OnboardingViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         contactsResolver = contactsResolver,
         telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
+        quickSetupPreferencesStore = quickSetupPreferencesStore,
     )
 
     private val initialInstallSource = installSourceDetector.classifyInstallSource()
@@ -102,6 +111,13 @@ class OnboardingViewModel private constructor(
         viewModelScope.launch {
             backgroundInboxSorter.sortingState.collect { sortState ->
                 _uiState.update { it.copy(sortingState = sortState) }
+            }
+        }
+        viewModelScope.launch {
+            quickSetupPreferencesStore.preferences.collect { prefs ->
+                _uiState.update { current ->
+                    if (current.quickSetup == prefs) current else current.copy(quickSetup = prefs)
+                }
             }
         }
     }
@@ -225,6 +241,7 @@ class OnboardingViewModel private constructor(
                         OnboardingStep.NOTIFICATIONS,
                         OnboardingStep.CONTACTS,
                         OnboardingStep.BACKUP_RESTORE,
+                        OnboardingStep.QUICK_SETUP,
                         OnboardingStep.COMPLETED,
                     )
             if (!isPostRoleStep) {
@@ -364,7 +381,7 @@ class OnboardingViewModel private constructor(
     }
 
     fun onSkipBackupRestoreClicked() {
-        completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
+        advanceToQuickSetupStep()
     }
 
     fun onBackFromBackupRestoreClicked() {
@@ -390,7 +407,87 @@ class OnboardingViewModel private constructor(
     }
 
     fun onBackupRestoreCompleted() {
+        advanceToQuickSetupStep()
+    }
+
+    fun onBackFromQuickSetupClicked() {
+        _uiState.update {
+            it.copy(
+                step = OnboardingStep.BACKUP_RESTORE,
+                statusAnnouncement = null,
+            )
+        }
+    }
+
+    fun onFinishQuickSetupClicked() {
         completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
+    }
+
+    fun onSkipQuickSetupClicked() {
+        completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
+    }
+
+    fun onSelectThemePreference(preference: ThemePreference) {
+        _uiState.update { current ->
+            current.copy(quickSetup = current.quickSetup.copy(themePreference = preference))
+        }
+        viewModelScope.launch {
+            quickSetupPreferencesStore.setThemePreference(preference)
+        }
+    }
+
+    fun onSelectDefaultInboxTab(tab: InboxFilterTab) {
+        _uiState.update { current ->
+            current.copy(quickSetup = current.quickSetup.copy(defaultInboxTab = tab))
+        }
+        viewModelScope.launch {
+            quickSetupPreferencesStore.setDefaultInboxTab(tab)
+        }
+    }
+
+    fun onSelectOtpRetentionWindow(window: OtpRetentionWindow) {
+        _uiState.update { current ->
+            current.copy(quickSetup = current.quickSetup.copy(otpRetentionWindow = window))
+        }
+        viewModelScope.launch {
+            quickSetupPreferencesStore.setOtpRetentionWindow(window)
+        }
+    }
+
+    fun onToggleHideNotificationPreviews(enabled: Boolean) {
+        _uiState.update { current ->
+            current.copy(quickSetup = current.quickSetup.copy(hideNotificationPreviews = enabled))
+        }
+        viewModelScope.launch {
+            quickSetupPreferencesStore.setHideNotificationPreviews(enabled)
+        }
+    }
+
+    fun onToggleWholeAppFlagSecure(enabled: Boolean) {
+        _uiState.update { current ->
+            current.copy(quickSetup = current.quickSetup.copy(wholeAppFlagSecureEnabled = enabled))
+        }
+        viewModelScope.launch {
+            quickSetupPreferencesStore.setWholeAppFlagSecureEnabled(enabled)
+        }
+    }
+
+    fun onToggleHidePassbookBalances(enabled: Boolean) {
+        _uiState.update { current ->
+            current.copy(quickSetup = current.quickSetup.copy(hidePassbookBalances = enabled))
+        }
+        viewModelScope.launch {
+            quickSetupPreferencesStore.setHidePassbookBalances(enabled)
+        }
+    }
+
+    private fun advanceToQuickSetupStep() {
+        _uiState.update {
+            it.copy(
+                step = OnboardingStep.QUICK_SETUP,
+                statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_optional_quick_setup),
+            )
+        }
     }
 
     private fun advanceAfterNotificationsStep() {

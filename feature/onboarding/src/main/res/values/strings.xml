@@ -27,7 +27,6 @@
     <string name="onboarding_step_label_format">Step %1$d of %2$d</string>
     <string name="onboarding_step_optional_label_format">Step %1$d of %2$d · Optional</string>
     <string name="onboarding_skip_to_inbox_cta">Skip to inbox</string>
-    <string name="onboarding_backup_restore_skip_cta">Skip &amp; open inbox</string>
     <string name="onboarding_backup_restore_headline">Restore or import messages</string>
     <string name="onboarding_backup_restore_body">Bring over your existing message history before opening your inbox, or skip this step and import anytime from Settings.</string>
     <string name="onboarding_backup_restore_primary_cta">Restore or import messages</string>
@@ -47,6 +46,37 @@
     <string name="onboarding_status_checking_sms_permission">Checking default SMS permission.</string>
     <string name="onboarding_status_optional_contacts">Optional: allow contacts to see saved names instead of numbers.</string>
     <string name="onboarding_status_optional_restore">Optional: restore an encrypted backup or import SMS history.</string>
+    <string name="onboarding_status_optional_quick_setup">Optional: personalize your theme, inbox tab, privacy, and OTP cleanup defaults.</string>
     <string name="onboarding_status_sms_access_granted">Default SMS access granted.</string>
     <string name="onboarding_status_setup_complete">Setup complete. Organizing your inbox offline.</string>
+    <string name="onboarding_quick_setup_headline">Quick setup</string>
+    <string name="onboarding_quick_setup_body">Pick your everyday defaults now, or skip and change them anytime in Settings. Everything stays 100% offline on your device.</string>
+    <string name="onboarding_quick_setup_finish_cta">Finish setup</string>
+    <string name="onboarding_quick_setup_skip_cta">Skip for now</string>
+    <string name="onboarding_quick_setup_theme_title">Theme</string>
+    <string name="onboarding_quick_setup_theme_subtitle">Changes preview live and apply across your inbox.</string>
+    <string name="onboarding_quick_setup_theme_group_cd">Theme options</string>
+    <string name="onboarding_quick_setup_theme_system">System</string>
+    <string name="onboarding_quick_setup_theme_light">Light</string>
+    <string name="onboarding_quick_setup_theme_dark">Dark</string>
+    <string name="onboarding_quick_setup_theme_amoled">AMOLED</string>
+    <string name="onboarding_quick_setup_default_tab_title">Default inbox tab</string>
+    <string name="onboarding_quick_setup_default_tab_subtitle">Choose which view opens first when you launch the app.</string>
+    <string name="onboarding_quick_setup_default_tab_group_cd">Default inbox tab options</string>
+    <string name="onboarding_quick_setup_otp_title">Auto-delete old OTPs</string>
+    <string name="onboarding_quick_setup_otp_subtitle">Off by default. Starred, vaulted, and unread verification codes are always kept.</string>
+    <string name="onboarding_quick_setup_otp_group_cd">OTP auto-delete window options</string>
+    <string name="onboarding_quick_setup_otp_off">Off</string>
+    <plurals name="onboarding_quick_setup_otp_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <string name="onboarding_quick_setup_privacy_title">Privacy &amp; Passbook</string>
+    <string name="onboarding_quick_setup_privacy_subtitle">Extra on-device protection for notifications, screens, and balances.</string>
+    <string name="onboarding_quick_setup_hide_notifications_title">Hide notification previews</string>
+    <string name="onboarding_quick_setup_hide_notifications_body">Hide sender names and message text in notifications until you open the app.</string>
+    <string name="onboarding_quick_setup_flag_secure_title">Block screenshots app-wide</string>
+    <string name="onboarding_quick_setup_flag_secure_body">Prevent screenshots, screen recordings, and Recents previews across all screens.</string>
+    <string name="onboarding_quick_setup_hide_passbook_balances_title">Hide Passbook balances</string>
+    <string name="onboarding_quick_setup_hide_passbook_balances_body">Mask account balances and totals by default when opening Finance Passbook.</string>
 </resources>

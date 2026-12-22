@@ -68,6 +68,7 @@ class OnboardingBackAndStatusTest {
         val unlockBackCount = AtomicInteger(0)
         val contactsBackCount = AtomicInteger(0)
         val backupBackCount = AtomicInteger(0)
+        val quickSetupBackCount = AtomicInteger(0)
         val fallbackBackCount = AtomicInteger(0)
 
         composeRule.setContent {
@@ -85,6 +86,7 @@ class OnboardingBackAndStatusTest {
                     onSkipNotificationsClick = {},
                     onBackFromContactsClick = { contactsBackCount.incrementAndGet() },
                     onBackFromBackupRestoreClick = { backupBackCount.incrementAndGet() },
+                    onBackFromQuickSetupClick = { quickSetupBackCount.incrementAndGet() },
                 )
             }
         }
@@ -110,6 +112,12 @@ class OnboardingBackAndStatusTest {
         composeRule.waitForIdle()
         triggerSystemBack()
         assertEquals(1, backupBackCount.get())
+        assertEquals(0, fallbackBackCount.get())
+
+        uiState = uiState.copy(step = OnboardingStep.QUICK_SETUP, isSmsRoleHeld = true)
+        composeRule.waitForIdle()
+        triggerSystemBack()
+        assertEquals(1, quickSetupBackCount.get())
         assertEquals(0, fallbackBackCount.get())
     }
 

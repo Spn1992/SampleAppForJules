@@ -55,6 +55,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.GuidedStepTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockScreen
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 
 object OnboardingTestTags {
     const val REQUEST_SMS_ROLE_BUTTON = "onboarding_request_sms_role_button"
@@ -64,11 +67,27 @@ object OnboardingTestTags {
     const val CONTACTS_SKIP_BUTTON = "onboarding_contacts_skip_button"
     const val BACKUP_RESTORE_PRIMARY_BUTTON = "onboarding_backup_restore_primary_button"
     const val BACKUP_RESTORE_SKIP_BUTTON = "onboarding_backup_restore_skip_button"
+    const val QUICK_SETUP_FINISH_BUTTON = "onboarding_quick_setup_finish_button"
+    const val QUICK_SETUP_SKIP_BUTTON = "onboarding_quick_setup_skip_button"
     const val SKIP_TO_INBOX_BUTTON = "onboarding_skip_to_inbox_button"
     const val EXPLANATION_STATUS = "onboarding_explanation_status"
     const val NOTIFICATIONS_STATUS = "onboarding_notifications_status"
     const val CONTACTS_STATUS = "onboarding_contacts_status"
     const val BACKUP_RESTORE_STATUS = "onboarding_backup_restore_status"
+    const val QUICK_SETUP_STATUS = "onboarding_quick_setup_status"
+    const val QUICK_SETUP_THEME_CARD = "onboarding_quick_setup_theme_card"
+    const val QUICK_SETUP_DEFAULT_TAB_CARD = "onboarding_quick_setup_default_tab_card"
+    const val QUICK_SETUP_OTP_RETENTION_CARD = "onboarding_quick_setup_otp_retention_card"
+    const val QUICK_SETUP_PRIVACY_CARD = "onboarding_quick_setup_privacy_card"
+    const val QUICK_SETUP_HIDE_NOTIFICATIONS_SWITCH = "onboarding_quick_setup_hide_notifications_switch"
+    const val QUICK_SETUP_FLAG_SECURE_SWITCH = "onboarding_quick_setup_flag_secure_switch"
+    const val QUICK_SETUP_HIDE_PASSBOOK_BALANCES_SWITCH = "onboarding_quick_setup_hide_passbook_balances_switch"
+
+    fun quickSetupThemeOption(preference: ThemePreference): String = "onboarding_quick_setup_theme_${preference.name.lowercase()}"
+
+    fun quickSetupDefaultTabOption(tab: InboxFilterTab): String = "onboarding_quick_setup_default_tab_${tab.name.lowercase()}"
+
+    fun quickSetupOtpRetentionOption(window: OtpRetentionWindow): String = "onboarding_quick_setup_otp_${window.name.lowercase()}"
 }
 
 @Composable
@@ -166,6 +185,15 @@ fun OnboardingRoute(
         onPrimaryBackupRestoreClick = viewModel::onPrimaryBackupRestoreActionClicked,
         onSkipBackupRestoreClick = viewModel::onSkipBackupRestoreClicked,
         onBackFromBackupRestoreClick = viewModel::onBackFromBackupRestoreClicked,
+        onFinishQuickSetupClick = viewModel::onFinishQuickSetupClicked,
+        onSkipQuickSetupClick = viewModel::onSkipQuickSetupClicked,
+        onBackFromQuickSetupClick = viewModel::onBackFromQuickSetupClicked,
+        onSelectThemePreference = viewModel::onSelectThemePreference,
+        onSelectDefaultInboxTab = viewModel::onSelectDefaultInboxTab,
+        onSelectOtpRetentionWindow = viewModel::onSelectOtpRetentionWindow,
+        onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
+        onToggleWholeAppFlagSecure = viewModel::onToggleWholeAppFlagSecure,
+        onToggleHidePassbookBalances = viewModel::onToggleHidePassbookBalances,
         onSkipToInboxClick = viewModel::onSkipToInboxClicked,
         cloudBackupEnabled = cloudBackupEnabled || uiState.cloudBackupEnabled,
         modifier = modifier,
@@ -191,6 +219,15 @@ fun OnboardingScreen(
     onPrimaryBackupRestoreClick: () -> Unit = {},
     onSkipBackupRestoreClick: () -> Unit = {},
     onBackFromBackupRestoreClick: () -> Unit = {},
+    onFinishQuickSetupClick: () -> Unit = {},
+    onSkipQuickSetupClick: () -> Unit = {},
+    onBackFromQuickSetupClick: () -> Unit = {},
+    onSelectThemePreference: (ThemePreference) -> Unit = {},
+    onSelectDefaultInboxTab: (InboxFilterTab) -> Unit = {},
+    onSelectOtpRetentionWindow: (OtpRetentionWindow) -> Unit = {},
+    onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
+    onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
+    onToggleHidePassbookBalances: (Boolean) -> Unit = {},
     onSkipToInboxClick: () -> Unit = {},
     cloudBackupEnabled: Boolean = uiState.cloudBackupEnabled,
 ) {
@@ -243,6 +280,26 @@ fun OnboardingScreen(
                 onPrimaryClick = onPrimaryBackupRestoreClick,
                 onSkipClick = onSkipBackupRestoreClick,
                 onBackClick = onBackFromBackupRestoreClick,
+                onSkipToInboxClick = onSkipToInboxClick,
+                modifier = modifier,
+            )
+        }
+
+        OnboardingStep.QUICK_SETUP -> {
+            QuickSetupStepScreen(
+                uiState = uiState,
+                callbacks =
+                    QuickSetupCallbacks(
+                        onFinishClick = onFinishQuickSetupClick,
+                        onSkipClick = onSkipQuickSetupClick,
+                        onBackClick = onBackFromQuickSetupClick,
+                        onSelectThemePreference = onSelectThemePreference,
+                        onSelectDefaultInboxTab = onSelectDefaultInboxTab,
+                        onSelectOtpRetentionWindow = onSelectOtpRetentionWindow,
+                        onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
+                        onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
+                        onToggleHidePassbookBalances = onToggleHidePassbookBalances,
+                    ),
                 modifier = modifier,
             )
         }
@@ -602,6 +659,7 @@ private fun BackupRestoreStepScreen(
     onPrimaryClick: () -> Unit,
     onSkipClick: () -> Unit,
     onBackClick: () -> Unit,
+    onSkipToInboxClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     OnboardingStepScaffold(
@@ -642,21 +700,12 @@ private fun BackupRestoreStepScreen(
                         )
                     }
 
-                    TextButton(
-                        onClick = onSkipClick,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(OnboardingTestTags.BACKUP_RESTORE_SKIP_BUTTON),
-                        shape = CircleShape,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.onboarding_backup_restore_skip_cta),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    OnboardingSecondaryActionsRow(
+                        skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
+                        skipTestTag = OnboardingTestTags.BACKUP_RESTORE_SKIP_BUTTON,
+                        onSkipClick = onSkipClick,
+                        onSkipToInboxClick = onSkipToInboxClick,
+                    )
                 }
             }
         },
