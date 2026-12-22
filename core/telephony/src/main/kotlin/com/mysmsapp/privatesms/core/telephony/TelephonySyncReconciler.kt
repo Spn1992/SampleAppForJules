@@ -396,6 +396,7 @@ class TelephonySyncReconciler(
         val totalProviderRowCount: Int?,
         val suppressedCount: Int,
         val nextWatermark: Long,
+        val unreadProviderIds: Set<Long>? = null,
     )
 
     private suspend fun countHiddenMessagesBounded(includeHiddenCounts: Boolean = true): HiddenStateCounts {
@@ -716,6 +717,18 @@ class TelephonySyncReconciler(
             lastDeletionVerificationAtMillis = now
         }
         flushPendingReconciliationWrites(diffState)
+        reconcileUnreadReadStatesForProtocol(
+            protocol = MessageProtocol.SMS,
+            trackedMap = trackedSmsMetaByProviderId,
+            delta = smsDelta,
+            now = now,
+        )
+        reconcileUnreadReadStatesForProtocol(
+            protocol = MessageProtocol.MMS,
+            trackedMap = trackedMmsMetaByProviderId,
+            delta = mmsDelta,
+            now = now,
+        )
 
         val pendingAutoVaultIds = ArrayList<Long>()
         val (importedCount, autoVaultedCount) =
@@ -751,12 +764,16 @@ class TelephonySyncReconciler(
         val newIds = ArrayList<Long>()
         var suppressedCount = 0
         var totalProviderRowCount: Int? = null
+        var unreadProviderIds: Set<Long>? = null
         var watermark = getWatermark(protocol)
 
         while (true) {
             val delta = queryDeltaPage(protocol, watermark)
             if (delta.totalProviderRowCount != null) {
                 totalProviderRowCount = delta.totalProviderRowCount
+            }
+            if (delta.unreadProviderIds != null) {
+                unreadProviderIds = delta.unreadProviderIds
             }
             if (delta.newRows.isEmpty()) break
 
@@ -774,6 +791,7 @@ class TelephonySyncReconciler(
             totalProviderRowCount = totalProviderRowCount,
             suppressedCount = suppressedCount,
             nextWatermark = watermark,
+            unreadProviderIds = unreadProviderIds,
         )
     }
 
@@ -969,6 +987,49 @@ class TelephonySyncReconciler(
             diffState.prunedMetaIds.clear()
         }
     }
+
+    private suspend fun reconcileUnreadReadStatesForProtocol(
+        protocol: MessageProtocol,
+        trackedMap: Map<Long, Long>,
+        delta: PulledProtocolDelta,
+        now: Long,
+    ) {
+        if (trackedMap.isEmpty()) return
+        val providerUnreadIds = delta.unreadProviderIds ?: queryUnreadProviderIds(protocol) ?: return
+        val localUnreadIds = dao.getProviderBackedUnreadProviderIds(protocol).toHashSet()
+        val idsToMarkUnread = providerUnreadIds.filter { it in trackedMap && it !in localUnreadIds }
+        val idsToMarkRead = localUnreadIds.filter { it in trackedMap && it !in providerUnreadIds }
+        if (idsToMarkUnread.isNotEmpty()) {
+            for (chunk in idsToMarkUnread.chunked(WRITE_BATCH_CHUNK_SIZE)) {
+                runInTransaction {
+                    dao.updateProviderBackedReadStateByProviderIds(
+                        protocol = protocol,
+                        providerMessageIds = chunk,
+                        isRead = false,
+                        updatedAtMillis = now,
+                    )
+                }
+            }
+        }
+        if (idsToMarkRead.isNotEmpty()) {
+            for (chunk in idsToMarkRead.chunked(WRITE_BATCH_CHUNK_SIZE)) {
+                runInTransaction {
+                    dao.updateProviderBackedReadStateByProviderIds(
+                        protocol = protocol,
+                        providerMessageIds = chunk,
+                        isRead = true,
+                        updatedAtMillis = now,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun queryUnreadProviderIds(protocol: MessageProtocol): Set<Long>? =
+        when (protocol) {
+            MessageProtocol.SMS -> providerGateway.listUnreadSmsProviderIds()
+            MessageProtocol.MMS -> providerGateway.listUnreadMmsProviderIds()
+        }
 
     @Suppress("LongParameterList")
     private suspend fun importNewProviderMessages(

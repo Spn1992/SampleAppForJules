@@ -33,6 +33,7 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
+import com.mysmsapp.privatesms.core.telephony.ProviderMessageMetadata
 import com.mysmsapp.privatesms.core.telephony.RetentionPolicy
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -47,6 +48,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -111,6 +113,12 @@ class RetentionCleanupCoordinator(
         val resolvedByHigherPrecedenceRule: Boolean,
     )
 
+    private data class ExpiredCandidate(
+        val messageMetaId: Long,
+        val protocol: MessageProtocol,
+        val providerMessageId: Long?,
+    )
+
     @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
     suspend fun runCleanup(): RetentionCleanupReport {
         if (!isSmsRoleHeld()) {
@@ -129,7 +137,7 @@ class RetentionCleanupCoordinator(
         var scannedCount = 0
         var skippedStarredCount = 0
         var skippedUnreadCount = 0
-        val expiredMetaIds = ArrayList<Long>()
+        val expiredCandidates = ArrayList<ExpiredCandidate>()
 
         while (true) {
             val page =
@@ -227,7 +235,12 @@ class RetentionCleanupCoordinator(
                                 now = now,
                             )
                     if (!rescuedByFullBody) {
-                        expiredMetaIds += entity.messageMetaId
+                        expiredCandidates +=
+                            ExpiredCandidate(
+                                messageMetaId = entity.messageMetaId,
+                                protocol = entity.protocol,
+                                providerMessageId = entity.providerMessageId,
+                            )
                     }
                 } else if (preferences.keepUnread && !entity.isRead) {
                     skippedUnreadCount++
@@ -239,10 +252,19 @@ class RetentionCleanupCoordinator(
         }
 
         var movedToTrashCount = 0
-        for (chunk in expiredMetaIds.chunked(TRASH_BATCH_SIZE)) {
+        for (chunk in expiredCandidates.chunked(TRASH_BATCH_SIZE)) {
             if (!isSmsRoleHeld()) break
-            val moved = vaultTrashStateMachine.moveToTrash(chunk)
-            movedToTrashCount += moved.size
+            val eligibleMetaIds =
+                if (preferences.keepUnread && telephonyProviderGateway != null) {
+                    filterOutLiveUnreadCandidates(chunk, telephonyProviderGateway)
+                } else {
+                    chunk.map { it.messageMetaId }
+                }
+            skippedUnreadCount += chunk.size - eligibleMetaIds.size
+            if (eligibleMetaIds.isNotEmpty()) {
+                val moved = vaultTrashStateMachine.moveToTrash(eligibleMetaIds)
+                movedToTrashCount += moved.size
+            }
         }
 
         return RetentionCleanupReport(
@@ -428,6 +450,44 @@ class RetentionCleanupCoordinator(
             isRead = entity.isRead,
             keepUnread = preferences.keepUnread,
         )
+    }
+
+    private fun filterOutLiveUnreadCandidates(
+        candidates: List<ExpiredCandidate>,
+        gateway: TelephonyProviderGateway,
+    ): List<Long> {
+        val smsIds = candidates.filter { it.protocol == MessageProtocol.SMS }.mapNotNull { it.providerMessageId }
+        val mmsIds = candidates.filter { it.protocol == MessageProtocol.MMS }.mapNotNull { it.providerMessageId }
+        val liveSmsById = fetchLiveMetadataById(smsIds) { gateway.listSmsMetadataByIds(it) }
+        val liveMmsById = fetchLiveMetadataById(mmsIds) { gateway.listMmsMetadataByIds(it) }
+        return candidates
+            .filter { isCandidateEligibleForRetention(it, liveSmsById, liveMmsById) }
+            .map { it.messageMetaId }
+    }
+
+    private fun fetchLiveMetadataById(
+        ids: List<Long>,
+        loader: (Collection<Long>) -> List<ProviderMessageMetadata>,
+    ): Map<Long, ProviderMessageMetadata>? {
+        if (ids.isEmpty()) return emptyMap()
+        return runCatching { loader(ids).associateBy { it.providerId } }
+            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+            .getOrNull()
+    }
+
+    private fun isCandidateEligibleForRetention(
+        candidate: ExpiredCandidate,
+        liveSmsById: Map<Long, ProviderMessageMetadata>?,
+        liveMmsById: Map<Long, ProviderMessageMetadata>?,
+    ): Boolean {
+        val providerId = candidate.providerMessageId ?: return true
+        val liveMap =
+            when (candidate.protocol) {
+                MessageProtocol.SMS -> liveSmsById
+                MessageProtocol.MMS -> liveMmsById
+            } ?: return false
+        val liveMeta = liveMap[providerId]
+        return liveMeta == null || liveMeta.isRead
     }
 
     private companion object {

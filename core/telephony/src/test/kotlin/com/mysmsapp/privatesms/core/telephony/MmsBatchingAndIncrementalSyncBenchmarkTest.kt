@@ -295,15 +295,15 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
         assertEquals(0, mmsProvider.perRowPartQueryCount.get())
         assertEquals(0, mmsProvider.batchPartQueryCount.get())
         assertTrue(
-            "Steady-state resume must execute <= 6 provider queries (actual=$steadyStateTotalQueries)",
-            steadyStateTotalQueries <= 6,
+            "Steady-state resume must execute <= 8 provider queries (actual=$steadyStateTotalQueries)",
+            steadyStateTotalQueries <= 8,
         )
         return Triple(initialReconcileMs, initialLoaderMs, resumeElapsedMs)
     }
 
     @Test
     @Suppress("ktlint:standard:max-line-length")
-    fun `benchmark 1000 SMS and 200 MMS verifies chunked parts, steady-state resume under 6 queries, single-URI under 4 queries, and in-place markThreadAsRead`() =
+    fun `benchmark 1000 SMS and 200 MMS verifies chunked parts, steady-state resume under 8 queries, single-URI under 4 queries, and in-place markThreadAsRead`() =
         runTest {
             val smsProvider = Robolectric.setupContentProvider(CountingAospSmsProvider::class.java, "sms")
             val mmsProvider = Robolectric.setupContentProvider(CountingAospMmsProvider::class.java, "mms")
