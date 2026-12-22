@@ -123,8 +123,10 @@ private enum class AppLockPinSheetPurpose {
     DISABLE_APP_LOCK,
     VERIFY_CURRENT_PIN_FOR_CHANGE,
     CONFIGURE_PIN,
+    RECOVER_HIDDEN_VAULT,
 }
 
+@Suppress("TooManyFunctions")
 private class AppLockRouteController(
     private val orchestrator: VaultAuthOrchestrator,
     private val authSessionManager: VaultAuthSessionManager,
@@ -216,6 +218,17 @@ private class AppLockRouteController(
         }
     }
 
+    fun onRecoverHiddenVaultAccessClick(isPinConfigured: Boolean) {
+        pinError = null
+        pinPrompt = null
+        if (!isBiometricAvailable && isPinConfigured) {
+            updateFeedback(null)
+            activePinPurpose = AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT
+        } else {
+            authenticateToRecoverHiddenVault(isPinConfigured)
+        }
+    }
+
     fun authenticateToDisableAppLock(isPinConfigured: Boolean) {
         orchestrator.authenticateWithBiometrics(
             request =
@@ -226,13 +239,43 @@ private class AppLockRouteController(
                     allowDeviceCredentialFallback = true,
                 ),
             onActivityUnavailable = {
-                applyDisableFallback(
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK,
                     isPinConfigured = isPinConfigured,
                     fallbackPrompt = resources.getString(R.string.applock_disable_biometrics_unavailable_pin_prompt),
                     fallbackFeedback = resources.getString(R.string.applock_disable_verification_required),
                 )
             },
             onResult = { result -> handleDisableResult(result, isPinConfigured) },
+        )
+    }
+
+    fun authenticateToRecoverHiddenVault(isPinConfigured: Boolean) {
+        orchestrator.authenticateWithBiometrics(
+            request =
+                VaultBiometricPromptRequest(
+                    title = resources.getString(R.string.applock_biometric_recover_vault_title),
+                    subtitle = resources.getString(R.string.applock_biometric_recover_vault_subtitle),
+                    negativeButtonText =
+                        resources.getString(
+                            if (isPinConfigured) {
+                                R.string.applock_gate_pin_cta
+                            } else {
+                                R.string.applock_biometric_negative_cancel
+                            },
+                        ),
+                    allowDeviceCredentialFallback = true,
+                ),
+            onActivityUnavailable = {
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT,
+                    isPinConfigured = isPinConfigured,
+                    fallbackPrompt =
+                        resources.getString(R.string.applock_recover_vault_biometrics_unavailable_pin_prompt),
+                    fallbackFeedback = resources.getString(R.string.applock_recover_vault_verification_unavailable),
+                )
+            },
+            onResult = { result -> handleRecoverHiddenVaultResult(result, isPinConfigured) },
         )
     }
 
@@ -296,36 +339,56 @@ private class AppLockRouteController(
     }
 
     fun submitPinForUnlock(pin: CharArray) {
-        if (activePinPurpose == AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE) {
-            orchestrator.submitPin(
-                pin = pin,
-                verify = authSessionManager::unlockVaultWithPin,
-                onSuccess = {
-                    pinError = null
-                    pinPrompt = null
-                    updateFeedback(null)
-                    activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
-                },
-                onFailure = {
-                    pinError = resources.getString(R.string.applock_pin_incorrect_error)
-                },
-            )
-            return
+        when (activePinPurpose) {
+            AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE -> {
+                orchestrator.submitPin(
+                    pin = pin,
+                    verify = authSessionManager::unlockVaultWithPin,
+                    onSuccess = {
+                        pinError = null
+                        pinPrompt = null
+                        updateFeedback(null)
+                        activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
+                    },
+                    onFailure = {
+                        pinError = resources.getString(R.string.applock_pin_incorrect_error)
+                    },
+                )
+            }
+
+            AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT -> {
+                orchestrator.submitPin(
+                    pin = pin,
+                    verify = authSessionManager::recoverHiddenVaultEntryPointsWithPin,
+                    onSuccess = {
+                        activePinPurpose = null
+                        pinError = null
+                        pinPrompt = null
+                        updateFeedback(resources.getString(R.string.applock_recover_vault_restored_feedback))
+                    },
+                    onFailure = {
+                        pinError = resources.getString(R.string.applock_pin_incorrect_error)
+                    },
+                )
+            }
+
+            else -> {
+                orchestrator.submitPin(
+                    pin = pin,
+                    verify = authSessionManager::verifyPinForAction,
+                    onSuccess = {
+                        authSessionManager.setAppLockEnabled(false)
+                        activePinPurpose = null
+                        pinError = null
+                        pinPrompt = null
+                        updateFeedback(resources.getString(R.string.applock_disabled_feedback))
+                    },
+                    onFailure = {
+                        pinError = resources.getString(R.string.applock_pin_incorrect_error)
+                    },
+                )
+            }
         }
-        orchestrator.submitPin(
-            pin = pin,
-            verify = authSessionManager::verifyPinForAction,
-            onSuccess = {
-                authSessionManager.setAppLockEnabled(false)
-                activePinPurpose = null
-                pinError = null
-                pinPrompt = null
-                updateFeedback(resources.getString(R.string.applock_disabled_feedback))
-            },
-            onFailure = {
-                pinError = resources.getString(R.string.applock_pin_incorrect_error)
-            },
-        )
     }
 
     fun configureNewPin(pin: CharArray) {
@@ -351,7 +414,8 @@ private class AppLockRouteController(
         )
     }
 
-    private fun applyDisableFallback(
+    private fun applyPinFallback(
+        purpose: AppLockPinSheetPurpose,
         isPinConfigured: Boolean,
         fallbackPrompt: String,
         fallbackFeedback: String,
@@ -359,7 +423,7 @@ private class AppLockRouteController(
         if (isPinConfigured) {
             pinError = null
             pinPrompt = fallbackPrompt
-            activePinPurpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK
+            activePinPurpose = purpose
         } else {
             updateFeedback(fallbackFeedback, AppLockFeedbackSeverity.ERROR)
         }
@@ -380,24 +444,68 @@ private class AppLockRouteController(
             }
 
             VaultBiometricAuthResult.Unavailable ->
-                applyDisableFallback(
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK,
                     isPinConfigured = isPinConfigured,
                     fallbackPrompt = resources.getString(R.string.applock_disable_biometrics_unavailable_pin_prompt),
                     fallbackFeedback = resources.getString(R.string.applock_biometrics_unavailable_device),
                 )
 
             VaultBiometricAuthResult.Cancelled ->
-                applyDisableFallback(
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK,
                     isPinConfigured = isPinConfigured,
                     fallbackPrompt = resources.getString(R.string.applock_disable_biometrics_cancelled_pin_prompt),
                     fallbackFeedback = resources.getString(R.string.applock_disable_verification_cancelled),
                 )
 
             is VaultBiometricAuthResult.Failed ->
-                applyDisableFallback(
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK,
                     isPinConfigured = isPinConfigured,
                     fallbackPrompt = resources.getString(R.string.applock_disable_biometrics_failed_pin_prompt),
                     fallbackFeedback = resources.getString(R.string.applock_disable_verification_failed),
+                )
+        }
+    }
+
+    private fun handleRecoverHiddenVaultResult(
+        result: VaultBiometricAuthResult,
+        isPinConfigured: Boolean,
+    ) {
+        when (result) {
+            VaultBiometricAuthResult.Succeeded -> {
+                authSessionManager.recoverHiddenVaultEntryPointsAfterBiometricVerification()
+                activePinPurpose = null
+                pinError = null
+                pinPrompt = null
+                updateFeedback(resources.getString(R.string.applock_recover_vault_restored_feedback))
+            }
+
+            VaultBiometricAuthResult.Unavailable ->
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT,
+                    isPinConfigured = isPinConfigured,
+                    fallbackPrompt =
+                        resources.getString(R.string.applock_recover_vault_biometrics_unavailable_pin_prompt),
+                    fallbackFeedback = resources.getString(R.string.applock_recover_vault_verification_unavailable),
+                )
+
+            VaultBiometricAuthResult.Cancelled ->
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT,
+                    isPinConfigured = isPinConfigured,
+                    fallbackPrompt =
+                        resources.getString(R.string.applock_recover_vault_biometrics_cancelled_pin_prompt),
+                    fallbackFeedback = resources.getString(R.string.applock_recover_vault_verification_cancelled),
+                )
+
+            is VaultBiometricAuthResult.Failed ->
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT,
+                    isPinConfigured = isPinConfigured,
+                    fallbackPrompt = resources.getString(R.string.applock_recover_vault_biometrics_failed_pin_prompt),
+                    fallbackFeedback = resources.getString(R.string.applock_recover_vault_verification_failed),
                 )
         }
     }
@@ -467,58 +575,6 @@ private class AppLockRouteController(
             pinError = rejectionMessage
         }
     }
-}
-
-private fun launchHiddenVaultRecoveryAuth(
-    orchestrator: VaultAuthOrchestrator,
-    authSessionManager: VaultAuthSessionManager,
-    resources: Resources,
-    onFeedback: (String, AppLockFeedbackSeverity) -> Unit,
-) {
-    orchestrator.authenticateWithBiometrics(
-        request =
-            VaultBiometricPromptRequest(
-                title = resources.getString(R.string.applock_biometric_recover_vault_title),
-                subtitle = resources.getString(R.string.applock_biometric_recover_vault_subtitle),
-                negativeButtonText = resources.getString(R.string.applock_biometric_negative_cancel),
-                allowDeviceCredentialFallback = true,
-            ),
-        onActivityUnavailable = {
-            onFeedback(
-                resources.getString(R.string.applock_recover_vault_verification_unavailable),
-                AppLockFeedbackSeverity.ERROR,
-            )
-        },
-        onResult = { result ->
-            when (result) {
-                VaultBiometricAuthResult.Succeeded -> {
-                    authSessionManager.recoverHiddenVaultEntryPointsAfterBiometricVerification()
-                    onFeedback(
-                        resources.getString(R.string.applock_recover_vault_restored_feedback),
-                        AppLockFeedbackSeverity.INFO,
-                    )
-                }
-
-                VaultBiometricAuthResult.Unavailable ->
-                    onFeedback(
-                        resources.getString(R.string.applock_recover_vault_verification_unavailable),
-                        AppLockFeedbackSeverity.ERROR,
-                    )
-
-                VaultBiometricAuthResult.Cancelled ->
-                    onFeedback(
-                        resources.getString(R.string.applock_recover_vault_verification_cancelled),
-                        AppLockFeedbackSeverity.ERROR,
-                    )
-
-                is VaultBiometricAuthResult.Failed ->
-                    onFeedback(
-                        resources.getString(R.string.applock_recover_vault_verification_failed),
-                        AppLockFeedbackSeverity.ERROR,
-                    )
-            }
-        },
-    )
 }
 
 private fun describeInitialBootstrapBlockedReason(
@@ -601,12 +657,7 @@ fun AppLockRoute(
             },
             onSetupPinClick = { controller.onSetupPinClick(isVaultUnlocked, isPinConfigured) },
             onRecoverHiddenVaultAccessClick = {
-                launchHiddenVaultRecoveryAuth(
-                    orchestrator = orchestrator,
-                    authSessionManager = authSessionManager,
-                    resources = latestResources.value,
-                    onFeedback = controller::updateFeedback,
-                )
+                controller.onRecoverHiddenVaultAccessClick(isPinConfigured)
             },
         )
 
@@ -634,6 +685,8 @@ fun AppLockRoute(
                             AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE,
                             AppLockPinSheetPurpose.CONFIGURE_PIN,
                             -> controller.authenticateToConfigurePin(isPinConfigured)
+                            AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT ->
+                                controller.authenticateToRecoverHiddenVault(isPinConfigured)
                         }
                     },
                     onSubmitPinForUnlock = controller::submitPinForUnlock,
@@ -680,6 +733,15 @@ private fun rememberAppLockPinSheetStrings(
             } else {
                 defaultStrings
             }
+
+        AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT ->
+            defaultStrings.copy(
+                titleEnter = stringResource(R.string.applock_pin_sheet_recover_vault_title),
+                subtitleEnter =
+                    pinPrompt?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.applock_pin_sheet_recover_vault_subtitle),
+                submitUnlock = stringResource(R.string.applock_pin_sheet_recover_vault_submit),
+            )
     }
 }
 

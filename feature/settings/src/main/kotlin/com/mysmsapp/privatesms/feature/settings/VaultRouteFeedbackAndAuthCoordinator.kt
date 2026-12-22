@@ -288,6 +288,8 @@ internal class VaultRouteAuthCoordinator(
         private set
     var pendingEmptyBinAfterUnlockSource by mutableStateOf<VaultSettingsDestination?>(null)
         private set
+    var pendingRemoveDecoyPinConfirmation by mutableStateOf(false)
+        private set
     var isVerifyingPin by mutableStateOf(false)
         private set
     var remainingThrottleSeconds by mutableLongStateOf(0L)
@@ -300,6 +302,7 @@ internal class VaultRouteAuthCoordinator(
         showPinSheet = visible
         if (visible) {
             showDecoyPinSheet = false
+            pendingRemoveDecoyPinConfirmation = false
         }
         isVerifyingPin = false
     }
@@ -309,6 +312,7 @@ internal class VaultRouteAuthCoordinator(
         showDecoyPinSheet = visible && authSessionManager.isUnlocked.value
         if (showDecoyPinSheet) {
             showPinSheet = false
+            pendingRemoveDecoyPinConfirmation = false
             feedback.dismissAuthFeedback()
         }
         isVerifyingPin = false
@@ -375,6 +379,24 @@ internal class VaultRouteAuthCoordinator(
         }
     }
 
+    fun requestRemoveDecoyPin() {
+        authSessionManager.onVaultUserInteraction()
+        if (!authSessionManager.isUnlocked.value) {
+            feedback.showErrorFeedback(strings.decoyPinSaveErrorMsg)
+            return
+        }
+        pendingRemoveDecoyPinConfirmation = true
+    }
+
+    fun dismissRemoveDecoyPinConfirmation() {
+        pendingRemoveDecoyPinConfirmation = false
+    }
+
+    fun confirmRemoveDecoyPin() {
+        pendingRemoveDecoyPinConfirmation = false
+        removeDecoyPin()
+    }
+
     fun removeDecoyPin() {
         authSessionManager.onVaultUserInteraction()
         if (!authSessionManager.isUnlocked.value) {
@@ -397,6 +419,7 @@ internal class VaultRouteAuthCoordinator(
     fun onDestinationChanged() {
         pendingEmptyBinSource = null
         pendingEmptyBinAfterUnlockSource = null
+        pendingRemoveDecoyPinConfirmation = false
     }
 
     fun onVaultLocked(
@@ -406,6 +429,7 @@ internal class VaultRouteAuthCoordinator(
     ) {
         pendingPinSetupAfterAuth = false
         pendingEmptyBinAfterUnlockSource = null
+        pendingRemoveDecoyPinConfirmation = false
         showDecoyPinSheet = false
         if (hasPinStorageReadError || (!isPinConfigured && !canBootstrapInitialPin)) {
             setPinSheetVisible(false)

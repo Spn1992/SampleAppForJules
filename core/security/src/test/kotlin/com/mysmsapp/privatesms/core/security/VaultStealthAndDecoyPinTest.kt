@@ -217,6 +217,78 @@ class VaultStealthAndDecoyPinTest {
         assertFalse(reloaded.isHideVaultEntryPointsEnabled.value)
     }
 
+    @Test
+    fun `recoverHiddenVaultEntryPointsWithPin restores visibility without unlocking vault and zeroizes input`() {
+        val dir = File(tempDir, "recover_stealth_pin_store").apply { mkdirs() }
+        val wrappingKey = testWrappingKey()
+        val store = KeystoreVaultPinStore(noBackupDir = dir, wrappingKeyProvider = { wrappingKey })
+        val session = VaultAuthSessionManager(pbkdf2Iterations = 10_000, pinStore = store)
+
+        session.unlockVaultWithBiometricSuccess()
+        session.configureVaultPin("1234".toCharArray())
+        session.setHideVaultEntryPoints(true)
+        session.lockVaultSession()
+        assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+        assertTrue(session.isHideVaultEntryPointsEnabled.value)
+
+        val pinInput = "1234".toCharArray()
+        assertTrue(session.recoverHiddenVaultEntryPointsWithPin(pinInput))
+        assertTrue(pinInput.all { it == '\u0000' })
+        assertFalse(session.isHideVaultEntryPointsEnabled.value)
+        assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+        assertFalse(session.isUnlocked.value)
+
+        val reloaded =
+            VaultAuthSessionManager(
+                pbkdf2Iterations = 10_000,
+                pinStore = KeystoreVaultPinStore(noBackupDir = dir, wrappingKeyProvider = { wrappingKey }),
+            )
+        assertFalse(reloaded.isHideVaultEntryPointsEnabled.value)
+        assertEquals(VaultSessionMode.LOCKED, reloaded.vaultSessionMode.value)
+    }
+
+    @Test
+    fun `recoverHiddenVaultEntryPointsWithPin rejects decoy PIN with throttling and enforces active lockout`() {
+        val clock = MutableClock(10_000L)
+        val session =
+            VaultAuthSessionManager(
+                clockMillis = { clock.now },
+                pbkdf2Iterations = 10_000,
+            )
+
+        session.unlockVaultWithBiometricSuccess()
+        session.configureVaultPin("1234".toCharArray())
+        session.configureDecoyVaultPin("9999".toCharArray())
+        session.setHideVaultEntryPoints(true)
+        session.lockVaultSession()
+
+        // Decoy PIN must fail verification, count toward normal throttling, zeroize input, and keep stealth active.
+        val decoyInput = "9999".toCharArray()
+        assertFalse(session.recoverHiddenVaultEntryPointsWithPin(decoyInput))
+        assertTrue(decoyInput.all { it == '\u0000' })
+        assertTrue(session.isHideVaultEntryPointsEnabled.value)
+        assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+        assertFalse(session.isUnlocked.value)
+        assertEquals(1, session.failedAttempts.value)
+        assertTrue(session.isThrottled())
+
+        // While throttled, even the valid primary PIN must be rejected and zeroized.
+        val throttledPrimaryInput = "1234".toCharArray()
+        assertFalse(session.recoverHiddenVaultEntryPointsWithPin(throttledPrimaryInput))
+        assertTrue(throttledPrimaryInput.all { it == '\u0000' })
+        assertTrue(session.isHideVaultEntryPointsEnabled.value)
+        assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+
+        // Once throttle expires, primary PIN succeeds without unlocking Private Vault.
+        clock.now += session.remainingThrottleMillis() + 1_000L
+        assertFalse(session.isThrottled())
+        assertTrue(session.recoverHiddenVaultEntryPointsWithPin("1234".toCharArray()))
+        assertFalse(session.isHideVaultEntryPointsEnabled.value)
+        assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+        assertFalse(session.isUnlocked.value)
+        assertEquals(0, session.failedAttempts.value)
+    }
+
     private class MutableClock(
         var now: Long,
     )
