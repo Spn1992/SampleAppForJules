@@ -144,3 +144,49 @@ class RetentionPreferencesStore
                 )
         }
     }
+
+/**
+ * Persists the user's default preference for hiding Passbook balances on open inside encrypted
+ * `AppMetadataDao`. Defaults to `false` until explicitly enabled.
+ */
+@Singleton
+class PassbookPrivacyPreferencesStore
+    @Inject
+    constructor(
+        private val appMetadataDao: AppMetadataDao,
+    ) {
+        fun observeHideBalancesDefault(): Flow<Boolean> =
+            appMetadataDao
+                .observeByKey(KEY_PASSBOOK_HIDE_BALANCES_DEFAULT)
+                .map { entity ->
+                    entity
+                        ?.metadataValue
+                        ?.trim()
+                        ?.lowercase()
+                        ?.toBooleanStrictOrNull() ?: false
+                }.distinctUntilChanged()
+
+        suspend fun getHideBalancesDefault(): Boolean =
+            appMetadataDao
+                .getByKey(KEY_PASSBOOK_HIDE_BALANCES_DEFAULT)
+                ?.metadataValue
+                ?.trim()
+                ?.lowercase()
+                ?.toBooleanStrictOrNull()
+                ?: false
+
+        suspend fun setHideBalancesDefault(
+            enabled: Boolean,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            appMetadataDao.upsertValue(
+                key = KEY_PASSBOOK_HIDE_BALANCES_DEFAULT,
+                value = enabled.toString(),
+                nowMillis = nowMillis,
+            )
+        }
+
+        companion object {
+            const val KEY_PASSBOOK_HIDE_BALANCES_DEFAULT = "passbook_hide_balances_default"
+        }
+    }

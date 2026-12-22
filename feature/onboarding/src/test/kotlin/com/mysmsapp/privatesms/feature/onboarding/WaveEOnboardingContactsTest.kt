@@ -140,14 +140,14 @@ class WaveEOnboardingContactsTest {
 
             assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
             assertEquals(
-                OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 4)),
+                OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 5)),
                 vm.uiState.value.stepLabel,
             )
 
             vm.onSkipNotificationsClicked()
             assertEquals(OnboardingStep.CONTACTS, vm.uiState.value.step)
             assertEquals(
-                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(3, 4)),
+                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(3, 5)),
                 vm.uiState.value.stepLabel,
             )
 
@@ -162,18 +162,26 @@ class WaveEOnboardingContactsTest {
             assertEquals(1, contacts.clearCacheCount)
             assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
             assertEquals(
-                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(4, 4)),
+                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(4, 5)),
                 vm.uiState.value.stepLabel,
             )
             assertEquals(0, store.completedCount)
 
             vm.onSkipBackupRestoreClicked()
+            assertEquals(OnboardingStep.QUICK_SETUP, vm.uiState.value.step)
+            assertEquals(
+                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(5, 5)),
+                vm.uiState.value.stepLabel,
+            )
+            assertEquals(0, store.completedCount)
+
+            vm.onSkipQuickSetupClicked()
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
             assertEquals(1, store.completedCount)
         }
 
     @Test
-    fun `skipping contacts step advances to backup restore and completes onboarding when skipped`() =
+    fun `skipping contacts step advances to backup restore, then quick setup, and completes onboarding when skipped`() =
         runTest {
             val store = FakeOnboardingStore()
             val contacts = FakeContactsResolver(permissionGranted = false)
@@ -196,6 +204,10 @@ class WaveEOnboardingContactsTest {
             assertEquals(0, store.completedCount)
 
             vm.onSkipBackupRestoreClicked()
+            assertEquals(OnboardingStep.QUICK_SETUP, vm.uiState.value.step)
+            assertEquals(0, store.completedCount)
+
+            vm.onSkipQuickSetupClicked()
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
             assertEquals(1, store.completedCount)
         }
@@ -220,6 +232,10 @@ class WaveEOnboardingContactsTest {
             assertEquals(0, store.completedCount)
 
             vm.onSkipBackupRestoreClicked()
+            assertEquals(OnboardingStep.QUICK_SETUP, vm.uiState.value.step)
+            assertEquals(0, store.completedCount)
+
+            vm.onSkipQuickSetupClicked()
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
             assertEquals(1, store.completedCount)
         }

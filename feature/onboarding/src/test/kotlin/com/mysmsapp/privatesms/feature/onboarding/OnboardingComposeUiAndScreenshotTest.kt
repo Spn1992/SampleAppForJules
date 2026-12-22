@@ -115,7 +115,7 @@ class OnboardingComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
 
         // Verify Stitch design elements & copy
-        composeRule.onNodeWithText("Step 2 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 6").assertIsDisplayed()
         composeRule.onNodeWithText("Offline & Private").assertIsDisplayed()
         composeRule.onNodeWithText("Unlock default SMS access").assertIsDisplayed()
         composeRule.onNodeWithText("Triggered SMS role prompt").assertIsDisplayed()
@@ -184,7 +184,7 @@ class OnboardingComposeUiAndScreenshotTest {
         // Capture screenshot 3: Explanation screen
         uiState = uiState.copy(step = OnboardingStep.EXPLANATION)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Step 1 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 1 of 6").assertIsDisplayed()
         composeRule.onNodeWithText("Extra unlock step needed (Android 14)").assertIsDisplayed()
         composeRule.onNodeWithText("Sideloaded APK detected (Android 34)").assertDoesNotExist()
         saveDecorScreenshot("onboarding_step1_role_explanation.png")
@@ -197,14 +197,14 @@ class OnboardingComposeUiAndScreenshotTest {
                 requiresRuntimeNotificationPrompt = true,
             )
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Step 3 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 6").assertIsDisplayed()
         composeRule.onNodeWithTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON).assertIsDisplayed()
         saveDecorScreenshot("onboarding_step3_notifications.png")
 
         // Capture screenshot 5: Optional Contacts screen with back navigation and fast exit
         uiState = uiState.copy(step = OnboardingStep.CONTACTS)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Step 4 of 5 · Optional").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 6 · Optional").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Go back").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON).assertIsDisplayed().performClick()
         assertTrue(backFromContactsClicks.get() == 1)
@@ -214,11 +214,21 @@ class OnboardingComposeUiAndScreenshotTest {
         // Capture screenshot 6: Optional Backup/Restore screen with back navigation and fast exit
         uiState = uiState.copy(step = OnboardingStep.BACKUP_RESTORE)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Step 5 of 5 · Optional").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 5 of 6 · Optional").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Go back").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Skip & open inbox").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip for now").assertIsDisplayed()
+        composeRule.onNodeWithTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON).assertIsDisplayed()
         assertTrue(backFromBackupClicks.get() == 1)
         saveDecorScreenshot("onboarding_step5_backup_restore.png")
+
+        // Capture screenshot 7: Optional Quick Setup screen
+        uiState = uiState.copy(step = OnboardingStep.QUICK_SETUP)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Step 6 of 6 · Optional").assertIsDisplayed()
+        composeRule.onNodeWithText("Quick setup").assertIsDisplayed()
+        composeRule.onNodeWithTag(OnboardingTestTags.QUICK_SETUP_FINISH_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(OnboardingTestTags.QUICK_SETUP_SKIP_BUTTON).assertIsDisplayed()
+        saveDecorScreenshot("onboarding_step6_quick_setup.png")
     }
 
     private fun saveDecorScreenshot(fileName: String) {

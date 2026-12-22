@@ -137,15 +137,15 @@ class WaveR2OnboardingStringsTest {
         val standardSource = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2)
 
         assertEquals(
-            "Step 1 of 5",
+            "Step 1 of 6",
             OnboardingUiState(step = OnboardingStep.EXPLANATION, installSource = guardedSource).stepLabel.resolve(context),
         )
         assertEquals(
-            "Step 2 of 4",
+            "Step 2 of 5",
             OnboardingUiState(step = OnboardingStep.NOTIFICATIONS, installSource = standardSource).stepLabel.resolve(context),
         )
         assertEquals(
-            "Step 2 of 3",
+            "Step 2 of 4",
             OnboardingUiState(
                 step = OnboardingStep.NOTIFICATIONS,
                 installSource = standardSource,
@@ -153,12 +153,16 @@ class WaveR2OnboardingStringsTest {
             ).stepLabel.resolve(context),
         )
         assertEquals(
-            "Step 3 of 4 · Optional",
+            "Step 3 of 5 · Optional",
             OnboardingUiState(step = OnboardingStep.CONTACTS, installSource = standardSource).stepLabel.resolve(context),
         )
         assertEquals(
-            "Step 4 of 4 · Optional",
+            "Step 4 of 5 · Optional",
             OnboardingUiState(step = OnboardingStep.BACKUP_RESTORE, installSource = standardSource).stepLabel.resolve(context),
+        )
+        assertEquals(
+            "Step 5 of 5 · Optional",
+            OnboardingUiState(step = OnboardingStep.QUICK_SETUP, installSource = standardSource).stepLabel.resolve(context),
         )
     }
 

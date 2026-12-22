@@ -103,7 +103,7 @@ class WaveAm2OnboardingBackupRestoreTest {
             vm.onSkipNotificationsClicked()
             assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
             assertEquals(
-                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(3, 3)),
+                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(3, 4)),
                 vm.uiState.value.stepLabel,
             )
             assertFalse(store.isOnboardingCompletedSync())
@@ -123,9 +123,15 @@ class WaveAm2OnboardingBackupRestoreTest {
             vm.onForegroundResume()
             assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
 
-            // Completing restore finalizes onboarding and starts inbox sorting
+            // Completing restore advances to optional QUICK_SETUP before completing onboarding
+            vm.onBackupRestoreCompleted()
+            assertEquals(OnboardingStep.QUICK_SETUP, vm.uiState.value.step)
+            assertFalse(store.isOnboardingCompletedSync())
+            assertEquals(0, sorter.startSortCount)
+
+            // Finishing quick setup finalizes onboarding and starts inbox sorting
             vm.effects.test {
-                vm.onBackupRestoreCompleted()
+                vm.onFinishQuickSetupClicked()
                 assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
             }
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
@@ -134,7 +140,7 @@ class WaveAm2OnboardingBackupRestoreTest {
         }
 
     @Test
-    fun `skipping backup restore completes onboarding, starts inbox sort, and navigates to inbox`() =
+    fun `skipping backup restore advances to quick setup and skipping quick setup opens inbox`() =
         runTest {
             val store = FakeOnboardingStore()
             val sorter = FakeInboxSorter()
@@ -149,8 +155,13 @@ class WaveAm2OnboardingBackupRestoreTest {
             vm.onSkipNotificationsClicked()
             assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
 
+            vm.onSkipBackupRestoreClicked()
+            assertEquals(OnboardingStep.QUICK_SETUP, vm.uiState.value.step)
+            assertFalse(store.isOnboardingCompletedSync())
+            assertEquals(0, sorter.startSortCount)
+
             vm.effects.test {
-                vm.onSkipBackupRestoreClicked()
+                vm.onSkipQuickSetupClicked()
                 assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
             }
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
@@ -191,7 +202,7 @@ class WaveAm2OnboardingBackupRestoreTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Step 4 of 4 · Optional").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 5 · Optional").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Go back").assertIsDisplayed()
         composeRule.onNodeWithText("Encrypted .psmsbak archives").assertIsDisplayed()
         composeRule.onNodeWithText("SMS Backup & Restore .xml import").assertIsDisplayed()
@@ -243,7 +254,7 @@ class WaveAm2OnboardingBackupRestoreTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Step 4 of 4 · Optional").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 5 · Optional").assertIsDisplayed()
         composeRule.onNodeWithText("Encrypted .psmsbak archives").assertIsDisplayed()
         composeRule.onNodeWithText("SMS Backup & Restore .xml import").assertIsDisplayed()
         composeRule.onNodeWithText("Google Drive encrypted restore").assertIsDisplayed()

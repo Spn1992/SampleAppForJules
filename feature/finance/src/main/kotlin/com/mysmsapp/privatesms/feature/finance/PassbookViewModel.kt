@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -1466,6 +1467,7 @@ class PassbookViewModel(
     private val reminderScheduleDao: ReminderScheduleDao? = null,
     private val ledgerDebounceMillis: Long = DEFAULT_LEDGER_DEBOUNCE_MILLIS,
     private val recurringCommitmentStore: PassbookRecurringCommitmentStore = InMemoryPassbookRecurringCommitmentStore(),
+    private val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -1478,6 +1480,7 @@ class PassbookViewModel(
         customCategoryStore: PassbookCustomCategoryStore,
         reminderScheduleDao: ReminderScheduleDao,
         recurringCommitmentStore: PassbookRecurringCommitmentStore,
+        passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -1492,6 +1495,7 @@ class PassbookViewModel(
         reminderScheduleDao = reminderScheduleDao,
         ledgerDebounceMillis = DEFAULT_LEDGER_DEBOUNCE_MILLIS,
         recurringCommitmentStore = recurringCommitmentStore,
+        passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
     )
 
     private data class LedgerTimeConfig(
@@ -1550,6 +1554,9 @@ class PassbookViewModel(
 
     @Volatile
     private var latestPersistedSnapshot: PersistedLedgerSnapshot? = null
+
+    @Volatile
+    private var hasManualHideBalancesToggle: Boolean = false
 
     private val baseSummaryGeneration = AtomicLong(0L)
     private val initialEmptyBaseSummary = PassbookUiState.empty().summary
@@ -1630,10 +1637,28 @@ class PassbookViewModel(
     init {
         observeAuthState()
         observeAuxiliaryStores()
+        observePassbookPrivacyPreferences()
         observeLocalSummaryAdjustments()
         observeCardBillReminders()
         if (repository != null) {
             startObservingLedger()
+        }
+    }
+
+    private fun observePassbookPrivacyPreferences() {
+        val store = passbookPrivacyPreferencesStore ?: return
+        viewModelScope.launch {
+            store.observeHideBalancesDefault().collect { hideByDefault ->
+                if (!hasManualHideBalancesToggle) {
+                    _uiState.update { current ->
+                        if (current.hideBalances == hideByDefault) {
+                            current
+                        } else {
+                            current.copy(hideBalances = hideByDefault)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2177,6 +2202,7 @@ class PassbookViewModel(
     }
 
     fun toggleHideBalances() {
+        hasManualHideBalancesToggle = true
         _uiState.update { it.copy(hideBalances = !it.hideBalances) }
     }
 
