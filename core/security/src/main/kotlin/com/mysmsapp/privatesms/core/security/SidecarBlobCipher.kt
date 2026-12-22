@@ -152,6 +152,42 @@ object SidecarBlobCipher {
         keyBase64: String,
         expectedSha256Hex: String,
         originBackupId: UUID,
+    ): Long =
+        decryptAndVerifyBlob(
+            ciphertextInput = ciphertextInput,
+            plaintextOutput = plaintextOutput,
+            keyBase64 = keyBase64,
+            expectedSha256Hex = expectedSha256Hex,
+            originBackupId = originBackupId,
+        )
+
+    /**
+     * Streams and authenticates [ciphertextInput] using the per-blob [keyBase64] and AAD bound to
+     * ([expectedSha256Hex], [originBackupId]), verifying the resulting plaintext SHA-256 equals
+     * [expectedSha256Hex] while discarding decrypted bytes in memory so zero plaintext touches disk.
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun verifyBlob(
+        ciphertextInput: InputStream,
+        keyBase64: String,
+        expectedSha256Hex: String,
+        originBackupId: UUID,
+    ): Long =
+        decryptAndVerifyBlob(
+            ciphertextInput = ciphertextInput,
+            plaintextOutput = null,
+            keyBase64 = keyBase64,
+            expectedSha256Hex = expectedSha256Hex,
+            originBackupId = originBackupId,
+        )
+
+    @Throws(IOException::class, GeneralSecurityException::class)
+    private fun decryptAndVerifyBlob(
+        ciphertextInput: InputStream,
+        plaintextOutput: OutputStream?,
+        keyBase64: String,
+        expectedSha256Hex: String,
+        originBackupId: UUID,
     ): Long {
         TinkInitializer.ensureRegistered()
         val canonicalHash = validateSha256Hex(expectedSha256Hex)
@@ -186,23 +222,19 @@ object SidecarBlobCipher {
         val aad = buildAssociatedData(canonicalHash, originBackupId)
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
-        var plaintextBytes = 0L
 
-        try {
-            streamingAead.newDecryptingStream(ciphertextInput, aad).use { decryptingStream ->
-                while (true) {
-                    val read = decryptingStream.read(buffer)
-                    if (read < 0) break
-                    if (read == 0) continue
-                    digest.update(buffer, 0, read)
-                    plaintextOutput.write(buffer, 0, read)
-                    plaintextBytes += read
-                }
+        val plaintextBytes =
+            try {
+                streamingAead
+                    .newDecryptingStream(ciphertextInput, aad)
+                    .use { decryptingStream ->
+                        streamDecryptAndDigest(decryptingStream, plaintextOutput, buffer, digest)
+                    }.also {
+                        plaintextOutput?.flush()
+                    }
+            } finally {
+                SecretMemory.zeroize(buffer)
             }
-            plaintextOutput.flush()
-        } finally {
-            SecretMemory.zeroize(buffer)
-        }
 
         val actualHash = digest.digest().toHexLower()
         if (!SecretMemory.constantTimeEquals(
@@ -215,6 +247,24 @@ object SidecarBlobCipher {
             )
         }
 
+        return plaintextBytes
+    }
+
+    private fun streamDecryptAndDigest(
+        decryptingStream: InputStream,
+        plaintextOutput: OutputStream?,
+        buffer: ByteArray,
+        digest: MessageDigest,
+    ): Long {
+        var plaintextBytes = 0L
+        while (true) {
+            val read = decryptingStream.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            digest.update(buffer, 0, read)
+            plaintextOutput?.write(buffer, 0, read)
+            plaintextBytes += read
+        }
         return plaintextBytes
     }
 

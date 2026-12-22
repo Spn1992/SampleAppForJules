@@ -257,9 +257,12 @@ class WaveN137BackupVerifyHistoryAlertsTest {
             val verifyResult = orchestrator.verifyLatestBackup(verifyEpoch)
 
             assertEquals(backupReport.safResult.writtenEntry.name, verifyResult.verifiedEntry.name)
-            assertEquals(verifyEpoch, repo.getSafFolderConfig()?.lastVerifiedEpochMs)
+            assertEquals(backupEpoch, verifyResult.archiveCreatedAtEpochMs)
+            assertEquals(0, verifyResult.verifiedBlobCount)
+            assertEquals(backupEpoch, repo.getSafFolderConfig()?.lastVerifiedEpochMs)
 
             val historyAfterSuccess = repo.getBackupRunHistory()
+            assertEquals(verifyEpoch, historyAfterSuccess.first().timestampEpochMs)
             assertEquals(BackupRunTrigger.VERIFY, historyAfterSuccess.first().trigger)
             assertEquals(BackupRunOutcome.SUCCESS, historyAfterSuccess.first().outcome)
             assertEquals(verifyResult.verifiedEntry.sizeBytes, historyAfterSuccess.first().archiveSizeBytes)
