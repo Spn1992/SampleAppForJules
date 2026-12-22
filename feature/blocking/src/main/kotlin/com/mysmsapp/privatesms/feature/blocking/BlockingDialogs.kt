@@ -40,6 +40,7 @@ internal val BlockingRuleKind.labelRes: Int
             BlockingRuleKind.WILDCARD -> R.string.blocking_rule_type_wildcard
             BlockingRuleKind.NON_NUMERIC -> R.string.blocking_rule_type_non_numeric
             BlockingRuleKind.INTERNATIONAL_PREFIX -> R.string.blocking_rule_type_intl_prefix
+            BlockingRuleKind.REGEX -> R.string.blocking_rule_type_regex
         }
 
 internal val BlockingRuleKind.placeholderRes: Int?
@@ -51,6 +52,7 @@ internal val BlockingRuleKind.placeholderRes: Int?
             BlockingRuleKind.KEYWORD -> R.string.blocking_placeholder_keyword
             BlockingRuleKind.WILDCARD -> R.string.blocking_placeholder_wildcard
             BlockingRuleKind.INTERNATIONAL_PREFIX -> R.string.blocking_placeholder_intl_prefix
+            BlockingRuleKind.REGEX -> R.string.blocking_placeholder_regex
             BlockingRuleKind.NON_NUMERIC -> null
         }
 
@@ -59,6 +61,7 @@ internal val BlockingRuleKind.helperHintRes: Int?
         when (this) {
             BlockingRuleKind.WILDCARD -> R.string.blocking_hint_wildcard
             BlockingRuleKind.INTERNATIONAL_PREFIX -> R.string.blocking_hint_intl_prefix
+            BlockingRuleKind.REGEX -> R.string.blocking_hint_regex
             else -> null
         }
 

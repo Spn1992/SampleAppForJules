@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -120,8 +121,8 @@ class WaveAw2BlockingQuarantineTest {
         composeRule.setContent {
             MySmsTheme {
                 UnknownSenderQuarantineCard(
-                    enabled = false,
-                    onToggle = {},
+                    mode = UnknownSenderQuarantineMode.OFF,
+                    onSelectMode = {},
                     isContactsPermissionGranted = false,
                 )
             }

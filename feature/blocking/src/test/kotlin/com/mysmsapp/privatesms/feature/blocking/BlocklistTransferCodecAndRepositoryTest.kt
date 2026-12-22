@@ -56,12 +56,13 @@ class BlocklistTransferCodecAndRepositoryTest {
             repository.addRule(BlockingRuleKind.WILDCARD, "+1800*", nowEpochMillis = 5_000L)
             repository.addRule(BlockingRuleKind.NON_NUMERIC, "", nowEpochMillis = 6_000L)
             repository.addRule(BlockingRuleKind.INTERNATIONAL_PREFIX, "+44", nowEpochMillis = 7_000L)
+            repository.addRule(BlockingRuleKind.REGEX, "promo\\d+", nowEpochMillis = 7_500L)
             repository.addTrustedSender("+919900112233", nowEpochMillis = 8_000L)
             repository.addTrustedSender("HDFCBK", nowEpochMillis = 9_000L)
 
             val snapshotRules = repository.getAllRulesSnapshot()
             val snapshotTrusted = repository.getTrustedSenders()
-            assertEquals(7, snapshotRules.size)
+            assertEquals(8, snapshotRules.size)
             assertEquals(2, snapshotTrusted.size)
 
             val json =
@@ -73,7 +74,7 @@ class BlocklistTransferCodecAndRepositoryTest {
             val root = JSONObject(json)
             assertEquals(BlocklistTransferCodec.CURRENT_SCHEMA_VERSION, root.getInt("schemaVersion"))
             assertEquals(123_456_789L, root.getLong("exportedAtEpochMillis"))
-            assertEquals(7, root.getJSONArray("blockRules").length())
+            assertEquals(8, root.getJSONArray("blockRules").length())
             assertEquals(2, root.getJSONArray("trustedSenders").length())
 
             val parsedResult =
@@ -84,7 +85,7 @@ class BlocklistTransferCodecAndRepositoryTest {
             assertTrue(parsedResult is BlocklistParseResult.Success)
             val parsed = (parsedResult as BlocklistParseResult.Success).parsed
             assertEquals(BlocklistImportFormat.JSON, parsed.format)
-            assertEquals(7, parsed.rules.size)
+            assertEquals(8, parsed.rules.size)
             assertEquals(BlockingRuleKind.entries.toSet(), parsed.rules.map { it.kind }.toSet())
             assertEquals(2, parsed.trustedSenders.size)
             assertEquals(0, parsed.inFileDuplicateCount)
@@ -98,7 +99,7 @@ class BlocklistTransferCodecAndRepositoryTest {
                 )
             assertEquals(0, previewAgainstSame.mergeCounts.newRulesCount)
             assertEquals(0, previewAgainstSame.mergeCounts.newTrustedSendersCount)
-            assertEquals(9, previewAgainstSame.mergeCounts.duplicateCount)
+            assertEquals(10, previewAgainstSame.mergeCounts.duplicateCount)
         }
 
     @Test

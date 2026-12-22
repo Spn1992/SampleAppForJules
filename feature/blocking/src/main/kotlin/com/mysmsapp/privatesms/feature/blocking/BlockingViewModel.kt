@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -195,6 +196,8 @@ data class BlockingUiState(
     val totalQuarantinedCount: Int? = null,
     val isBlocklistTransferInProgress: Boolean = false,
     val statusBannerTransfer: BlocklistTransferBanner? = null,
+    val unknownSenderQuarantineMode: UnknownSenderQuarantineMode =
+        if (quarantineUnknownSenders) UnknownSenderQuarantineMode.ALL else UnknownSenderQuarantineMode.OFF,
 ) {
     val effectiveFilterKind: BlockingRuleKind?
         get() = selectedRuleKindFilter ?: selectedFilter?.let(BlockingRuleKind::fromBlockRuleType)
@@ -248,7 +251,7 @@ class BlockingViewModel(
     private var previewSnapshotGeneration: Long = 0L
     private var allRules: List<BlockRuleItem> = emptyList()
     private var allQuarantinedMessages: List<QuarantinedMessageItem> = emptyList()
-    private var pendingEnableUnknownSenderQuarantine: Boolean = false
+    private var pendingUnknownSenderQuarantineMode: UnknownSenderQuarantineMode? = null
 
     init {
         _uiState.update {
@@ -453,16 +456,21 @@ class BlockingViewModel(
         observeUnknownSenderPolicyJob =
             viewModelScope.launch {
                 repository
-                    .observeQuarantineUnknownSenders()
-                    .catch { /* keep last known toggle state */ }
-                    .collect { enabled ->
-                        _uiState.update { it.copy(quarantineUnknownSenders = enabled) }
+                    .observeUnknownSenderQuarantineMode()
+                    .catch { /* keep last known mode state */ }
+                    .collect { mode ->
+                        _uiState.update {
+                            it.copy(
+                                quarantineUnknownSenders = mode.isEnabled,
+                                unknownSenderQuarantineMode = mode,
+                            )
+                        }
                     }
             }
     }
 
-    fun requestEnableUnknownSenderQuarantineAfterPermission() {
-        pendingEnableUnknownSenderQuarantine = true
+    fun requestEnableUnknownSenderQuarantineAfterPermission(mode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.ALL) {
+        pendingUnknownSenderQuarantineMode = mode.takeIf { it.isEnabled }
     }
 
     fun refreshContactsPermission() {
@@ -472,11 +480,11 @@ class BlockingViewModel(
             repository.notifyContactsPermissionChanged()
         }
         if (granted) {
-            val shouldEnable = pendingEnableUnknownSenderQuarantine
-            pendingEnableUnknownSenderQuarantine = false
+            val pendingMode = pendingUnknownSenderQuarantineMode
+            pendingUnknownSenderQuarantineMode = null
             clearContactsWarningBannerAndMarkGranted()
-            if (shouldEnable) {
-                persistUnknownSenderQuarantine(enabled = true, hasContacts = true)
+            if (pendingMode != null && pendingMode.isEnabled) {
+                persistUnknownSenderQuarantine(mode = pendingMode, hasContacts = true)
             }
         } else {
             _uiState.update { it.copy(isContactsPermissionGranted = false) }
@@ -489,15 +497,15 @@ class BlockingViewModel(
     ) {
         val effectiveGranted = granted || repository.hasContactsPermission()
         if (effectiveGranted) {
-            val shouldEnable = pendingEnableUnknownSenderQuarantine
-            pendingEnableUnknownSenderQuarantine = false
+            val pendingMode = pendingUnknownSenderQuarantineMode
+            pendingUnknownSenderQuarantineMode = null
             repository.notifyContactsPermissionChanged()
             clearContactsWarningBannerAndMarkGranted()
-            if (shouldEnable) {
-                persistUnknownSenderQuarantine(enabled = true, hasContacts = true)
+            if (pendingMode != null && pendingMode.isEnabled) {
+                persistUnknownSenderQuarantine(mode = pendingMode, hasContacts = true)
             }
         } else {
-            pendingEnableUnknownSenderQuarantine = false
+            pendingUnknownSenderQuarantineMode = null
             _uiState.update {
                 it.copy(
                     isContactsPermissionGranted = false,
@@ -530,16 +538,23 @@ class BlockingViewModel(
     }
 
     fun setQuarantineUnknownSenders(enabled: Boolean) {
+        setUnknownSenderQuarantineMode(
+            if (enabled) UnknownSenderQuarantineMode.ALL else UnknownSenderQuarantineMode.OFF,
+        )
+    }
+
+    fun setUnknownSenderQuarantineMode(mode: UnknownSenderQuarantineMode) {
         val hasContacts = repository.hasContactsPermission()
-        if (!enabled) {
-            pendingEnableUnknownSenderQuarantine = false
-            persistUnknownSenderQuarantine(enabled = false, hasContacts = hasContacts)
+        if (!mode.isEnabled) {
+            pendingUnknownSenderQuarantineMode = null
+            persistUnknownSenderQuarantine(mode = UnknownSenderQuarantineMode.OFF, hasContacts = hasContacts)
             return
         }
         if (!hasContacts) {
             _uiState.update {
                 it.copy(
                     quarantineUnknownSenders = false,
+                    unknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF,
                     isContactsPermissionGranted = false,
                     statusBannerMessage =
                         "Contacts permission is required before unknown senders can be quarantined.",
@@ -552,35 +567,40 @@ class BlockingViewModel(
             }
             return
         }
-        persistUnknownSenderQuarantine(enabled = true, hasContacts = true)
+        persistUnknownSenderQuarantine(mode = mode, hasContacts = true)
     }
 
     private fun persistUnknownSenderQuarantine(
-        enabled: Boolean,
+        mode: UnknownSenderQuarantineMode,
         hasContacts: Boolean,
     ) {
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    repository.setQuarantineUnknownSenders(enabled)
+                    repository.setUnknownSenderQuarantineMode(mode)
                 }
             }.onSuccess {
+                val (bannerMessage, bannerRes) =
+                    when (mode) {
+                        UnknownSenderQuarantineMode.OFF ->
+                            "Unknown-sender quarantine turned off." to
+                                BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_off)
+
+                        UnknownSenderQuarantineMode.LINKS_ONLY ->
+                            "Unknown senders with links will be quarantined for review." to
+                                BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_links_only)
+
+                        UnknownSenderQuarantineMode.ALL ->
+                            "Unknown senders will be quarantined for review." to
+                                BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_on)
+                    }
                 _uiState.update {
                     it.copy(
-                        quarantineUnknownSenders = enabled,
+                        quarantineUnknownSenders = mode.isEnabled,
+                        unknownSenderQuarantineMode = mode,
                         isContactsPermissionGranted = hasContacts,
-                        statusBannerMessage =
-                            if (enabled) {
-                                "Unknown senders will be quarantined for review."
-                            } else {
-                                "Unknown-sender quarantine turned off."
-                            },
-                        statusBannerRes =
-                            if (enabled) {
-                                BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_on)
-                            } else {
-                                BlockingTextResource.Plain(R.string.blocking_status_quarantine_unknown_off)
-                            },
+                        statusBannerMessage = bannerMessage,
+                        statusBannerRes = bannerRes,
                         statusBannerIsError = false,
                     )
                 }
