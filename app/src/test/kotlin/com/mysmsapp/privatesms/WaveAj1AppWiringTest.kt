@@ -222,8 +222,11 @@ class WaveAj1AppWiringTest {
         // 4. OTP clipboard auto-clear delay wired to SensitiveClipboardCopier.copyOtp
         assertTrue(mainActivitySource.contains("autoClearDelaySeconds = otpClipboardAutoClearSeconds"))
 
-        // 5. ConversationMoveRuleScreen wires onToggleSignatureEnabled
-        assertTrue(mainActivitySource.contains("onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled"))
+        // 5. MainActivity delegates to ConversationHostContent, which wires onToggleSignatureEnabled
+        val conversationHostContentSource =
+            File(repoRoot, "app/src/main/kotlin/com/mysmsapp/privatesms/ConversationHostContent.kt").readText()
+        assertTrue(mainActivitySource.contains("ConversationHostContent("))
+        assertTrue(conversationHostContentSource.contains("onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled"))
     }
 
     @Test

@@ -182,3 +182,33 @@ internal class ConversationVaultTrashCoordinator(
         )
     }
 }
+
+/**
+ * Shared internal factory for lazily constructing [ConversationVaultTrashCoordinator] across
+ * activity hosts ([MainActivity] and [BubbleConversationActivity]), preserving the six-argument
+ * wiring and safely guarding against an uninitialized `smsNotificationDispatcher` `lateinit` field.
+ */
+@Suppress("LongParameterList")
+internal fun Context.lazyConversationVaultTrashCoordinator(
+    privateSmsDatabase: () -> Lazy<PrivateSmsDatabase>,
+    vaultTrashStateMachine: () -> Lazy<VaultTrashStateMachine>,
+    telephonySyncReconciler: () -> Lazy<TelephonySyncReconciler>,
+    backgroundInboxSorter: () -> BackgroundInboxSorter,
+    smsNotificationDispatcher: () -> Lazy<SmsNotificationDispatcher>?,
+): kotlin.Lazy<ConversationVaultTrashCoordinator> =
+    lazy {
+        val resolvedDispatcher =
+            try {
+                smsNotificationDispatcher()
+            } catch (_: UninitializedPropertyAccessException) {
+                null
+            }
+        ConversationVaultTrashCoordinator(
+            context = this,
+            privateSmsDatabase = privateSmsDatabase(),
+            vaultTrashStateMachine = vaultTrashStateMachine(),
+            telephonySyncReconciler = telephonySyncReconciler(),
+            backgroundInboxSorter = backgroundInboxSorter(),
+            smsNotificationDispatcher = resolvedDispatcher,
+        )
+    }

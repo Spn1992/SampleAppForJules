@@ -349,7 +349,17 @@ class WaveAp1AppOnboardingWiringTest {
         assertTrue(content.contains("onUnlockFinanceClick = onUnlockFinanceClick"))
         assertTrue(content.contains("onUnlockFinanceClick = launchRemindersFinanceUnlock"))
 
-        // 4. ConversationMoveRuleScreen omitted ViewModel callbacks are wired
+        // 4. MainActivity delegates to ConversationHostContent and required ConversationMoveRuleScreen callbacks are wired
+        assertTrue("MainActivity.kt must delegate to ConversationHostContent", content.contains("ConversationHostContent("))
+        val conversationHostContentSource =
+            File("src/main/kotlin/com/mysmsapp/privatesms/ConversationHostContent.kt")
+                .takeIf { it.exists() }
+                ?: File("app/src/main/kotlin/com/mysmsapp/privatesms/ConversationHostContent.kt")
+        assertTrue(
+            "ConversationHostContent.kt must exist at ${conversationHostContentSource.path}",
+            conversationHostContentSource.exists(),
+        )
+        val conversationHostContent = conversationHostContentSource.readText()
         val requiredConversationCallbacks =
             listOf(
                 "replyDraftStateFlow = conversationViewModel.replyDraftState",
@@ -366,7 +376,7 @@ class WaveAp1AppOnboardingWiringTest {
                 "onShowActionFeedback = conversationViewModel::showActionFeedback",
             )
         for (callback in requiredConversationCallbacks) {
-            assertTrue("MainActivity.kt must wire $callback", content.contains(callback))
+            assertTrue("ConversationHostContent.kt must wire $callback", conversationHostContent.contains(callback))
         }
     }
 }
