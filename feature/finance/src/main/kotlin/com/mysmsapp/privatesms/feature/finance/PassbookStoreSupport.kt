@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import android.os.Build
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
@@ -92,9 +93,9 @@ internal object LegacyPassbookPrefsCleaner {
         runCatching {
             context
                 .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-                .edit()
-                .clear()
-                .commit()
+                .edit(commit = true) {
+                    clear()
+                }
         }
         runCatching {
             context.deleteSharedPreferences(prefsName)

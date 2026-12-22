@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.telephony.custody
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import java.lang.ref.WeakReference
 
@@ -105,20 +106,18 @@ class SharedPreferencesOutboundSmsTrackerStore(
     ) {
         if (trackerKey.isBlank()) return
         runCatching {
-            prefs
-                ?.edit()
-                ?.putString("$SEND_KEY_PREFIX$trackerKey", encodeSendState(state))
-                ?.commit()
+            prefs?.edit(commit = true) {
+                putString("$SEND_KEY_PREFIX$trackerKey", encodeSendState(state))
+            }
         }
     }
 
     override fun removeSendTracker(trackerKey: String) {
         if (trackerKey.isBlank()) return
         runCatching {
-            prefs
-                ?.edit()
-                ?.remove("$SEND_KEY_PREFIX$trackerKey")
-                ?.commit()
+            prefs?.edit(commit = true) {
+                remove("$SEND_KEY_PREFIX$trackerKey")
+            }
         }
     }
 
@@ -140,20 +139,18 @@ class SharedPreferencesOutboundSmsTrackerStore(
     ) {
         if (trackerKey.isBlank()) return
         runCatching {
-            prefs
-                ?.edit()
-                ?.putString("$DELIVERY_KEY_PREFIX$trackerKey", encodeDeliveryState(state))
-                ?.commit()
+            prefs?.edit(commit = true) {
+                putString("$DELIVERY_KEY_PREFIX$trackerKey", encodeDeliveryState(state))
+            }
         }
     }
 
     override fun removeDeliveryTracker(trackerKey: String) {
         if (trackerKey.isBlank()) return
         runCatching {
-            prefs
-                ?.edit()
-                ?.remove("$DELIVERY_KEY_PREFIX$trackerKey")
-                ?.commit()
+            prefs?.edit(commit = true) {
+                remove("$DELIVERY_KEY_PREFIX$trackerKey")
+            }
         }
     }
 
@@ -163,10 +160,9 @@ class SharedPreferencesOutboundSmsTrackerStore(
     ) {
         if (trackerKey.isBlank()) return
         runCatching {
-            failurePrefs
-                ?.edit()
-                ?.putString("$FAILURE_KEY_PREFIX$trackerKey", encodeFailureDetails(details))
-                ?.commit()
+            failurePrefs?.edit(commit = true) {
+                putString("$FAILURE_KEY_PREFIX$trackerKey", encodeFailureDetails(details))
+            }
         }
     }
 
@@ -179,19 +175,18 @@ class SharedPreferencesOutboundSmsTrackerStore(
     override fun removeSendFailure(trackerKey: String) {
         if (trackerKey.isBlank()) return
         runCatching {
-            failurePrefs
-                ?.edit()
-                ?.remove("$FAILURE_KEY_PREFIX$trackerKey")
-                ?.commit()
+            failurePrefs?.edit(commit = true) {
+                remove("$FAILURE_KEY_PREFIX$trackerKey")
+            }
         }
     }
 
     override fun clearAll() {
         runCatching {
-            prefs?.edit()?.clear()?.commit()
+            prefs?.edit(commit = true) { clear() }
         }
         runCatching {
-            failurePrefs?.edit()?.clear()?.commit()
+            failurePrefs?.edit(commit = true) { clear() }
         }
     }
 

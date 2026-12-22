@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import android.content.Context
 import android.content.res.Resources
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.R
@@ -246,10 +247,10 @@ object DriveOAuthRedirectBridge {
             context
                 ?.applicationContext
                 ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                ?.edit()
-                ?.putString(KEY_PENDING_REDIRECT_URI, uriString)
-                ?.putLong(KEY_PENDING_REDIRECT_AT_MS, nowEpochMs)
-                ?.commit()
+                ?.edit(commit = true) {
+                    putString(KEY_PENDING_REDIRECT_URI, uriString)
+                    putLong(KEY_PENDING_REDIRECT_AT_MS, nowEpochMs)
+                }
         }
         _redirectUris.tryEmit(uriString)
     }
@@ -275,11 +276,10 @@ object DriveOAuthRedirectBridge {
                 inMemoryPendingRedirectUri
                     ?: prefs?.getString(KEY_PENDING_REDIRECT_URI, null)
             inMemoryPendingRedirectUri = null
-            prefs
-                ?.edit()
-                ?.remove(KEY_PENDING_REDIRECT_URI)
-                ?.remove(KEY_PENDING_REDIRECT_AT_MS)
-                ?.commit()
+            prefs?.edit(commit = true) {
+                remove(KEY_PENDING_REDIRECT_URI)
+                remove(KEY_PENDING_REDIRECT_AT_MS)
+            }
             uri?.takeIf { it.isNotBlank() }
         }
 

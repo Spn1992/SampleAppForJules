@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
@@ -66,7 +67,7 @@ class SharedPrefsBackupConfigRepository(
                 contentResolver = context.contentResolver,
                 configuredTreeUri = configuredTreeUri,
             )
-            prefs.edit().clear().commit()
+            prefs.edit(commit = true) { clear() }
             credentialStore.clearAll()
             DriveOAuthRedirectBridge.clearPendingRedirect(context)
             BackupDataErasureCleanup.cancelScheduledBackupWork(context)
@@ -79,15 +80,13 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun updateSafFolderConfig(config: SafFolderConfig?) {
-        prefs
-            .edit()
-            .apply {
-                if (config == null) {
-                    remove(KEY_SAF_CONFIG)
-                } else {
-                    putString(KEY_SAF_CONFIG, json.encodeToString(config))
-                }
-            }.apply()
+        prefs.edit {
+            if (config == null) {
+                remove(KEY_SAF_CONFIG)
+            } else {
+                putString(KEY_SAF_CONFIG, json.encodeToString(config))
+            }
+        }
     }
 
     override fun getDriveSyncStatus(): DriveSyncStatus {
@@ -96,7 +95,7 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun updateDriveSyncStatus(status: DriveSyncStatus) {
-        prefs.edit().putString(KEY_DRIVE_STATUS, json.encodeToString(status)).apply()
+        prefs.edit { putString(KEY_DRIVE_STATUS, json.encodeToString(status)) }
     }
 
     override fun getScheduleConfig(): BackupScheduleConfig {
@@ -105,7 +104,7 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun updateScheduleConfig(config: BackupScheduleConfig) {
-        prefs.edit().putString(KEY_SCHEDULE_CONFIG, json.encodeToString(config)).apply()
+        prefs.edit { putString(KEY_SCHEDULE_CONFIG, json.encodeToString(config)) }
     }
 
     override fun getContentSelection(): BackupContentSelection {
@@ -115,7 +114,7 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun updateContentSelection(selection: BackupContentSelection) {
-        prefs.edit().putString(KEY_CONTENT_SELECTION, json.encodeToString(selection)).apply()
+        prefs.edit { putString(KEY_CONTENT_SELECTION, json.encodeToString(selection)) }
     }
 
     override fun getBackupRunHistory(): List<BackupRunHistoryEntry> =
@@ -144,7 +143,7 @@ class SharedPrefsBackupConfigRepository(
                 (listOf(sanitizedEntry) + existing)
                     .sortedByDescending { it.timestampEpochMs }
                     .take(MAX_BACKUP_RUN_HISTORY_ENTRIES)
-            prefs.edit().putString(KEY_BACKUP_RUN_HISTORY, json.encodeToString(updated)).apply()
+            prefs.edit { putString(KEY_BACKUP_RUN_HISTORY, json.encodeToString(updated)) }
         }
     }
 
@@ -265,12 +264,11 @@ class SharedPrefsBackupConfigRepository(
                 driveAccessToken = prefs.getString(KEY_OAUTH_ACCESS_TOKEN, null),
             )
         credentialStore.migrateIfAbsent(snapshot)
-        prefs
-            .edit()
-            .remove(KEY_DEFAULT_PASSPHRASE)
-            .remove(KEY_RECOVERY_KEY)
-            .remove(KEY_OAUTH_ACCESS_TOKEN)
-            .commit()
+        prefs.edit(commit = true) {
+            remove(KEY_DEFAULT_PASSPHRASE)
+            remove(KEY_RECOVERY_KEY)
+            remove(KEY_OAUTH_ACCESS_TOKEN)
+        }
     }
 
     override fun isUnmeteredWifiConnected(): Boolean {

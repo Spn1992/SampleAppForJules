@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.annotation.VisibleForTesting
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
@@ -207,22 +208,19 @@ class SharedPreferencesTelephonySyncWatermarkStore
 
         override fun setLastSmsId(id: Long) {
             if (id > getLastSmsId()) {
-                prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply()
+                prefs.edit { putLong(KEY_LAST_SMS_ID, id) }
             }
         }
 
         override fun setLastMmsId(id: Long) {
             if (id > getLastMmsId()) {
-                prefs.edit().putLong(KEY_LAST_MMS_ID, id).apply()
+                prefs.edit { putLong(KEY_LAST_MMS_ID, id) }
             }
         }
 
         override fun reset() {
             runCatching {
-                prefs
-                    .edit()
-                    .clear()
-                    .commit()
+                prefs.edit(commit = true) { clear() }
             }
         }
 

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.database
 import android.content.Context
 import android.database.Cursor
 import android.util.Base64
+import androidx.core.content.edit
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -151,9 +152,9 @@ class AndroidLegacyKeyCleanup(
                 .getSharedPreferences(
                     SqlCipherLegacyDatabaseOpener.LEGACY_RUPEEVAULT_PREFS,
                     Context.MODE_PRIVATE,
-                ).edit()
-                .clear()
-                .apply()
+                ).edit {
+                    clear()
+                }
         }
         runCatching {
             val keyStore =

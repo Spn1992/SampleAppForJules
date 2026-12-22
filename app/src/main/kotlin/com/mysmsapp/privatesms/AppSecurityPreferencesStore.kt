@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.content.Context
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -111,9 +112,9 @@ class SharedPreferencesAppSecurityPreferencesStore(
             runCatching {
                 appContext
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putBoolean(KEY_WHOLE_APP_FLAG_SECURE_ENABLED, latest)
-                    .apply()
+                    .edit {
+                        putBoolean(KEY_WHOLE_APP_FLAG_SECURE_ENABLED, latest)
+                    }
             }
         }
     }
@@ -131,9 +132,9 @@ class SharedPreferencesAppSecurityPreferencesStore(
             runCatching {
                 appContext
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putInt(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS, latest)
-                    .apply()
+                    .edit {
+                        putInt(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS, latest)
+                    }
             }
         }
     }
@@ -150,9 +151,9 @@ class SharedPreferencesAppSecurityPreferencesStore(
         runCatching {
             appContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .clear()
-                .commit()
+                .edit(commit = true) {
+                    clear()
+                }
         }
     }
 

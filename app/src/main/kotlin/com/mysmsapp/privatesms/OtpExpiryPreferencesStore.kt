@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.content.Context
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -97,9 +98,9 @@ class SharedPreferencesOtpExpiryPreferencesStore(
             runCatching {
                 appContext
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putInt(KEY_OTP_EXPIRY_MINUTES, latest)
-                    .apply()
+                    .edit {
+                        putInt(KEY_OTP_EXPIRY_MINUTES, latest)
+                    }
             }
         }
     }
@@ -114,9 +115,9 @@ class SharedPreferencesOtpExpiryPreferencesStore(
         runCatching {
             appContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .clear()
-                .commit()
+                .edit(commit = true) {
+                    clear()
+                }
         }
     }
 
