@@ -235,6 +235,12 @@ internal fun rememberVaultRouteStrings(): VaultRouteStrings =
 internal data class VaultAuthUiSnapshot(
     val isVaultUnlocked: Boolean,
     val isDecoyUnlocked: Boolean = false,
+    val vaultSessionMode: VaultSessionMode =
+        when {
+            isVaultUnlocked -> VaultSessionMode.UNLOCKED_REAL
+            isDecoyUnlocked -> VaultSessionMode.UNLOCKED_DECOY
+            else -> VaultSessionMode.LOCKED
+        },
     val isAuthStateHydrated: Boolean,
     val isAppLockEnabled: Boolean,
     val isPinConfigured: Boolean,

@@ -60,10 +60,11 @@ fun DefaultSmsRoleBanner(
     onRequestDefaultSmsRole: () -> Unit,
     modifier: Modifier = Modifier,
     isInventoryLoading: Boolean = false,
+    hideVaultEntryPoints: Boolean = false,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
+    val showHiddenInventoryDetails = !isInventoryLoading && !hideVaultEntryPoints && inventory.hasHiddenItems
     if (!isDefaultSmsApp) {
-        val showHiddenInventoryDetails = !isInventoryLoading && inventory.hasHiddenItems
         Surface(
             modifier =
                 modifier
@@ -130,7 +131,7 @@ fun DefaultSmsRoleBanner(
                 }
             }
         }
-    } else if (!isInventoryLoading && inventory.hasHiddenItems) {
+    } else if (showHiddenInventoryDetails) {
         var isExpanded by rememberSaveable { mutableStateOf(false) }
         val toggleLabel =
             stringResource(

@@ -194,10 +194,86 @@ class VaultStealthAndDecoyUiTest {
         assertTrue(fixture.authSession.isHideVaultEntryPointsEnabled.value)
     }
 
-    private fun createDecoyVaultFixture(): DecoyVaultFixture {
+    @Test
+    @Suppress("LongMethod")
+    fun vaultRoute_guidedOffboardingMasksLockedAndDecoyAndUnmasksReal() {
+        val fixture = createDecoyVaultFixture(includeStandardTrash = true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                VaultAndRecycleBinStatefulRoute(
+                    stateMachine = fixture.stateMachine,
+                    dao = fixture.recordingDao,
+                    authSessionManager = fixture.authSession,
+                    roleController = DefaultSmsRoleController(fixture.context),
+                    biometricAuthenticator = fixture.fakeBiometric,
+                    onNavigateUpFromHub = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
+                    onRequestEncryptedSafBackup = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open Guided Offboarding while LOCKED.
+        composeRule.onNodeWithTag("restore_or_backup_before_switching_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText("Hidden inventory: 0 Private Vault threads (0 MMS photos) · 1 Recycle Bin message")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("offboarding_vault_auth_gate").assertIsDisplayed()
+        composeRule.onNodeWithText("Standard Trash Contact").assertIsDisplayed()
+        composeRule.onNodeWithText("Secret Contact").assertDoesNotExist()
+
+        // Unlock with Decoy PIN ("9999") -> hides auth gate completely, keeps Vault counts 0, shows only non-Vault trash.
+        composeRule.onNodeWithTag("offboarding_unlock_pin_btn").performClick()
+        composeRule.waitForIdle()
+        "9999".forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_DECOY
+        }
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText("Hidden inventory: 0 Private Vault threads (0 MMS photos) · 1 Recycle Bin message")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("offboarding_vault_auth_gate").assertDoesNotExist()
+        composeRule.onNodeWithText("Standard Trash Contact").assertIsDisplayed()
+        composeRule.onNodeWithText("Secret Contact").assertDoesNotExist()
+
+        // Lock and unlock with Real PIN ("1234") -> immediately reflects real Vault counts and Vault thread.
+        fixture.authSession.lockVaultSession()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offboarding_vault_auth_gate").assertIsDisplayed()
+        composeRule.onNodeWithTag("offboarding_unlock_pin_btn").performClick()
+        composeRule.waitForIdle()
+        "1234".forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL
+        }
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText("Hidden inventory: 1 Private Vault thread (0 MMS photos) · 1 Recycle Bin message")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("offboarding_vault_auth_gate").assertDoesNotExist()
+        composeRule.onNodeWithText("Secret Contact").assertIsDisplayed()
+    }
+
+    private fun createDecoyVaultFixture(includeStandardTrash: Boolean = false): DecoyVaultFixture {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val provider = UiTestTelephonyProvider()
         val vaultSms = provider.seedSms("Secret Contact", "Confidential real vault message")
+        val trashSms =
+            if (includeStandardTrash) {
+                provider.seedSms("Standard Trash Contact", "Standard deleted message")
+            } else {
+                null
+            }
         val baseDao = db.vaultTrashDao()
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("decoy_ui"), EphemeralAesGcmKeyWrapper())
         val setupStateMachine = VaultTrashStateMachine(baseDao, provider, crypto)
@@ -213,6 +289,10 @@ class VaultStealthAndDecoyUiTest {
             reconciler.reconcileWithProvider()
             val v1 = baseDao.findByProviderMessage(MessageProtocol.SMS, vaultSms)!!.messageMetaId
             setupStateMachine.lockToVault(listOf(v1))
+            if (trashSms != null) {
+                val t1 = baseDao.findByProviderMessage(MessageProtocol.SMS, trashSms)!!.messageMetaId
+                setupStateMachine.moveToTrash(listOf(t1))
+            }
         }
         val recordingDao = DecoyRecordingVaultTrashDao(baseDao)
         return DecoyVaultFixture(

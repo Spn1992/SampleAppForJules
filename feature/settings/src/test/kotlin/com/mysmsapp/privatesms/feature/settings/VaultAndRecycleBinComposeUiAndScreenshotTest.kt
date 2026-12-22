@@ -282,10 +282,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             .onNodeWithText("Restore hidden messages before switching default SMS app")
             .assertIsDisplayed()
         composeRule
-            .onNodeWithText("Hidden inventory: 2 Private Vault threads (1 MMS photo) · 1 Recycle Bin message")
+            .onNodeWithText("Hidden inventory: 0 Private Vault threads (0 MMS photos) · 1 Recycle Bin message")
             .assertIsDisplayed()
 
-        // While locked, VAULT_OWNED thread titles MUST be masked and auth gate displayed
+        // While locked, VAULT_OWNED rows and counts MUST be masked and neutral auth gate displayed
         composeRule.onNodeWithTag("offboarding_vault_auth_gate").assertIsDisplayed()
         assertEquals(
             "Locked VAULT_OWNED title must be hidden prior to authentication",
@@ -297,8 +297,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             0,
             composeRule.onAllNodesWithText("+919811100001").fetchSemanticsNodes().size,
         )
-        assertTrue(
-            composeRule.onAllNodesWithText("Locked Private Vault conversation").fetchSemanticsNodes().isNotEmpty(),
+        assertEquals(
+            "Locked VAULT_OWNED placeholder row must not leak Vault existence prior to authentication",
+            0,
+            composeRule.onAllNodesWithText("Locked Private Vault conversation").fetchSemanticsNodes().size,
         )
 
         composeRule.onNodeWithTag("default_sms_offboarding_screen").captureRoboImage(
@@ -312,11 +314,14 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertEquals(0, provider.smsRows.size)
         assertEquals(0, provider.mmsRows.size)
 
-        // Now approve biometric authentication -> VAULT_OWNED titles unmask and become selectable
+        // Now approve biometric authentication -> VAULT_OWNED counts & titles unmask and become selectable
         fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
         composeRule.onNodeWithTag("offboarding_unlock_biometric_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(authSession.isUnlocked.value)
+        composeRule
+            .onNodeWithText("Hidden inventory: 2 Private Vault threads (1 MMS photo) · 1 Recycle Bin message")
+            .assertIsDisplayed()
         composeRule.onNodeWithText("Family Deed Scan").assertIsDisplayed()
 
         composeRule.onNodeWithTag("default_sms_offboarding_screen").captureRoboImage(
@@ -834,12 +839,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("offboard_trash_files"), EphemeralAesGcmKeyWrapper())
         val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
         val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
-        val authSession =
-            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
-                unlockVaultWithBiometricSuccess()
-                configureVaultPin("135790".toCharArray())
-                lockSession()
-            }
+        val authSession = createConfiguredLockedSession(pin = "135790")
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled)
         val roleController = DefaultSmsRoleController(context)
 
@@ -868,19 +868,16 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             }
         }
         composeRule.waitForIdle()
-
-        composeRule
-            .onNodeWithTag("restore_or_backup_before_switching_button")
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag("restore_or_backup_before_switching_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // While locked, TRASH_OWNED thread with hasVaultOrigin == true MUST be masked and auth gate displayed
+        // While locked, TRASH_OWNED thread with hasVaultOrigin == true MUST be excluded and neutral auth gate displayed
         composeRule.onNodeWithTag("offboarding_vault_auth_gate").assertIsDisplayed()
+        val lockedSummary = "Hidden inventory: 0 Private Vault threads (0 MMS photos) · 1 Recycle Bin message"
+        composeRule.onNodeWithText(lockedSummary).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("+919877711111").fetchSemanticsNodes().size)
-        composeRule.onNodeWithText("Locked Private Vault conversation").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Locked Private Vault conversation").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("+919877722222").assertIsDisplayed()
-        // Only the 1 standard Inbox trash thread is selected by default
         composeRule.onNodeWithText("Restore 1 selected & switch SMS app").assertIsDisplayed()
 
         // Unlock Vault -> Vault-originated trash thread unmasks and becomes selectable
@@ -891,6 +888,13 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("+919877711111").assertIsDisplayed()
         composeRule.onNodeWithText("Restore 2 selected & switch SMS app").assertIsDisplayed()
     }
+
+    private fun createConfiguredLockedSession(pin: String): VaultAuthSessionManager =
+        VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+            unlockVaultWithBiometricSuccess()
+            configureVaultPin(pin.toCharArray())
+            lockSession()
+        }
 }
 
 private class ObservingVaultTrashDao(
