@@ -1,15 +1,11 @@
 package com.mysmsapp.privatesms.feature.blocking
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
@@ -19,7 +15,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -156,49 +151,22 @@ internal fun ConfirmDeleteRuleDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val displayPattern = formatRulePatternDisplay(rule.kind, rule.pattern)
-    PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("blocking_confirm_delete_rule_dialog"),
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.blocking_confirm_delete_rule_title),
-        text = {
-            Text(
-                text =
-                    stringResource(
-                        R.string.blocking_confirm_delete_rule_body,
-                        displayPattern,
-                        stringResource(rule.kind.labelRes),
-                    ),
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = colors.error,
-                        contentColor = colors.onError,
-                    ),
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("blocking_confirm_delete_rule_confirm"),
-            ) {
-                Text(stringResource(R.string.blocking_confirm_delete_rule_cta))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("blocking_confirm_delete_rule_cancel"),
-            ) {
-                Text(stringResource(R.string.blocking_cancel))
-            }
-        },
+        impactSummary =
+            stringResource(
+                R.string.blocking_confirm_delete_rule_body,
+                displayPattern,
+                stringResource(rule.kind.labelRes),
+            ),
+        confirmLabel = stringResource(R.string.blocking_confirm_delete_rule_cta),
+        cancelLabel = stringResource(R.string.blocking_cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        dialogTestTag = "blocking_confirm_delete_rule_dialog",
+        confirmTestTag = "blocking_confirm_delete_rule_confirm",
+        dismissTestTag = "blocking_confirm_delete_rule_cancel",
     )
 }
 
@@ -208,44 +176,17 @@ internal fun ConfirmDeleteQuarantinedDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
-    PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("blocking_confirm_delete_message_dialog"),
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.blocking_confirm_delete_message_title),
-        text = {
-            Text(
-                text = stringResource(R.string.blocking_confirm_delete_message_body, senderDisplay),
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = colors.error,
-                        contentColor = colors.onError,
-                    ),
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("blocking_confirm_delete_message_confirm"),
-            ) {
-                Text(stringResource(R.string.blocking_confirm_delete_message_cta))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("blocking_confirm_delete_message_cancel"),
-            ) {
-                Text(stringResource(R.string.blocking_cancel))
-            }
-        },
+        impactSummary = stringResource(R.string.blocking_confirm_delete_message_body, senderDisplay),
+        confirmLabel = stringResource(R.string.blocking_confirm_delete_message_cta),
+        cancelLabel = stringResource(R.string.blocking_cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        dialogTestTag = "blocking_confirm_delete_message_dialog",
+        confirmTestTag = "blocking_confirm_delete_message_confirm",
+        dismissTestTag = "blocking_confirm_delete_message_cancel",
     )
 }
 
@@ -265,67 +206,40 @@ internal fun ConfirmBulkDeleteQuarantinedDialog(
             isEmptyQuarantine -> R.string.blocking_confirm_empty_quarantine_title
             else -> R.string.blocking_confirm_bulk_delete_title
         }
-    PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("blocking_confirm_bulk_delete_dialog"),
+    DestructiveActionConfirmDialog(
         title = stringResource(titleRes),
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text =
-                        pluralStringResource(
-                            R.plurals.blocking_confirm_bulk_delete_body,
-                            itemCount,
-                            itemCount,
-                        ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
-                OutlinedButton(
-                    onClick = onRequestPermanentDelete,
-                    colors =
-                        ButtonDefaults.outlinedButtonColors(
-                            contentColor = colors.error,
-                        ),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("blocking_confirm_bulk_delete_permanent_option"),
-                ) {
-                    Text(stringResource(R.string.blocking_confirm_bulk_delete_permanent_option_cta))
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onMoveToRecycleBin,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("blocking_confirm_bulk_delete_move_to_bin"),
-            ) {
-                Text(
-                    pluralStringResource(
-                        R.plurals.blocking_confirm_bulk_delete_move_to_bin_cta,
-                        itemCount,
-                        itemCount,
+        impactSummary =
+            pluralStringResource(
+                R.plurals.blocking_confirm_bulk_delete_body,
+                itemCount,
+                itemCount,
+            ),
+        confirmLabel =
+            pluralStringResource(
+                R.plurals.blocking_confirm_bulk_delete_move_to_bin_cta,
+                itemCount,
+                itemCount,
+            ),
+        cancelLabel = stringResource(R.string.blocking_cancel),
+        onConfirm = onMoveToRecycleBin,
+        onDismiss = onDismiss,
+        dialogTestTag = "blocking_confirm_bulk_delete_dialog",
+        confirmTestTag = "blocking_confirm_bulk_delete_move_to_bin",
+        dismissTestTag = "blocking_confirm_bulk_delete_cancel",
+        extraContent = {
+            OutlinedButton(
+                onClick = onRequestPermanentDelete,
+                colors =
+                    ButtonDefaults.outlinedButtonColors(
+                        contentColor = colors.error,
                     ),
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
                 modifier =
                     Modifier
+                        .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .testTag("blocking_confirm_bulk_delete_cancel"),
+                        .testTag("blocking_confirm_bulk_delete_permanent_option"),
             ) {
-                Text(stringResource(R.string.blocking_cancel))
+                Text(stringResource(R.string.blocking_confirm_bulk_delete_permanent_option_cta))
             }
         },
     )

@@ -514,6 +514,119 @@ class PassbookRefundLinkingTest {
             .assertIsDisplayed()
     }
 
+    @Test
+    fun linkedRefundTotalsByDebitId_handlesExcludingRefundIdPartialRefundsAndManualRemainderOrdering() {
+        val debitPartial =
+            sampleDebit(
+                id = "debit-partial",
+                merchant = "Swiggy",
+                amountPaise = 100_000L,
+                last4 = "1234",
+                rrn = "607400001001",
+                occurredAt = mar14Millis,
+            )
+        val debitExhausted =
+            sampleDebit(
+                id = "debit-exhausted",
+                merchant = "Swiggy",
+                amountPaise = 50_000L,
+                last4 = "1234",
+                rrn = "607400001002",
+                occurredAt = mar14Millis,
+            )
+        val debitOldA =
+            sampleDebit(
+                id = "debit-old-a",
+                merchant = "Unrelated Alpha",
+                amountPaise = 80_000L,
+                last4 = "5555",
+                rrn = "607400001003",
+                occurredAt = jan10Millis,
+            )
+        val debitOldB =
+            sampleDebit(
+                id = "debit-old-b",
+                merchant = "Unrelated Beta",
+                amountPaise = 80_000L,
+                last4 = "6666",
+                rrn = "607400001004",
+                occurredAt = jan10Millis,
+            )
+        val debitOlderUnrelated =
+            sampleDebit(
+                id = "debit-older",
+                merchant = "Unrelated Gamma",
+                amountPaise = 80_000L,
+                last4 = "7777",
+                rrn = "607400001005",
+                occurredAt = jan10Millis - PassbookRefundMatchRanker.MILLIS_PER_DAY,
+            )
+        val targetRefund =
+            sampleCredit(
+                id = "refund-target",
+                merchant = "Swiggy",
+                amountPaise = 40_000L,
+                last4 = "1234",
+                rrn = "607400009999",
+                occurredAt = mar15Millis,
+            )
+
+        val existingLinks =
+            listOf(
+                RefundLink(
+                    refundTransactionId = "refund-other-1",
+                    debitTransactionId = debitPartial.id,
+                    appliedAmountPaise = 30_000L,
+                ),
+                RefundLink(
+                    refundTransactionId = targetRefund.id,
+                    debitTransactionId = debitExhausted.id,
+                    appliedAmountPaise = 20_000L,
+                ),
+                RefundLink(
+                    refundTransactionId = "refund-other-2",
+                    debitTransactionId = debitExhausted.id,
+                    appliedAmountPaise = 50_000L,
+                ),
+                RefundLink(
+                    refundTransactionId = "refund-zero",
+                    debitTransactionId = debitOldA.id,
+                    appliedAmountPaise = 0L,
+                ),
+            )
+
+        val allTotals = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(existingLinks)
+        assertEquals(30_000L, allTotals[debitPartial.id])
+        assertEquals(70_000L, allTotals[debitExhausted.id])
+        assertFalse(debitOldA.id in allTotals)
+
+        val excludingTargetTotals =
+            PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(
+                refundLinks = existingLinks,
+                excludingRefundId = targetRefund.id,
+            )
+        assertEquals(30_000L, excludingTargetTotals[debitPartial.id])
+        assertEquals(50_000L, excludingTargetTotals[debitExhausted.id])
+
+        val allTxns = listOf(debitOlderUnrelated, debitOldB, debitOldA, debitExhausted, debitPartial, targetRefund)
+        val manualCandidates =
+            PassbookRefundMatchRanker.eligibleManualPickerCandidates(
+                target = targetRefund,
+                allTransactions = allTxns,
+                existingLinks = existingLinks,
+            )
+
+        // debitExhausted is excluded (already linked to targetRefund and 0 remaining from refund-other-2)
+        assertFalse(manualCandidates.any { it.transaction.id == debitExhausted.id })
+        // debitPartial is ranked first with remaining 70_000 and suggested apply 40_000
+        assertEquals(debitPartial.id, manualCandidates[0].transaction.id)
+        assertEquals(70_000L, manualCandidates[0].remainingDebitPaise)
+        assertEquals(40_000L, manualCandidates[0].suggestedApplyAmountPaise)
+        // Remainder items are sorted by occurredAtEpochMillis descending, then transaction id ascending
+        val remainderIds = manualCandidates.drop(1).map { it.transaction.id }
+        assertEquals(listOf(debitOldA.id, debitOldB.id, debitOlderUnrelated.id), remainderIds)
+    }
+
     private fun createSeededViewModel(
         smsRecords: List<PassbookSmsRecord>,
         localStore: PassbookLocalMetadataStore = InMemoryPassbookLocalMetadataStore(),

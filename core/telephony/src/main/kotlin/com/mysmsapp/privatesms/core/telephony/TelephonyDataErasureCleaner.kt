@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Context
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferJournal
@@ -8,6 +9,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMms
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -37,7 +39,10 @@ class TelephonyDataErasureCleaner
             runCatching { mmsTransferJournal.get().clearAll() }
             runCatching { contactsResolver.get().clearCache() }
             val clearedPrefs = wipeTelephonySharedPreferences(context)
-            val deletedFiles = runCatching { mmsPduStagingStore.get().clearAllStagedAndExportedFiles() }.getOrDefault(0)
+            val deletedStagedFiles =
+                runCatching { mmsPduStagingStore.get().clearAllStagedAndExportedFiles() }.getOrDefault(0)
+            val deletedScheduledAttachmentFiles = wipeScheduledMmsAttachments(context)
+            val deletedFiles = deletedStagedFiles + deletedScheduledAttachmentFiles
             val canceledTriggers =
                 runCatching { directBootScheduleCoordinator.get().clearAllScheduledTriggersAndAlarms() }.getOrDefault(0)
             return TelephonyDataErasureReport(
@@ -60,15 +65,42 @@ class TelephonyDataErasureCleaner
             fun wipePersistedTelephonyState(context: Context): TelephonyDataErasureReport {
                 val appContext = context.applicationContext ?: context
                 val clearedPrefs = wipeTelephonySharedPreferences(appContext)
-                val deletedFiles =
+                val deletedStagedFiles =
                     runCatching {
                         MmsPduStagingStore(appContext).clearAllStagedAndExportedFiles()
                     }.getOrDefault(0)
+                val deletedScheduledAttachmentFiles = wipeScheduledMmsAttachments(appContext)
+                val deletedFiles = deletedStagedFiles + deletedScheduledAttachmentFiles
                 return TelephonyDataErasureReport(
                     clearedPreferenceStores = clearedPrefs,
                     deletedStagedAndExportedFiles = deletedFiles,
                     canceledDirectBootTriggers = 0,
                 )
+            }
+
+            private fun wipeScheduledMmsAttachments(context: Context): Int =
+                runCatching {
+                    val dir =
+                        File(
+                            context.filesDir,
+                            TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME,
+                        )
+                    if (!dir.exists() || !dir.isDirectory) return@runCatching 0
+                    deleteDirectoryChildrenCountingFiles(dir)
+                }.getOrDefault(0)
+
+            private fun deleteDirectoryChildrenCountingFiles(dir: File): Int {
+                val children = dir.listFiles() ?: return 0
+                var deletedFiles = 0
+                for (child in children) {
+                    if (child.isDirectory) {
+                        deletedFiles += deleteDirectoryChildrenCountingFiles(child)
+                        child.delete()
+                    } else if (child.delete()) {
+                        deletedFiles += 1
+                    }
+                }
+                return deletedFiles
             }
 
             private fun wipeTelephonySharedPreferences(context: Context): Int {

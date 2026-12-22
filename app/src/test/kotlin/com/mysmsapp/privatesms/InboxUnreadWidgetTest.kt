@@ -43,6 +43,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -375,6 +381,83 @@ class InboxUnreadWidgetTest {
                 countingDb.close()
             }
         }
+
+    @Test
+    fun widgetTimestampFormatsWithin24HoursAndRespectsZeroGuard() {
+        val originalLocale = Locale.getDefault()
+        val originalTimeZone = TimeZone.getDefault()
+        val utc = ZoneId.of("UTC")
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+            val millisPerDay = 24L * 60L * 60L * 1000L
+            val messageMs = ZonedDateTime.of(2026, 5, 15, 14, 5, 0, 0, utc).toInstant().toEpochMilli()
+            val state =
+                InboxUnreadWidgetState.Content(
+                    totalUnreadThreads = 3,
+                    rows =
+                        listOf(
+                            widgetTimestampRow(1L, 0L),
+                            widgetTimestampRow(2L, messageMs),
+                            widgetTimestampRow(3L, -5L),
+                        ),
+                )
+            val inflated =
+                InboxUnreadWidgetRenderer
+                    .buildRemoteViews(context = context, state = state, nowEpochMs = messageMs + millisPerDay - 1L)
+                    .apply(context, FrameLayout(context))
+            assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_0_time).text.toString())
+            assertEquals("14:05", inflated.findViewById<TextView>(R.id.widget_row_1_time).text.toString())
+            assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_2_time).text.toString())
+        } finally {
+            Locale.setDefault(originalLocale)
+            TimeZone.setDefault(originalTimeZone)
+        }
+    }
+
+    @Test
+    fun widgetTimestampSwitchesToLocalizedDateAt24HourBoundary() {
+        val originalLocale = Locale.getDefault()
+        val originalTimeZone = TimeZone.getDefault()
+        val utc = ZoneId.of("UTC")
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val millisPerDay = 24L * 60L * 60L * 1000L
+            val messageMs = ZonedDateTime.of(2026, 5, 15, 14, 5, 0, 0, utc).toInstant().toEpochMilli()
+            val state = InboxUnreadWidgetState.Content(totalUnreadThreads = 1, rows = listOf(widgetTimestampRow(1L, messageMs)))
+
+            listOf(Locale.US, Locale.FRANCE).forEach { locale ->
+                Locale.setDefault(locale)
+                val inflated =
+                    InboxUnreadWidgetRenderer
+                        .buildRemoteViews(context = context, state = state, nowEpochMs = messageMs + millisPerDay)
+                        .apply(context, FrameLayout(context))
+                val expectedDate =
+                    Instant
+                        .ofEpochMilli(messageMs)
+                        .atZone(utc)
+                        .format(DateTimeFormatter.ofPattern("MMM d", locale))
+                assertEquals(expectedDate, inflated.findViewById<TextView>(R.id.widget_row_0_time).text.toString())
+            }
+        } finally {
+            Locale.setDefault(originalLocale)
+            TimeZone.setDefault(originalTimeZone)
+        }
+    }
+
+    private fun widgetTimestampRow(
+        threadId: Long,
+        timestampEpochMs: Long,
+    ): InboxWidgetRow =
+        InboxWidgetRow(
+            threadKey = "thread:$threadId",
+            threadId = threadId,
+            senderAddress = "+1555000000$threadId",
+            displayTitle = "Sender $threadId",
+            snippet = "Message $threadId",
+            timestampEpochMs = timestampEpochMs,
+            unreadCount = 1,
+        )
 
     private fun newUnlockedAuthSession(appLockEnabled: Boolean): VaultAuthSessionManager =
         VaultAuthSessionManager(

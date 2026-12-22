@@ -402,24 +402,16 @@ class WaveN75ScheduledMmsSupportTest {
             assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, failed.message.state)
             assertTrue("Staged file must remain for retry after failure", stagedFile.exists())
 
-            // Retry dispatches again without re-picking.
+            // Retry dispatches again without re-picking, reusing the existing providerMmsId.
             val retryDispatched = dispatcher.retryFailedParts(bundle.message.scheduleUuid, nowEpochMillis = due + 2_000L)
             assertEquals(1, retryDispatched)
-            assertEquals(2, fakeMmsTransport.requests.size)
-            assertArrayEquals(
-                payload,
-                fakeMmsTransport.requests[1]
-                    .attachments
-                    .single()
-                    .bytes,
-            )
+            assertEquals(1, fakeMmsTransport.requests.size)
+            assertEquals(listOf(mmsId1), fakeMmsTransport.retriedMmsIds)
 
-            val mmsId2 =
-                database
-                    .scheduledMessageLedgerDao()
-                    .getWithParts(bundle.message.scheduleUuid)!!
-                    .message.providerMmsId!!
-            assertNotEquals(mmsId1, mmsId2)
+            val retried = database.scheduledMessageLedgerDao().getWithParts(bundle.message.scheduleUuid)!!
+            val mmsId2 = retried.message.providerMmsId!!
+            assertEquals(mmsId1, mmsId2)
+            assertNotEquals("tx-$mmsId1", retried.message.mmsTransferId)
             dispatcher.onMmsTransferOutcome(mmsId = mmsId2, succeeded = true, nowEpochMillis = due + 3_000L)
             assertFalse("Staged file should be cleaned up once retry succeeds", stagedFile.exists())
         }
@@ -590,7 +582,9 @@ class WaveN75ScheduledMmsSupportTest {
 
     private class RecordingMmsTransportCoordinator : MmsTransportCoordinator {
         private val nextMmsId = AtomicLong(500L)
+        private val nextRetryTransferSeq = AtomicLong(0L)
         val requests = mutableListOf<OutboundMmsRequest>()
+        val retriedMmsIds = mutableListOf<Long>()
         override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
 
         override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
@@ -620,7 +614,16 @@ class WaveN75ScheduledMmsSupportTest {
         override fun retryFailedOutboundMms(
             mmsId: Long,
             subscriptionIdOverride: Int?,
-        ): MmsSubmissionResult = MmsSubmissionResult.Rejected(unusedError())
+        ): MmsSubmissionResult {
+            retriedMmsIds += mmsId
+            val seq = nextRetryTransferSeq.incrementAndGet()
+            return MmsSubmissionResult.InFlight(
+                transferId = "retry-tx-$mmsId-$seq",
+                mmsId = mmsId,
+                stagedContentUri = Uri.parse("content://mms/staged/$mmsId"),
+                slotId = "slot-retry-$seq",
+            )
+        }
 
         override fun onPendingIntentResult(
             transferId: String,

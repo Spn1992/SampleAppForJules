@@ -955,6 +955,16 @@
     <string name="vault_discreet_alerts_status_enabled">Discreet Vault alerts turned on.</string>
     <string name="vault_discreet_alerts_status_disabled">Discreet Vault alerts turned off.</string>
     <string name="vault_discreet_alerts_status_label_saved">Discreet alert text updated.</string>
+    <string name="vault_discreet_alerts_error_unavailable">Discreet Vault alert settings are unavailable right now.</string>
+    <string name="vault_discreet_alerts_error_save_failed">Couldn\'t save discreet Vault alert settings. Please try again.</string>
+    <string name="vault_action_retry">Retry</string>
+    <string name="vault_error_unvault_failed">Couldn\'t restore conversation to Android SMS storage. Please try again.</string>
+    <string name="vault_error_move_to_bin_failed">Couldn\'t move message to Recycle Bin. Please try again.</string>
+    <string name="bin_error_restore_failed">Couldn\'t restore message from Recycle Bin. Please try again.</string>
+    <string name="bin_error_empty_failed">Couldn\'t delete Recycle Bin items. Please try again.</string>
+    <string name="offboarding_error_restore_failed">Couldn\'t restore hidden messages right now. Please try again before switching your default SMS app.</string>
+    <string name="vault_error_search_load_failed">Couldn\'t load archived Vault messages for full-text search.</string>
+    <string name="vault_error_reader_load_failed">Couldn\'t load the full encrypted message.</string>
 
     <!-- Offline Away Mode Auto-Reply -->
     <string name="settings_auto_reply_title">Auto-Reply</string>
@@ -991,6 +1001,7 @@
     <string name="settings_auto_reply_expiry_clear_cta">Clear</string>
     <string name="settings_auto_reply_expiry_custom_dialog_title">Custom auto-expiry</string>
     <string name="settings_auto_reply_expiry_custom_minutes_label">Duration in minutes (5–10080)</string>
+    <string name="settings_auto_reply_expiry_custom_minutes_error">Enter a duration between %1$d and %2$d minutes.</string>
     <string name="settings_auto_reply_expiry_custom_confirm">Set timer</string>
     <string name="settings_auto_reply_audience_header">Who receives auto-replies</string>
     <string name="settings_auto_reply_audience_saved_contacts">Saved contacts only</string>
@@ -1023,4 +1034,40 @@
     <string name="settings_status_auto_reply_message_saved">Auto-reply message saved.</string>
     <string name="settings_status_auto_reply_exclusion_added">Added to Do Not Reply list.</string>
     <string name="settings_status_auto_reply_exclusion_removed">Removed from Do Not Reply list.</string>
+
+    <!-- Quiet Hours scheduler -->
+    <string name="settings_quiet_hours_title">Quiet Hours</string>
+    <string name="settings_quiet_hours_subtitle">Silence or suppress incoming message alerts during scheduled hours in your device time zone. Messages always arrive safely in your inbox.</string>
+    <string name="settings_quiet_hours_enable_title">Enable Quiet Hours</string>
+    <string name="settings_quiet_hours_enable_subtitle">Automatically quiet notifications on your chosen days and times</string>
+    <string name="settings_quiet_hours_summary_off">Quiet Hours is off.</string>
+    <string name="settings_quiet_hours_summary_active_format">Active %1$s – %2$s (%3$s)</string>
+    <string name="settings_quiet_hours_start_label">Start: %1$s</string>
+    <string name="settings_quiet_hours_end_label">End: %1$s</string>
+    <string name="settings_quiet_hours_editor_start_title">Edit start time</string>
+    <string name="settings_quiet_hours_editor_end_title">Edit end time</string>
+    <string name="settings_quiet_hours_hour_label">Hour</string>
+    <string name="settings_quiet_hours_minute_label">Minute</string>
+    <string name="settings_quiet_hours_decrease_format">Decrease %1$s</string>
+    <string name="settings_quiet_hours_increase_format">Increase %1$s</string>
+    <string name="settings_quiet_hours_editor_done">Done</string>
+    <string name="settings_quiet_hours_days_heading">Active days</string>
+    <string name="settings_quiet_hours_day_mon">Mon</string>
+    <string name="settings_quiet_hours_day_tue">Tue</string>
+    <string name="settings_quiet_hours_day_wed">Wed</string>
+    <string name="settings_quiet_hours_day_thu">Thu</string>
+    <string name="settings_quiet_hours_day_fri">Fri</string>
+    <string name="settings_quiet_hours_day_sat">Sat</string>
+    <string name="settings_quiet_hours_day_sun">Sun</string>
+    <string name="settings_quiet_hours_mode_heading">Notification behavior</string>
+    <string name="settings_quiet_hours_mode_silent_title">Deliver silently</string>
+    <string name="settings_quiet_hours_mode_silent_subtitle">Post quietly in the notification shade without sound or vibration</string>
+    <string name="settings_quiet_hours_mode_suppress_title">Suppress notifications</string>
+    <string name="settings_quiet_hours_mode_suppress_subtitle">Hide notification alerts during Quiet Hours. All SMS and MMS stay safely in your inbox.</string>
+    <string name="settings_quiet_hours_exceptions_heading">Exceptions</string>
+    <string name="settings_quiet_hours_allow_otp_title">Allow OTP &amp; verification codes</string>
+    <string name="settings_quiet_hours_allow_otp_subtitle">Let one-time passcodes alert normally during Quiet Hours</string>
+    <string name="settings_quiet_hours_allow_vip_title">Allow VIP &amp; priority conversations</string>
+    <string name="settings_quiet_hours_allow_vip_subtitle">Let priority conversations alert normally during Quiet Hours</string>
+    <string name="settings_status_quiet_hours_updated">Quiet Hours schedule updated.</string>
 </resources>

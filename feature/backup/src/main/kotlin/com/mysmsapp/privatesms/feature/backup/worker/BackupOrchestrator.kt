@@ -20,6 +20,8 @@ import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
+import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
@@ -237,6 +239,12 @@ class BackupOrchestrator
                                     } else {
                                         emptyList()
                                     }
+                                val passbookRefundLinks =
+                                    if (contentSelection.includeFinance && dataSource is PassbookRefundLinkBackupDataSource) {
+                                        dataSource.passbookRefundLinks().toList()
+                                    } else {
+                                        emptyList()
+                                    }
                                 val referencedSmsProviderIds = HashSet<Long>()
                                 val referencedMmsProviderIds = HashSet<Long>()
                                 for (starred in starredMessages) {
@@ -288,6 +296,22 @@ class BackupOrchestrator
                                     if (annotation.sourceMessageFingerprint.isNullOrBlank()) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parseTransactionId(annotation.transactionId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
+                                }
+                                for (refundLink in passbookRefundLinks) {
+                                    if (refundLink.refundSourceMessageFingerprint.isNullOrBlank()) {
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parseTransactionId(refundLink.refundTransactionId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
+                                    if (refundLink.debitSourceMessageFingerprint.isNullOrBlank()) {
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parseTransactionId(refundLink.debitTransactionId),
                                             referencedSmsProviderIds,
                                             referencedMmsProviderIds,
                                         )
@@ -670,6 +694,15 @@ class BackupOrchestrator
                                     dataSource.passbookAccountNicknames().collect { accountNickname ->
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookAccountNickname(accountNickname))
                                     }
+                                    for (refundLink in passbookRefundLinks) {
+                                        val enriched =
+                                            enrichRefundLinkRecord(
+                                                refundLink = refundLink,
+                                                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                            )
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookRefundLink(enriched))
+                                    }
                                 }
                                 val vaultBlobDelta =
                                     writeVaultAndTrashRecords(
@@ -935,6 +968,41 @@ internal fun enrichFinanceRecord(
         record = enriched,
         sourceMessageFingerprint = envelopeFingerprint,
         protocol = enriched.protocol,
+    )
+}
+
+internal fun enrichRefundLinkRecord(
+    refundLink: PassbookRefundLinkBackupRecord,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): PassbookRefundLinkBackupRecord {
+    val (refundFp, refundProtocol) =
+        if (!refundLink.refundSourceMessageFingerprint.isNullOrBlank()) {
+            refundLink.refundSourceMessageFingerprint to refundLink.refundProtocol
+        } else {
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parseTransactionId(refundLink.refundTransactionId),
+                existingProtocol = refundLink.refundProtocol,
+                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+            )
+        }
+    val (debitFp, debitProtocol) =
+        if (!refundLink.debitSourceMessageFingerprint.isNullOrBlank()) {
+            refundLink.debitSourceMessageFingerprint to refundLink.debitProtocol
+        } else {
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parseTransactionId(refundLink.debitTransactionId),
+                existingProtocol = refundLink.debitProtocol,
+                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+            )
+        }
+    return refundLink.copy(
+        refundSourceMessageFingerprint = refundFp,
+        refundProtocol = refundProtocol,
+        debitSourceMessageFingerprint = debitFp,
+        debitProtocol = debitProtocol,
     )
 }
 

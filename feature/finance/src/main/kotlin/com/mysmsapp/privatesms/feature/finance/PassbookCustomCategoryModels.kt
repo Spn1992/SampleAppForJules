@@ -108,17 +108,19 @@ sealed interface PassbookCustomCategoryCreateResult {
     ) : PassbookCustomCategoryCreateResult
 }
 
+private val WHITESPACE_REGEX = Regex("\\s+")
+
 internal fun normalizeCustomCategoryLabel(raw: String): String =
     raw
         .trim()
-        .replace(Regex("\\s+"), " ")
+        .replace(WHITESPACE_REGEX, " ")
         .take(MAX_CUSTOM_CATEGORY_LABEL_LENGTH)
         .trim()
 
 internal fun normalizeMerchantRuleKey(raw: String): String =
     raw
         .trim()
-        .replace(Regex("\\s+"), " ")
+        .replace(WHITESPACE_REGEX, " ")
         .lowercase(Locale.ROOT)
 
 internal fun resolvePassbookCategory(
@@ -131,6 +133,22 @@ internal fun resolvePassbookCategory(
     val customId = key.customIdOrNull
     if (customId != null) {
         customCategories.firstOrNull { it.id == customId }?.let { custom ->
+            return PassbookResolvedCategory.ofCustom(custom)
+        }
+    }
+    return PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategory.OTHER)
+}
+
+internal fun resolvePassbookCategory(
+    key: PassbookCategoryKey,
+    customCategoriesById: Map<String, PassbookCustomCategory>,
+): PassbookResolvedCategory {
+    key.builtInOrNull?.let { builtIn ->
+        return PassbookResolvedCategory.ofBuiltIn(builtIn)
+    }
+    val customId = key.customIdOrNull
+    if (customId != null) {
+        customCategoriesById[customId]?.let { custom ->
             return PassbookResolvedCategory.ofCustom(custom)
         }
     }

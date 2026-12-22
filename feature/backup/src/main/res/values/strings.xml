@@ -195,7 +195,6 @@
     <string name="backup_restore_preview_settings_title">App settings</string>
     <string name="backup_restore_preview_item_count">%1$d in backup</string>
     <string name="backup_restore_preview_empty_count">None in backup</string>
-    <string name="backup_restore_preview_conflicts_header">%1$d conflicting message(s) found on this device</string>
     <string name="backup_restore_preview_conflict_keep">Keep existing messages</string>
     <string name="backup_restore_preview_conflict_overwrite">Overwrite with backup</string>
     <string name="backup_restore_preview_confirm_btn">Restore selected</string>
@@ -324,7 +323,6 @@
     <string name="backup_drive_signin_mismatch_reconnect">Google Drive connection does not match this app. Tap Reconnect to sign in again.</string>
     <string name="backup_drive_signin_scope_reconnect">Google Drive is missing folder permissions. Tap Reconnect to sign in again.</string>
     <string name="backup_drive_connected">Google Drive connected</string>
-    <string name="backup_drive_offline_unavailable">Google Drive backup is not available in this offline version of the app.</string>
     <string name="backup_drive_offline_oauth_disabled">Google Drive OAuth is disabled in the offline flavor</string>
     <string name="backup_drive_client_id_missing">Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).</string>
     <string name="backup_drive_signin_unavailable_build">Google Drive sign-in is not available in this build.</string>
@@ -473,7 +471,13 @@
     <string name="backup_scope_custom_date_dialog_title">Custom date range</string>
     <string name="backup_scope_custom_date_start_label">Start date (YYYY-MM-DD)</string>
     <string name="backup_scope_custom_date_end_label">End date (YYYY-MM-DD)</string>
-    <string name="backup_scope_custom_date_hint">Leave either field blank for an open-ended range.</string>
+    <string name="backup_scope_custom_date_start_chip">Start: %1$s</string>
+    <string name="backup_scope_custom_date_end_chip">End: %1$s</string>
+    <string name="backup_scope_custom_date_clear_start">Clear start date</string>
+    <string name="backup_scope_custom_date_clear_end">Clear end date</string>
+    <string name="backup_scope_custom_date_hint">Clear either date for an open-ended range.</string>
+    <string name="backup_scope_custom_date_empty_hint">Pick a start date, an end date, or choose All time.</string>
+    <string name="backup_scope_custom_date_inverted_error">Start date must be on or before end date.</string>
     <string name="backup_scope_custom_date_invalid">Enter valid dates in YYYY-MM-DD format.</string>
     <string name="backup_scope_custom_date_apply">Apply</string>
     <string name="backup_scope_conversations_title">Conversations</string>

@@ -151,4 +151,79 @@ class PassbookCsvExporterTest {
         assertTrue("Expected USD decimal formatting", lines[1].contains(",USD,20.00,0.00,20.00,"))
         assertTrue("Expected JPY zero-decimal formatting", lines[2].contains(",JPY,1500,0,1500,"))
     }
+
+    @Test
+    fun `csv export resolves custom categories merchant rules overrides and deleted custom categories consistently`() {
+        val pets = PassbookCustomCategory(id = "pets", label = "Pets")
+        val coffee = PassbookCustomCategory(id = "coffee", label = "Specialty Coffee")
+        val customCategories = listOf(pets, coffee)
+        val txns =
+            listOf(
+                sampleDebitTxn("txn-override-custom", "swiggy", "Swiggy"),
+                sampleDebitTxn("txn-rule-custom", "blue   tokai", "Blue Tokai"),
+                sampleDebitTxn("txn-deleted-custom", "unknown", "Unknown"),
+                sampleDebitTxn("txn-legacy-override", "blue tokai", "Blue Tokai"),
+            )
+        val categoryOverrides = mapOf("txn-legacy-override" to PassbookExpenseCategory.TRAVEL)
+        val categoryKeyOverrides =
+            mapOf(
+                "txn-override-custom" to pets.key,
+                "txn-deleted-custom" to PassbookCategoryKey.custom("deleted-id"),
+            )
+        val merchantRules = mapOf("blue tokai" to coffee.key)
+
+        val out = ByteArrayOutputStream()
+        val written =
+            PassbookCsvExporter.writeTransactionsToStream(
+                transactions = txns,
+                outputStream = out,
+                categoryOverrides = categoryOverrides,
+                categoryKeyOverrides = categoryKeyOverrides,
+                merchantCategoryRules = merchantRules,
+                customCategories = customCategories,
+            )
+        assertEquals(4, written)
+
+        val lines = out.toString(StandardCharsets.UTF_8.name()).trim().split("\r\n")
+        assertEquals(5, lines.size)
+        assertTrue("Expected custom override category", lines[1].contains(",Pets,"))
+        assertTrue("Expected merchant rule custom category", lines[2].contains(",Specialty Coffee,"))
+        assertTrue("Expected deleted custom category fallback to Other", lines[3].contains(",Other,"))
+        assertTrue("Expected legacy built-in override to win over merchant rule", lines[4].contains(",Travel,"))
+
+        txns.forEachIndexed { idx, txn ->
+            val directRow =
+                PassbookCsvExporter.formatTransactionRow(
+                    txn = txn,
+                    categoryOverrides = categoryOverrides,
+                    categoryKeyOverrides = categoryKeyOverrides,
+                    merchantCategoryRules = merchantRules,
+                    customCategories = customCategories,
+                )
+            assertEquals(lines[idx + 1], directRow)
+        }
+    }
+
+    private fun sampleDebitTxn(
+        id: String,
+        merchantNormalized: String,
+        merchantDisplayName: String,
+    ): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = "sms-$id",
+            accountId = "acct-hdfc-4321",
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4321",
+            state = FinancialTransactionState.POSTED_EXPENSE,
+            rrn = "412345678903",
+            merchantRaw = merchantDisplayName.uppercase(),
+            merchantNormalized = merchantNormalized,
+            merchantDisplayName = merchantDisplayName,
+            amountPaise = 40_000L,
+            occurredAtEpochMillis = 1_710_000_000_000L,
+            paymentRail = PaymentRail.UPI,
+            direction = TransactionDirection.DEBIT,
+        )
 }

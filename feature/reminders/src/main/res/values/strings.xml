@@ -79,7 +79,6 @@
     <string name="reminders_error_restore_suggested">Could not restore suggested reminder.</string>
     <string name="reminders_error_delete">Could not delete reminder.</string>
     <string name="reminders_error_snooze">Could not snooze reminder.</string>
-    <string name="reminders_error_undo_snooze">Could not undo snooze.</string>
     <string name="reminders_error_update">Could not update reminder.</string>
     <string name="reminders_error_retry_sms_parts">Could not retry failed SMS parts.</string>
     <string name="reminders_mode_confirm_alert">Confirm to enable alert</string>

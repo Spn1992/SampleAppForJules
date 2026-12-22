@@ -19,24 +19,47 @@ internal fun filterQuarantinedMessages(
     query: String,
     reasonFilter: QuarantineReasonFilter,
 ): List<QuarantinedMessageItem> {
-    val byReason =
-        when (reasonFilter) {
-            QuarantineReasonFilter.ALL -> messages
-            QuarantineReasonFilter.SPAM -> messages.filter { it.reason is QuarantineReason.Spam }
-            QuarantineReasonFilter.UNKNOWN_SENDER ->
-                messages.filter { it.reason is QuarantineReason.UnknownSender }
-            QuarantineReasonFilter.BLOCKED_RULE ->
-                messages.filter { it.reason is QuarantineReason.BlockedRule }
-        }
+    val trimmedQuery = query.trim()
     val tokens =
-        query
-            .trim()
-            .split(QUARANTINE_SEARCH_TOKEN_SPLIT)
-            .filter { it.isNotEmpty() }
-    if (tokens.isEmpty()) return byReason
-    return byReason.filter { item ->
-        val rulePattern = (item.reason as? QuarantineReason.BlockedRule)?.pattern.orEmpty()
-        val haystack = "${item.senderAddress} ${item.body} $rulePattern"
-        tokens.all { token -> haystack.contains(token, ignoreCase = true) }
+        if (trimmedQuery.isEmpty()) {
+            emptyList()
+        } else {
+            trimmedQuery.split(QUARANTINE_SEARCH_TOKEN_SPLIT)
+        }
+    if (reasonFilter == QuarantineReasonFilter.ALL && tokens.isEmpty()) {
+        return messages
     }
+    val result = ArrayList<QuarantinedMessageItem>()
+    for (item in messages) {
+        if (!matchesReasonFilter(item.reason, reasonFilter)) continue
+        if (tokens.isNotEmpty() && !matchesAllTokens(item, tokens)) continue
+        result.add(item)
+    }
+    return result
+}
+
+private fun matchesReasonFilter(
+    reason: QuarantineReason,
+    reasonFilter: QuarantineReasonFilter,
+): Boolean =
+    when (reasonFilter) {
+        QuarantineReasonFilter.ALL -> true
+        QuarantineReasonFilter.SPAM -> reason is QuarantineReason.Spam
+        QuarantineReasonFilter.UNKNOWN_SENDER -> reason is QuarantineReason.UnknownSender
+        QuarantineReasonFilter.BLOCKED_RULE -> reason is QuarantineReason.BlockedRule
+    }
+
+private fun matchesAllTokens(
+    item: QuarantinedMessageItem,
+    tokens: List<String>,
+): Boolean {
+    val rulePattern = (item.reason as? QuarantineReason.BlockedRule)?.pattern
+    for (token in tokens) {
+        val matched =
+            item.senderAddress.contains(token, ignoreCase = true) ||
+                item.body.contains(token, ignoreCase = true) ||
+                (rulePattern != null && rulePattern.contains(token, ignoreCase = true))
+        if (!matched) return false
+    }
+    return true
 }

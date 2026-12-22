@@ -54,6 +54,8 @@ import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupReco
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
@@ -105,7 +107,8 @@ internal class StreamingDeviceBackupDataSource(
     private val simMetadataProvider: BackupSimMetadataProvider = AndroidBackupSimMetadataProvider(context),
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor> = emptySet(),
 ) : StreamingBackupDataSource,
-    ScheduledMmsAttachmentStreamProvider {
+    ScheduledMmsAttachmentStreamProvider,
+    PassbookRefundLinkBackupDataSource {
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
     private val currentBatchSmsCustomFolders = HashMap<Long, String>()
     private val currentBatchSmsThreadIds = HashMap<Long, Long>()
@@ -694,6 +697,28 @@ internal class StreamingDeviceBackupDataSource(
                         transactionId = wire.transactionId,
                         note = wire.note,
                         tags = wire.tags,
+                        updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                        excludedFromSpend = wire.excludedFromSpend,
+                        personalSharePaise = wire.personalSharePaise,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookRefundLinks(): Flow<PassbookRefundLinkBackupRecord> =
+        flow {
+            val raw =
+                database
+                    .appMetadataDao()
+                    .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS)
+                    ?.metadataValue
+            for (wire in PassbookLocalMetadataJsonCodec.decodeRefundLinks(raw)) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookRefundLinkBackupRecord(
+                        refundTransactionId = wire.refundTransactionId,
+                        debitTransactionId = wire.debitTransactionId,
+                        appliedAmountPaise = wire.appliedAmountPaise,
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
                     ),
                 )

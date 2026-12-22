@@ -125,7 +125,7 @@ class TelephonyReport1909Dispatcher
     }
 
 @Singleton
-@Suppress("LongParameterList", "TooManyFunctions")
+@Suppress("LongParameterList", "TooManyFunctions", "LargeClass")
 class BlockingRepository internal constructor(
     private val blockRuleDao: BlockRuleDao,
     private val passbookDao: PassbookDao?,
@@ -684,7 +684,25 @@ class BlockingRepository internal constructor(
         )
     }
 
-    private fun normalizeRuleForStorage(
+    suspend fun getAllRulesSnapshot(): List<BlockRuleItem> = blockRuleDao.getAllRules().mapNotNull { entity -> entity.toDomainOrNull() }
+
+    suspend fun applyBlocklistImport(
+        parsed: ParsedBlocklistImport,
+        mode: BlocklistImportMode,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): BlocklistImportApplyResult {
+        val applier =
+            BlocklistImportApplier(
+                blockRuleDao = blockRuleDao,
+                trustedSenderStore = trustedSenderStore,
+                database = database,
+            )
+        val result = applier.apply(parsed = parsed, mode = mode, nowEpochMillis = nowEpochMillis)
+        latestPreviewSnapshot = null
+        return result
+    }
+
+    internal fun normalizeRuleForStorage(
         kind: BlockingRuleKind,
         rawPattern: String,
     ): Pair<String, String> {
