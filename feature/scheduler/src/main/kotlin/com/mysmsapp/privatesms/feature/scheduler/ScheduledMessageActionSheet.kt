@@ -362,7 +362,9 @@ fun ScheduledMessageActionSheet(
                     onDismiss = onDismiss,
                 )
             } else {
-                val showBodyError = !isBodyLocked && (bodyDirty || submitAttempted) && draftBody.isBlank()
+                val hasMmsPayload = target.attachmentCount > 0 || !target.mmsSubject.isNullOrBlank()
+                val showBodyError =
+                    !isBodyLocked && !hasMmsPayload && (bodyDirty || submitAttempted) && draftBody.isBlank()
                 ActionSheetEditContent(
                     target = target,
                     openDirectlyInEditMode = openDirectlyInEditMode,
@@ -439,7 +441,6 @@ fun ScheduledMessageActionSheet(
                             return@ActionSheetEditContent
                         }
                         val trimmed = draftBody.trim()
-                        val hasMmsPayload = target.attachmentCount > 0 || !target.mmsSubject.isNullOrBlank()
                         if (!isBodyLocked && trimmed.isEmpty() && !hasMmsPayload) {
                             return@ActionSheetEditContent
                         }
@@ -623,39 +624,7 @@ private fun ActionSheetMainContent(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (target.isMms) {
-                val mmsSummaryParts =
-                    buildList {
-                        if (!target.mmsSubject.isNullOrBlank()) {
-                            add(stringResource(R.string.scheduler_mms_subject_format, target.mmsSubject))
-                        }
-                        if (target.groupRecipientCount > 1) {
-                            add(
-                                stringResource(
-                                    R.string.scheduler_group_mms_badge_format,
-                                    target.groupRecipientCount,
-                                ),
-                            )
-                        }
-                        if (target.attachmentCount > 0) {
-                            add(
-                                pluralStringResource(
-                                    R.plurals.scheduler_mms_attachments_count,
-                                    target.attachmentCount,
-                                    target.attachmentCount,
-                                ),
-                            )
-                        }
-                    }
-                if (mmsSummaryParts.isNotEmpty()) {
-                    Text(
-                        text = mmsSummaryParts.joinToString(" · "),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("scheduler_sheet_mms_summary"),
-                    )
-                }
-            }
+            ActionSheetMmsSummary(target = target)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -829,6 +798,7 @@ private fun ActionSheetEditContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            ActionSheetMmsSummary(target = target)
         }
 
         if (isBodyLocked) {
@@ -954,6 +924,42 @@ private fun ActionSheetEditContent(
                 Text(text = stringResource(R.string.scheduler_sheet_edit_save_cta))
             }
         }
+    }
+}
+
+@Composable
+private fun ActionSheetMmsSummary(target: ScheduledMessageActionSheetTarget) {
+    if (!target.isMms) return
+    val mmsSummaryParts =
+        buildList {
+            if (!target.mmsSubject.isNullOrBlank()) {
+                add(stringResource(R.string.scheduler_mms_subject_format, target.mmsSubject))
+            }
+            if (target.groupRecipientCount > 1) {
+                add(
+                    stringResource(
+                        R.string.scheduler_group_mms_badge_format,
+                        target.groupRecipientCount,
+                    ),
+                )
+            }
+            if (target.attachmentCount > 0) {
+                add(
+                    pluralStringResource(
+                        R.plurals.scheduler_mms_attachments_count,
+                        target.attachmentCount,
+                        target.attachmentCount,
+                    ),
+                )
+            }
+        }
+    if (mmsSummaryParts.isNotEmpty()) {
+        Text(
+            text = mmsSummaryParts.joinToString(" · "),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("scheduler_sheet_mms_summary"),
+        )
     }
 }
 

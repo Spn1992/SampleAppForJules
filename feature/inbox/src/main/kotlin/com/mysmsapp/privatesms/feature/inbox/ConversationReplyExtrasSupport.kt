@@ -73,7 +73,15 @@ internal fun ConversationReplyExtrasSection(
     onSelectTemplate: (String) -> Unit,
     contextualSmartReplies: List<String> = emptyList(),
     onSelectSmartReply: ((String) -> Unit)? = null,
+    quotedReplyTarget: QuotedReplyTarget? = null,
+    onDismissQuotedReply: (() -> Unit)? = null,
 ) {
+    if (quotedReplyTarget != null && onDismissQuotedReply != null) {
+        QuotedReplyPreviewBanner(
+            target = quotedReplyTarget,
+            onDismiss = onDismissQuotedReply,
+        )
+    }
     if (activeSignature != null) {
         SignaturePreviewRow(
             previewText = stringResource(R.string.inbox_signature_preview_format, activeSignature),

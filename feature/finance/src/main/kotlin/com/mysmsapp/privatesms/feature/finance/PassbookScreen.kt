@@ -113,6 +113,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipGroupScope
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -612,6 +613,31 @@ fun PassbookScreen(
             localSelectedRecurringMerchantLabel = merchantLabel?.takeIf { it.isNotBlank() } ?: merchantKey
         }
     }
+    val clearAllActivityFilters: () -> Unit = {
+        localCustomCategoryFilter = null
+        localSelectedCurrencyCode = null
+        localSelectedMerchantKey = null
+        localSelectedMerchantLabel = null
+        localSelectedTrendYearMonth = null
+        localSelectedRecurringMerchantKey = null
+        localSelectedRecurringMerchantLabel = null
+        if (localPeriodScope is PassbookPeriodScope.CustomRange) {
+            localPeriodScope = PassbookPeriodScope.Month
+        }
+        hasLocalAmountFilter = false
+        localMinAmountPaise = null
+        localMaxAmountPaise = null
+        onSetAmountRangeFilter?.invoke(null, null)
+        onClearAllFilters()
+    }
+
+    SearchFilterBackHandler(
+        hasActiveQuery = effectiveState.searchQuery.isNotBlank(),
+        hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
+        onClearQuery = { onSearchQueryChange("") },
+        onClearFilters = clearAllActivityFilters,
+    )
+
     val summary = effectiveState.summary
     val hideBalances = effectiveState.hideBalances
     val selectedAccount = remember(summary, effectiveState.selectedAccountId) { effectiveState.selectedAccount }
@@ -768,25 +794,6 @@ fun PassbookScreen(
             }
         }
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
-    val refundDisplayInfoByTxnId =
-        remember(
-            summary.allTransactions,
-            state.messages,
-            state.refundLinks,
-            state.transactionAnnotations,
-        ) {
-            val excludedIncomeSmsIds =
-                state.messages
-                    .asSequence()
-                    .filter { isRefundOrReversalSmsBody(it.body) }
-                    .mapTo(HashSet()) { it.smsId }
-            PassbookRefundMatchRanker.buildDisplayInfoMap(
-                transactions = summary.allTransactions,
-                refundLinks = state.refundLinks,
-                annotations = state.transactionAnnotations,
-                excludedIncomeSmsIds = excludedIncomeSmsIds,
-            )
-        }
 
     Box(
         modifier =
@@ -1162,7 +1169,7 @@ fun PassbookScreen(
                     categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
                     merchantCategoryRules = effectiveState.merchantCategoryRules,
                     transactionAnnotations = effectiveState.transactionAnnotations,
-                    refundDisplayInfoByTxnId = refundDisplayInfoByTxnId,
+                    refundDisplayInfoByTxnId = effectiveState.refundDisplayInfoByTxnId,
                     minAmountPaise = effectiveState.minAmountPaise,
                     maxAmountPaise = effectiveState.maxAmountPaise,
                     hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
@@ -1193,23 +1200,7 @@ fun PassbookScreen(
                     onClearAccountFilter = {
                         effectiveState.selectedAccountId?.let(onToggleAccountFilter)
                     },
-                    onClearAllFilters = {
-                        localCustomCategoryFilter = null
-                        localSelectedCurrencyCode = null
-                        localSelectedMerchantKey = null
-                        localSelectedMerchantLabel = null
-                        localSelectedTrendYearMonth = null
-                        localSelectedRecurringMerchantKey = null
-                        localSelectedRecurringMerchantLabel = null
-                        if (localPeriodScope is PassbookPeriodScope.CustomRange) {
-                            localPeriodScope = PassbookPeriodScope.Month
-                        }
-                        hasLocalAmountFilter = false
-                        localMinAmountPaise = null
-                        localMaxAmountPaise = null
-                        onSetAmountRangeFilter?.invoke(null, null)
-                        onClearAllFilters()
-                    },
+                    onClearAllFilters = clearAllActivityFilters,
                     onAddManualCashClick = {
                         editingManualCashExpense = null
                         showManualCashEditor = true
