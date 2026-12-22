@@ -1056,6 +1056,7 @@ class ScopedInboxRepository(
         passbookRepository.pruneHiddenSuppressedMessages()
         val financialMessages = passbookRepository.getFinancialEligibleMessagesSnapshot()
         val overrides = passbookRepository.getUserOverridesSnapshot()
+        val persistedAccounts = passbookRepository.getAccountsSnapshot()
         val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowEpochMs
         val summary =
             passbookLedgerEngine.processCorpus(
@@ -1063,6 +1064,7 @@ class ScopedInboxRepository(
                 userOverrides = overrides,
                 referenceTimeEpochMillis = referenceTime,
                 alreadyGated = true,
+                persistedAccounts = persistedAccounts,
             )
         passbookRepository.persistDerivedLedgerOnly(
             summary = summary,
