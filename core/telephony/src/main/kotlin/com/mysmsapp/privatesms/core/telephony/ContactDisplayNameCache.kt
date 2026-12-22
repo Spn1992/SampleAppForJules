@@ -1,5 +1,9 @@
 package com.mysmsapp.privatesms.core.telephony
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -146,4 +150,48 @@ fun ContactsResolver.resolveDisplayNameCached(
     )
     emissionCache?.put(cacheKey, resolved)
     return resolved
+}
+
+/**
+ * Tracks `READ_CONTACTS` permission transitions across reactive UI streams, clearing
+ * [displayNameCache] immediately on revocation and bumping [refreshTrigger] so contact display
+ * names re-resolve without stale data.
+ */
+class ContactsPermissionRefreshTracker(
+    private val contactsResolver: ContactsResolver,
+    private val displayNameCache: ContactDisplayNameCache,
+) {
+    private val _refreshTrigger = MutableStateFlow(0)
+    val refreshTrigger: StateFlow<Int> = _refreshTrigger.asStateFlow()
+
+    @Volatile
+    private var lastObservedContactsPermission: Boolean? = null
+
+    fun recordCurrentPermission(): Boolean {
+        val hasPermission = hasReadContactsPermissionSafely()
+        lastObservedContactsPermission = hasPermission
+        return hasPermission
+    }
+
+    fun syncPermissionIfChanged(): Boolean {
+        val hasPermission = hasReadContactsPermissionSafely()
+        val previous = lastObservedContactsPermission
+        if (previous != null && previous != hasPermission) {
+            lastObservedContactsPermission = hasPermission
+            if (!hasPermission) {
+                displayNameCache.clear()
+            }
+            _refreshTrigger.update { it + 1 }
+            return true
+        }
+        return false
+    }
+
+    fun invalidateAndRefresh() {
+        displayNameCache.clear()
+        _refreshTrigger.update { it + 1 }
+    }
+
+    private fun hasReadContactsPermissionSafely(): Boolean =
+        runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
 }
