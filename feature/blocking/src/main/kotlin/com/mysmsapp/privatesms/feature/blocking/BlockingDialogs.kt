@@ -173,20 +173,58 @@ internal fun ConfirmDeleteRuleDialog(
 @Composable
 internal fun ConfirmDeleteQuarantinedDialog(
     item: QuarantinedMessageItem,
-    onConfirm: () -> Unit,
+    onMoveToRecycleBin: () -> Unit,
+    onRequestPermanentDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
     DestructiveActionConfirmDialog(
         title = stringResource(R.string.blocking_confirm_delete_message_title),
         impactSummary = stringResource(R.string.blocking_confirm_delete_message_body, senderDisplay),
         confirmLabel = stringResource(R.string.blocking_confirm_delete_message_cta),
         cancelLabel = stringResource(R.string.blocking_cancel),
-        onConfirm = onConfirm,
+        onConfirm = onMoveToRecycleBin,
         onDismiss = onDismiss,
         dialogTestTag = "blocking_confirm_delete_message_dialog",
         confirmTestTag = "blocking_confirm_delete_message_confirm",
         dismissTestTag = "blocking_confirm_delete_message_cancel",
+        extraContent = {
+            OutlinedButton(
+                onClick = onRequestPermanentDelete,
+                colors =
+                    ButtonDefaults.outlinedButtonColors(
+                        contentColor = colors.error,
+                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("blocking_confirm_delete_message_permanent_option"),
+            ) {
+                Text(stringResource(R.string.blocking_confirm_delete_message_permanent_option_cta))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ConfirmPermanentDeleteQuarantinedDialog(
+    item: QuarantinedMessageItem,
+    onConfirmPermanentDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
+    DestructiveActionConfirmDialog(
+        title = stringResource(R.string.blocking_confirm_permanent_delete_message_title),
+        impactSummary = stringResource(R.string.blocking_confirm_permanent_delete_message_body, senderDisplay),
+        confirmLabel = stringResource(R.string.blocking_confirm_permanent_delete_message_cta),
+        cancelLabel = stringResource(R.string.blocking_cancel),
+        onConfirm = onConfirmPermanentDelete,
+        onDismiss = onDismiss,
+        dialogTestTag = "blocking_confirm_permanent_delete_message_dialog",
+        confirmTestTag = "blocking_confirm_permanent_delete_message_confirm",
+        dismissTestTag = "blocking_confirm_permanent_delete_message_cancel",
     )
 }
 

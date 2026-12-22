@@ -254,7 +254,7 @@ class WaveQ3SpamAndBlockedFolderTest {
                     }
                 val afterDelete = afterDeleteState.quarantinedState as QuarantinedContentState.Populated
                 assertEquals(listOf("sms-blocked"), afterDelete.messages.map { it.smsId })
-                assertEquals("Quarantined message deleted.", afterDeleteState.statusBannerMessage)
+                assertEquals("Removed 1 orphaned quarantined message.", afterDeleteState.statusBannerMessage)
                 assertNull(database.passbookDao().getSmsById("sms-spam"))
             } finally {
                 viewModel?.viewModelScope?.cancel()
@@ -322,10 +322,60 @@ class WaveQ3SpamAndBlockedFolderTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("quarantined_review_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertIsDisplayed()
-        confirmWithTalkBackDescription("blocking_confirm_delete_message_confirm", "Delete permanently: Delete quarantined message?")
+        confirmWithTalkBackDescription("blocking_confirm_delete_message_confirm", "Move to Recycle Bin: Remove quarantined message?")
         assertEquals("sms-1", deletedId)
 
         assertBannerAndTabs(onCheckSelectedTab = { assertEquals(BlockingTab.BLOCK_RULES, selectedTab) })
+    }
+
+    @Test
+    fun blockingScreen_singleDeleteEscalatesToPermanentDeleteConfirmationDialog() {
+        val spamItem = sampleSpamItem()
+        var permanentlyDeletedId: String? = null
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                selectedTab = BlockingTab.QUARANTINED,
+                contentState = BlockingContentState.Empty,
+                quarantinedState = QuarantinedContentState.Populated(listOf(spamItem)),
+                activeOverlay = BlockingOverlayState.ConfirmDeleteQuarantined(spamItem),
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state = uiState,
+                    onRequestPermanentDeleteQuarantinedMessage = {
+                        val current = uiState.activeOverlay as? BlockingOverlayState.ConfirmDeleteQuarantined
+                        if (current != null) {
+                            uiState =
+                                uiState.copy(
+                                    activeOverlay = BlockingOverlayState.ConfirmPermanentDeleteQuarantined(current.item),
+                                )
+                        }
+                    },
+                    onConfirmPermanentDeleteQuarantinedMessage = {
+                        permanentlyDeletedId = it.smsId
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+                    },
+                    onDismissDeleteQuarantinedMessage = {
+                        uiState = uiState.copy(activeOverlay = BlockingOverlayState.None)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocking_confirm_delete_message_permanent_option").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("blocking_confirm_permanent_delete_message_dialog").assertIsDisplayed()
+        confirmWithTalkBackDescription(
+            "blocking_confirm_permanent_delete_message_confirm",
+            "Delete permanently: Delete quarantined message permanently?",
+        )
+        assertEquals("sms-1", permanentlyDeletedId)
     }
 
     private fun confirmWithTalkBackDescription(

@@ -306,8 +306,17 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
         )
     }
 
+    private suspend fun awaitSingleQuarantinedItem(viewModel: BlockingViewModel): QuarantinedMessageItem =
+        withTimeout(5_000L) {
+            (
+                viewModel.uiState
+                    .first { it.quarantinedState is QuarantinedContentState.Populated }
+                    .quarantinedState as QuarantinedContentState.Populated
+            ).messages.single()
+        }
+
     @Test
-    fun deleteQuarantinedMessage_purgesTelephonyMetaFtsAndPassbookRows() =
+    fun deleteQuarantinedMessage_defaultsToMoveToRecycleBinAndRemovesFromProviderFtsAndPassbook() =
         runBlocking {
             val dispatcher = UnconfinedTestDispatcher()
             Dispatchers.setMain(dispatcher)
@@ -327,19 +336,10 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                         computeDispatcher = dispatcher,
                     )
                 viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
-
                 assertEquals(1, database.vaultTrashDao().searchProviderBackedMessages("uniquetoken42").size)
 
-                val item =
-                    withTimeout(5_000L) {
-                        (
-                            viewModel.uiState
-                                .first { it.quarantinedState is QuarantinedContentState.Populated }
-                                .quarantinedState as QuarantinedContentState.Populated
-                        ).messages.single()
-                    }
+                val item = awaitSingleQuarantinedItem(viewModel)
                 assertEquals("sms:42", item.smsId)
-
                 viewModel.deleteQuarantinedMessage(item)
 
                 val finalState =
@@ -349,13 +349,137 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                                 it.statusBannerMessage != null
                         }
                     }
-                assertEquals("Quarantined message deleted.", finalState.statusBannerMessage)
+                assertEquals("Moved 1 quarantined message to Recycle Bin.", finalState.statusBannerMessage)
+                assertEquals(
+                    BlockingTextResource.Plural(R.plurals.blocking_status_bulk_moved_to_bin, 1),
+                    finalState.statusBannerRes,
+                )
                 assertFalse(finalState.statusBannerIsError)
                 assertEquals(listOf(42L), providerGateway.deletedSmsIds)
                 assertNull(providerGateway.readSmsEnvelope(42L))
-                assertNull(database.vaultTrashDao().getMessageMetaById(metaId))
+                assertEquals(
+                    MessageStorageState.TRASH_OWNED,
+                    database.vaultTrashDao().getMessageMetaById(metaId)?.storageState,
+                )
                 assertTrue(database.vaultTrashDao().searchProviderBackedMessages("uniquetoken42").isEmpty())
                 assertNull(database.passbookDao().getSmsById("sms:42"))
+            } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun deleteQuarantinedMessage_permanentDeletePurgesTelephonyMetaFtsAndPassbookRows() =
+        runBlocking {
+            val dispatcher = UnconfinedTestDispatcher()
+            Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
+            try {
+                val providerGateway = FakeTelephonyProviderGateway(allowDelete = true)
+                val metaId =
+                    seedProviderBackedSpamSms(
+                        providerGateway = providerGateway,
+                        providerId = 43L,
+                        sender = "VM-SCAMLO-P",
+                        body = "Instant guaranteed prize claim uniquetoken43",
+                    )
+                val repository =
+                    createRepository(
+                        stateMachine = createStateMachine(providerGateway),
+                        computeDispatcher = dispatcher,
+                    )
+                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+
+                val item = awaitSingleQuarantinedItem(viewModel)
+                viewModel.requestDeleteQuarantinedMessage(item)
+                assertEquals(BlockingOverlayState.ConfirmDeleteQuarantined(item), viewModel.uiState.value.activeOverlay)
+                viewModel.requestPermanentDeleteQuarantinedMessage()
+                assertEquals(
+                    BlockingOverlayState.ConfirmPermanentDeleteQuarantined(item),
+                    viewModel.uiState.value.activeOverlay,
+                )
+                viewModel.deleteQuarantinedMessage(item, QuarantineBatchDeleteMode.DELETE_PERMANENTLY)
+
+                val finalState =
+                    withTimeout(5_000L) {
+                        viewModel.uiState.first {
+                            it.quarantinedState is QuarantinedContentState.Empty &&
+                                it.statusBannerMessage != null
+                        }
+                    }
+                assertEquals(BlockingOverlayState.None, finalState.activeOverlay)
+                assertEquals("Permanently deleted 1 quarantined message.", finalState.statusBannerMessage)
+                assertEquals(
+                    BlockingTextResource.Plural(R.plurals.blocking_status_bulk_deleted_permanently, 1),
+                    finalState.statusBannerRes,
+                )
+                assertFalse(finalState.statusBannerIsError)
+                assertEquals(listOf(43L), providerGateway.deletedSmsIds)
+                assertNull(providerGateway.readSmsEnvelope(43L))
+                assertNull(database.vaultTrashDao().getMessageMetaById(metaId))
+                assertTrue(database.vaultTrashDao().searchProviderBackedMessages("uniquetoken43").isEmpty())
+                assertNull(database.passbookDao().getSmsById("sms:43"))
+            } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun confirmPermanentDeleteQuarantined_clearsOverlayWhenMessageIsRestoredOrRemovedExternally() =
+        runBlocking {
+            val dispatcher = UnconfinedTestDispatcher()
+            Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
+            try {
+                val now = 1_740_000_000_000L
+                database.passbookDao().upsertSmsMessages(
+                    listOf(
+                        SmsMessageMetaEntity(
+                            smsId = "sms:44",
+                            senderAddress = "VM-STALE-P",
+                            previewBody = "Stale permanent delete test",
+                            timestampEpochMillis = now,
+                            simSlot = 0,
+                            category = SmsCategory.SPAM.name,
+                            createdAt = now,
+                            updatedAt = now,
+                        ),
+                    ),
+                )
+                val repository = createRepository(computeDispatcher = dispatcher)
+                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+
+                val item =
+                    withTimeout(5_000L) {
+                        (
+                            viewModel.uiState
+                                .first { it.quarantinedState is QuarantinedContentState.Populated }
+                                .quarantinedState as QuarantinedContentState.Populated
+                        ).messages.single()
+                    }
+
+                viewModel.requestDeleteQuarantinedMessage(item)
+                viewModel.requestPermanentDeleteQuarantinedMessage()
+                assertEquals(
+                    BlockingOverlayState.ConfirmPermanentDeleteQuarantined(item),
+                    viewModel.uiState.value.activeOverlay,
+                )
+
+                // External removal triggers reconcileQuarantinedOverlay -> clears stale permanent delete dialog
+                database.passbookDao().deleteMessagesAndDerivedByIds(listOf("sms:44"))
+
+                val clearedState =
+                    withTimeout(5_000L) {
+                        viewModel.uiState.first {
+                            it.quarantinedState is QuarantinedContentState.Empty &&
+                                it.activeOverlay == BlockingOverlayState.None
+                        }
+                    }
+                assertEquals(BlockingOverlayState.None, clearedState.activeOverlay)
             } finally {
                 viewModel?.viewModelScope?.cancel()
                 dispatcher.scheduler.advanceUntilIdle()
@@ -384,8 +508,17 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
             val providerGateway = FakeTelephonyProviderGateway(allowDelete = true)
             val repository = createRepository(stateMachine = createStateMachine(providerGateway))
 
-            repository.deleteQuarantinedMessage("sms:999")
+            val result = repository.deleteQuarantinedMessage("sms:999")
 
+            assertEquals(
+                BatchDeleteResult(
+                    affectedCount = 1,
+                    movedToRecycleBinCount = 0,
+                    permanentlyDeletedCount = 0,
+                    orphanedCount = 1,
+                ),
+                result,
+            )
             assertNull(database.passbookDao().getSmsById("sms:999"))
             assertTrue(providerGateway.deletedSmsIds.isEmpty())
         }
@@ -541,11 +674,18 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("quarantined_review_dialog").assertDoesNotExist()
                 composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertIsDisplayed()
+                composeRule.onNodeWithTag("blocking_confirm_permanent_delete_message_dialog").assertDoesNotExist()
 
-                composeRule.onNodeWithTag("blocking_confirm_delete_message_cancel").performClick()
+                composeRule.onNodeWithTag("blocking_confirm_delete_message_permanent_option").performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertDoesNotExist()
+                composeRule.onNodeWithTag("blocking_confirm_permanent_delete_message_dialog").assertIsDisplayed()
+
+                composeRule.onNodeWithTag("blocking_confirm_permanent_delete_message_cancel").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("quarantined_review_dialog").assertDoesNotExist()
                 composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertDoesNotExist()
+                composeRule.onNodeWithTag("blocking_confirm_permanent_delete_message_dialog").assertDoesNotExist()
             } finally {
                 viewModel?.viewModelScope?.cancel()
                 dispatcher.scheduler.advanceUntilIdle()

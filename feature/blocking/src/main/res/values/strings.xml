@@ -64,9 +64,13 @@
     <string name="blocking_confirm_delete_rule_title">Remove block rule?</string>
     <string name="blocking_confirm_delete_rule_body">Messages matching %1$s (%2$s) will no longer be quarantined automatically.</string>
     <string name="blocking_confirm_delete_rule_cta">Remove rule</string>
-    <string name="blocking_confirm_delete_message_title">Delete quarantined message?</string>
-    <string name="blocking_confirm_delete_message_body">This permanently removes the quarantined message from %1$s on this device. This cannot be undone.</string>
-    <string name="blocking_confirm_delete_message_cta">Delete permanently</string>
+    <string name="blocking_confirm_delete_message_title">Remove quarantined message?</string>
+    <string name="blocking_confirm_delete_message_body">Move the quarantined message from %1$s to Recycle Bin so you can recover it later, or choose Delete permanently.</string>
+    <string name="blocking_confirm_delete_message_cta">Move to Recycle Bin</string>
+    <string name="blocking_confirm_delete_message_permanent_option_cta">Delete permanently…</string>
+    <string name="blocking_confirm_permanent_delete_message_title">Delete quarantined message permanently?</string>
+    <string name="blocking_confirm_permanent_delete_message_body">This permanently removes the quarantined message from %1$s on this device. This cannot be undone.</string>
+    <string name="blocking_confirm_permanent_delete_message_cta">Delete permanently</string>
     <string name="blocking_report_1909_validation_hint">Enter both the spam sender and complaint description to enable sending.</string>
     <string name="blocking_report_1909_sender_required">Enter the spam sender or header.</string>
     <string name="blocking_report_1909_excerpt_required">Enter a complaint description.</string>
@@ -104,8 +108,7 @@
     <string name="blocking_status_restored_with_rule">Message restored to inbox. Your %1$s block rule remains active.</string>
     <string name="blocking_status_restored">Message restored to inbox.</string>
     <string name="blocking_error_restore">Could not restore message. Please try again.</string>
-    <string name="blocking_status_quarantined_deleted">Quarantined message deleted.</string>
-    <string name="blocking_error_delete_quarantined">Could not permanently delete message. Make sure this app is your default SMS app and try again.</string>
+    <string name="blocking_error_delete_quarantined">Could not remove quarantined message. Make sure this app is your default SMS app and try again.</string>
     <string name="blocking_error_rule_value_empty">Enter a value to block.</string>
     <string name="blocking_error_keyword_min_length">Keyword must be at least 2 characters.</string>
     <string name="blocking_error_wildcard_invalid">Include * or ? with at least 2 characters (e.g., +1800* or 98765????0).</string>
