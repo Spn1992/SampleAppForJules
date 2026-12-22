@@ -1661,46 +1661,46 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
 
     @Query(
         """
-        SELECT eo.* FROM extracted_offers eo
-        WHERE eo.is_saved = 1
+        SELECT * FROM extracted_offers
+        WHERE is_saved = 1
           AND NOT EXISTS (
               SELECT 1 FROM suppression_tombstone st
               WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
                 AND st.protocol = CASE
-                    WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
+                    WHEN extracted_offers.source_sms_id LIKE 'mms:%' THEN 'MMS'
                     ELSE 'SMS'
                 END
                 AND st.suppressed_provider_id = CASE
-                    WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                    WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                    ELSE CAST(eo.source_sms_id AS INTEGER)
+                    WHEN extracted_offers.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(extracted_offers.source_sms_id, 5) AS INTEGER)
+                    WHEN extracted_offers.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(extracted_offers.source_sms_id, 5) AS INTEGER)
+                    ELSE CAST(extracted_offers.source_sms_id AS INTEGER)
                 END
                 AND (
-                    (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                    OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
+                    (st.protocol = 'SMS' AND (extracted_offers.source_sms_id = 'sms:' || st.suppressed_provider_id OR extracted_offers.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
+                    OR (st.protocol = 'MMS' AND extracted_offers.source_sms_id = 'mms:' || st.suppressed_provider_id)
                 )
           )
           AND NOT EXISTS (
               SELECT 1 FROM message_meta mm
               WHERE mm.protocol = CASE
-                    WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
+                    WHEN extracted_offers.source_sms_id LIKE 'mms:%' THEN 'MMS'
                     ELSE 'SMS'
                 END
                 AND mm.provider_message_id = CASE
-                    WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                    WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                    ELSE CAST(eo.source_sms_id AS INTEGER)
+                    WHEN extracted_offers.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(extracted_offers.source_sms_id, 5) AS INTEGER)
+                    WHEN extracted_offers.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(extracted_offers.source_sms_id, 5) AS INTEGER)
+                    ELSE CAST(extracted_offers.source_sms_id AS INTEGER)
                 END
                 AND mm.storage_state != 'PROVIDER_BACKED'
                 AND (
-                    (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                    OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
+                    (mm.protocol = 'SMS' AND (extracted_offers.source_sms_id = 'sms:' || mm.provider_message_id OR extracted_offers.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
+                    OR (mm.protocol = 'MMS' AND extracted_offers.source_sms_id = 'mms:' || mm.provider_message_id)
                 )
           )
         ORDER BY
-            CASE WHEN eo.expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
-            eo.expiry_epoch_millis ASC,
-            eo.received_at_epoch_millis DESC
+            CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
+            expiry_epoch_millis ASC,
+            received_at_epoch_millis DESC
         """,
     )
     abstract override suspend fun getSavedOffersSnapshot(): List<ExtractedOfferEntity>

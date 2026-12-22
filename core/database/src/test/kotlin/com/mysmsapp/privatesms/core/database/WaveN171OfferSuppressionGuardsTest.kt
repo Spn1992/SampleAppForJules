@@ -324,13 +324,13 @@ class WaveN171OfferSuppressionGuardsTest {
             explainQueryPlan(
                 sqliteDb,
                 """
-                SELECT eo.* FROM extracted_offers eo
-                WHERE eo.is_saved = 1
-                  AND $suppressionPredicateSql
+                SELECT * FROM extracted_offers
+                WHERE is_saved = 1
+                  AND ${suppressionPredicateSql.replace("eo.", "extracted_offers.")}
                 ORDER BY
-                    CASE WHEN eo.expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
-                    eo.expiry_epoch_millis ASC,
-                    eo.received_at_epoch_millis DESC
+                    CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
+                    expiry_epoch_millis ASC,
+                    received_at_epoch_millis DESC
                 """.trimIndent(),
             )
         assertSuppressionIndexesUsed("getSavedOffersSnapshot", savedPlan)
