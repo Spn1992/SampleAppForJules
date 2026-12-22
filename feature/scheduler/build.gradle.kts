@@ -8,10 +8,10 @@ android {
 
 dependencies {
     implementation(project(":core:database"))
+    implementation(project(":core:security"))
     implementation(project(":core:telephony"))
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
 
-    testImplementation(project(":core:security"))
     testImplementation(project(":core:notifications"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)

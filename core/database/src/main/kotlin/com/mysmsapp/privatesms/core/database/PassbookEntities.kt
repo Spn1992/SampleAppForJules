@@ -157,7 +157,7 @@ data class FinancialAccountEntity(
         Index(value = ["sourceSmsId"]),
         Index(value = ["pairedSourceSmsId"]),
         Index(value = ["accountId"]),
-        Index(value = ["state", "mandateStatus"]),
+        Index(value = ["state", "mandateStatus", "occurredAtEpochMillis"]),
         Index(value = ["last4", "merchantNormalized", "amountPaise"]),
         Index(value = ["rrn"]),
         Index(value = ["occurredAtEpochMillis"]),

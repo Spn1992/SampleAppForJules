@@ -43,6 +43,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupRetryOperation
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
@@ -130,6 +131,8 @@ class WaveAK5ReviewFixesTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_IMPORT_EXPORT).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_BTN).performScrollTo().performClick()
         composeRule.waitForIdle()
 
@@ -174,6 +177,8 @@ class WaveAK5ReviewFixesTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_IMPORT_EXPORT).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_BTN).performScrollTo().performClick()
         composeRule.waitForIdle()
 

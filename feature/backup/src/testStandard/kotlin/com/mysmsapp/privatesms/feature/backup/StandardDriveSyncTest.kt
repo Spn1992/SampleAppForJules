@@ -456,8 +456,12 @@ class StandardDriveSyncTest {
             failureMessage = e.message
         }
         assertTrue(
-            "Expected blank client ID to fail fast with a clear configuration message",
-            failureMessage.orEmpty().contains("DRIVE_OAUTH_CLIENT_ID"),
+            "Expected blank client ID to fail fast with a plain-language Google Drive sign-in message",
+            failureMessage.orEmpty().contains("Google Drive sign-in"),
+        )
+        assertTrue(
+            "OAuth failure message must not expose DRIVE_OAUTH_CLIENT_ID",
+            !failureMessage.orEmpty().contains("DRIVE_OAUTH_CLIENT_ID"),
         )
 
         val factoryClient =

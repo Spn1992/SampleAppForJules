@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
@@ -167,6 +168,8 @@ class BackupRecoveryKeySecurityTest {
         composeRule.waitForIdle()
 
         // 1. Cancelled biometric does not open dialog or load recovery key (falls back to PIN sheet which can be dismissed)
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_SECURITY_RECOVERY).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertFalse(viewModel.uiState.value.showRecoveryKeyDialog)
@@ -303,6 +306,8 @@ class BackupRecoveryKeySecurityTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_SECURITY_RECOVERY).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
         composeRule.waitForIdle()
 
@@ -391,6 +396,8 @@ class BackupRecoveryKeySecurityTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_SECURITY_RECOVERY).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("backup_setup_vault_pin_btn").performScrollTo().performClick()
@@ -461,6 +468,8 @@ class BackupRecoveryKeySecurityTest {
         composeRule.waitForIdle()
 
         // 1. Before hydration completes, initial PIN bootstrap must fail closed (button hidden)
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_SECURITY_RECOVERY).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("recovery_key_row").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("recovery_auth_error_banner").performScrollTo().assertIsDisplayed()
@@ -531,6 +540,8 @@ class BackupRecoveryKeySecurityTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_SECURITY_RECOVERY).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("set_passphrase_row").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertFalse(env.viewModel.uiState.value.showPassphraseDialog)

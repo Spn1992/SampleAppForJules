@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
 import com.mysmsapp.privatesms.core.telephony.ReminderCleanupHook
+import com.mysmsapp.privatesms.core.telephony.ScheduledMessageCleanupHook
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -59,6 +60,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycle
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.Binds
 import dagger.Lazy
 import dagger.Module
@@ -174,12 +176,14 @@ abstract class TelephonyModule {
 
         @Provides
         @Singleton
+        @Suppress("LongParameterList")
         fun provideVaultTrashStateMachine(
             dao: VaultTrashDao,
             providerGateway: TelephonyProviderGateway,
             attachmentCrypto: TinkStreamingAttachmentCrypto,
             offlinePassbookRepository: OfflinePassbookRepository,
             scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
+            radioDispatcher: Lazy<ScheduledSmsRadioDispatcher>,
         ): VaultTrashStateMachine =
             VaultTrashStateMachine(
                 dao = dao,
@@ -194,6 +198,13 @@ abstract class TelephonyModule {
                         scheduleCoordinator.get().purgeRemindersForSourceMessageIds(smsRowIds)
                     },
                 ioDispatcher = Dispatchers.IO,
+                scheduledMessageCleanupHook =
+                    ScheduledMessageCleanupHook { threadIds, normalizedAddresses ->
+                        radioDispatcher.get().cancelScheduledMessagesForVaultedConversations(
+                            threadIds = threadIds,
+                            normalizedAddresses = normalizedAddresses,
+                        )
+                    },
             )
 
         @Provides

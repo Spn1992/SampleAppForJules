@@ -1978,6 +1978,29 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v30 -> v31 migration adding aligned composite indexes for
+     * `inbox_thread_summaries(timestamp_epoch_ms DESC, thread_key ASC)` and
+     * `financial_transactions(state, mandateStatus, occurredAtEpochMillis)` to eliminate
+     * SQLite temporary B-tree sorts on secondary DAO queries.
+     */
+    val MIGRATION_30_31: Migration =
+        object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_timestamp_epoch_ms_thread_key` " +
+                        "ON `inbox_thread_summaries` (`timestamp_epoch_ms` DESC, `thread_key` ASC)",
+                )
+                db.execSQL(
+                    "DROP INDEX IF EXISTS `index_financial_transactions_state_mandateStatus`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_mandateStatus_occurredAtEpochMillis` " +
+                        "ON `financial_transactions` (`state`, `mandateStatus`, `occurredAtEpochMillis`)",
+                )
+            }
+        }
+
     private fun migrateLegacyChatSnoozeMetadata(db: SupportSQLiteDatabase) {
         val (snoozeEntries, migratedMetadataKeys) = readLegacyChatSnoozeRows(db)
         for ((threadKey, pair) in snoozeEntries) {
@@ -2079,12 +2102,12 @@ object DatabaseMigrations {
     }
 
     /**
-     * v30 -> v31: Extend `financial_accounts` with `totalCreditLimitPaise`, `cycleTotalSpendPaise`,
+     * v31 -> v32: Extend `financial_accounts` with `totalCreditLimitPaise`, `cycleTotalSpendPaise`,
      * and `billingCycleDay` columns for schema-backed credit card limits, utilization, and per-card
      * billing cycles, backfilling `cycleTotalSpendPaise` from existing `cycleUpiSpendPaise`.
      */
-    val MIGRATION_30_31: Migration =
-        object : Migration(30, 31) {
+    val MIGRATION_31_32: Migration =
+        object : Migration(31, 32) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 val existingColumns = mutableSetOf<String>()
                 db.query("PRAGMA table_info(`financial_accounts`)").use { cursor ->
@@ -2151,6 +2174,7 @@ object DatabaseMigrations {
             MIGRATION_28_29,
             MIGRATION_29_30,
             MIGRATION_30_31,
+            MIGRATION_31_32,
         )
 }
 
@@ -2191,7 +2215,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 31,
+    version = 32,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

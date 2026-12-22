@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 31,
-    "identityHash": "17f2c6e1bd1a845183cfaf2b816312d1",
+    "identityHash": "69a94bd7f8f01ec7963d18b046ca4f21",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -426,7 +426,7 @@
       },
       {
         "tableName": "financial_accounts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountId` TEXT NOT NULL, `institution` TEXT NOT NULL, `displayName` TEXT NOT NULL, `accountKind` TEXT NOT NULL, `last4` TEXT NOT NULL, `reportedBalancePaise` INTEGER, `availableCreditLimitPaise` INTEGER, `cycleUpiSpendPaise` INTEGER NOT NULL, `lastSmsTimestampMillis` INTEGER NOT NULL, `lastSmsId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `totalCreditLimitPaise` INTEGER, `cycleTotalSpendPaise` INTEGER NOT NULL DEFAULT 0, `billingCycleDay` INTEGER, PRIMARY KEY(`accountId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`accountId` TEXT NOT NULL, `institution` TEXT NOT NULL, `displayName` TEXT NOT NULL, `accountKind` TEXT NOT NULL, `last4` TEXT NOT NULL, `reportedBalancePaise` INTEGER, `availableCreditLimitPaise` INTEGER, `cycleUpiSpendPaise` INTEGER NOT NULL, `lastSmsTimestampMillis` INTEGER NOT NULL, `lastSmsId` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`accountId`))",
         "fields": [
           {
             "fieldPath": "accountId",
@@ -497,23 +497,6 @@
             "columnName": "updatedAt",
             "affinity": "INTEGER",
             "notNull": true
-          },
-          {
-            "fieldPath": "totalCreditLimitPaise",
-            "columnName": "totalCreditLimitPaise",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "cycleTotalSpendPaise",
-            "columnName": "cycleTotalSpendPaise",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "0"
-          },
-          {
-            "fieldPath": "billingCycleDay",
-            "columnName": "billingCycleDay",
-            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -762,14 +745,15 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_accountId` ON `${TABLE_NAME}` (`accountId`)"
           },
           {
-            "name": "index_financial_transactions_state_mandateStatus",
+            "name": "index_financial_transactions_state_mandateStatus_occurredAtEpochMillis",
             "unique": false,
             "columnNames": [
               "state",
-              "mandateStatus"
+              "mandateStatus",
+              "occurredAtEpochMillis"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_mandateStatus` ON `${TABLE_NAME}` (`state`, `mandateStatus`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_mandateStatus_occurredAtEpochMillis` ON `${TABLE_NAME}` (`state`, `mandateStatus`, `occurredAtEpochMillis`)"
           },
           {
             "name": "index_financial_transactions_last4_merchantNormalized_amountPaise",
@@ -3059,6 +3043,19 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_timestamp_epoch_ms` ON `${TABLE_NAME}` (`timestamp_epoch_ms`)"
           },
           {
+            "name": "index_inbox_thread_summaries_timestamp_epoch_ms_thread_key",
+            "unique": false,
+            "columnNames": [
+              "timestamp_epoch_ms",
+              "thread_key"
+            ],
+            "orders": [
+              "DESC",
+              "ASC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_timestamp_epoch_ms_thread_key` ON `${TABLE_NAME}` (`timestamp_epoch_ms` DESC, `thread_key` ASC)"
+          },
+          {
             "name": "index_inbox_thread_summaries_category",
             "unique": false,
             "columnNames": [
@@ -3670,7 +3667,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '17f2c6e1bd1a845183cfaf2b816312d1')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '69a94bd7f8f01ec7963d18b046ca4f21')"
     ]
   }
 }

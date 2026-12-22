@@ -504,6 +504,63 @@ class WaveN75ScheduledMmsSupportTest {
             assertTrue("Staged file must remain intact when role check fails", stagedFile.exists())
         }
 
+    @Test
+    fun dispatchDueMmsFailsToFailedStateWhenAttachmentCountPositiveButOrderedAttachmentsEmpty() =
+        runTest {
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+            val scheduleUuid = UUID.randomUUID().toString().lowercase()
+            val dao = database.scheduledMessageLedgerDao()
+            dao.replaceScheduledMessageWithPartsAndAttachments(
+                message =
+                    com.mysmsapp.privatesms.core.database.ScheduledMessageEntity(
+                        scheduleUuid = scheduleUuid,
+                        conversationId = 202L,
+                        recipientAddress = "+15550001111",
+                        recipientDisplayName = "Alice, Bob",
+                        bodyText = "Photo should not send stripped",
+                        subId = 1,
+                        simLabel = "SIM 1",
+                        scheduledForEpochMillis = due,
+                        exactAlarmGranted = true,
+                        state = ScheduledMessageState.SCHEDULED.name,
+                        attemptCount = 0,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                        isMms = true,
+                        mmsSubject = "Stripped Guard",
+                        groupRecipientsJson = """["+15550001111","+15550002222"]""",
+                        attachmentCount = 1,
+                    ),
+                parts =
+                    listOf(
+                        com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity(
+                            scheduleUuid = scheduleUuid,
+                            partIndex = 0,
+                            totalParts = 1,
+                            charStartOffset = 0,
+                            charEndOffset = "Photo should not send stripped".length,
+                            state = com.mysmsapp.privatesms.core.model.ScheduledMessagePartState.QUEUED.name,
+                            requestCode = 42,
+                            attemptCount = 0,
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                    ),
+                attachments = emptyList(),
+            )
+
+            val dispatched = dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = due)
+            assertFalse(dispatched)
+            assertEquals(0, fakeMmsTransport.requests.size)
+            val updated = dao.getWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.FAILED.name, updated.message.state)
+            assertEquals(
+                ScheduledSmsRadioDispatcher.FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE,
+                updated.orderedParts.single().failureReason,
+            )
+        }
+
     private fun fakeLoader(read: (Uri) -> MmsAttachmentInput?): MmsAttachmentUriLoader =
         object : MmsAttachmentUriLoader {
             override fun inspectUri(uri: Uri): DraftMmsAttachment? = null

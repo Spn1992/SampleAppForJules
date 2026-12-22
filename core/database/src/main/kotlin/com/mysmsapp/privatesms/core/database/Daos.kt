@@ -305,13 +305,7 @@ interface PassbookDao {
     )
     suspend fun getFinancialEligibleMessagesByIds(smsIds: List<String>): List<SmsMessageMetaEntity>
 
-    @Query(
-        """
-        SELECT * FROM financial_transactions
-        WHERE rrn IN (:rrns)
-        ORDER BY occurredAtEpochMillis ASC
-        """,
-    )
+    @Query("SELECT * FROM financial_transactions WHERE rrn IN (:rrns)")
     suspend fun getTransactionsByRrns(rrns: List<String>): List<FinancialTransactionEntity>
 
     @Query(
@@ -371,8 +365,12 @@ interface PassbookDao {
         """
         SELECT * FROM financial_transactions
         WHERE state = 'UPCOMING_MANDATE'
-          AND mandateStatus IN ('OPEN', 'EXPIRED')
-          AND (mandateStatus = 'OPEN' OR supersededByTransactionId IS NULL)
+          AND mandateStatus = 'OPEN'
+        UNION ALL
+        SELECT * FROM financial_transactions
+        WHERE state = 'UPCOMING_MANDATE'
+          AND mandateStatus = 'EXPIRED'
+          AND supersededByTransactionId IS NULL
         ORDER BY occurredAtEpochMillis ASC
         """,
     )
@@ -393,13 +391,7 @@ interface PassbookDao {
     @Query("SELECT DISTINCT accountId FROM financial_transactions WHERE sourceSmsId IN (:smsIds)")
     suspend fun getAccountIdsByPrimarySourceSmsIds(smsIds: List<String>): List<String>
 
-    @Query(
-        """
-        SELECT * FROM financial_transactions
-        WHERE accountId IN (:accountIds)
-        ORDER BY occurredAtEpochMillis ASC
-        """,
-    )
+    @Query("SELECT * FROM financial_transactions WHERE accountId IN (:accountIds)")
     suspend fun getTransactionsByAccountIds(accountIds: List<String>): List<FinancialTransactionEntity>
 
     @Query("SELECT * FROM financial_transactions WHERE id IN (:transactionIds)")
@@ -1278,9 +1270,51 @@ interface ExtractedOfferDao {
     @Query("SELECT COUNT(*) FROM extracted_offers")
     suspend fun countAll(): Int
 
+    suspend fun dismissExpiredActiveOffers(
+        nowMillis: Long,
+        updatedAtEpochMillis: Long,
+    ): Int = dismissExpiredActiveOffersReturningIds(nowMillis, updatedAtEpochMillis).size
+
+    suspend fun dismissExpiredActiveOffersReturningIds(
+        nowMillis: Long,
+        updatedAtEpochMillis: Long,
+    ): List<String> {
+        val expiredIds =
+            getAllOffersSnapshot()
+                .filter {
+                    it.status == ExtractedOfferStatus.ACTIVE &&
+                        it.expiryEpochMillis != null &&
+                        it.expiryEpochMillis <= nowMillis
+                }.map { it.offerId }
+        for (offerId in expiredIds) {
+            updateStatus(
+                offerId = offerId,
+                status = ExtractedOfferStatus.DISMISSED,
+                updatedAtEpochMillis = updatedAtEpochMillis,
+            )
+        }
+        return expiredIds
+    }
+
+    suspend fun restoreDismissedOffers(
+        offerIds: List<String>,
+        updatedAtEpochMillis: Long,
+    ): Int {
+        var restored = 0
+        for (offerId in offerIds.distinct()) {
+            restored +=
+                updateStatus(
+                    offerId = offerId,
+                    status = ExtractedOfferStatus.ACTIVE,
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                )
+        }
+        return restored
+    }
+
     companion object {
         const val DEFAULT_OFFERS_LIMIT = 500
-        private const val DELETE_CHUNK_SIZE = 250
+        internal const val DELETE_CHUNK_SIZE = 250
     }
 }
 
@@ -1302,9 +1336,11 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
         SELECT * FROM (
             SELECT * FROM extracted_offers
             WHERE status != 'DISMISSED'
-              AND NOT (status = 'ACTIVE' AND expiry_epoch_millis IS NOT NULL AND expiry_epoch_millis <= :nowMillis)
               AND expiry_epoch_millis IS NOT NULL
-            ORDER BY expiry_epoch_millis ASC, received_at_epoch_millis DESC
+            ORDER BY
+                CASE WHEN status = 'ACTIVE' AND expiry_epoch_millis <= :nowMillis THEN 1 ELSE 0 END ASC,
+                expiry_epoch_millis ASC,
+                received_at_epoch_millis DESC
             LIMIT :limit
         )
         UNION ALL
@@ -1322,6 +1358,75 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
         nowMillis: Long,
         limit: Int,
     ): Flow<List<ExtractedOfferEntity>>
+
+    @Query(
+        """
+        SELECT offer_id FROM extracted_offers
+        WHERE status = 'ACTIVE'
+          AND expiry_epoch_millis IS NOT NULL
+          AND expiry_epoch_millis <= :nowMillis
+        """,
+    )
+    suspend fun getExpiredActiveOfferIds(nowMillis: Long): List<String>
+
+    @Query(
+        """
+        UPDATE extracted_offers
+        SET status = 'DISMISSED', updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE status = 'ACTIVE'
+          AND expiry_epoch_millis IS NOT NULL
+          AND expiry_epoch_millis <= :nowMillis
+        """,
+    )
+    abstract override suspend fun dismissExpiredActiveOffers(
+        nowMillis: Long,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Transaction
+    override suspend fun dismissExpiredActiveOffersReturningIds(
+        nowMillis: Long,
+        updatedAtEpochMillis: Long,
+    ): List<String> {
+        val expiredIds = getExpiredActiveOfferIds(nowMillis)
+        if (expiredIds.isNotEmpty()) {
+            dismissExpiredActiveOffers(
+                nowMillis = nowMillis,
+                updatedAtEpochMillis = updatedAtEpochMillis,
+            )
+        }
+        return expiredIds
+    }
+
+    @Query(
+        """
+        UPDATE extracted_offers
+        SET status = 'ACTIVE', updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE offer_id IN (:offerIds)
+          AND status = 'DISMISSED'
+        """,
+    )
+    suspend fun restoreDismissedOffersChunk(
+        offerIds: List<String>,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Transaction
+    override suspend fun restoreDismissedOffers(
+        offerIds: List<String>,
+        updatedAtEpochMillis: Long,
+    ): Int {
+        if (offerIds.isEmpty()) return 0
+        var restored = 0
+        for (chunk in offerIds.distinct().chunked(ExtractedOfferDao.DELETE_CHUNK_SIZE)) {
+            restored +=
+                restoreDismissedOffersChunk(
+                    offerIds = chunk,
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                )
+        }
+        return restored
+    }
 
     @Query(
         """
