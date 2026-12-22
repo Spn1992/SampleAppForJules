@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.intelligence.extractors
 
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TransactionDirection
@@ -229,5 +230,48 @@ class PassbookExtractorTest {
         assertEquals("Amazon Pay Wallet", amazonTxn!!.institution)
         assertEquals(IndianFinancialSmsExtractor.UNKNOWN_LAST4, amazonTxn.last4)
         assertEquals(PaymentRail.WALLET, amazonTxn.paymentRail)
+    }
+
+    @Test
+    fun `ignores inline-quoted bank debit alerts from personal numbers while preserving non-quote greater-than lines`() {
+        val quotedDebitRecord =
+            PassbookSmsRecord(
+                smsId = "peer-quoted-debit-1",
+                senderAddress = "+919876543210",
+                body =
+                    "> \"Rs.1,250.00 debited from HDFC Bank A/c XX1234 on 12-04-26 to Swiggy (UPI Ref No 610293847561).\"\n" +
+                        "Did you split this dinner bill?",
+                timestampEpochMillis = 1_764_950_000_000L,
+            )
+        val summary = engine.processCorpus(listOf(quotedDebitRecord))
+        assertEquals(0, summary.allTransactions.size)
+
+        val directExtractor = IndianFinancialSmsExtractor()
+        assertNull(directExtractor.extract(quotedDebitRecord))
+
+        val curlyQuotedDebitRecord =
+            PassbookSmsRecord(
+                smsId = "peer-quoted-debit-2",
+                senderAddress = "+919876543210",
+                body =
+                    "> \u201CINR 2,400.00 debited from SBI A/c XX4821 to Amazon via UPI Ref 610293847562.\u201D\n" +
+                        "Was this your order?",
+                timestampEpochMillis = 1_764_950_060_000L,
+            )
+        assertEquals(0, engine.processCorpus(listOf(curlyQuotedDebitRecord)).allTransactions.size)
+        assertNull(directExtractor.extract(curlyQuotedDebitRecord))
+
+        // Genuine SMS starting with '>' without inline quote syntax must remain intact.
+        val nonQuoteGreaterThanRecord =
+            PassbookSmsRecord(
+                smsId = "bank-gt-1",
+                senderAddress = "AD-HDFCBK-T",
+                body = "> INR 100.00 debited from HDFC Bank A/c XX1234 to Swiggy via UPI Ref 610293847563.",
+                timestampEpochMillis = 1_764_950_120_000L,
+            )
+        val extracted = directExtractor.extract(nonQuoteGreaterThanRecord)
+        assertNotNull(extracted)
+        assertEquals(10_000L, extracted!!.amountPaise)
+        assertEquals(1, engine.processCorpus(listOf(nonQuoteGreaterThanRecord)).allTransactions.size)
     }
 }

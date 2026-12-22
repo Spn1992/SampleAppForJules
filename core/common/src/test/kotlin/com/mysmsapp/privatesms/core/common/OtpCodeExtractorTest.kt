@@ -164,4 +164,33 @@ class OtpCodeExtractorTest {
             OtpCodeExtractor.extractOtpCode("OTP for transfer of 1,2345.00 is 482910, valid for 5 mins."),
         )
     }
+
+    @Test
+    fun `ignores OTPs appearing only inside inline quote prefixes while extracting OTPs in the reply body`() {
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "> \"Your HDFC Bank OTP is 482915. Valid for 5 mins.\"\nDid you just get this too?",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "> \u201C8392 is your verification code for ExampleApp.\u201D\nWait, why did I get that?",
+            ),
+        )
+        assertFalse(
+            OtpCodeExtractor.isOtpMessage(
+                "> \"Use security passcode 12345678 to confirm login.\"\nIgnoring it.",
+            ),
+        )
+        assertEquals(
+            "739104",
+            OtpCodeExtractor.extractOtpCode(
+                "> \"Your old OTP is 482915\"\nYour new verification code is 739104.",
+            ),
+        )
+        assertEquals(
+            "482915",
+            OtpCodeExtractor.extractOtpCode("> Your HDFC Bank OTP is 482915. Valid for 5 mins."),
+        )
+    }
 }

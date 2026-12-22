@@ -2879,16 +2879,25 @@ fun ConversationMoveRuleScreen(
                     ?.draft
                     ?.ifEmpty { state.replyDraft }
                     ?: state.replyDraft
-            val signedScheduleDraft =
-                SmsSignatureResolver.applySignatureToBody(
-                    body = activeScheduleDraft,
-                    activeSignature = state.activeSignature,
-                )
+            val isMmsSchedule =
+                state.isGroupMmsThread ||
+                    state.pendingAttachments.isNotEmpty() ||
+                    state.replySubject.trim().isNotEmpty()
             val effectiveScheduleDraft =
-                if (state.simpleCharactersEnabled) {
-                    SmsSimpleCharacterTransliterator.transliterate(signedScheduleDraft)
-                } else {
-                    signedScheduleDraft
+                remember(
+                    activeScheduleDraft,
+                    effectiveQuotedReply,
+                    state.activeSignature,
+                    state.simpleCharactersEnabled,
+                    isMmsSchedule,
+                ) {
+                    SmsInlineQuoteSupport.composeOutboundReplyBody(
+                        draft = activeScheduleDraft,
+                        quotedReplyTarget = effectiveQuotedReply,
+                        activeSignature = state.activeSignature,
+                        simpleCharactersEnabled = state.simpleCharactersEnabled,
+                        isMms = isMmsSchedule,
+                    )
                 }
             val segmentMetrics =
                 remember(effectiveScheduleDraft) {

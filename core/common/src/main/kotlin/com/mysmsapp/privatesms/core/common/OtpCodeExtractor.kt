@@ -114,13 +114,15 @@ object OtpCodeExtractor {
 
     fun extractOtpCode(body: String): String? {
         if (body.isBlank()) return null
-        val keywordMatches = otpKeywordRegex.findAll(body).toList()
+        val effectiveBody = SmsInlineQuoteParser.stripInlineQuotePrefix(body)
+        if (effectiveBody.isBlank()) return null
+        val keywordMatches = otpKeywordRegex.findAll(effectiveBody).toList()
         if (keywordMatches.isEmpty()) return null
 
         val validCandidates =
             candidateTokenRegex
-                .findAll(body)
-                .filter { match -> isValidCandidateToken(match.value) && !isFalsePositiveMatch(body, match) }
+                .findAll(effectiveBody)
+                .filter { match -> isValidCandidateToken(match.value) && !isFalsePositiveMatch(effectiveBody, match) }
                 .toList()
         if (validCandidates.isEmpty()) return null
 

@@ -436,6 +436,57 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
     }
 
     @Test
+    fun scheduleSheet_segmentSummaryIncludesActiveInlineQuotePrefix() {
+        val header = TraiHeaderParser.parse("+919876543210")
+        val incoming = sampleEvaluated("sms:1", "+919876543210", "Can you send the invoice?", header)
+        val target = QuotedReplyTarget("sms:1", "Priya", "Can you send the invoice?")
+        val draft = "Sure, sending it tonight."
+        var screenState by mutableStateOf(
+            ConversationMoveUiState(
+                threadHeader = header,
+                contactDisplayName = "Priya",
+                messages = listOf(incoming),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                replyDraft = draft,
+                activeQuotedReply = target,
+                showScheduleSheet = true,
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = screenState)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val quotedComposed =
+            SmsInlineQuoteSupport.composeOutboundReplyBody(
+                draft = draft,
+                quotedReplyTarget = target,
+                activeSignature = null,
+                simpleCharactersEnabled = false,
+                isMms = false,
+            )
+        val expectedQuotedSummary =
+            "${screenState.selectedSimChipLabel} · ${SmsSegmentCounter.calculate(
+                quotedComposed,
+            ).formatUserSummary(includeRemaining = true)}"
+        val unquotedSummary =
+            "${screenState.selectedSimChipLabel} · ${SmsSegmentCounter.calculate(draft).formatUserSummary(includeRemaining = true)}"
+        assertTrue(expectedQuotedSummary != unquotedSummary)
+        composeRule.onNodeWithText(expectedQuotedSummary).assertIsDisplayed()
+
+        // Clearing activeQuotedReply updates the schedule sheet segment summary back to draft-only length.
+        composeRule.runOnIdle {
+            screenState = screenState.copy(activeQuotedReply = null)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(unquotedSummary).assertIsDisplayed()
+    }
+
+    @Test
     fun messageActionBarReplyAndTalkBackCustomAction_openQuoteBannerIncludingAttachmentFallback() {
         val header = TraiHeaderParser.parse("+919876543210")
         val mmsAttachmentOnly = sampleEvaluated("mms:10", "+919876543210", "", header)
