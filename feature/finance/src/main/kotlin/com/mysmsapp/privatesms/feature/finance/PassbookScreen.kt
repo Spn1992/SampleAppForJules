@@ -2000,6 +2000,7 @@ private fun PassbookFinancialMonthStartDayDialog(
                         modifier =
                             Modifier
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
                                 .testTag("passbook_cycle_start_day_preview"),
                     )
                 }
