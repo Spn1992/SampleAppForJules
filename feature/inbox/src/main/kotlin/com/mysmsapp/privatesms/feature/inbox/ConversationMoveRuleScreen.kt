@@ -141,6 +141,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -170,14 +171,15 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -192,6 +194,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRational
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
@@ -334,6 +337,7 @@ internal fun sanitizeChatFontScale(scale: Float): Float =
 @Suppress("LongParameterList")
 class ConversationActionBridge(
     val onToggleMuteChat: (Boolean) -> Unit,
+    val onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
     val onSelectNotificationMode: (ChatNotificationMode) -> Unit,
     val onSnoozeChat: (ChatSnoozePreset) -> Unit,
     val onClearChatSnooze: () -> Unit,
@@ -650,6 +654,7 @@ fun ConversationMoveRuleScreen(
     onSendScheduledMessageNow: ((String) -> Unit)? = null,
     onCancelScheduledMessage: ((String) -> Unit)? = null,
     onToggleMuteChat: ((Boolean) -> Unit)? = null,
+    onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
     onSelectNotificationMode: ((ChatNotificationMode) -> Unit)? = null,
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onExportChat: (() -> Unit)? = null,
@@ -706,6 +711,7 @@ fun ConversationMoveRuleScreen(
     var localCustomGroupName by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var hasLocalCustomGroupNameOverride by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showExportFormatDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var selectedExportFormat by remember(state.threadHeader.rawSender) { mutableStateOf(ChatExportFormat.TXT) }
     var pendingExportFormat by remember(state.threadHeader.rawSender) { mutableStateOf<ChatExportFormat?>(null) }
     var pendingExportScope by remember(state.threadHeader.rawSender) {
         mutableStateOf(ChatExportScope.FULL_CONVERSATION)
@@ -718,6 +724,12 @@ fun ConversationMoveRuleScreen(
     var selectedExportDelivery by remember(state.threadHeader.rawSender, state.isVaultOwnedThread) {
         mutableStateOf(ChatExportDelivery.SAVE_TO_DEVICE)
     }
+    var isExportInProgress by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var exportProgressMessage by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var lastFailedExportRequest by remember(state.threadHeader.rawSender) {
+        mutableStateOf<PendingChatExportRequest?>(null)
+    }
+    val accessibilityManager = LocalAccessibilityManager.current
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
@@ -960,6 +972,7 @@ fun ConversationMoveRuleScreen(
     val attachmentFallbackLabel = stringResource(R.string.inbox_feedback_attachment_fallback)
     val bridge = state.actionBridge
     val resolvedOnToggleMuteChat = onToggleMuteChat ?: bridge?.onToggleMuteChat
+    val resolvedOnSelectTimedMuteDuration = onSelectTimedMuteDuration ?: bridge?.onSelectTimedMuteDuration
     val resolvedOnSelectNotificationMode = onSelectNotificationMode ?: bridge?.onSelectNotificationMode
     val resolvedOnReportNotSpam = onReportNotSpam ?: bridge?.onReportNotSpam
     val resolvedOnSnoozeChat = onSnoozeChat ?: bridge?.onSnoozeChat
@@ -996,11 +1009,31 @@ fun ConversationMoveRuleScreen(
         }
     val chatBubblePalette = resolveChatBubblePalette(effectiveChatThemeColor)
     val handleToggleMuteChat: (Boolean) -> Unit = { muted ->
+        if (!muted) {
+            localSnoozedUntilEpochMillis = null
+        }
         if (resolvedOnToggleMuteChat != null) {
             resolvedOnToggleMuteChat(muted)
         } else {
             localChatMuted = muted
             reportActionFeedback(if (muted) chatMutedFeedbackText else chatUnmutedFeedbackText)
+        }
+    }
+    val handleSelectTimedMuteDuration: (TimedMuteDurationOption, Long?) -> Unit = { option, customUntil ->
+        if (resolvedOnSelectTimedMuteDuration != null) {
+            resolvedOnSelectTimedMuteDuration(option, customUntil)
+        } else {
+            val until = computeTimedMuteUntilEpochMillis(option = option, customUntilEpochMillis = customUntil)
+            localChatMuted = true
+            localSnoozedUntilEpochMillis = until
+            val feedback =
+                if (until != null) {
+                    val formatted = formatScheduleTargetTime(until)
+                    resources.getString(R.string.inbox_feedback_snoozed_format, formatted)
+                } else {
+                    chatMutedFeedbackText
+                }
+            reportActionFeedback(feedback)
         }
     }
     val handleSelectNotificationMode: (ChatNotificationMode) -> Unit = { mode ->
@@ -1146,39 +1179,72 @@ fun ConversationMoveRuleScreen(
     val exportEmptyFeedbackText = stringResource(R.string.inbox_export_empty_feedback)
     val exportFailedFeedbackText = stringResource(R.string.inbox_export_failed_feedback)
     val exportShareFailedFeedbackText = stringResource(R.string.inbox_export_share_failed_feedback)
+    val exportRetryCtaText = stringResource(R.string.inbox_retry_cta)
+    lateinit var launchChatExport: (PendingChatExportRequest) -> Unit
+    val showExportFailureSnackbar: (String, PendingChatExportRequest) -> Unit = { errorMessage, failedRequest ->
+        lastFailedExportRequest = failedRequest
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result =
+                showAccessibleActionSnackbar(
+                    snackbarHostState = snackbarHostState,
+                    accessibilityManager = accessibilityManager,
+                    message = errorMessage,
+                    actionLabel = exportRetryCtaText,
+                )
+            if (result == SnackbarResult.ActionPerformed) {
+                launchChatExport(lastFailedExportRequest ?: failedRequest)
+            }
+        }
+    }
     val localExportDocumentLauncher =
         rememberLauncherForActivityResult(CreateChatExportDocumentContract()) { targetUri ->
             val format = pendingExportFormat
             val scope = pendingExportScope
             pendingExportFormat = null
-            if (targetUri == null || format == null) {
+            if (targetUri == null || format == null || isExportInProgress) {
                 return@rememberLauncherForActivityResult
             }
+            val request =
+                PendingChatExportRequest(
+                    format = format,
+                    scope = scope,
+                    delivery = ChatExportDelivery.SAVE_TO_DEVICE,
+                )
             val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
             val useFullHistory = scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
+            isExportInProgress = true
+            exportProgressMessage =
+                resources.getString(R.string.inbox_export_saving_feedback, format.displayName)
             coroutineScope.launch {
                 val result =
-                    runCatching {
-                        val exportMessages =
-                            if (useFullHistory && loadFullHistory != null) {
-                                loadFullHistory()
-                            } else {
-                                buildExportableChatMessages(
-                                    messages = state.messages,
-                                    outboundMetaByMessageId = state.outboundMetaByMessageId,
-                                    senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
-                                )
-                            }
-                        PerChatExporter.exportToUri(
-                            context = context,
-                            uri = targetUri,
-                            conversationTitle = effectiveHeaderDisplayTitle,
-                            messages = exportMessages,
-                            format = format,
-                        )
+                    try {
+                        runCatching {
+                            val exportMessages =
+                                if (useFullHistory && loadFullHistory != null) {
+                                    loadFullHistory()
+                                } else {
+                                    buildExportableChatMessages(
+                                        messages = state.messages,
+                                        outboundMetaByMessageId = state.outboundMetaByMessageId,
+                                        senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                                    )
+                                }
+                            PerChatExporter.exportToUri(
+                                context = context,
+                                uri = targetUri,
+                                conversationTitle = effectiveHeaderDisplayTitle,
+                                messages = exportMessages,
+                                format = format,
+                            )
+                        }
+                    } finally {
+                        isExportInProgress = false
+                        exportProgressMessage = null
                     }
                 result
                     .onSuccess { exportResult ->
+                        lastFailedExportRequest = null
                         val feedbackPluralsRes =
                             if (state.hasMoreOlderMessages && scope == ChatExportScope.LOADED_ONLY) {
                                 R.plurals.inbox_export_success_loaded_feedback
@@ -1194,10 +1260,114 @@ fun ConversationMoveRuleScreen(
                             )
                         reportActionFeedback(feedback)
                     }.onFailure {
-                        reportActionFeedback(exportFailedFeedbackText)
+                        showExportFailureSnackbar(exportFailedFeedbackText, request)
                     }
             }
         }
+    launchChatExport = { request ->
+        if (!isExportInProgress) {
+            val allowShare = !state.isVaultOwnedThread
+            val effectiveDelivery =
+                if (allowShare) request.delivery else ChatExportDelivery.SAVE_TO_DEVICE
+            val normalizedRequest = request.copy(delivery = effectiveDelivery)
+            if (state.messages.isEmpty() && !state.hasMoreOlderMessages) {
+                reportActionFeedback(exportEmptyFeedbackText)
+            } else if (effectiveDelivery == ChatExportDelivery.SHARE && allowShare) {
+                val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
+                val useFullHistory =
+                    normalizedRequest.scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
+                isExportInProgress = true
+                exportProgressMessage =
+                    resources.getString(
+                        R.string.inbox_export_share_preparing_feedback,
+                        normalizedRequest.format.displayName,
+                    )
+                coroutineScope.launch {
+                    var shareFailed = false
+                    var shareOutcomeFeedback: String? = null
+                    try {
+                        val exportMessages =
+                            runCatching {
+                                if (useFullHistory && loadFullHistory != null) {
+                                    loadFullHistory()
+                                } else {
+                                    buildExportableChatMessages(
+                                        messages = state.messages,
+                                        outboundMetaByMessageId = state.outboundMetaByMessageId,
+                                        senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                                    )
+                                }
+                            }.getOrNull()
+                        if (exportMessages == null) {
+                            shareFailed = true
+                        } else if (exportMessages.isEmpty()) {
+                            shareOutcomeFeedback = exportEmptyFeedbackText
+                        } else {
+                            when (
+                                val shareResult =
+                                    PerChatExporter.shareTranscript(
+                                        context = context,
+                                        conversationTitle = effectiveHeaderDisplayTitle,
+                                        messages = exportMessages,
+                                        format = normalizedRequest.format,
+                                    )
+                            ) {
+                                is ChatShareResult.Launched -> {
+                                    lastFailedExportRequest = null
+                                    shareOutcomeFeedback =
+                                        resources.getQuantityString(
+                                            R.plurals.inbox_export_share_success_feedback,
+                                            shareResult.exportResult.exportedMessageCount,
+                                            shareResult.exportResult.exportedMessageCount,
+                                            shareResult.exportResult.format.displayName,
+                                        )
+                                }
+
+                                ChatShareResult.NoTargetApp -> {
+                                    shareOutcomeFeedback =
+                                        resources.getString(
+                                            R.string.inbox_export_share_no_app_feedback,
+                                            normalizedRequest.format.displayName,
+                                        )
+                                }
+
+                                ChatShareResult.Failed -> {
+                                    shareFailed = true
+                                }
+                            }
+                        }
+                    } finally {
+                        isExportInProgress = false
+                        exportProgressMessage = null
+                    }
+                    if (shareFailed) {
+                        showExportFailureSnackbar(exportShareFailedFeedbackText, normalizedRequest)
+                    } else {
+                        shareOutcomeFeedback?.let(reportActionFeedback)
+                    }
+                }
+            } else {
+                pendingExportFormat = normalizedRequest.format
+                pendingExportScope = normalizedRequest.scope
+                val suggestedName =
+                    buildSanitizedExportFilename(
+                        conversationTitle = effectiveHeaderDisplayTitle,
+                        format = normalizedRequest.format,
+                    )
+                runCatching {
+                    localExportDocumentLauncher.launch(
+                        CreateExportDocumentRequest(
+                            format = normalizedRequest.format,
+                            fileName = suggestedName,
+                        ),
+                    )
+                }.onFailure {
+                    pendingExportFormat = null
+                    showExportFailureSnackbar(exportFailedFeedbackText, normalizedRequest)
+                }
+            }
+        }
+    }
 
     val contactVcardErrorText = stringResource(R.string.inbox_attach_contact_vcard_error)
     val contactPermissionDeniedText = stringResource(R.string.inbox_attach_contact_permission_denied)
@@ -1445,55 +1615,37 @@ fun ConversationMoveRuleScreen(
     }
 
     pendingDeleteMessage?.let { messageToDelete ->
-        PrivateSmsAlertDialog(
-            onDismissRequest = { pendingDeleteMessage = null },
+        DestructiveActionConfirmDialog(
             title = stringResource(R.string.inbox_delete_messages_title),
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteMessage = null
-                        onDeleteMessage(messageToDelete)
-                        coroutineScope.launch {
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            val result =
-                                snackbarHostState.showSnackbar(
-                                    message = trashMovedSnackbarText,
-                                    actionLabel =
-                                        if (onUndoDeleteMessage != null) {
-                                            resources.getString(R.string.inbox_action_undo)
-                                        } else {
-                                            null
-                                        },
-                                    duration = TRASH_UNDO_SNACKBAR_DURATION,
-                                )
-                            if (result == SnackbarResult.ActionPerformed) {
-                                onUndoDeleteMessage?.invoke(messageToDelete)
-                            }
-                        }
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("delete_message_confirm_button"),
-                ) {
-                    Text(stringResource(R.string.inbox_delete_messages_confirm), color = colors.error)
+            impactSummary = stringResource(R.string.inbox_delete_messages_body),
+            confirmLabel = stringResource(R.string.inbox_delete_messages_confirm),
+            cancelLabel = stringResource(R.string.inbox_vault_lock_cancel_cta),
+            onConfirm = {
+                pendingDeleteMessage = null
+                onDeleteMessage(messageToDelete)
+                coroutineScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = trashMovedSnackbarText,
+                            actionLabel =
+                                if (onUndoDeleteMessage != null) {
+                                    resources.getString(R.string.inbox_action_undo)
+                                } else {
+                                    null
+                                },
+                            duration = TRASH_UNDO_SNACKBAR_DURATION,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        onUndoDeleteMessage?.invoke(messageToDelete)
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingDeleteMessage = null },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("delete_message_cancel_button"),
-                ) {
-                    Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
-                }
-            },
-            modifier = Modifier.testTag("delete_message_confirmation_dialog"),
-        ) {
-            Text(stringResource(R.string.inbox_delete_messages_body))
-        }
+            onDismiss = { pendingDeleteMessage = null },
+            dialogTestTag = "delete_message_confirmation_dialog",
+            confirmTestTag = "delete_message_confirm_button",
+            dismissTestTag = "delete_message_cancel_button",
+        )
     }
 
     val clipboardLabelLink = stringResource(R.string.inbox_clipboard_label_link)
@@ -1788,8 +1940,10 @@ fun ConversationMoveRuleScreen(
         ChatNotificationSettingsSheet(
             isMuted = effectiveChatMuted,
             isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+            mutedUntilEpochMillis = effectiveSnoozedUntil,
             notificationMode = effectiveChatNotificationMode,
             onToggleMute = handleToggleMuteChat,
+            onSelectTimedMuteDuration = handleSelectTimedMuteDuration,
             onSelectNotificationMode = handleSelectNotificationMode,
             onOpenSnoozeSheet = {
                 showNotificationSettingsSheet = false
@@ -1992,7 +2146,11 @@ fun ConversationMoveRuleScreen(
                                 onRequestEmptySpam = { showEmptySpamDialog = true },
                                 onExportChat =
                                     onExportChat ?: if (state.messages.isNotEmpty()) {
-                                        { showExportFormatDialog = true }
+                                        {
+                                            if (!isExportInProgress) {
+                                                showExportFormatDialog = true
+                                            }
+                                        }
                                     } else {
                                         null
                                     },
@@ -2445,6 +2603,20 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
+            exportProgressMessage?.let { progressText ->
+                AccessibleStatusBanner(
+                    message = progressText,
+                    severity = AccessibleStatusBannerSeverity.Progress,
+                    modifier = Modifier.testTag("conversation_export_progress_banner"),
+                    progressContent = {
+                        AccessibleProgressIndicator(
+                            contentDescription = progressText,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                )
+            }
+
             effectiveActionFeedback?.let { feedback ->
                 AccessibleStatusBanner(
                     message = feedback,
@@ -2766,6 +2938,7 @@ fun ConversationMoveRuleScreen(
             ChatExportFormatDialog(
                 conversationTitle = effectiveHeaderDisplayTitle,
                 messageCount = state.messages.size,
+                selectedFormat = selectedExportFormat,
                 hasMoreOlderMessages = state.hasMoreOlderMessages,
                 selectedScope = selectedExportScope,
                 onSelectScope = { selectedExportScope = it },
@@ -2776,92 +2949,29 @@ fun ConversationMoveRuleScreen(
                         if (allowShare) delivery else ChatExportDelivery.SAVE_TO_DEVICE
                 },
                 onSelectFormat = { format ->
+                    selectedExportFormat = format
+                },
+                onConfirmExport = {
                     showExportFormatDialog = false
-                    if (state.messages.isEmpty() && !state.hasMoreOlderMessages) {
-                        reportActionFeedback(exportEmptyFeedbackText)
-                    } else if (effectiveDelivery == ChatExportDelivery.SHARE && allowShare) {
-                        val scope = selectedExportScope
-                        val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
-                        val useFullHistory = scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
-                        reportActionFeedback(
-                            resources.getString(R.string.inbox_export_share_preparing_feedback, format.displayName),
-                        )
-                        coroutineScope.launch {
-                            val exportMessages =
-                                runCatching {
-                                    if (useFullHistory && loadFullHistory != null) {
-                                        loadFullHistory()
-                                    } else {
-                                        buildExportableChatMessages(
-                                            messages = state.messages,
-                                            outboundMetaByMessageId = state.outboundMetaByMessageId,
-                                            senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
-                                        )
-                                    }
-                                }.getOrNull()
-                            if (exportMessages == null) {
-                                reportActionFeedback(exportShareFailedFeedbackText)
-                                return@launch
-                            }
-                            if (exportMessages.isEmpty()) {
-                                reportActionFeedback(exportEmptyFeedbackText)
-                                return@launch
-                            }
-                            when (
-                                val shareResult =
-                                    PerChatExporter.shareTranscript(
-                                        context = context,
-                                        conversationTitle = effectiveHeaderDisplayTitle,
-                                        messages = exportMessages,
-                                        format = format,
-                                    )
-                            ) {
-                                is ChatShareResult.Launched -> {
-                                    reportActionFeedback(
-                                        resources.getQuantityString(
-                                            R.plurals.inbox_export_share_success_feedback,
-                                            shareResult.exportResult.exportedMessageCount,
-                                            shareResult.exportResult.exportedMessageCount,
-                                            shareResult.exportResult.format.displayName,
-                                        ),
-                                    )
-                                }
-
-                                ChatShareResult.NoTargetApp -> {
-                                    reportActionFeedback(
-                                        resources.getString(
-                                            R.string.inbox_export_share_no_app_feedback,
-                                            format.displayName,
-                                        ),
-                                    )
-                                }
-
-                                ChatShareResult.Failed -> {
-                                    reportActionFeedback(exportShareFailedFeedbackText)
-                                }
-                            }
-                        }
-                    } else {
-                        pendingExportFormat = format
-                        pendingExportScope = selectedExportScope
-                        val suggestedName =
-                            buildSanitizedExportFilename(
-                                conversationTitle = effectiveHeaderDisplayTitle,
-                                format = format,
-                            )
-                        localExportDocumentLauncher.launch(
-                            CreateExportDocumentRequest(
-                                format = format,
-                                fileName = suggestedName,
-                            ),
-                        )
-                    }
+                    launchChatExport(
+                        PendingChatExportRequest(
+                            format = selectedExportFormat,
+                            scope = selectedExportScope,
+                            delivery = effectiveDelivery,
+                        ),
+                    )
                 },
                 onDismiss = { showExportFormatDialog = false },
             )
         }
     }
 }
+
+private data class PendingChatExportRequest(
+    val format: ChatExportFormat,
+    val scope: ChatExportScope,
+    val delivery: ChatExportDelivery,
+)
 
 @Composable
 private fun ConversationModalSheetOverlay(
@@ -4830,53 +4940,77 @@ private fun MmsVideoPosterTile(
                             LocalPrivateSmsExtendedColors.current.controlBorder
                         },
                     shape = MaterialTheme.shapes.medium,
-                ).clickable(
-                    role = Role.Button,
-                    onClickLabel = stringResource(R.string.inbox_media_play_video_action),
-                    onClick = onClick,
-                ).testTag("mms_video_part_${part.partId}"),
+                ),
     ) {
-        val poster = videoMeta.thumbnail
-        val videoAttachmentCd = part.filename ?: stringResource(R.string.inbox_gallery_video_attachment_cd)
-        if (poster != null) {
-            Image(
-                bitmap = poster,
-                contentDescription = videoAttachmentCd,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Outlined.Videocam,
-                contentDescription = videoAttachmentCd,
-                tint = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant,
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = stringResource(R.string.inbox_media_play_video_action),
+                        onClick = onClick,
+                    ).testTag("mms_video_part_${part.partId}"),
+        ) {
+            val poster = videoMeta.thumbnail
+            val videoAttachmentCd = part.filename ?: stringResource(R.string.inbox_gallery_video_attachment_cd)
+            if (poster != null) {
+                Image(
+                    bitmap = poster,
+                    contentDescription = videoAttachmentCd,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Videocam,
+                    contentDescription = videoAttachmentCd,
+                    tint = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(36.dp),
+                )
+            }
+
+            // Centered Play badge overlay
+            Surface(
+                color = colors.inverseSurface.copy(alpha = 0.78f),
+                shape = CircleShape,
                 modifier =
                     Modifier
                         .align(Alignment.Center)
-                        .size(36.dp),
-            )
-        }
+                        .size(48.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = colors.inverseOnSurface,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
 
-        // Centered Play badge overlay
-        Surface(
-            color = colors.inverseSurface.copy(alpha = 0.78f),
-            shape = CircleShape,
-            modifier =
-                Modifier
-                    .align(Alignment.Center)
-                    .size(48.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = colors.inverseOnSurface,
-                    modifier = Modifier.size(28.dp),
+            // Bottom-end duration badge pill
+            Surface(
+                color = colors.inverseSurface.copy(alpha = 0.80f),
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+            ) {
+                Text(
+                    text = videoMeta.durationLabel ?: stringResource(R.string.inbox_media_video_label),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
 
-        // Top-end Save action button (48dp touch target)
+        // Top-end Save action button (48dp touch target, sibling of clickable video body)
         IconButton(
             onClick = onSaveClick,
             modifier =
@@ -4903,23 +5037,6 @@ private fun MmsVideoPosterTile(
                     )
                 }
             }
-        }
-
-        // Bottom-end duration badge pill
-        Surface(
-            color = colors.inverseSurface.copy(alpha = 0.80f),
-            shape = CircleShape,
-            modifier =
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp),
-        ) {
-            Text(
-                text = videoMeta.durationLabel ?: stringResource(R.string.inbox_media_video_label),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.inverseOnSurface,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            )
         }
     }
 }
@@ -5096,54 +5213,62 @@ private fun MmsVCardAttachmentCard(
     val subFg = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant
 
     Surface(
-        onClick = onClick,
         color = cardBg,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, if (isOutbound) extended.outboundAttachmentBorder else extended.controlBorder),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("mms_attachment_chip_${part.partId}"),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(
-                color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
-                shape = CircleShape,
-                modifier = Modifier.size(36.dp),
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = onClick,
+                        ).testTag("mms_attachment_chip_${part.partId}"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContactPage,
-                        contentDescription = null,
-                        tint = if (isOutbound) outboundAttachment.content else colors.primary,
-                        modifier = Modifier.size(20.dp),
+                Surface(
+                    color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContactPage,
+                            contentDescription = null,
+                            tint = if (isOutbound) outboundAttachment.content else colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = contactDisplayName ?: part.filename ?: stringResource(R.string.inbox_media_contact_card_cd),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = cardFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text =
+                            part.filename
+                                ?.takeIf { contactDisplayName != null && it != contactDisplayName }
+                                ?.let { stringResource(R.string.inbox_media_contact_card_named_subtitle, it) }
+                                ?: stringResource(R.string.inbox_media_contact_card_default_subtitle),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = contactDisplayName ?: part.filename ?: stringResource(R.string.inbox_media_contact_card_cd),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = cardFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text =
-                        part.filename
-                            ?.takeIf { contactDisplayName != null && it != contactDisplayName }
-                            ?.let { stringResource(R.string.inbox_media_contact_card_named_subtitle, it) }
-                            ?: stringResource(R.string.inbox_media_contact_card_default_subtitle),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = subFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             IconButton(
                 onClick = onSaveClick,
@@ -5270,50 +5395,58 @@ private fun MmsAttachmentFileChip(
     val (icon, typeLabel) = attachmentFileIconAndLabel(part)
 
     Surface(
-        onClick = onClick,
         color = chipBg,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, if (isOutbound) extended.outboundAttachmentBorder else extended.controlBorder),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("mms_attachment_chip_${part.partId}"),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(
-                color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.size(36.dp),
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = onClick,
+                        ).testTag("mms_attachment_chip_${part.partId}"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (isOutbound) outboundAttachment.content else colors.primary,
-                        modifier = Modifier.size(20.dp),
+                Surface(
+                    color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (isOutbound) outboundAttachment.content else colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = part.filename ?: typeLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = chipFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = typeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = part.filename ?: typeLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = chipFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = typeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = subFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             IconButton(
                 onClick = onSaveClick,
@@ -6891,139 +7024,120 @@ internal fun CustomFolderPickerOverlay(
     val errorText = resolveCustomFolderErrorText(validateCustomFolderName(newFolderName), hasAttemptedSave)
     val inputContentDescription = stringResource(R.string.inbox_custom_folder_name_input_cd)
     val helperText = stringResource(R.string.inbox_custom_folder_name_helper)
-    val dismissScrimLabel = stringResource(R.string.inbox_custom_folder_dismiss_scrim_action)
 
     MySmsModalDialog(
         onDismissRequest = onDismiss,
-        fullScreen = true,
-        containerColor = Color.Transparent,
+        fullScreen = false,
+        usePlatformDefaultWidth = false,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = colors.surfaceContainerLowest,
         contentColor = colors.onSurface,
         testTag = "custom_folder_picker_overlay",
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .imePadding()
+                .navigationBarsPadding(),
     ) {
-        Box(
+        Column(
             modifier =
                 Modifier
-                    .fillMaxSize()
-                    .background(colors.onSurface.copy(alpha = 0.45f))
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = dismissScrimLabel,
-                        onClick = onDismiss,
-                    ).testTag("custom_folder_picker_scrim"),
-            contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
+                    .testTag("custom_folder_picker_card"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(
-                color = colors.surfaceContainerLowest,
-                shape = MaterialTheme.shapes.extraLarge,
-                shadowElevation = 12.dp,
+            SectionHeader(
+                title = stringResource(R.string.inbox_custom_folder_dialog_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.inbox_custom_folder_dialog_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+
+            if (existingFolders.isNotEmpty()) {
+                CustomFolderExistingOptionsList(
+                    existingFolders = existingFolders,
+                    selectedFolderName = selectedFolderName,
+                    onSelectFolder = onSelectFolder,
+                )
+            }
+
+            OutlinedTextField(
+                value = newFolderName,
+                onValueChange = { updated ->
+                    newFolderName = updated
+                    if (hasAttemptedSave && updated.trim().isNotEmpty()) {
+                        hasAttemptedSave = false
+                    }
+                },
+                label = { Text(stringResource(R.string.inbox_custom_folder_name_label)) },
+                placeholder = { Text(stringResource(R.string.inbox_custom_folder_name_placeholder)) },
+                isError = errorText != null,
+                supportingText = {
+                    if (errorText != null) {
+                        Text(
+                            text = errorText,
+                            color = colors.error,
+                            modifier =
+                                Modifier
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag("custom_folder_name_error"),
+                        )
+                    } else {
+                        Text(
+                            text = helperText,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.testTag("custom_folder_name_helper"),
+                        )
+                    }
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .clickable(enabled = false, onClick = {})
-                        .testTag("custom_folder_picker_card"),
+                        .semantics {
+                            contentDescription = inputContentDescription
+                            if (errorText != null) {
+                                error(errorText)
+                            }
+                        }.testTag("custom_folder_name_input"),
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(
+                TextButton(
+                    onClick = onDismiss,
                     modifier =
                         Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .heightIn(min = 48.dp)
+                            .testTag("custom_folder_cancel_button"),
                 ) {
-                    SectionHeader(
-                        title = stringResource(R.string.inbox_custom_folder_dialog_title),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.inbox_custom_folder_dialog_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-
-                    if (existingFolders.isNotEmpty()) {
-                        CustomFolderExistingOptionsList(
-                            existingFolders = existingFolders,
-                            selectedFolderName = selectedFolderName,
-                            onSelectFolder = onSelectFolder,
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = newFolderName,
-                        onValueChange = { updated ->
-                            newFolderName = updated
-                            if (hasAttemptedSave && updated.trim().isNotEmpty()) {
-                                hasAttemptedSave = false
-                            }
-                        },
-                        label = { Text(stringResource(R.string.inbox_custom_folder_name_label)) },
-                        placeholder = { Text(stringResource(R.string.inbox_custom_folder_name_placeholder)) },
-                        isError = errorText != null,
-                        supportingText = {
-                            if (errorText != null) {
-                                Text(
-                                    text = errorText,
-                                    color = colors.error,
-                                    modifier =
-                                        Modifier
-                                            .semantics { liveRegion = LiveRegionMode.Polite }
-                                            .testTag("custom_folder_name_error"),
-                                )
-                            } else {
-                                Text(
-                                    text = helperText,
-                                    color = colors.onSurfaceVariant,
-                                    modifier = Modifier.testTag("custom_folder_name_helper"),
-                                )
-                            }
-                        },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.medium,
-                        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    contentDescription = inputContentDescription
-                                    if (errorText != null) {
-                                        error(errorText)
-                                    }
-                                }.testTag("custom_folder_name_input"),
-                    )
-
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TextButton(
-                            onClick = onDismiss,
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("custom_folder_cancel_button"),
-                        ) {
-                            Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
+                    Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
+                }
+                PrivateSmsPrimaryButton(
+                    onClick = {
+                        hasAttemptedSave = true
+                        if (validateCustomFolderName(newFolderName) == null) {
+                            onSelectFolder(newFolderName.trim())
                         }
-                        PrivateSmsPrimaryButton(
-                            onClick = {
-                                hasAttemptedSave = true
-                                if (validateCustomFolderName(newFolderName) == null) {
-                                    onSelectFolder(newFolderName.trim())
-                                }
-                            },
-                            shape = CircleShape,
-                            modifier =
-                                Modifier
-                                    .testTag("custom_folder_save_button"),
-                        ) {
-                            Text(stringResource(R.string.inbox_custom_folder_use_cta))
-                        }
-                    }
+                    },
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .testTag("custom_folder_save_button"),
+                ) {
+                    Text(stringResource(R.string.inbox_custom_folder_use_cta))
                 }
             }
         }

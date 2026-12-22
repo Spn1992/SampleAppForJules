@@ -188,6 +188,7 @@ fun VaultAndRecycleBinStatefulRoute(
 
     LaunchedEffect(destination) {
         authCoordinator.onDestinationChanged()
+        feedback.dismissTransientFeedback()
     }
 
     LaunchedEffect(destination, isVaultUnlocked) {
@@ -210,6 +211,8 @@ fun VaultAndRecycleBinStatefulRoute(
         authSessionManager.onVaultUserInteraction()
         authCoordinator.setPinSheetVisible(false)
         feedback.dismissAuthFeedback()
+        feedback.dismissTransientFeedback()
+        feedback.dismissStatusBanner()
         destination = VaultSettingsDestination.HUB
     }
 
@@ -232,6 +235,8 @@ fun VaultAndRecycleBinStatefulRoute(
             authSessionManager.onVaultUserInteraction()
             authCoordinator.setPinSheetVisible(false)
             feedback.dismissAuthFeedback()
+            feedback.dismissTransientFeedback()
+            feedback.dismissStatusBanner()
             destination = next
         },
         onEmptyRecycleBinRequest = { source ->
@@ -261,22 +266,31 @@ fun VaultAndRecycleBinStatefulRoute(
         discreetPreferences = discreetPreferences,
         onToggleDiscreetVaultNotifications = { enabled ->
             authSessionManager.onVaultUserInteraction()
-            scope.launch(Dispatchers.Main.immediate) {
-                effectiveDiscreetStore?.setEnabled(enabled)
-                if (!enabled) {
-                    clearDiscreetNotificationAction()
-                }
-                feedback.showTransientFeedback(
-                    if (enabled) discreetEnabledStatusMsg else discreetDisabledStatusMsg,
-                )
-            }
+            toggleDiscreetVaultNotifications(
+                enabled = enabled,
+                store = effectiveDiscreetStore,
+                clearDiscreetNotificationAction = clearDiscreetNotificationAction,
+                scope = scope,
+                feedback = feedback,
+                enabledStatusMsg = discreetEnabledStatusMsg,
+                disabledStatusMsg = discreetDisabledStatusMsg,
+                unavailableErrorMsg = strings.discreetUnavailableErrorMsg,
+                saveErrorMsg = strings.discreetSaveErrorMsg,
+                retryLabel = strings.retryActionLabel,
+            )
         },
         onSaveDiscreetVaultNotificationLabel = { label ->
             authSessionManager.onVaultUserInteraction()
-            scope.launch(Dispatchers.Main.immediate) {
-                effectiveDiscreetStore?.setCustomLabel(label)
-                feedback.showTransientFeedback(discreetLabelSavedStatusMsg)
-            }
+            saveDiscreetVaultNotificationLabel(
+                label = label,
+                store = effectiveDiscreetStore,
+                scope = scope,
+                feedback = feedback,
+                savedStatusMsg = discreetLabelSavedStatusMsg,
+                unavailableErrorMsg = strings.discreetUnavailableErrorMsg,
+                saveErrorMsg = strings.discreetSaveErrorMsg,
+                retryLabel = strings.retryActionLabel,
+            )
         },
         modifier = modifier,
     )
@@ -307,6 +321,8 @@ fun VaultAndRecycleBinStatefulRoute(
         authSessionManager = authSessionManager,
         feedback = feedback,
         lockedPurgeRequiresUnlockMsg = strings.lockedPurgeRequiresUnlockMsg,
+        emptyBinErrorMsg = strings.emptyBinErrorMsg,
+        retryActionLabel = strings.retryActionLabel,
         scope = scope,
         context = context,
         onClearConfirmSource = authCoordinator::clearPendingEmptyBin,
@@ -565,8 +581,13 @@ private fun VaultDestinationContent(
             }
         } else {
             val loaded =
-                withContext(Dispatchers.IO) {
-                    loadArchivedVaultSearchableText(dao = dao, items = vaultMessages)
+                runVaultGuarded {
+                    withContext(Dispatchers.IO) {
+                        loadArchivedVaultSearchableText(dao = dao, items = vaultMessages)
+                    }
+                }.getOrElse {
+                    feedback.showErrorFeedback(strings.vaultSearchLoadErrorMsg)
+                    emptyMap()
                 }
             withContext(Dispatchers.Main.immediate) {
                 vaultArchivedSearchText = loaded
@@ -622,51 +643,79 @@ private fun VaultDestinationContent(
                 onUnvaultMessageToInbox = { id ->
                     authSessionManager.onVaultUserInteraction()
                     if (authSessionManager.isUnlocked.value) {
-                        scope.launch {
-                            stateMachine.unvaultToInbox(listOf(id))
-                            feedback.showTransientFeedback(strings.conversationRestoredMsg)
-                        }
+                        launchGuardedVaultMutation(
+                            scope = scope,
+                            feedback = feedback,
+                            errorMessage = strings.unvaultErrorMsg,
+                            retryLabel = strings.retryActionLabel,
+                            precondition = { authSessionManager.isUnlocked.value },
+                            mutation = { stateMachine.unvaultToInbox(listOf(id)) },
+                            onSuccess = {
+                                feedback.showTransientFeedback(strings.conversationRestoredMsg)
+                            },
+                        )
                     }
                 },
                 onMoveVaultMessageToTrash = { id ->
                     authSessionManager.onVaultUserInteraction()
                     if (authSessionManager.isUnlocked.value) {
-                        scope.launch {
-                            stateMachine.moveToTrash(listOf(id))
-                            feedback.showTransientFeedback(strings.movedToBinMsg)
-                        }
+                        launchGuardedVaultMutation(
+                            scope = scope,
+                            feedback = feedback,
+                            errorMessage = strings.moveToBinErrorMsg,
+                            retryLabel = strings.retryActionLabel,
+                            precondition = { authSessionManager.isUnlocked.value },
+                            mutation = { stateMachine.moveToTrash(listOf(id)) },
+                            onSuccess = {
+                                feedback.showTransientFeedback(strings.movedToBinMsg)
+                            },
+                        )
                     }
                 },
                 onUnvaultMessagesToInbox = { ids ->
                     authSessionManager.onVaultUserInteraction()
                     if (ids.isNotEmpty() && authSessionManager.isUnlocked.value) {
-                        scope.launch {
-                            val restored = stateMachine.unvaultToInbox(ids)
-                            val count = restored.size
-                            val message =
-                                context.resources.getQuantityString(
-                                    R.plurals.private_vault_unvaulted_batch_status,
-                                    count,
-                                    count,
-                                )
-                            feedback.showTransientFeedback(message)
-                        }
+                        launchGuardedVaultMutation(
+                            scope = scope,
+                            feedback = feedback,
+                            errorMessage = strings.unvaultErrorMsg,
+                            retryLabel = strings.retryActionLabel,
+                            precondition = { authSessionManager.isUnlocked.value },
+                            mutation = { stateMachine.unvaultToInbox(ids) },
+                            onSuccess = { restored ->
+                                val count = restored.size
+                                val message =
+                                    context.resources.getQuantityString(
+                                        R.plurals.private_vault_unvaulted_batch_status,
+                                        count,
+                                        count,
+                                    )
+                                feedback.showTransientFeedback(message)
+                            },
+                        )
                     }
                 },
                 onMoveVaultMessagesToTrash = { ids ->
                     authSessionManager.onVaultUserInteraction()
                     if (ids.isNotEmpty() && authSessionManager.isUnlocked.value) {
-                        scope.launch {
-                            val moved = stateMachine.moveToTrash(ids)
-                            val count = moved.size
-                            val message =
-                                context.resources.getQuantityString(
-                                    R.plurals.private_vault_trashed_batch_status,
-                                    count,
-                                    count,
-                                )
-                            feedback.showTransientFeedback(message)
-                        }
+                        launchGuardedVaultMutation(
+                            scope = scope,
+                            feedback = feedback,
+                            errorMessage = strings.moveToBinErrorMsg,
+                            retryLabel = strings.retryActionLabel,
+                            precondition = { authSessionManager.isUnlocked.value },
+                            mutation = { stateMachine.moveToTrash(ids) },
+                            onSuccess = { moved ->
+                                val count = moved.size
+                                val message =
+                                    context.resources.getQuantityString(
+                                        R.plurals.private_vault_trashed_batch_status,
+                                        count,
+                                        count,
+                                    )
+                                feedback.showTransientFeedback(message)
+                            },
+                        )
                     }
                 },
                 archivedSearchableTextById = if (isVaultSearchActive) vaultArchivedSearchText else emptyMap(),
@@ -682,8 +731,13 @@ private fun VaultDestinationContent(
                         null
                     } else {
                         val content =
-                            withContext(Dispatchers.IO) {
-                                loadArchivedVaultMessageContent(dao = dao, item = item)
+                            runVaultGuarded {
+                                withContext(Dispatchers.IO) {
+                                    loadArchivedVaultMessageContent(dao = dao, item = item)
+                                }
+                            }.getOrElse {
+                                feedback.showErrorFeedback(strings.vaultReaderLoadErrorMsg)
+                                null
                             }
                         withContext(Dispatchers.Main.immediate) { content }
                     }
@@ -721,22 +775,39 @@ private fun VaultDestinationContent(
                         feedback.showAuthFeedback(strings.blockedOffboardingMsg)
                         onLaunchBiometric()
                     } else {
-                        scope.launch {
-                            stateMachine.restoreFromTrash(
-                                messageMetaIds = listOf(id),
-                                destinationOverride = MessageStorageState.PROVIDER_BACKED,
-                                allowVaultToCleartext = isVaultOrigin && authSessionManager.isUnlocked.value,
-                            )
-                            feedback.showTransientFeedback(strings.restoredToSmsMsg)
-                        }
+                        launchGuardedVaultMutation(
+                            scope = scope,
+                            feedback = feedback,
+                            errorMessage = strings.restoreFromBinErrorMsg,
+                            retryLabel = strings.retryActionLabel,
+                            precondition = { !isVaultOrigin || authSessionManager.isUnlocked.value },
+                            mutation = {
+                                stateMachine.restoreFromTrash(
+                                    messageMetaIds = listOf(id),
+                                    destinationOverride = MessageStorageState.PROVIDER_BACKED,
+                                    allowVaultToCleartext = isVaultOrigin && authSessionManager.isUnlocked.value,
+                                )
+                            },
+                            onSuccess = {
+                                feedback.showTransientFeedback(strings.restoredToSmsMsg)
+                            },
+                        )
                     }
                 },
                 onRestoreToVault = { id ->
                     authSessionManager.onVaultUserInteraction()
-                    scope.launch {
-                        stateMachine.restoreFromTrash(listOf(id), MessageStorageState.VAULT_OWNED)
-                        feedback.showTransientFeedback(strings.restoredToVaultMsg)
-                    }
+                    launchGuardedVaultMutation(
+                        scope = scope,
+                        feedback = feedback,
+                        errorMessage = strings.restoreFromBinErrorMsg,
+                        retryLabel = strings.retryActionLabel,
+                        mutation = {
+                            stateMachine.restoreFromTrash(listOf(id), MessageStorageState.VAULT_OWNED)
+                        },
+                        onSuccess = {
+                            feedback.showTransientFeedback(strings.restoredToVaultMsg)
+                        },
+                    )
                 },
                 onRestoreMessagesToInbox = { ids, allowVaultToCleartext ->
                     authSessionManager.onVaultUserInteraction()
@@ -758,22 +829,31 @@ private fun VaultDestinationContent(
                             feedback.showAuthFeedback(strings.blockedOffboardingMsg)
                             if (!unlocked) onLaunchBiometric()
                         } else {
-                            scope.launch {
-                                val restored =
+                            launchGuardedVaultMutation(
+                                scope = scope,
+                                feedback = feedback,
+                                errorMessage = strings.restoreFromBinErrorMsg,
+                                retryLabel = strings.retryActionLabel,
+                                precondition = { !hasVaultOrigin || authSessionManager.isUnlocked.value },
+                                mutation = {
                                     stateMachine.restoreFromTrash(
                                         messageMetaIds = safeIds,
                                         destinationOverride = MessageStorageState.PROVIDER_BACKED,
-                                        allowVaultToCleartext = hasVaultOrigin && unlocked && allowVaultToCleartext,
+                                        allowVaultToCleartext =
+                                            hasVaultOrigin && authSessionManager.isUnlocked.value && allowVaultToCleartext,
                                     )
-                                val count = restored.size
-                                val message =
-                                    context.resources.getQuantityString(
-                                        R.plurals.recycle_bin_restored_inbox_batch_status,
-                                        count,
-                                        count,
-                                    )
-                                feedback.showTransientFeedback(message)
-                            }
+                                },
+                                onSuccess = { restored ->
+                                    val count = restored.size
+                                    val message =
+                                        context.resources.getQuantityString(
+                                            R.plurals.recycle_bin_restored_inbox_batch_status,
+                                            count,
+                                            count,
+                                        )
+                                    feedback.showTransientFeedback(message)
+                                },
+                            )
                         }
                     }
                 },
@@ -789,21 +869,28 @@ private fun VaultDestinationContent(
                                 ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
                             }
                         if (safeIds.isNotEmpty()) {
-                            scope.launch {
-                                val restored =
+                            launchGuardedVaultMutation(
+                                scope = scope,
+                                feedback = feedback,
+                                errorMessage = strings.restoreFromBinErrorMsg,
+                                retryLabel = strings.retryActionLabel,
+                                mutation = {
                                     stateMachine.restoreFromTrash(
                                         messageMetaIds = safeIds,
                                         destinationOverride = MessageStorageState.VAULT_OWNED,
                                     )
-                                val count = restored.size
-                                val message =
-                                    context.resources.getQuantityString(
-                                        R.plurals.recycle_bin_restored_vault_batch_status,
-                                        count,
-                                        count,
-                                    )
-                                feedback.showTransientFeedback(message)
-                            }
+                                },
+                                onSuccess = { restored ->
+                                    val count = restored.size
+                                    val message =
+                                        context.resources.getQuantityString(
+                                            R.plurals.recycle_bin_restored_vault_batch_status,
+                                            count,
+                                            count,
+                                        )
+                                    feedback.showTransientFeedback(message)
+                                },
+                            )
                         }
                     }
                 },
@@ -819,17 +906,23 @@ private fun VaultDestinationContent(
                                 ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
                             }
                         if (safeIds.isNotEmpty()) {
-                            scope.launch {
-                                val restored = stateMachine.restoreFromTrash(messageMetaIds = safeIds)
-                                val count = restored.size
-                                val message =
-                                    context.resources.getQuantityString(
-                                        R.plurals.recycle_bin_restored_all_batch_status,
-                                        count,
-                                        count,
-                                    )
-                                feedback.showTransientFeedback(message)
-                            }
+                            launchGuardedVaultMutation(
+                                scope = scope,
+                                feedback = feedback,
+                                errorMessage = strings.restoreFromBinErrorMsg,
+                                retryLabel = strings.retryActionLabel,
+                                mutation = { stateMachine.restoreFromTrash(messageMetaIds = safeIds) },
+                                onSuccess = { restored ->
+                                    val count = restored.size
+                                    val message =
+                                        context.resources.getQuantityString(
+                                            R.plurals.recycle_bin_restored_all_batch_status,
+                                            count,
+                                            count,
+                                        )
+                                    feedback.showTransientFeedback(message)
+                                },
+                            )
                         }
                     }
                 },
@@ -845,16 +938,22 @@ private fun VaultDestinationContent(
                                 ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
                             }
                         if (safeIds.isNotEmpty()) {
-                            scope.launch {
-                                val purged = stateMachine.emptyRecycleBin(specificMessageIds = safeIds)
-                                val message =
-                                    context.resources.getQuantityString(
-                                        R.plurals.bin_status_purged_items,
-                                        purged,
-                                        purged,
-                                    )
-                                feedback.showTransientFeedback(message)
-                            }
+                            launchGuardedVaultMutation(
+                                scope = scope,
+                                feedback = feedback,
+                                errorMessage = strings.emptyBinErrorMsg,
+                                retryLabel = strings.retryActionLabel,
+                                mutation = { stateMachine.emptyRecycleBin(specificMessageIds = safeIds) },
+                                onSuccess = { purged ->
+                                    val message =
+                                        context.resources.getQuantityString(
+                                            R.plurals.bin_status_purged_items,
+                                            purged,
+                                            purged,
+                                        )
+                                    feedback.showTransientFeedback(message)
+                                },
+                            )
                         }
                     }
                 },
@@ -880,9 +979,13 @@ private fun VaultDestinationContent(
         }
 
         VaultSettingsDestination.DEFAULT_SMS_OFFBOARDING -> {
+            val activeBanner = feedback.statusBanner
             DefaultSmsOffboardingScreen(
                 inventory = observedData.offboardingInventory,
                 isLoading = observedData.isOffboardingLoading,
+                statusMessage = activeBanner?.message,
+                statusSeverity = activeBanner?.severity ?: AccessibleStatusBannerSeverity.Info,
+                onDismissStatusMessage = feedback::dismissStatusBanner,
                 onNavigateBack = { onNavigateTo(VaultSettingsDestination.HUB) },
                 onSaveEncryptedBackupClick = {
                     authSessionManager.onVaultUserInteraction()
@@ -952,39 +1055,48 @@ private fun handleOffboardingRestoreAndSwitch(
         onLaunchBiometric()
         return
     }
-    scope.launch {
-        val outcome = stateMachine.restoreHiddenThreadsForOffboarding(selectedKeys)
-        onNavigateToHub()
-        val launched = onLaunchSystemDefaultSmsPicker()
-        if (!launched) {
-            feedback.showStatusBanner(
-                message = strings.defaultSmsPickerUnavailableMsg,
-                severity = AccessibleStatusBannerSeverity.Error,
-            )
-        } else {
-            val restoredMessagesLabel =
-                context.resources.getQuantityString(
-                    R.plurals.offboarding_restored_hidden_messages_count,
-                    outcome.restoredMessageCount,
-                    outcome.restoredMessageCount,
+    launchGuardedVaultMutation(
+        scope = scope,
+        feedback = feedback,
+        errorMessage = strings.offboardingRestoreErrorMsg,
+        retryLabel = strings.retryActionLabel,
+        showErrorAsBanner = true,
+        precondition = { !includesVaultKeys || authSessionManager.isUnlocked.value },
+        onAttemptStart = feedback::dismissStatusBanner,
+        mutation = { stateMachine.restoreHiddenThreadsForOffboarding(selectedKeys) },
+        onSuccess = { outcome ->
+            onNavigateToHub()
+            val launched = onLaunchSystemDefaultSmsPicker()
+            if (!launched) {
+                feedback.showStatusBanner(
+                    message = strings.defaultSmsPickerUnavailableMsg,
+                    severity = AccessibleStatusBannerSeverity.Error,
                 )
-            val restoredAttachmentsLabel =
-                context.resources.getQuantityString(
-                    R.plurals.offboarding_thread_attachments_count,
-                    outcome.restoredMmsAttachmentCount,
-                    outcome.restoredMmsAttachmentCount,
+            } else {
+                val restoredMessagesLabel =
+                    context.resources.getQuantityString(
+                        R.plurals.offboarding_restored_hidden_messages_count,
+                        outcome.restoredMessageCount,
+                        outcome.restoredMessageCount,
+                    )
+                val restoredAttachmentsLabel =
+                    context.resources.getQuantityString(
+                        R.plurals.offboarding_thread_attachments_count,
+                        outcome.restoredMmsAttachmentCount,
+                        outcome.restoredMmsAttachmentCount,
+                    )
+                feedback.showStatusBanner(
+                    message =
+                        context.resources.getString(
+                            R.string.offboarding_status_restored_format,
+                            restoredMessagesLabel,
+                            restoredAttachmentsLabel,
+                        ),
+                    severity = AccessibleStatusBannerSeverity.Info,
                 )
-            feedback.showStatusBanner(
-                message =
-                    context.resources.getString(
-                        R.string.offboarding_status_restored_format,
-                        restoredMessagesLabel,
-                        restoredAttachmentsLabel,
-                    ),
-                severity = AccessibleStatusBannerSeverity.Info,
-            )
-        }
-    }
+            }
+        },
+    )
 }
 
 @Composable
@@ -1035,6 +1147,8 @@ private fun EmptyRecycleBinConfirmDialogHost(
     authSessionManager: VaultAuthSessionManager,
     feedback: VaultRouteFeedbackCoordinator,
     lockedPurgeRequiresUnlockMsg: String,
+    emptyBinErrorMsg: String,
+    retryActionLabel: String,
     scope: CoroutineScope,
     context: Context,
     onClearConfirmSource: () -> Unit,
@@ -1095,6 +1209,8 @@ private fun EmptyRecycleBinConfirmDialogHost(
                     context = context,
                     onNavigateToHub = onNavigateToHub,
                     onPromptUnlockForLockedOnlyTrash = onPromptUnlockForLockedOnlyTrash,
+                    emptyBinErrorMsg = emptyBinErrorMsg,
+                    retryLabel = retryActionLabel,
                 )
             }
         },

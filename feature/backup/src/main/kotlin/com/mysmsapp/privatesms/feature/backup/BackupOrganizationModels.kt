@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
 
 /**
@@ -213,7 +215,25 @@ data class PassbookTransactionAnnotationBackupRecord(
     val updatedAtEpochMillis: Long = 0L,
     val sourceMessageFingerprint: String? = null,
     val protocol: String? = null,
+    val excludedFromSpend: Boolean = false,
+    val personalSharePaise: Long? = null,
 )
+
+@Serializable
+data class PassbookRefundLinkBackupRecord(
+    val refundTransactionId: String,
+    val debitTransactionId: String,
+    val appliedAmountPaise: Long,
+    val updatedAtEpochMillis: Long = 0L,
+    val refundSourceMessageFingerprint: String? = null,
+    val refundProtocol: String? = null,
+    val debitSourceMessageFingerprint: String? = null,
+    val debitProtocol: String? = null,
+)
+
+interface PassbookRefundLinkBackupDataSource {
+    fun passbookRefundLinks(): Flow<PassbookRefundLinkBackupRecord> = emptyFlow()
+}
 
 @Serializable
 data class PassbookHiddenAccountBackupRecord(
@@ -324,6 +344,7 @@ data class RestoredOrganizationCounts(
     val passbookAccountNicknamesRestored: Int = 0,
     val savedOfferBookmarksRestored: Int = 0,
     val threadCustomizationsRestored: Int = 0,
+    val passbookRefundLinksRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -345,7 +366,8 @@ data class RestoredOrganizationCounts(
                 passbookHiddenAccountsRestored +
                 passbookAccountNicknamesRestored +
                 savedOfferBookmarksRestored +
-                threadCustomizationsRestored
+                threadCustomizationsRestored +
+                passbookRefundLinksRestored
 }
 
 internal data class ParsedCanonicalMessageId(

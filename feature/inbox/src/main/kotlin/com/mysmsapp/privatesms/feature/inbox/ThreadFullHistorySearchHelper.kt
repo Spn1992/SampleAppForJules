@@ -72,17 +72,6 @@ internal object ThreadFullHistorySearchHelper {
         return BoundedMessageQueryDao.buildEscapedLikePattern(trimmed)
     }
 
-    suspend fun searchFullThreadHistory(
-        request: ThreadFullHistorySearchRequest,
-        boundedMessageQueryDao: BoundedMessageQueryDao?,
-        telephonyThreadRepository: TelephonyThreadRepository,
-    ): List<String> =
-        searchFullThreadHistoryWithMetadata(
-            request = request,
-            boundedMessageQueryDao = boundedMessageQueryDao,
-            telephonyThreadRepository = telephonyThreadRepository,
-        ).matchIds
-
     suspend fun searchFullThreadHistoryWithMetadata(
         request: ThreadFullHistorySearchRequest,
         boundedMessageQueryDao: BoundedMessageQueryDao?,

@@ -3,10 +3,12 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -16,6 +18,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertTrue
@@ -137,6 +140,85 @@ class ComposeSemanticsInvariantsTest {
         val node = composeRule.onNodeWithTag("dual_toggle_selected").fetchSemanticsNode()
         val failure = runCatching { node.assertVoiceLabelAndToggleSemantics() }.exceptionOrNull()
         assertTrue("Expected AssertionError for F15 violation, got $failure", failure is AssertionError)
+        assertTrue(failure?.message.orEmpty().contains("4.1.2"))
+    }
+
+    @Test
+    fun siblingInteractiveControlsAndExplicitRoles_passInvariants() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    Button(
+                        onClick = {},
+                        modifier = Modifier.testTag("sibling_button"),
+                    ) {
+                        Text("Open")
+                    }
+                    OutlinedTextField(
+                        value = "",
+                        onValueChange = {},
+                        label = { Text("Folder name") },
+                        modifier = Modifier.testTag("editable_field"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val mergedRoot = composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode()
+        val unmergedRoot = composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode()
+        mergedRoot.assertNoNestedInteractiveNodes()
+        unmergedRoot.assertNoNestedInteractiveNodes()
+        mergedRoot.assertClickableNodesHaveRole()
+        unmergedRoot.assertClickableNodesHaveRole()
+    }
+
+    @Test
+    fun nestedInteractiveControls_failNoNestedInteractiveInvariant() {
+        composeRule.setContent {
+            MySmsTheme {
+                Box(
+                    modifier =
+                        Modifier
+                            .testTag("outer_clickable")
+                            .clickable(role = Role.Button, onClick = {}),
+                ) {
+                    Button(
+                        onClick = {},
+                        modifier = Modifier.testTag("inner_button"),
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val unmergedRoot = composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode()
+        val failure = runCatching { unmergedRoot.assertNoNestedInteractiveNodes() }.exceptionOrNull()
+        assertTrue("Expected AssertionError for nested interactive node, got $failure", failure is AssertionError)
+        assertTrue(failure?.message.orEmpty().contains("4.1.2"))
+    }
+
+    @Test
+    fun clickableNodeWithoutRole_failsClickableRoleInvariant() {
+        composeRule.setContent {
+            MySmsTheme {
+                Box(
+                    modifier =
+                        Modifier
+                            .testTag("missing_role_clickable")
+                            .clickable(onClick = {}),
+                ) {
+                    Text("SIM 1")
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val mergedRoot = composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode()
+        val failure = runCatching { mergedRoot.assertClickableNodesHaveRole() }.exceptionOrNull()
+        assertTrue("Expected AssertionError for missing Role violation, got $failure", failure is AssertionError)
         assertTrue(failure?.message.orEmpty().contains("4.1.2"))
     }
 }

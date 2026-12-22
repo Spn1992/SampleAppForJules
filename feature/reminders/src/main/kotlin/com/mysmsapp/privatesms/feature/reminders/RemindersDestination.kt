@@ -114,6 +114,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
@@ -577,6 +578,13 @@ fun RemindersScreen(
     val isCompletedFilter = selectedFilter == ReminderFilterCategory.COMPLETED
     val trimmedSearchQuery = state.searchQuery.trim()
     val hasActiveSearchQuery = trimmedSearchQuery.isNotEmpty()
+
+    SearchFilterBackHandler(
+        hasActiveQuery = state.searchQuery.isNotBlank(),
+        hasActiveFilters = selectedFilter != ReminderFilterCategory.ALL,
+        onClearQuery = { onSearchQueryChange("") },
+        onClearFilters = { selectedFilterName = ReminderFilterCategory.ALL.name },
+    )
     val filteredSuggested =
         remember(state.suggestedReminders, selectedFilter) {
             state.suggestedReminders.filter { selectedFilter.matchesReminderType(it.reminderType) }

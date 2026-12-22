@@ -103,6 +103,7 @@ class WaveN75SchedulerMmsQueueTest {
 
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW).performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_FIELD).performTextClearance()
+        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BODY_ERROR).assertDoesNotExist()
         composeRule
             .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_SAVE_BUTTON)
             .performScrollTo()
@@ -110,5 +111,90 @@ class WaveN75SchedulerMmsQueueTest {
             .performClick()
 
         assertEquals("", savedBody)
+    }
+
+    @Test
+    fun actionSheet_directEditModeDisplaysMmsSubjectGroupCountAndAttachmentCount() {
+        val target =
+            ScheduledMessageActionSheetTarget(
+                scheduleUuid = "sched-mms-direct-edit",
+                recipientTitle = "+15550001111, +15550002222",
+                scheduleSubtitle = "Tomorrow 10:00 AM",
+                bodyText = "See photo",
+                scheduledForEpochMillis = System.currentTimeMillis() + 3_600_000L,
+                sentPartCount = 0,
+                subId = null,
+                simLabel = null,
+                recurrenceRule = null,
+                isMms = true,
+                mmsSubject = "Dinner Plans",
+                attachmentCount = 2,
+                groupRecipientCount = 3,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduledMessageActionSheet(
+                    target = target,
+                    availableSims = emptyList(),
+                    openDirectlyInEditMode = true,
+                    onDismiss = {},
+                    onConfirmCancel = {},
+                    onSaveEdit = { _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("scheduler_sheet_mms_summary").assertIsDisplayed()
+        composeRule.onNodeWithText("Subject: Dinner Plans", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Group MMS · 3 recipients", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 attachments", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun schedulerScreen_sentTabRendersSentMmsSubtitleInsteadOfSmsParts() {
+        val sentMms =
+            ScheduledQueueItemUiModel(
+                scheduleUuid = "sent-mms-1",
+                recipientTitle = "Maya",
+                timingSubtitle = "Today, 9:00 AM · Sent (MMS)",
+                bodyPreview = "Photo attached",
+                isEditable = false,
+                timingDisplay = ScheduledTimingDisplay.SentMms("Today, 9:00 AM"),
+                isMms = true,
+                mmsSubject = "Album",
+                attachmentCount = 1,
+                groupRecipientCount = 1,
+            )
+        val sentSms =
+            ScheduledQueueItemUiModel(
+                scheduleUuid = "sent-sms-1",
+                recipientTitle = "Aarav",
+                timingSubtitle = "Today, 8:30 AM · Sent (1 SMS part)",
+                bodyPreview = "On my way",
+                isEditable = false,
+                timingDisplay = ScheduledTimingDisplay.Sent("Today, 8:30 AM", totalParts = 1),
+                isMms = false,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = false,
+                            canScheduleExactAlarms = true,
+                            isDirectBootReady = true,
+                            armedDirectBootCount = 0,
+                            needsAttentionItems = emptyList(),
+                            scheduledItems = emptyList(),
+                            sentItems = listOf(sentMms, sentSms),
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Today, 9:00 AM · Sent (MMS)").assertIsDisplayed()
+        composeRule.onNodeWithText("Today, 8:30 AM · Sent (1 SMS part)").assertIsDisplayed()
     }
 }

@@ -121,6 +121,10 @@ sealed interface ScheduledTimingDisplay {
         val formattedTime: String,
         val totalParts: Int,
     ) : ScheduledTimingDisplay
+
+    data class SentMms(
+        val formattedTime: String,
+    ) : ScheduledTimingDisplay
 }
 
 sealed interface SchedulerStatusMessage {
@@ -930,6 +934,8 @@ internal fun resolveScheduledTimingSubtitle(item: ScheduledQueueItemUiModel): St
                 display.formattedTime,
                 display.totalParts,
             )
+        is ScheduledTimingDisplay.SentMms ->
+            stringResource(R.string.scheduler_sent_mms_format, display.formattedTime)
     }
 
 @Composable

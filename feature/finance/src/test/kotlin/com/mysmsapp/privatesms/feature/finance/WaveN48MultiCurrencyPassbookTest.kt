@@ -1,13 +1,20 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -209,5 +216,143 @@ class WaveN48MultiCurrencyPassbookTest {
         composeRule.onNodeWithTag("foreign_currency_spend_strip").assertIsDisplayed()
         composeRule.onNodeWithText("USD · $•••••").assertIsDisplayed()
         composeRule.onNodeWithText("USD · $20.00").assertDoesNotExist()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `TransactionDetailOverlay formats Your share label, placeholder, and validation errors by foreign currency`() {
+        val records =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "sms-usd-openai",
+                    senderAddress = "AD-HDFCBK-T",
+                    body = "USD 20.00 spent on HDFC Bank Card XX1234 at OPENAI on 15-03-26.",
+                    timestampEpochMillis = mar15Millis + 1_000L,
+                ),
+                PassbookSmsRecord(
+                    smsId = "sms-aed-dubai",
+                    senderAddress = "AD-HDFCBK-T",
+                    body = "AED 100.00 spent on HDFC Bank Card XX1234 at DUBAI MALL on 15-03-26.",
+                    timestampEpochMillis = mar15Millis + 2_000L,
+                ),
+            )
+        val summary =
+            engine.processCorpus(
+                messages = records,
+                referenceTimeEpochMillis = mar15Millis + 10_000L,
+            )
+        val usdTxn = summary.settledActivity.first { it.currencyCode == "USD" }
+        val aedTxn = summary.settledActivity.first { it.currencyCode == "AED" }
+        var selectedTxnId by mutableStateOf<String?>(usdTxn.id)
+        val baseState =
+            PassbookUiState(
+                messages = records,
+                summary = summary,
+                hideBalances = false,
+                referenceTimeMillis = mar15Millis + 10_000L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = baseState.copy(selectedTransactionId = selectedTxnId),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = { selectedTxnId = it },
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // USD: symbol label, currency placeholder, and currency-formatted invalid & exceeds errors
+        val shareInput = composeRule.onNodeWithTag("detail_personal_share_input")
+        shareInput.performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your share ($)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Full amount ($20.00)", useUnmergedTree = true).assertIsDisplayed()
+
+        shareInput.performTextInput("0")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Enter a valid amount greater than $0.00.", substring = true)
+
+        shareInput.performScrollTo().performTextClearance()
+        shareInput.performTextInput("50")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Your share cannot exceed $20.00.", substring = true)
+
+        // Switch to AED: code-based currency trims trailing space in label ("Your share (AED)")
+        composeRule.runOnIdle { selectedTxnId = aedTxn.id }
+        composeRule.waitForIdle()
+
+        shareInput.performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your share (AED)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Full amount (AED 100.00)", useUnmergedTree = true).assertIsDisplayed()
+
+        shareInput.performTextInput("0")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Enter a valid amount greater than AED 0.00.", substring = true)
+
+        shareInput.performScrollTo().performTextClearance()
+        shareInput.performTextInput("500")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Your share cannot exceed AED 100.00.", substring = true)
+    }
+
+    @Test
+    fun `TransactionDetailOverlay masks foreign currency Your share placeholder and exceeds error when hideBalances is true`() {
+        val state = buildMixedCurrencyState(hideBalances = true)
+        val usdTxn = state.summary.settledActivity.first { it.currencyCode == "USD" }
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = state.copy(selectedTransactionId = usdTxn.id),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val shareInput = composeRule.onNodeWithTag("detail_personal_share_input")
+        shareInput.performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your share ($)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Full amount ($•••••)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Full amount ($20.00)", useUnmergedTree = true).assertDoesNotExist()
+
+        shareInput.performTextInput("50")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Your share cannot exceed $•••••.", substring = true)
     }
 }
