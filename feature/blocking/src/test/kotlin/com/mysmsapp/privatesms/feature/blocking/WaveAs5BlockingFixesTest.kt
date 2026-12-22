@@ -144,6 +144,10 @@ class WaveAs5BlockingFixesTest {
             state.value = state.value.filterNot { it.trustedId == entity.trustedId } + entity
         }
 
+        override suspend fun upsertAll(entities: List<TrustedSenderEntity>) {
+            entities.forEach { upsert(it) }
+        }
+
         override suspend fun deleteById(trustedId: String): Int {
             val before = state.value.size
             state.value = state.value.filterNot { it.trustedId == trustedId }

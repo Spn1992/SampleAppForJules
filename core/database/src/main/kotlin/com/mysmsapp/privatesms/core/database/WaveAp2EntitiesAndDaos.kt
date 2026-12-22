@@ -102,6 +102,9 @@ interface PassbookMonthlyBudgetDao {
     @Upsert
     suspend fun upsert(entity: PassbookMonthlyBudgetEntity)
 
+    @Upsert
+    suspend fun upsertAll(entities: List<PassbookMonthlyBudgetEntity>)
+
     @Query("DELETE FROM passbook_monthly_budgets WHERE scope_key = :scopeKey AND year_month = :yearMonth")
     suspend fun deleteBudget(
         scopeKey: String,

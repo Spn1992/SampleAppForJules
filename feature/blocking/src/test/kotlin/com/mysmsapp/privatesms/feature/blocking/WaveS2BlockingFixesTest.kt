@@ -151,6 +151,10 @@ class WaveS2BlockingFixesTest {
             items.value = items.value.filterNot { it.trustedId == entity.trustedId } + entity
         }
 
+        override suspend fun upsertAll(entities: List<TrustedSenderEntity>) {
+            entities.forEach { upsert(it) }
+        }
+
         override suspend fun deleteById(trustedId: String): Int {
             if (throwOnDelete) throw IllegalStateException("Simulated DB delete failure")
             val before = items.value.size

@@ -242,6 +242,9 @@ interface PassbookDao {
     @Upsert
     suspend fun upsertUserOverride(override: UserTransactionOverrideEntity)
 
+    @Upsert
+    suspend fun upsertUserOverrides(overrides: List<UserTransactionOverrideEntity>)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertUserOverridesIgnore(overrides: List<UserTransactionOverrideEntity>)
 

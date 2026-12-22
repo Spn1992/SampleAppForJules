@@ -512,14 +512,20 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             if (metadataEntries.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 val dao = databaseProvider.get().appMetadataDao()
-                metadataEntries.forEach { (key, value) ->
-                    dao.upsertValue(
-                        key = key,
-                        value = value,
-                        nowMillis = now,
-                    )
+                val existingByKey = dao.getByKeys(metadataEntries.keys.toList()).associateBy { it.metadataKey }
+                val entities =
+                    metadataEntries.map { (key, value) ->
+                        AppMetadataEntity(
+                            metadataKey = key,
+                            metadataValue = value,
+                            createdAtEpochMillis = existingByKey[key]?.createdAtEpochMillis ?: now,
+                            updatedAtEpochMillis = now,
+                        )
+                    }
+                for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                    dao.upsertAll(chunk)
                 }
-                restoredCount += metadataEntries.size
+                restoredCount += entities.size
             }
             for (contributor in externalPreferencesContributors) {
                 val subset = allowed.filterKeys { it in contributor.managedKeys }
@@ -739,8 +745,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (customizations.isEmpty()) return 0
         return withRestoreIoContext {
-            val metadataDao = databaseProvider.get().appMetadataDao()
             val nowMs = System.currentTimeMillis()
+            val entities = ArrayList<AppMetadataEntity>(customizations.size * 2)
             var restoredCount = 0
             for (record in customizations) {
                 val remappedThreadKey =
@@ -757,31 +763,34 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         ?.takeIf { it.isNotEmpty() }
                         ?.take(MAX_GROUP_NAME_LENGTH)
                 if (customName != null) {
-                    metadataDao.upsert(
+                    entities +=
                         AppMetadataEntity(
                             metadataKey = "${BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX}$remappedThreadKey",
                             metadataValue = customName,
                             createdAtEpochMillis = timestampMs,
                             updatedAtEpochMillis = timestampMs,
-                        ),
-                    )
+                        )
                     wroteAny = true
                 }
                 val themeColor = record.chatThemeColor?.trim()?.takeIf { it.isNotEmpty() }
                 if (themeColor != null) {
-                    metadataDao.upsert(
+                    entities +=
                         AppMetadataEntity(
                             metadataKey = "${BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX}$remappedThreadKey",
                             metadataValue = themeColor,
                             createdAtEpochMillis = timestampMs,
                             updatedAtEpochMillis = timestampMs,
-                        ),
-                    )
+                        )
                     wroteAny = true
                 }
                 if (wroteAny) {
                     restoredCount++
                 }
+            }
+            if (entities.isEmpty()) return@withRestoreIoContext 0
+            val metadataDao = databaseProvider.get().appMetadataDao()
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                metadataDao.upsertAll(chunk)
             }
             restoredCount
         }
@@ -807,7 +816,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): ScheduledSmsBatchRestoreResult {
         if (records.isEmpty()) return ScheduledSmsBatchRestoreResult()
         return withRestoreIoContext {
-            val dao = databaseProvider.get().scheduledMessageLedgerDao()
+            val database = databaseProvider.get()
+            val dao = database.scheduledMessageLedgerDao()
             val nowMs = clockMillis()
             var restoredCount = 0
             var armedScheduledCount = 0
@@ -815,21 +825,25 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             var missingAttachments = 0
             val warnings = mutableListOf<String>()
 
-            for (record in records) {
-                val restored =
-                    restoreSinglePendingScheduledRecord(
-                        record = record,
-                        dao = dao,
+            for (chunk in records.chunked(DB_BATCH_CHUNK_SIZE)) {
+                val stagedChunk =
+                    stagePendingScheduledChunk(
+                        chunk = chunk,
                         resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
                         blobTable = blobTable,
                         blobSource = blobSource,
                         nowMs = nowMs,
-                    ) ?: continue
-                restoredCount++
-                if (restored.armed) armedScheduledCount++
-                attachmentsRestored += restored.attachmentsRestored
-                missingAttachments += restored.missingAttachments
-                restored.warning?.let { warnings.add(it) }
+                    )
+                if (stagedChunk.isEmpty()) continue
+                persistStagedPendingScheduledChunk(database = database, dao = dao, stagedChunk = stagedChunk)
+                for (staged in stagedChunk) {
+                    val outcome = staged.outcome
+                    restoredCount++
+                    if (outcome.armed) armedScheduledCount++
+                    attachmentsRestored += outcome.attachmentsRestored
+                    missingAttachments += outcome.missingAttachments
+                    outcome.warning?.let { warnings.add(it) }
+                }
             }
             if (armedScheduledCount > 0) {
                 scheduleCoordinatorProvider?.get()?.let { coordinator ->
@@ -850,14 +864,66 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     }
 
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
-    private suspend fun restoreSinglePendingScheduledRecord(
-        record: PendingScheduledSmsBackupRecord,
-        dao: com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao,
+    private suspend fun stagePendingScheduledChunk(
+        chunk: List<PendingScheduledSmsBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
         nowMs: Long,
-    ): SingleScheduledRestoreOutcome? {
+    ): List<StagedPendingScheduledRecord> {
+        val stagedRecords = ArrayList<StagedPendingScheduledRecord>(chunk.size)
+        val stagedPaths = ArrayList<String>()
+        try {
+            for (record in chunk) {
+                val staged =
+                    stageSinglePendingScheduledRecord(
+                        record = record,
+                        resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                        blobTable = blobTable,
+                        blobSource = blobSource,
+                        nowMs = nowMs,
+                    ) ?: continue
+                stagedRecords += staged
+                staged.stagedAttachments.forEach { stagedPaths += it.relativeFilePath }
+            }
+            return stagedRecords
+        } catch (t: Throwable) {
+            deleteWrittenTinkAttachments(attachmentCrypto, stagedPaths)
+            throw t
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun persistStagedPendingScheduledChunk(
+        database: PrivateSmsDatabase,
+        dao: com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao,
+        stagedChunk: List<StagedPendingScheduledRecord>,
+    ) {
+        try {
+            database.withTransaction {
+                for (staged in stagedChunk) {
+                    dao.replaceScheduledMessageWithPartsAndAttachments(
+                        staged.messageEntity,
+                        staged.partEntities,
+                        staged.stagedAttachments,
+                    )
+                }
+            }
+        } catch (t: Throwable) {
+            val stagedPaths = stagedChunk.flatMap { record -> record.stagedAttachments.map { it.relativeFilePath } }
+            deleteWrittenTinkAttachments(attachmentCrypto, stagedPaths)
+            throw t
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun stageSinglePendingScheduledRecord(
+        record: PendingScheduledSmsBackupRecord,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        nowMs: Long,
+    ): StagedPendingScheduledRecord? {
         if (record.scheduleUuid.isBlank() || record.recipientAddress.isBlank()) return null
         val expectedAttachmentCount =
             if (record.isMms) {
@@ -879,7 +945,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
         val isFailedDueToMissingAttachments = attachmentOutcome.missingCount > 0
         val isPastDue = !isFailedDueToMissingAttachments && record.scheduledForEpochMillis <= nowMs
-        val (messageEntity, partEntities) =
+        val entities =
             toRestoredScheduledEntities(
                 record = record,
                 resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
@@ -887,33 +953,51 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 failedMissingAttachments = isFailedDueToMissingAttachments,
                 isPastDue = isPastDue,
                 nowMs = nowMs,
-            ) ?: return null
-        val stagedAttachments = if (isFailedDueToMissingAttachments) emptyList() else attachmentOutcome.entities
-        try {
-            dao.replaceScheduledMessageWithPartsAndAttachments(messageEntity, partEntities, stagedAttachments)
-        } catch (t: Throwable) {
-            deleteWrittenTinkAttachments(attachmentCrypto, stagedAttachments.map { it.relativeFilePath })
-            throw t
+            )
+        if (entities == null) {
+            deleteWrittenTinkAttachments(attachmentCrypto, attachmentOutcome.entities.map { it.relativeFilePath })
+            return null
         }
-        return SingleScheduledRestoreOutcome(
-            armed = !isFailedDueToMissingAttachments && !isPastDue,
-            attachmentsRestored = stagedAttachments.size,
-            missingAttachments = attachmentOutcome.missingCount,
-            warning =
-                when {
-                    isFailedDueToMissingAttachments ->
-                        "Scheduled MMS ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
-                            "was restored in FAILED state because ${attachmentOutcome.missingCount} " +
-                            "attachment blob(s) were unavailable."
-                    isPastDue -> {
-                        val kindLabel = if (record.isMms) "Scheduled MMS" else "Scheduled SMS"
-                        "$kindLabel ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
-                            "was held in Needs attention because its scheduled time passed before backup restore."
-                    }
-                    else -> null
-                },
+        val (messageEntity, partEntities) = entities
+        val stagedAttachments = if (isFailedDueToMissingAttachments) emptyList() else attachmentOutcome.entities
+        return StagedPendingScheduledRecord(
+            messageEntity = messageEntity,
+            partEntities = partEntities,
+            stagedAttachments = stagedAttachments,
+            outcome =
+                SingleScheduledRestoreOutcome(
+                    armed = !isFailedDueToMissingAttachments && !isPastDue,
+                    attachmentsRestored = stagedAttachments.size,
+                    missingAttachments = attachmentOutcome.missingCount,
+                    warning =
+                        buildScheduledRestoreWarning(
+                            record = record,
+                            isFailedDueToMissingAttachments = isFailedDueToMissingAttachments,
+                            missingAttachmentCount = attachmentOutcome.missingCount,
+                            isPastDue = isPastDue,
+                        ),
+                ),
         )
     }
+
+    private fun buildScheduledRestoreWarning(
+        record: PendingScheduledSmsBackupRecord,
+        isFailedDueToMissingAttachments: Boolean,
+        missingAttachmentCount: Int,
+        isPastDue: Boolean,
+    ): String? =
+        when {
+            isFailedDueToMissingAttachments ->
+                "Scheduled MMS ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
+                    "was restored in FAILED state because $missingAttachmentCount " +
+                    "attachment blob(s) were unavailable."
+            isPastDue -> {
+                val kindLabel = if (record.isMms) "Scheduled MMS" else "Scheduled SMS"
+                "$kindLabel ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
+                    "was held in Needs attention because its scheduled time passed before backup restore."
+            }
+            else -> null
+        }
 
     private suspend fun restoreScheduledMmsAttachments(
         record: PendingScheduledSmsBackupRecord,
@@ -2090,8 +2174,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                     )
                 }
-            for (entity in entities) {
-                dao.upsertUserOverride(entity)
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertUserOverrides(chunk)
             }
             entities.size
         }
@@ -2141,6 +2225,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 dao
                     .getAll()
                     .associateByTo(mutableMapOf()) { BlockRuleMatcher.normalizeTrustedSenderAddress(it.normalizedAddress) }
+            val pendingByNormalized = LinkedHashMap<String, TrustedSenderEntity>()
             var restored = 0
             for (record in senders) {
                 val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(record.normalizedAddress)
@@ -2160,9 +2245,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         createdAtEpochMillis = existing?.createdAtEpochMillis ?: record.createdAtEpochMillis,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                     )
-                dao.upsert(entity)
                 existingByNormalized[normalized] = entity
+                pendingByNormalized[normalized] = entity
                 restored++
+            }
+            if (pendingByNormalized.isNotEmpty()) {
+                for (chunk in pendingByNormalized.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                    dao.upsertAll(chunk)
+                }
             }
             restored
         }
@@ -2173,27 +2263,27 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         return withRestoreIoContext {
             val dao = databaseProvider.get().passbookMonthlyBudgetDao()
             val existingByKey = dao.getAllSnapshot().associateBy { it.scopeKey to it.yearMonth }
-            var restored = 0
-            for (record in budgets) {
-                val scopeKey = record.scopeKey.trim()
-                val yearMonth = record.yearMonth.trim()
-                if (scopeKey.isEmpty() || record.limitPaise <= 0L) continue
-                val existing = existingByKey[scopeKey to yearMonth]
-                if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
-                    continue
-                }
-                dao.upsert(
+            val entities =
+                budgets.mapNotNull { record ->
+                    val scopeKey = record.scopeKey.trim()
+                    val yearMonth = record.yearMonth.trim()
+                    if (scopeKey.isEmpty() || record.limitPaise <= 0L) return@mapNotNull null
+                    val existing = existingByKey[scopeKey to yearMonth]
+                    if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+                        return@mapNotNull null
+                    }
                     PassbookMonthlyBudgetEntity(
                         scopeKey = scopeKey,
                         yearMonth = yearMonth,
                         limitPaise = record.limitPaise,
                         dismissedAlertLevel = record.dismissedAlertLevel,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
-                    ),
-                )
-                restored++
+                    )
+                }
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
             }
-            restored
+            entities.size
         }
     }
 
@@ -3072,6 +3162,13 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             )
     }
 }
+
+private data class StagedPendingScheduledRecord(
+    val messageEntity: ScheduledMessageEntity,
+    val partEntities: List<ScheduledMessagePartEntity>,
+    val stagedAttachments: List<ScheduledMessageAttachmentEntity>,
+    val outcome: SingleScheduledRestoreOutcome,
+)
 
 private data class SingleScheduledRestoreOutcome(
     val armed: Boolean,
