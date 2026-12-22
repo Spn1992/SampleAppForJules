@@ -144,6 +144,7 @@ class DraftRulePreviewDebounceAndCacheTest {
             report1909Dispatcher = { Report1909DispatchResult.Queued },
             ioDispatcher = dispatcher,
             previewDebounceMillis = previewDebounceMillis,
+            computeDispatcher = dispatcher,
         )
     }
 

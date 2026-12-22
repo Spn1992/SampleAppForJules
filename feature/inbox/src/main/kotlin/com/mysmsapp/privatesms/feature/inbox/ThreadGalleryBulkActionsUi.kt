@@ -46,7 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
@@ -378,23 +378,23 @@ internal fun ThreadGalleryDeleteConfirmDialog(
     val locale = LocalLocale.current.platformLocale
     val formattedSize = ThreadGalleryStorageHelpers.formatByteSize(selectedBytes, locale)
 
-    PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.inbox_gallery_delete_dialog_title),
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text =
-                        pluralStringResource(
-                            R.plurals.inbox_gallery_delete_dialog_body,
-                            selectedCount,
-                            selectedCount,
-                            formattedSize,
-                        ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurface,
-                )
-                if (affectedAttachmentOnlyMmsCount > 0) {
+        impactSummary =
+            pluralStringResource(
+                R.plurals.inbox_gallery_delete_dialog_body,
+                selectedCount,
+                selectedCount,
+                formattedSize,
+            ),
+        confirmLabel = stringResource(R.string.inbox_gallery_delete_confirm_cta),
+        cancelLabel = stringResource(R.string.inbox_batch_delete_cancel),
+        onConfirm = onConfirmDelete,
+        onDismiss = onDismiss,
+        confirmTestTag = "thread_gallery_delete_confirm_btn",
+        extraContent =
+            if (affectedAttachmentOnlyMmsCount > 0) {
+                {
                     Text(
                         text =
                             pluralStringResource(
@@ -407,30 +407,9 @@ internal fun ThreadGalleryDeleteConfirmDialog(
                         modifier = Modifier.testTag("thread_gallery_delete_attachment_only_warning"),
                     )
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirmDelete,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("thread_gallery_delete_confirm_btn"),
-            ) {
-                Text(
-                    text = stringResource(R.string.inbox_gallery_delete_confirm_cta),
-                    color = colors.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(text = stringResource(R.string.inbox_batch_delete_cancel))
-            }
-        },
+            } else {
+                null
+            },
     )
 }
 

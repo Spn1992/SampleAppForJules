@@ -102,6 +102,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -328,6 +329,21 @@ fun OffersScreen(
                 }
         }
     }
+
+    SearchFilterBackHandler(
+        hasActiveQuery = state.query.isNotBlank(),
+        hasActiveFilters = state.hasActiveBackFilters(),
+        onClearQuery = { onQueryChange("") },
+        onClearFilters = {
+            clearOffersBackFilters(
+                state = state,
+                onClearFilters = onClearFilters,
+                onSelectBrand = onSelectBrand,
+                onSelectCategory = onSelectCategory,
+                onSelectFilter = onSelectFilter,
+            )
+        },
+    )
 
     Scaffold(
         modifier =
@@ -1541,5 +1557,31 @@ private fun launchShareOfferChooser(
     }.getOrElse { throwable ->
         if (throwable is CancellationException) throw throwable
         false
+    }
+}
+
+private fun OffersUiState.hasActiveBackFilters(): Boolean =
+    selectedBrand != null ||
+        selectedCategory != null ||
+        selectedFilter != OfferFilterTab.ALL_ACTIVE
+
+private fun clearOffersBackFilters(
+    state: OffersUiState,
+    onClearFilters: () -> Unit,
+    onSelectBrand: (String?) -> Unit,
+    onSelectCategory: (OfferCategory?) -> Unit,
+    onSelectFilter: (OfferFilterTab) -> Unit,
+) {
+    if (state.selectedBrand != null || state.selectedCategory != null) {
+        onClearFilters()
+        if (state.selectedBrand != null) {
+            onSelectBrand(null)
+        }
+        if (state.selectedCategory != null) {
+            onSelectCategory(null)
+        }
+    }
+    if (state.selectedFilter != OfferFilterTab.ALL_ACTIVE) {
+        onSelectFilter(OfferFilterTab.ALL_ACTIVE)
     }
 }

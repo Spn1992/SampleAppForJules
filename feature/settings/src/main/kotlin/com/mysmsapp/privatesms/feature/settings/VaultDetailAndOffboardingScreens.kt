@@ -57,6 +57,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
@@ -97,6 +99,9 @@ fun DefaultSmsOffboardingScreen(
     modifier: Modifier = Modifier,
     isLoading: Boolean = inventory == null,
     snackbarHostState: SnackbarHostState? = null,
+    statusMessage: String? = null,
+    statusSeverity: AccessibleStatusBannerSeverity = AccessibleStatusBannerSeverity.Info,
+    onDismissStatusMessage: (() -> Unit)? = null,
 ) {
     // Always enforce FLAG_SECURE on offboarding screen so vaulted metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
@@ -167,6 +172,12 @@ fun DefaultSmsOffboardingScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OffboardingInventorySummaryCard(inventory = readyInventory)
+
+                OffboardingStatusBanner(
+                    statusMessage = statusMessage,
+                    statusSeverity = statusSeverity,
+                    onDismissStatusMessage = onDismissStatusMessage,
+                )
 
                 if (vaultAuthRequired) {
                     OffboardingVaultAuthGateCard(
@@ -241,6 +252,29 @@ fun DefaultSmsOffboardingScreen(
             )
         }
     }
+}
+
+@Composable
+private fun OffboardingStatusBanner(
+    statusMessage: String?,
+    statusSeverity: AccessibleStatusBannerSeverity,
+    onDismissStatusMessage: (() -> Unit)?,
+) {
+    if (statusMessage.isNullOrBlank()) return
+    AccessibleStatusBanner(
+        message = statusMessage,
+        severity = statusSeverity,
+        trailingContent =
+            onDismissStatusMessage?.let { onDismiss ->
+                {
+                    BannerDismissButton(
+                        onDismiss = onDismiss,
+                        testTag = "offboarding_status_banner_dismiss",
+                    )
+                }
+            },
+        modifier = Modifier.testTag("offboarding_status_banner"),
+    )
 }
 
 /**

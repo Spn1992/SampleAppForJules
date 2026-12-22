@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -393,38 +394,18 @@ internal fun SettingsDataManagementCard(
     }
 
     if (showEraseAllDialog) {
-        PrivateSmsAlertDialog(
-            modifier = Modifier.testTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_DIALOG),
-            onDismissRequest = { showEraseAllDialog = false },
+        DestructiveActionConfirmDialog(
             title = stringResource(R.string.settings_erase_all_dialog_title),
-            text = {
-                Text(stringResource(R.string.settings_erase_all_dialog_body))
+            impactSummary = stringResource(R.string.settings_erase_all_dialog_body),
+            confirmLabel = stringResource(R.string.settings_erase_all_dialog_confirm),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            onConfirm = {
+                showEraseAllDialog = false
+                onEraseAllAppData()
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showEraseAllDialog = false
-                        onEraseAllAppData()
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_BUTTON),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_erase_all_dialog_confirm),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showEraseAllDialog = false },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.settings_dialog_cancel))
-                }
-            },
+            onDismiss = { showEraseAllDialog = false },
+            dialogTestTag = SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_DIALOG,
+            confirmTestTag = SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_BUTTON,
         )
     }
 }

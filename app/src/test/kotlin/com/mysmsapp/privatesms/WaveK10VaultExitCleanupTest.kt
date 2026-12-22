@@ -9,7 +9,6 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
-import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,10 +27,9 @@ class WaveK10VaultExitCleanupTest {
             try {
                 val baseDao = db.vaultTrashDao()
                 val spyDao = CountingVaultTrashDao(baseDao)
-                val repo = InboxMessagesRepository(spyDao)
                 seedMixedActiveAndOrphanedRules(baseDao)
 
-                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = spyDao, inboxMessagesRepository = repo)
+                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = spyDao)
                 assertEquals(3, cleaned)
                 assertEquals(0, spyDao.getByStateCalls.get())
                 assertEquals(0, spyDao.existsInThreadCalls.get())
@@ -54,7 +52,6 @@ class WaveK10VaultExitCleanupTest {
             try {
                 val baseDao = db.vaultTrashDao()
                 val spyDao = CountingVaultTrashDao(baseDao)
-                val repo = InboxMessagesRepository(spyDao)
 
                 baseDao.upsertVaultedThread(
                     VaultedThreadEntity(
@@ -71,7 +68,7 @@ class WaveK10VaultExitCleanupTest {
                     ),
                 )
 
-                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = spyDao, inboxMessagesRepository = repo)
+                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = spyDao)
                 assertEquals(0, cleaned)
                 assertEquals(0, spyDao.getDistinctVaultedAddressesCalls.get())
                 assertEquals(0, spyDao.batchDeleteCalls.get())

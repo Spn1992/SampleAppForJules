@@ -1,0 +1,101 @@
+package com.mysmsapp.privatesms.core.telephony.autoreply
+
+import android.Manifest
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.telephony.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.TimeZone
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class AwayModeStatusNotifierTest {
+    @Test
+    fun `showOrUpdate formats expiry time with localized short time formatter across locales`() {
+        val originalLocale = Locale.getDefault()
+        val originalTimeZone = TimeZone.getDefault()
+        val utc = ZoneId.of("UTC")
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+            val notificationManager = app.getSystemService(NotificationManager::class.java)
+            Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+
+            val notifier = AndroidAwayModeStatusNotifier(app)
+            val nowMs = ZonedDateTime.of(2026, 5, 15, 13, 0, 0, 0, utc).toInstant().toEpochMilli()
+            val expiresAtMs = ZonedDateTime.of(2026, 5, 15, 14, 30, 0, 0, utc).toInstant().toEpochMilli()
+            val settings =
+                AwayModeSettings(
+                    isEnabled = true,
+                    activePreset = AwayModePreset.MEETING,
+                    expiresAtEpochMillis = expiresAtMs,
+                )
+
+            listOf(Locale.US, Locale.GERMANY).forEach { locale ->
+                Locale.setDefault(locale)
+                notifier.showOrUpdate(settings = settings, nowEpochMillis = nowMs)
+
+                val posted =
+                    Shadows
+                        .shadowOf(notificationManager)
+                        .getNotification(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID)
+                assertNotNull("Expected status notification for locale $locale", posted)
+                val actualText = posted!!.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                val expectedFormattedTime =
+                    Instant
+                        .ofEpochMilli(expiresAtMs)
+                        .atZone(utc)
+                        .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
+                val expectedText = app.getString(R.string.away_mode_notification_body_until, expectedFormattedTime)
+                assertEquals("Unexpected notification text for locale $locale", expectedText, actualText)
+            }
+        } finally {
+            Locale.setDefault(originalLocale)
+            TimeZone.setDefault(originalTimeZone)
+        }
+    }
+
+    @Test
+    fun `showOrUpdate displays manual body when no expiry is set`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notificationManager = app.getSystemService(NotificationManager::class.java)
+        Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+
+        val notifier = AndroidAwayModeStatusNotifier(app)
+        val settings =
+            AwayModeSettings(
+                isEnabled = true,
+                activePreset = AwayModePreset.DRIVING,
+                expiresAtEpochMillis = null,
+            )
+
+        notifier.showOrUpdate(settings = settings, nowEpochMillis = 1_750_000_000_000L)
+
+        val posted =
+            Shadows
+                .shadowOf(notificationManager)
+                .getNotification(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID)
+        assertNotNull(posted)
+        assertEquals(
+            app.getString(R.string.away_mode_notification_body_manual),
+            posted!!.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        )
+    }
+}

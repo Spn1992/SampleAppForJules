@@ -677,6 +677,116 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
             assertEquals("Existing draft on thread 21", viewModel.uiState.value.replyDraft)
         }
 
+    private fun createSendDelayViewModel(
+        gateway: RecordingSmsTransportGateway,
+        resolvedThreadId: Long,
+        draftSaveDebounceMs: Long = 5_000L,
+    ): LiveConversationViewModel =
+        LiveConversationViewModel(
+            scopedInboxRepository = scopedRepository,
+            telephonyThreadRepository = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = resolvedThreadId),
+            outboundSmsCustodyHandler = createCustodyHandler(gateway = gateway),
+            appMetadataDao = db.appMetadataDao(),
+            appContext = context,
+            ioDispatcher = Dispatchers.Unconfined,
+            draftSaveDebounceMs = draftSaveDebounceMs,
+            sendDelayTickMs = 50L,
+        )
+
+    private suspend fun drainMainLooperForExitFlush() {
+        repeat(4) {
+            delay(20L)
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60L))
+        }
+    }
+
+    @Test
+    fun liveConversationViewModel_pausedSendDelayDoesNotTransmitOnExitFlushOrThreadSwitchAndPreservesDraft() =
+        runBlocking {
+            val gateway = RecordingSmsTransportGateway()
+            val draftKey =
+                requireNotNull(LiveConversationViewModel.replyDraftMetadataKey(threadId = 25L, address = "+15550009901"))
+            val viewModel = createSendDelayViewModel(gateway = gateway, resolvedThreadId = 25L)
+            viewModel.bindConversation(senderAddress = "+15550009901", threadId = 25L)
+            seedSendDelayAndAwait(viewModel, 5)
+            viewModel.onReplyDraftChanged("Paused before back navigation")
+            viewModel.onSendReply()
+            viewModel.togglePausePendingDelayedSend()
+            assertTrue(
+                viewModel.uiState.value.pendingDelayedSend
+                    ?.isPaused == true,
+            )
+
+            viewModel.flushPendingDelayedSendOnExit()
+            drainMainLooperForExitFlush()
+            assertNull(viewModel.uiState.value.pendingDelayedSend)
+            assertTrue("Paused Send Delay must never transmit SMS on exit flush", gateway.sentMessages.isEmpty())
+            assertEquals("Paused before back navigation", db.appMetadataDao().getByKey(draftKey)?.metadataValue)
+
+            // Pause again and switch threads; cancelActiveBindJobs also cancels draftSaveJob.
+            viewModel.onReplyDraftChanged("Paused before switching thread")
+            viewModel.onSendReply()
+            viewModel.togglePausePendingDelayedSend()
+            assertTrue(
+                viewModel.uiState.value.pendingDelayedSend
+                    ?.isPaused == true,
+            )
+            viewModel.bindConversation(senderAddress = "+15550009903", threadId = 27L)
+            drainMainLooperForExitFlush()
+
+            assertNull(viewModel.uiState.value.pendingDelayedSend)
+            assertTrue("Paused Send Delay must never transmit SMS when switching conversations", gateway.sentMessages.isEmpty())
+            assertEquals("Paused before switching thread", db.appMetadataDao().getByKey(draftKey)?.metadataValue)
+        }
+
+    @Test
+    fun liveConversationViewModel_pausedSendDelaySkipsTransmitOnClearedAndResumedFlushesOnce() =
+        runBlocking {
+            val gateway = RecordingSmsTransportGateway()
+            val draftKey =
+                requireNotNull(LiveConversationViewModel.replyDraftMetadataKey(threadId = 28L, address = "+15550009904"))
+            val store = ViewModelStore()
+            val factory =
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        createSendDelayViewModel(gateway = gateway, resolvedThreadId = 28L) as T
+                }
+            val viewModel = ViewModelProvider(store, factory)[LiveConversationViewModel::class.java]
+            viewModel.bindConversation(senderAddress = "+15550009904", threadId = 28L)
+            seedSendDelayAndAwait(viewModel, 5)
+            viewModel.onReplyDraftChanged("Paused before ViewModel clear")
+            viewModel.onSendReply()
+            viewModel.togglePausePendingDelayedSend()
+            assertTrue(
+                viewModel.uiState.value.pendingDelayedSend
+                    ?.isPaused == true,
+            )
+
+            store.clear()
+            drainMainLooperForExitFlush()
+            assertTrue("Paused Send Delay must never transmit SMS on ViewModel onCleared", gateway.sentMessages.isEmpty())
+            assertEquals("Paused before ViewModel clear", db.appMetadataDao().getByKey(draftKey)?.metadataValue)
+
+            // Resuming before exit flushes once and clears the draft.
+            val resumedVm = createSendDelayViewModel(gateway = gateway, resolvedThreadId = 29L)
+            val resumedDraftKey =
+                requireNotNull(LiveConversationViewModel.replyDraftMetadataKey(threadId = 29L, address = "+15550009905"))
+            resumedVm.bindConversation(senderAddress = "+15550009905", threadId = 29L)
+            seedSendDelayAndAwait(resumedVm, 5)
+            resumedVm.onReplyDraftChanged("Resumed before exit")
+            resumedVm.onSendReply()
+            resumedVm.togglePausePendingDelayedSend()
+            resumedVm.togglePausePendingDelayedSend()
+            resumedVm.flushPendingDelayedSendOnExit()
+            drainMainLooperForExitFlush()
+
+            assertNull(resumedVm.uiState.value.pendingDelayedSend)
+            assertEquals(1, gateway.sentMessages.size)
+            assertEquals("Resumed before exit", gateway.sentMessages.single().body)
+            assertNull(db.appMetadataDao().getByKey(resumedDraftKey))
+        }
+
     @Test
     fun outboundFailedFooter_rendersSmsFailureReasonAlternateSimAndDeleteActions() {
         var retriedSubId: Int? = null

@@ -629,6 +629,36 @@ class BackupPreEstimateAndScopeFiltersTest {
                 advanceUntilIdle()
                 assertFalse(viewModel.uiState.value.isCalculatingEstimate)
                 assertTrue(viewModel.uiState.value.preBackupEstimateError)
+
+                // Custom date range: bounded, open-ended, inverted rejection, and blank -> ALL_TIME
+                shouldFailEstimate = false
+                val startMs = 1_772_323_200_000L // 2026-03-01T00:00:00.000Z
+                val endMs = 1_775_001_599_999L // 2026-03-31T23:59:59.999Z
+                viewModel.onApplyCustomDateRange(startMs, endMs)
+                advanceUntilIdle()
+                assertEquals(BackupDateRangePreset.CUSTOM, configRepo.getContentSelection().dateRangePreset)
+                assertEquals(startMs, configRepo.getContentSelection().customDateRangeStartEpochMs)
+                assertEquals(endMs, configRepo.getContentSelection().customDateRangeEndEpochMs)
+
+                // Inverted range is rejected without mutating existing selection
+                viewModel.onApplyCustomDateRange(endMs, startMs)
+                advanceUntilIdle()
+                assertEquals(startMs, configRepo.getContentSelection().customDateRangeStartEpochMs)
+                assertEquals(endMs, configRepo.getContentSelection().customDateRangeEndEpochMs)
+
+                // Open-ended start-only range persists cleanly
+                viewModel.onApplyCustomDateRange(startMs, null)
+                advanceUntilIdle()
+                assertEquals(BackupDateRangePreset.CUSTOM, configRepo.getContentSelection().dateRangePreset)
+                assertEquals(startMs, configRepo.getContentSelection().customDateRangeStartEpochMs)
+                assertNull(configRepo.getContentSelection().customDateRangeEndEpochMs)
+
+                // Both-null bounds reset preset to ALL_TIME so "Custom range: Any - Any" never occurs
+                viewModel.onApplyCustomDateRange(null, null)
+                advanceUntilIdle()
+                assertEquals(BackupDateRangePreset.ALL_TIME, configRepo.getContentSelection().dateRangePreset)
+                assertNull(configRepo.getContentSelection().customDateRangeStartEpochMs)
+                assertNull(configRepo.getContentSelection().customDateRangeEndEpochMs)
             } finally {
                 Dispatchers.resetMain()
             }

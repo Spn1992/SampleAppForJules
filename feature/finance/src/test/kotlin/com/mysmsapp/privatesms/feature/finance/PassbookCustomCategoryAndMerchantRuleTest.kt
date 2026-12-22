@@ -447,6 +447,76 @@ class PassbookCustomCategoryAndMerchantRuleTest {
         )
     }
 
+    @Test
+    fun resolvePassbookCategory_mapOverloadMatchesListOverloadAcrossBuiltInCustomAndDeletedKeys() {
+        val customCategories =
+            listOf(
+                PassbookCustomCategory(id = "pets", label = "Pets"),
+                PassbookCustomCategory(id = "fitness", label = "Fitness & Gym"),
+            )
+        val customCategoriesById = customCategories.associateBy { it.id }
+
+        val keysToCheck =
+            listOf(
+                PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+                PassbookCategoryKey.of(PassbookExpenseCategory.OTHER),
+                PassbookCategoryKey.custom("pets"),
+                PassbookCategoryKey.custom("fitness"),
+                PassbookCategoryKey.custom("deleted-cat"),
+                PassbookCategoryKey("custom:   "),
+                PassbookCategoryKey("UNKNOWN_LEGACY"),
+            )
+
+        keysToCheck.forEach { key ->
+            assertEquals(
+                resolvePassbookCategory(key, customCategories),
+                resolvePassbookCategory(key, customCategoriesById),
+            )
+        }
+
+        // Verify whitespace normalization with hoisted regex
+        assertEquals("Pet Care Supplies", normalizeCustomCategoryLabel("  Pet\t\n  Care   Supplies  "))
+        assertEquals("sri lakshmi kirana", normalizeMerchantRuleKey("  SRI\t\n LAKSHMI   KIRANA "))
+    }
+
+    @Test
+    fun viewModelCategorizeResolved_reusesPrecomputedMapAcrossOverridesRulesAndDeletedCustomCategory() {
+        val pets = PassbookCustomCategory(id = "pets", label = "Pets")
+        val fitness = PassbookCustomCategory(id = "fitness", label = "Fitness")
+        val customCategories = listOf(pets, fitness)
+
+        val overriddenTxn = sampleTxn(id = "txn-override", merchant = "Swiggy")
+        val ruleTxn = sampleTxn(id = "txn-rule", merchant = "Cult   Fit")
+        val deletedCustomTxn = sampleTxn(id = "txn-deleted", merchant = "Mystery Store")
+        val builtInTxn = sampleTxn(id = "txn-builtin", merchant = "Swiggy")
+
+        val vm = createSeededViewModel(smsRecords = emptyList(), referenceTimeMillis = 1_794_652_800_000L)
+        val cache = PassbookDerivedCache()
+        val summary = vm.uiState.value.summary
+        val keyOverrides =
+            mapOf(
+                overriddenTxn.id to pets.key,
+                deletedCustomTxn.id to PassbookCategoryKey.custom("removed-id"),
+            )
+        val merchantRules = mapOf(normalizeMerchantRuleKey(ruleTxn.merchantNormalized) to fitness.key)
+
+        fun resolve(txn: FinancialTransaction): PassbookResolvedCategory =
+            cache.categorizeResolved(
+                summary = summary,
+                categoryKeyOverrides = keyOverrides,
+                manualCategories = emptyMap(),
+                merchantCategoryRules = merchantRules,
+                customCategories = customCategories,
+                txn = txn,
+            )
+
+        assertEquals(PassbookResolvedCategory.ofCustom(pets), resolve(overriddenTxn))
+        assertEquals(PassbookResolvedCategory.ofCustom(fitness), resolve(ruleTxn))
+        assertEquals(PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategory.OTHER), resolve(deletedCustomTxn))
+        assertEquals(PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategory.FOOD_AND_DINING), resolve(builtInTxn))
+        assertEquals(1, cache.categoryCacheRebuildCount.get())
+    }
+
     private fun createSeededViewModel(
         smsRecords: List<PassbookSmsRecord>,
         referenceTimeMillis: Long,

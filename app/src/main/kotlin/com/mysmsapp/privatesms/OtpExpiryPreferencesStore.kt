@@ -125,19 +125,3 @@ class SharedPreferencesOtpExpiryPreferencesStore(
         internal const val KEY_OTP_EXPIRY_MINUTES = "recent_otp_expiry_minutes"
     }
 }
-
-class InMemoryOtpExpiryPreferencesStore(
-    initialExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
-) : OtpExpiryPreferencesStore {
-    private val expiryMinutesState = MutableStateFlow(normalizeOtpExpiryMinutes(initialExpiryMinutes))
-
-    override val expiryMinutes: StateFlow<Int> = expiryMinutesState.asStateFlow()
-
-    override fun setExpiryMinutes(minutes: Int) {
-        expiryMinutesState.value = normalizeOtpExpiryMinutes(minutes)
-    }
-
-    override fun clearAll() {
-        expiryMinutesState.value = DEFAULT_OTP_EXPIRY_MINUTES
-    }
-}

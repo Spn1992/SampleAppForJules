@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -44,6 +47,7 @@ fun DestructiveActionConfirmDialog(
     dialogTestTag: String = DestructiveActionDialogTestTags.DIALOG,
     confirmTestTag: String = DestructiveActionDialogTestTags.CONFIRM_BUTTON,
     dismissTestTag: String = DestructiveActionDialogTestTags.DISMISS_BUTTON,
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
@@ -59,11 +63,25 @@ fun DestructiveActionConfirmDialog(
         },
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         text = {
-            Text(
-                text = impactSummary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (extraContent == null) {
+                Text(
+                    text = impactSummary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = impactSummary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    extraContent()
+                }
+            }
         },
         confirmButton = {
             val confirmCd = stringResource(R.string.destructive_dialog_confirm_cd_format, confirmLabel, title)

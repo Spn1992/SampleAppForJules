@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -123,7 +124,10 @@ class SettingsAuditFindingsTest {
             composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED)
             composeRule.scrollToSettingsTag(SettingsWaveU2TestTags.ERASE_ALL_DATA_BUTTON).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_BUTTON).performClick()
+            composeRule
+                .onNodeWithTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_BUTTON)
+                .assertContentDescriptionEquals("Erase app data: Erase all app-managed data?")
+                .performClick()
             advanceUntilIdle()
             composeRule.waitForIdle()
 

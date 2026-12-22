@@ -12,11 +12,14 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -31,6 +34,7 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -311,6 +315,209 @@ class PassbookPrivacySheetsTest {
         composeRule.waitForIdle()
 
         assertEquals(72_500L, savedExpense?.amountPaise)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun detailSheet_whenHideBalancesTrue_masksPersonalShareAndSavedSplit_preservesOnSave_andSupportsLocalReveal() {
+        val vm = createSeededViewModel()
+        val txn =
+            vm.uiState.value.summary.settledActivity
+                .first()
+        vm.setTransactionAnnotation(
+            transactionId = txn.id,
+            note = "Team lunch",
+            tags = emptyList(),
+            excludedFromSpend = false,
+            personalSharePaise = 30_000L,
+        )
+        vm.toggleHideBalances()
+        assertTrue(vm.uiState.value.hideBalances)
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookScreen(
+                    state = state,
+                    onToggleHideBalances = vm::toggleHideBalances,
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = vm::selectTransaction,
+                    onApplyOverride = vm::applyTransactionOverride,
+                    onOpenSourceSms = {},
+                    onSaveTransactionSpendAnnotation = vm::setTransactionAnnotation,
+                )
+            }
+        }
+
+        composeRule.runOnIdle { vm.selectTransaction(txn.id) }
+        composeRule.waitForIdle()
+
+        // Placeholder masks debit total and saved split is not pre-filled in plain text
+        val shareInput = composeRule.onNodeWithTag("detail_personal_share_input")
+        shareInput.performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Full amount (₹•••••)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Full amount (₹845)", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("detail_personal_share_privacy_hint").assertIsDisplayed()
+        assertFalse(
+            "Saved split amount must not be pre-filled in plain text while masked",
+            shareInput
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.EditableText)
+                ?.text
+                .orEmpty()
+                .contains("300"),
+        )
+
+        // Local reveal toggle has >= 48dp touch target
+        val revealBtn = composeRule.onNodeWithTag("detail_personal_share_reveal_button")
+        revealBtn.assertIsDisplayed()
+        val revealBounds = revealBtn.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected detail_personal_share_reveal_button height >= 48dp",
+            (revealBounds.bottom - revealBounds.top) >= 48.dp,
+        )
+
+        // Edit note only and save -> saved personalSharePaise must be preserved
+        composeRule
+            .onNodeWithTag("detail_note_input")
+            .performScrollTo()
+            .performTextReplacement("Updated team lunch")
+        composeRule
+            .onNodeWithTag("save_override_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        val savedAfterNoteEdit = vm.uiState.value.transactionAnnotations[txn.id]
+        assertEquals("Updated team lunch", savedAfterNoteEdit?.note)
+        assertEquals(30_000L, savedAfterNoteEdit?.personalSharePaise)
+
+        // Reopen -> local reveal shows saved split without mutating global hideBalances or revealing header/SMS
+        composeRule.runOnIdle { vm.selectTransaction(txn.id) }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("detail_personal_share_reveal_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("detail_personal_share_input")
+            .assertTextContains("300", substring = true)
+        assertTrue("Global hideBalances must remain true after local field reveal", vm.uiState.value.hideBalances)
+        composeRule
+            .onNodeWithTag("detail_header_subtitle")
+            .performScrollTo()
+            .assertTextContains("₹•••••", substring = true)
+        composeRule
+            .onNodeWithTag("detail_sms_privacy_placeholder")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Tap local reveal toggle again -> hides saved split and restores hint
+        composeRule
+            .onNodeWithTag("detail_personal_share_reveal_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_personal_share_privacy_hint").assertIsDisplayed()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun detailSheet_whenHideBalancesTrue_masksExceedsError_preservesUnsavedEditOnSheetToggle_andDisablesWhenExcluded() {
+        val vm = createSeededViewModel()
+        val txn =
+            vm.uiState.value.summary.settledActivity
+                .first()
+        vm.setTransactionAnnotation(
+            transactionId = txn.id,
+            note = "",
+            tags = emptyList(),
+            excludedFromSpend = false,
+            personalSharePaise = 30_000L,
+        )
+        vm.toggleHideBalances()
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookScreen(
+                    state = state,
+                    onToggleHideBalances = vm::toggleHideBalances,
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = vm::selectTransaction,
+                    onApplyOverride = vm::applyTransactionOverride,
+                    onOpenSourceSms = {},
+                    onSaveTransactionSpendAnnotation = vm::setTransactionAnnotation,
+                )
+            }
+        }
+
+        composeRule.runOnIdle { vm.selectTransaction(txn.id) }
+        composeRule.waitForIdle()
+
+        // Entering an amount greater than the debit total must mask the total in the exceeds error
+        val shareInput = composeRule.onNodeWithTag("detail_personal_share_input")
+        shareInput.performScrollTo().performTextInput("5000")
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Your share cannot exceed ₹•••••.", substring = true)
+
+        // Toggle sheet-level Show -> unsaved edit "5000" is preserved and exceeds error shows unmasked total
+        composeRule
+            .onNodeWithTag("detail_privacy_toggle_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        shareInput.performScrollTo().assertTextContains("5000", substring = true)
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .assertTextContains("Your share cannot exceed ₹845.", substring = true)
+
+        // Toggle sheet-level Hide -> unsaved edit "5000" is still preserved and exceeds error masks total again
+        composeRule
+            .onNodeWithTag("detail_privacy_toggle_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        shareInput.performScrollTo().assertTextContains("5000", substring = true)
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .assertTextContains("Your share cannot exceed ₹•••••.", substring = true)
+
+        // Toggling Exclude from spend disables both input and reveal button and saves null personal share
+        composeRule
+            .onNodeWithTag("detail_exclude_from_spend_row")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        shareInput.assertIsNotEnabled()
+        composeRule.onNodeWithTag("detail_personal_share_reveal_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("detail_personal_share_error", useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag("save_override_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        val savedExcluded = vm.uiState.value.transactionAnnotations[txn.id]
+        assertEquals(true, savedExcluded?.excludedFromSpend)
+        assertNull(savedExcluded?.personalSharePaise)
     }
 
     private fun createSeededViewModel(): PassbookViewModel {

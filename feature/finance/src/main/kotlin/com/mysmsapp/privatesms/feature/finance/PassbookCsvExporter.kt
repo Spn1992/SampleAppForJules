@@ -43,6 +43,7 @@ object PassbookCsvExporter {
     ): Int {
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(refundLinks)
         val refundLinkByCreditId = refundLinks.associateBy { it.refundTransactionId }
+        val customCategoriesById = customCategories.associateBy { it.id }
         BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
             writer.write(CSV_HEADER)
             writer.write("\r\n")
@@ -54,6 +55,7 @@ object PassbookCsvExporter {
                         categoryKeyOverrides = categoryKeyOverrides,
                         merchantCategoryRules = merchantCategoryRules,
                         customCategories = customCategories,
+                        customCategoriesById = customCategoriesById,
                         refundTotalsByDebitId = refundTotalsByDebitId,
                         refundLinkByCreditId = refundLinkByCreditId,
                         annotations = annotations,
@@ -73,6 +75,7 @@ object PassbookCsvExporter {
         categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
         merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
+        customCategoriesById: Map<String, PassbookCustomCategory> = customCategories.associateBy { it.id },
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         refundLinkByCreditId: Map<String, RefundLink> = emptyMap(),
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
@@ -81,15 +84,14 @@ object PassbookCsvExporter {
         val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
         val effectiveOverrideKey =
             categoryKeyOverrides[txn.id] ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
-        val validCustomIds = customCategories.mapTo(HashSet(customCategories.size)) { it.id }
         val resolvedKey =
             PassbookExpenseCategorizer.categorizeKey(
                 txn = txn,
                 categoryOverrideKey = effectiveOverrideKey,
                 merchantRules = merchantCategoryRules,
-                validCustomCategoryIds = validCustomIds,
+                validCustomCategoryIds = customCategoriesById.keys,
             )
-        val category = resolvePassbookCategory(resolvedKey, customCategories).label
+        val category = resolvePassbookCategory(resolvedKey, customCategoriesById).label
         val direction = txn.direction.name
         val currency = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode)
         val amount = InrCurrencyFormatter.formatDecimalForCsv(txn.amountPaise, currency)

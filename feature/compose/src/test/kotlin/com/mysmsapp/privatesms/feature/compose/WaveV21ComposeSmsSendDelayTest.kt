@@ -481,6 +481,179 @@ class WaveV21ComposeSmsSendDelayTest {
     }
 
     @Test
+    fun pausedCountdown_flushPendingSmsSendOnExit_skipsTransmitAndPreservesDraft() {
+        val sent = mutableListOf<DispatchedSms>()
+        val storedMetadata = linkedMapOf<String, AppMetadataEntity>()
+        val delayEntity =
+            AppMetadataEntity(
+                metadataKey = KEY_SMS_SEND_DELAY_SECONDS,
+                metadataValue = "5",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 1L,
+            )
+        storedMetadata[KEY_SMS_SEND_DELAY_SECONDS] = delayEntity
+        val delayFlow = MutableStateFlow<AppMetadataEntity?>(delayEntity)
+        val recordingDao =
+            object : AppMetadataDao {
+                override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
+                    if (key == KEY_SMS_SEND_DELAY_SECONDS) delayFlow else flowOf(storedMetadata[key])
+
+                override suspend fun getByKey(key: String): AppMetadataEntity? = storedMetadata[key]
+
+                override suspend fun upsert(entity: AppMetadataEntity) {
+                    storedMetadata[entity.metadataKey] = entity
+                }
+
+                override suspend fun deleteByKey(key: String) {
+                    storedMetadata.remove(key)
+                }
+            }
+        val viewModel =
+            buildViewModel(appMetadataDao = recordingDao, onSendSms = { subId, addr, body ->
+                sent += DispatchedSms(subId, addr, body)
+            })
+        ShadowLooper.idleMainLooper()
+
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Paused compose draft on back")
+        viewModel.onSendClicked()
+        assertEquals(5, viewModel.uiState.value.pendingSmsSendCountdownSeconds)
+
+        viewModel.onTogglePausePendingSmsSend()
+        assertTrue(viewModel.uiState.value.isPendingSmsSendPaused)
+
+        viewModel.flushPendingSmsSendOnExit()
+        ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS)
+
+        assertFalse(viewModel.uiState.value.isSendCountdownActive)
+        assertTrue(
+            "Paused compose Send Delay must not transmit SMS on exit flush",
+            sent.isEmpty(),
+        )
+        assertTrue(
+            "Paused compose Send Delay must keep persisted draft intact after exit flush",
+            storedMetadata.entries.any { (k, v) ->
+                k != KEY_SMS_SEND_DELAY_SECONDS && v.metadataValue.contains("Paused compose draft on back")
+            },
+        )
+    }
+
+    @Test
+    fun pausedCountdown_onCleared_skipsTransmitAndPreservesDraft() {
+        val sent = mutableListOf<DispatchedSms>()
+        val storedMetadata = linkedMapOf<String, AppMetadataEntity>()
+        val delayEntity =
+            AppMetadataEntity(
+                metadataKey = KEY_SMS_SEND_DELAY_SECONDS,
+                metadataValue = "5",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 1L,
+            )
+        storedMetadata[KEY_SMS_SEND_DELAY_SECONDS] = delayEntity
+        val delayFlow = MutableStateFlow<AppMetadataEntity?>(delayEntity)
+        val recordingDao =
+            object : AppMetadataDao {
+                override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
+                    if (key == KEY_SMS_SEND_DELAY_SECONDS) delayFlow else flowOf(storedMetadata[key])
+
+                override suspend fun getByKey(key: String): AppMetadataEntity? = storedMetadata[key]
+
+                override suspend fun upsert(entity: AppMetadataEntity) {
+                    storedMetadata[entity.metadataKey] = entity
+                }
+
+                override suspend fun deleteByKey(key: String) {
+                    storedMetadata.remove(key)
+                }
+            }
+        val store = ViewModelStore()
+        val factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    buildViewModel(appMetadataDao = recordingDao, onSendSms = { subId, addr, body ->
+                        sent += DispatchedSms(subId, addr, body)
+                    }) as T
+            }
+        val viewModel = ViewModelProvider(store, factory)[ComposeViewModel::class.java]
+        ShadowLooper.idleMainLooper()
+
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Paused compose draft on clear")
+        viewModel.onSendClicked()
+        viewModel.onTogglePausePendingSmsSend()
+        assertTrue(viewModel.uiState.value.isPendingSmsSendPaused)
+
+        store.clear()
+        ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS)
+
+        assertTrue(
+            "Paused compose Send Delay must not transmit SMS on ViewModel clear",
+            sent.isEmpty(),
+        )
+        assertTrue(
+            "Paused compose Send Delay must keep persisted draft intact after ViewModel clear",
+            storedMetadata.entries.any { (k, v) ->
+                k != KEY_SMS_SEND_DELAY_SECONDS && v.metadataValue.contains("Paused compose draft on clear")
+            },
+        )
+    }
+
+    @Test
+    fun pausedThenResumedCountdown_flushPendingSmsSendOnExit_dispatchesOnceAndClearsDraft() {
+        val sent = mutableListOf<DispatchedSms>()
+        val storedMetadata = linkedMapOf<String, AppMetadataEntity>()
+        val delayEntity =
+            AppMetadataEntity(
+                metadataKey = KEY_SMS_SEND_DELAY_SECONDS,
+                metadataValue = "5",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 1L,
+            )
+        storedMetadata[KEY_SMS_SEND_DELAY_SECONDS] = delayEntity
+        val delayFlow = MutableStateFlow<AppMetadataEntity?>(delayEntity)
+        val recordingDao =
+            object : AppMetadataDao {
+                override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
+                    if (key == KEY_SMS_SEND_DELAY_SECONDS) delayFlow else flowOf(storedMetadata[key])
+
+                override suspend fun getByKey(key: String): AppMetadataEntity? = storedMetadata[key]
+
+                override suspend fun upsert(entity: AppMetadataEntity) {
+                    storedMetadata[entity.metadataKey] = entity
+                }
+
+                override suspend fun deleteByKey(key: String) {
+                    storedMetadata.remove(key)
+                }
+            }
+        val viewModel =
+            buildViewModel(appMetadataDao = recordingDao, onSendSms = { subId, addr, body ->
+                sent += DispatchedSms(subId, addr, body)
+            })
+        ShadowLooper.idleMainLooper()
+
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Resumed compose draft on exit")
+        viewModel.onSendClicked()
+        viewModel.onTogglePausePendingSmsSend()
+        assertTrue(viewModel.uiState.value.isPendingSmsSendPaused)
+        viewModel.onTogglePausePendingSmsSend()
+        assertFalse(viewModel.uiState.value.isPendingSmsSendPaused)
+
+        viewModel.flushPendingSmsSendOnExit()
+        ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS)
+
+        assertEquals(listOf(DispatchedSms(1, "+919876543210", "Resumed compose draft on exit")), sent)
+        assertFalse(
+            "Persisted draft must be cleared once resumed exit flush succeeds",
+            storedMetadata.entries.any { (k, v) ->
+                k != KEY_SMS_SEND_DELAY_SECONDS && v.metadataValue.contains("Resumed compose draft on exit")
+            },
+        )
+    }
+
+    @Test
     fun mmsDispatchRemainsImmediateWhenSmsSendDelayIsEnabled() {
         val sentSms = mutableListOf<DispatchedSms>()
         val sentMms = mutableListOf<OutboundMmsRequest>()
