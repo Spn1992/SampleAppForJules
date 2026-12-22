@@ -2894,16 +2894,24 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
         val summaryDao = stores?.inboxThreadSummaryDaoOrNull()
         if (summaryDao != null) {
-            val summaries =
-                runCatching { summaryDao.getAll() }
-                    .onFailure { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                    }.getOrNull()
+            val normalizedSender = sender?.trim().orEmpty()
             val match =
-                summaries?.firstOrNull { summary ->
-                    (threadId != null && threadId > 0L && summary.threadId == threadId) ||
-                        (!sender.isNullOrBlank() && summary.senderAddress.equals(sender.trim(), ignoreCase = true))
-                }
+                runCatching {
+                    val byThreadId =
+                        if (threadId != null && threadId > 0L) {
+                            summaryDao.findUnreadStatusByThreadId(threadId)
+                        } else {
+                            null
+                        }
+                    byThreadId
+                        ?: if (normalizedSender.isNotEmpty()) {
+                            summaryDao.findUnreadStatusBySenderAddress(normalizedSender)
+                        } else {
+                            null
+                        }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
             if (match != null) {
                 return match.unreadCount > 0 || !match.latestMessageIsRead
             }
