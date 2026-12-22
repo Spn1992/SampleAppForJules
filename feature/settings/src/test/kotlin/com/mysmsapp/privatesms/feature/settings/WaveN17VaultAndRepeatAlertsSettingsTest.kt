@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.Role
@@ -17,12 +20,16 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
@@ -149,31 +156,93 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
     }
 
     @Test
-    fun `VaultAndRecycleBinScreen renders discreet Vault toggle, non-revealing guidance, and custom label save`() {
-        var toggledTo: Boolean? = null
-        var savedLabel: String? = null
-        val sampleInventory =
-            VaultTrashInventory(
-                vaultConversationCount = 2,
-                vaultMessageCount = 3,
-                vaultMmsPhotoCount = 1,
-                isVaultBiometricLocked = true,
-                recycleBinMessageCount = 0,
-                recycleBinMmsCount = 0,
-                recycleBinLeadItemTitle = null,
-                hiddenThreads = emptyList(),
-            )
-
+    fun `VaultAndRecycleBinScreen never renders discreet Vault alert controls when locked or unlocked`() {
+        var locked by mutableStateOf(true)
         composeRule.setContent {
             MySmsTheme {
                 VaultAndRecycleBinScreen(
-                    inventory = sampleInventory,
+                    inventory =
+                        VaultTrashInventory(
+                            vaultConversationCount = 2,
+                            vaultMessageCount = 3,
+                            vaultMmsPhotoCount = 1,
+                            isVaultBiometricLocked = locked,
+                            recycleBinMessageCount = 0,
+                            recycleBinMmsCount = 0,
+                            recycleBinLeadItemTitle = null,
+                            hiddenThreads = emptyList(),
+                        ),
                     onNavigateBack = {},
                     onManageVaultClick = {},
                     onReviewRecycleBinClick = {},
                     onEmptyRecycleBinClick = {},
                     onRestoreOrBackupBeforeSwitchingClick = {},
                     onCheckDefaultSmsStatusClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_discreet_alerts_switch").assertDoesNotExist()
+
+        locked = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_discreet_alerts_switch").assertDoesNotExist()
+    }
+
+    @Test
+    fun `PrivateVaultManagementScreen hides discreet Vault alert controls when locked or in Decoy mode`() {
+        var isUnlocked by mutableStateOf(false)
+        var isDecoyMode by mutableStateOf(false)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = isUnlocked,
+                    isDecoyMode = isDecoyMode,
+                    vaultMessages = emptyList(),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    discreetVaultNotificationsEnabled = true,
+                    discreetVaultNotificationLabel = "Sync complete",
+                )
+            }
+        }
+
+        // Locked state hides discreet alert controls.
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_discreet_alerts_switch").assertDoesNotExist()
+
+        // Decoy mode hides discreet alert controls.
+        isDecoyMode = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_discreet_alerts_switch").assertDoesNotExist()
+
+        // Even if isUnlocked were true alongside isDecoyMode, Decoy mode still hides controls.
+        isUnlocked = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+    }
+
+    @Test
+    fun `PrivateVaultManagementScreen renders discreet Vault toggle, non-revealing guidance, and custom label save when real unlocked`() {
+        var toggledTo: Boolean? = null
+        var savedLabel: String? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    isDecoyMode = false,
+                    vaultMessages = emptyList(),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
                     discreetVaultNotificationsEnabled = true,
                     discreetVaultNotificationLabel = "Sync complete",
                     onToggleDiscreetVaultNotifications = { toggledTo = it },
@@ -183,8 +252,10 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
         }
 
         composeRule
+            .onNode(hasScrollAction())
+            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+        composeRule
             .onNodeWithTag("vault_discreet_alerts_switch")
-            .performScrollTo()
             .assertIsOn()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         val switchNode = composeRule.onNodeWithTag("vault_discreet_alerts_switch").fetchSemanticsNode()
@@ -192,52 +263,99 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertTrue(switchText.contains(context.getString(R.string.vault_discreet_alerts_toggle_title)))
         assertTrue(switchText.contains(context.getString(R.string.vault_discreet_alerts_toggle_subtitle)))
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertIsDisplayed()
         composeRule
             .onNodeWithText("Choose generic wording", substring = true)
-            .performScrollTo()
             .assertIsDisplayed()
 
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("System check")
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performClick()
         assertEquals("System check", savedLabel)
 
-        composeRule.onNodeWithTag("vault_discreet_alerts_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("vault_discreet_alerts_switch").performClick()
         assertTrue(toggledTo == false)
     }
 
     @Test
-    fun `VaultAndRecycleBinScreen hides custom label editor when discreet Vault toggle is off`() {
-        val sampleInventory =
-            VaultTrashInventory(
-                vaultConversationCount = 1,
-                vaultMessageCount = 1,
-                vaultMmsPhotoCount = 0,
-                isVaultBiometricLocked = true,
-                recycleBinMessageCount = 0,
-                recycleBinMmsCount = 0,
-                recycleBinLeadItemTitle = null,
-                hiddenThreads = emptyList(),
-            )
-
+    fun `PrivateVaultManagementScreen hides custom label editor when discreet Vault toggle is off`() {
         composeRule.setContent {
             MySmsTheme {
-                VaultAndRecycleBinScreen(
-                    inventory = sampleInventory,
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    isDecoyMode = false,
+                    vaultMessages = emptyList(),
                     onNavigateBack = {},
-                    onManageVaultClick = {},
-                    onReviewRecycleBinClick = {},
-                    onEmptyRecycleBinClick = {},
-                    onRestoreOrBackupBeforeSwitchingClick = {},
-                    onCheckDefaultSmsStatusClick = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
                     discreetVaultNotificationsEnabled = false,
                 )
             }
         }
 
-        composeRule.onNodeWithTag("vault_discreet_alerts_switch").performScrollTo().assertIsOff()
+        composeRule
+            .onNode(hasScrollAction())
+            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+        composeRule.onNodeWithTag("vault_discreet_alerts_switch").assertIsOff()
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertDoesNotExist()
+    }
+
+    @Test
+    fun `PrivateVaultManagementScreen clears unsaved draft label when locking or entering Decoy mode`() {
+        var isUnlocked by mutableStateOf(true)
+        var isDecoyMode by mutableStateOf(false)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = isUnlocked,
+                    isDecoyMode = isDecoyMode,
+                    vaultMessages = emptyList(),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    discreetVaultNotificationsEnabled = true,
+                    discreetVaultNotificationLabel = "Sync complete",
+                )
+            }
+        }
+
+        composeRule
+            .onNode(hasScrollAction())
+            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("Unsaved draft")
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertTextContains("Unsaved draft")
+
+        // Lock Vault, then unlock again -> unsaved draft must be cleared.
+        isUnlocked = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+
+        isUnlocked = true
+        composeRule.waitForIdle()
+        composeRule
+            .onNode(hasScrollAction())
+            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertTextContains("Sync complete")
+
+        // Type another unsaved draft, transition to Decoy mode, then return to real unlock -> cleared.
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("Decoy draft")
+        isUnlocked = false
+        isDecoyMode = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+
+        isDecoyMode = false
+        isUnlocked = true
+        composeRule.waitForIdle()
+        composeRule
+            .onNode(hasScrollAction())
+            .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertTextContains("Sync complete")
     }
 
     @OptIn(ExperimentalTestApi::class)

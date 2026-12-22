@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -40,6 +43,7 @@ import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InsertedProviderMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -466,58 +470,15 @@ class WaveN108VaultRouteMutationGuardsTest {
         val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Succeeded)
         val clearCount = AtomicInteger(0)
 
-        // Part 1: Null store shows error message and never shows success snackbar or clears notification.
-        val feedbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        try {
-            val feedback = VaultRouteFeedbackCoordinator(scope = feedbackScope)
-            toggleDiscreetVaultNotifications(
-                enabled = false,
-                store = null,
-                clearDiscreetNotificationAction = { clearCount.incrementAndGet() },
-                scope = feedbackScope,
-                feedback = feedback,
-                enabledStatusMsg = "Enabled",
-                disabledStatusMsg = "Disabled",
-                unavailableErrorMsg = "Unavailable",
-                saveErrorMsg = "Save failed",
-                retryLabel = "Retry",
-            )
-            assertEquals(0, clearCount.get())
-            assertEquals(
-                "Unavailable",
-                feedback.snackbarHostState.currentSnackbarData
-                    ?.visuals
-                    ?.message,
-            )
-            assertNull(
-                feedback.snackbarHostState.currentSnackbarData
-                    ?.visuals
-                    ?.actionLabel,
-            )
+        // Part 1: Locked calls abort immediately without writes or feedback; unlocked null store shows error.
+        assertLockedAndNullStoreDiscreetGuards(clearCount)
 
-            saveDiscreetVaultNotificationLabel(
-                label = "Sync",
-                store = null,
-                scope = feedbackScope,
-                feedback = feedback,
-                savedStatusMsg = "Saved",
-                unavailableErrorMsg = "Unavailable",
-                saveErrorMsg = "Save failed",
-                retryLabel = "Retry",
-            )
-            assertEquals(
-                "Unavailable",
-                feedback.snackbarHostState.currentSnackbarData
-                    ?.visuals
-                    ?.message,
-            )
-        } finally {
-            feedbackScope.cancel()
-        }
-
-        // Part 2: Failing store in full route UI -> error snackbar with Retry, then succeeds on Retry.
+        // Part 2: Locked Hub and Decoy Private Vault hide discreet controls and never observe preferences.
         val fakeStore = FaultInjectingDiscreetStore()
-        fakeStore.failNextWrite.set(true)
+        authSession.unlockVaultWithBiometricSuccess()
+        authSession.configureVaultPin("123456".toCharArray())
+        authSession.configureDecoyVaultPin("654321".toCharArray())
+        authSession.lockVaultSession()
         setRouteContent(
             stateMachine = stateMachine,
             dao = baseDao,
@@ -527,58 +488,37 @@ class WaveN108VaultRouteMutationGuardsTest {
             onClearDiscreetVaultNotification = { clearCount.incrementAndGet() },
         )
 
-        composeRule.onNodeWithTag("vault_discreet_alerts_switch").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule
-                .onAllNodesWithText("Couldn't save discreet Vault alert settings. Please try again.")
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        }
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithText("Discreet Vault alerts turned on.").fetchSemanticsNodes().size,
-        )
-        assertFalse(fakeStore.state.value.enabled)
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+        assertEquals(0, fakeStore.observeSubscriptionCount.get())
 
-        fakeStore.failNextWrite.set(false)
-        composeRule.onNodeWithText("Retry").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule
-                .onAllNodesWithText("Discreet Vault alerts turned on.")
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        }
-        assertTrue(fakeStore.state.value.enabled)
-
-        // Advance past short success snackbar so it does not overlap the save label button at the bottom of the screen.
-        composeRule.mainClock.advanceTimeBy(5_000)
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+        assertEquals(0, fakeStore.observeSubscriptionCount.get())
 
-        // Label save failure -> error snackbar with Retry, then succeeds on Retry.
-        fakeStore.failNextWrite.set(true)
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().performTextClearance()
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("System check")
-        composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule
-                .onAllNodesWithText("Couldn't save discreet Vault alert settings. Please try again.")
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        }
         assertEquals(
-            0,
-            composeRule.onAllNodesWithText("Discreet alert text updated.").fetchSemanticsNodes().size,
+            VaultSessionMode.UNLOCKED_DECOY,
+            authSession.unlockVaultWithPinForMode("654321".toCharArray()),
         )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_empty_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+        assertEquals(0, fakeStore.observeSubscriptionCount.get())
 
-        fakeStore.failNextWrite.set(false)
-        composeRule.onNodeWithText("Retry").performClick()
+        // Part 3: Real-unlocked Private Vault subscribes, handles write failure + Retry, and rejects post-lock Retry.
+        authSession.lockVaultSession()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule
-                .onAllNodesWithText("Discreet alert text updated.")
-                .fetchSemanticsNodes()
-                .isNotEmpty()
+            fakeStore.observeSubscriptionCount.get() > 0 &&
+                composeRule.onAllNodesWithTag("private_vault_empty_state").fetchSemanticsNodes().isNotEmpty()
         }
-        assertEquals("System check", fakeStore.state.value.customLabel)
+
+        assertUnlockedDiscreetToggleAndLabelRetries(
+            composeRule = composeRule,
+            authSession = authSession,
+            fakeStore = fakeStore,
+        )
     }
 
     @Test
@@ -780,15 +720,195 @@ private class FaultInjectingVaultTrashDao(
     }
 }
 
+@Suppress("LongMethod")
+private fun assertLockedAndNullStoreDiscreetGuards(clearCount: AtomicInteger) {
+    val feedbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val unitStore = FaultInjectingDiscreetStore()
+    try {
+        val feedback = VaultRouteFeedbackCoordinator(scope = feedbackScope)
+        toggleDiscreetVaultNotifications(
+            enabled = true,
+            store = unitStore,
+            clearDiscreetNotificationAction = { clearCount.incrementAndGet() },
+            scope = feedbackScope,
+            feedback = feedback,
+            enabledStatusMsg = "Enabled",
+            disabledStatusMsg = "Disabled",
+            unavailableErrorMsg = "Unavailable",
+            saveErrorMsg = "Save failed",
+            retryLabel = "Retry",
+            isUnlocked = { false },
+        )
+        saveDiscreetVaultNotificationLabel(
+            label = "Sync",
+            store = unitStore,
+            scope = feedbackScope,
+            feedback = feedback,
+            savedStatusMsg = "Saved",
+            unavailableErrorMsg = "Unavailable",
+            saveErrorMsg = "Save failed",
+            retryLabel = "Retry",
+            isUnlocked = { false },
+        )
+        assertEquals(0, unitStore.writeCount.get())
+        assertEquals(0, clearCount.get())
+        assertNull(feedback.snackbarHostState.currentSnackbarData)
+
+        toggleDiscreetVaultNotifications(
+            enabled = false,
+            store = null,
+            clearDiscreetNotificationAction = { clearCount.incrementAndGet() },
+            scope = feedbackScope,
+            feedback = feedback,
+            enabledStatusMsg = "Enabled",
+            disabledStatusMsg = "Disabled",
+            unavailableErrorMsg = "Unavailable",
+            saveErrorMsg = "Save failed",
+            retryLabel = "Retry",
+            isUnlocked = { true },
+        )
+        assertEquals(0, clearCount.get())
+        assertEquals(
+            "Unavailable",
+            feedback.snackbarHostState.currentSnackbarData
+                ?.visuals
+                ?.message,
+        )
+        assertNull(
+            feedback.snackbarHostState.currentSnackbarData
+                ?.visuals
+                ?.actionLabel,
+        )
+
+        saveDiscreetVaultNotificationLabel(
+            label = "Sync",
+            store = null,
+            scope = feedbackScope,
+            feedback = feedback,
+            savedStatusMsg = "Saved",
+            unavailableErrorMsg = "Unavailable",
+            saveErrorMsg = "Save failed",
+            retryLabel = "Retry",
+            isUnlocked = { true },
+        )
+        assertEquals(
+            "Unavailable",
+            feedback.snackbarHostState.currentSnackbarData
+                ?.visuals
+                ?.message,
+        )
+    } finally {
+        feedbackScope.cancel()
+    }
+}
+
+@Suppress("LongMethod")
+private fun assertUnlockedDiscreetToggleAndLabelRetries(
+    composeRule: androidx.compose.ui.test.junit4.ComposeContentTestRule,
+    authSession: VaultAuthSessionManager,
+    fakeStore: FaultInjectingDiscreetStore,
+) {
+    fakeStore.failNextWrite.set(true)
+    composeRule
+        .onNode(hasScrollAction())
+        .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+    composeRule.onNodeWithTag("vault_discreet_alerts_switch").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule
+            .onAllNodesWithText("Couldn't save discreet Vault alert settings. Please try again.")
+            .fetchSemanticsNodes()
+            .isNotEmpty()
+    }
+    assertEquals(
+        0,
+        composeRule.onAllNodesWithText("Discreet Vault alerts turned on.").fetchSemanticsNodes().size,
+    )
+    assertFalse(fakeStore.state.value.enabled)
+
+    fakeStore.failNextWrite.set(false)
+    composeRule.onNodeWithText("Retry").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule
+            .onAllNodesWithText("Discreet Vault alerts turned on.")
+            .fetchSemanticsNodes()
+            .isNotEmpty()
+    }
+    assertTrue(fakeStore.state.value.enabled)
+
+    composeRule.mainClock.advanceTimeBy(5_000)
+    composeRule.waitForIdle()
+
+    fakeStore.failNextWrite.set(true)
+    composeRule
+        .onNode(hasScrollAction())
+        .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("System check")
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule
+            .onAllNodesWithText("Couldn't save discreet Vault alert settings. Please try again.")
+            .fetchSemanticsNodes()
+            .isNotEmpty()
+    }
+    assertEquals(
+        0,
+        composeRule.onAllNodesWithText("Discreet alert text updated.").fetchSemanticsNodes().size,
+    )
+
+    fakeStore.failNextWrite.set(false)
+    composeRule.onNodeWithText("Retry").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule
+            .onAllNodesWithText("Discreet alert text updated.")
+            .fetchSemanticsNodes()
+            .isNotEmpty()
+    }
+    assertEquals("System check", fakeStore.state.value.customLabel)
+
+    composeRule.mainClock.advanceTimeBy(5_000)
+    composeRule.waitForIdle()
+
+    fakeStore.failNextWrite.set(true)
+    composeRule
+        .onNode(hasScrollAction())
+        .performScrollToNode(hasTestTag("vault_discreet_alerts_card"))
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextClearance()
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performTextInput("After lock")
+    composeRule.onNodeWithTag("vault_discreet_alerts_label_save_button").performClick()
+    composeRule.waitUntil(timeoutMillis = 5_000) {
+        composeRule
+            .onAllNodesWithText("Couldn't save discreet Vault alert settings. Please try again.")
+            .fetchSemanticsNodes()
+            .isNotEmpty()
+    }
+
+    val writesBeforeLockRetry = fakeStore.writeCount.get()
+    fakeStore.failNextWrite.set(false)
+    authSession.lockVaultSession()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("vault_discreet_alerts_card").assertDoesNotExist()
+    composeRule.onNodeWithText("Retry").performClick()
+    composeRule.waitForIdle()
+    assertEquals(writesBeforeLockRetry, fakeStore.writeCount.get())
+    assertEquals("System check", fakeStore.state.value.customLabel)
+}
+
 private class FaultInjectingDiscreetStore : DiscreetVaultNotificationPreferencesStore {
     val state = MutableStateFlow(DiscreetVaultNotificationPreferences())
     val failNextWrite = AtomicBoolean(false)
+    val observeSubscriptionCount = AtomicInteger(0)
+    val writeCount = AtomicInteger(0)
 
-    override fun observePreferences(): Flow<DiscreetVaultNotificationPreferences> = state
+    override fun observePreferences(): Flow<DiscreetVaultNotificationPreferences> {
+        observeSubscriptionCount.incrementAndGet()
+        return state
+    }
 
     override suspend fun getPreferences(): DiscreetVaultNotificationPreferences = state.value
 
     override suspend fun setEnabled(enabled: Boolean) {
+        writeCount.incrementAndGet()
         if (failNextWrite.get()) {
             throw IOException("RAW_DATASTORE_ERROR")
         }
@@ -796,6 +916,7 @@ private class FaultInjectingDiscreetStore : DiscreetVaultNotificationPreferences
     }
 
     override suspend fun setCustomLabel(label: String?) {
+        writeCount.incrementAndGet()
         if (failNextWrite.get()) {
             throw IOException("RAW_DATASTORE_ERROR")
         }

@@ -1,15 +1,37 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.app.NotificationManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationLabelSanitizer
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferences
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -35,6 +57,8 @@ internal data class DiscreetVaultNotificationControls(
 internal fun rememberDiscreetVaultNotificationControls(
     discreetVaultNotificationStore: DiscreetVaultNotificationPreferencesStore?,
     onClearDiscreetVaultNotification: (() -> Unit)?,
+    destination: VaultSettingsDestination,
+    vaultSessionMode: VaultSessionMode,
 ): DiscreetVaultNotificationControls {
     val context = LocalContext.current
     val discreetEntryPoint =
@@ -48,13 +72,26 @@ internal fun rememberDiscreetVaultNotificationControls(
         }
     val effectiveDiscreetStore =
         discreetVaultNotificationStore ?: discreetEntryPoint?.discreetVaultNotificationPreferencesStore()
+    val canObserveDiscreetPreferences =
+        destination == VaultSettingsDestination.PRIVATE_VAULT &&
+            vaultSessionMode == VaultSessionMode.UNLOCKED_REAL
     val discreetPreferencesFlow =
-        remember(effectiveDiscreetStore) {
-            effectiveDiscreetStore?.observePreferences() ?: flowOf(DiscreetVaultNotificationPreferences())
+        remember(effectiveDiscreetStore, canObserveDiscreetPreferences) {
+            if (canObserveDiscreetPreferences) {
+                effectiveDiscreetStore?.observePreferences() ?: flowOf(DiscreetVaultNotificationPreferences())
+            } else {
+                flowOf(DiscreetVaultNotificationPreferences())
+            }
         }
-    val discreetPreferences by discreetPreferencesFlow.collectAsStateWithLifecycle(
+    val observedDiscreetPreferences by discreetPreferencesFlow.collectAsStateWithLifecycle(
         initialValue = DiscreetVaultNotificationPreferences(),
     )
+    val discreetPreferences =
+        if (canObserveDiscreetPreferences) {
+            observedDiscreetPreferences
+        } else {
+            DiscreetVaultNotificationPreferences()
+        }
     val clearDiscreetNotificationAction: () -> Unit =
         remember(context, onClearDiscreetVaultNotification, discreetEntryPoint) {
             {
@@ -79,6 +116,75 @@ internal fun rememberDiscreetVaultNotificationControls(
     )
 }
 
+@Composable
+internal fun DiscreetVaultNotificationsCard(
+    enabled: Boolean,
+    savedCustomLabel: String,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSaveCustomLabel: (String) -> Unit,
+    onUserInteraction: () -> Unit = {},
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    var draftLabel by remember(savedCustomLabel) { mutableStateOf(savedCustomLabel) }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = extended.surfaceLowest,
+        border = BorderStroke(1.dp, extended.cardBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("vault_discreet_alerts_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PrivateSmsToggleRow(
+                title = stringResource(R.string.vault_discreet_alerts_toggle_title),
+                subtitle = stringResource(R.string.vault_discreet_alerts_toggle_subtitle),
+                checked = enabled,
+                onCheckedChange = onToggleEnabled,
+                modifier = Modifier.testTag("vault_discreet_alerts_switch"),
+            )
+            if (enabled) {
+                OutlinedTextField(
+                    value = draftLabel,
+                    onValueChange = { updated ->
+                        onUserInteraction()
+                        draftLabel = updated.take(DiscreetVaultNotificationLabelSanitizer.MAX_LABEL_LENGTH)
+                    },
+                    label = { Text(stringResource(R.string.vault_discreet_alerts_label_field_label)) },
+                    placeholder = { Text(stringResource(R.string.vault_discreet_alerts_label_placeholder)) },
+                    supportingText = {
+                        Text(
+                            text = stringResource(R.string.vault_discreet_alerts_label_guidance),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    },
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("vault_discreet_alerts_label_input"),
+                )
+                OutlinedButton(
+                    onClick = { onSaveCustomLabel(draftLabel) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("vault_discreet_alerts_label_save_button"),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.vault_discreet_alerts_label_save_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 internal fun toggleDiscreetVaultNotifications(
     enabled: Boolean,
@@ -91,7 +197,11 @@ internal fun toggleDiscreetVaultNotifications(
     unavailableErrorMsg: String,
     saveErrorMsg: String,
     retryLabel: String,
+    isUnlocked: () -> Boolean,
 ) {
+    if (!isUnlocked()) {
+        return
+    }
     if (store == null) {
         feedback.showErrorFeedback(message = unavailableErrorMsg)
         return
@@ -101,6 +211,7 @@ internal fun toggleDiscreetVaultNotifications(
         feedback = feedback,
         errorMessage = saveErrorMsg,
         retryLabel = retryLabel,
+        precondition = isUnlocked,
         mutation = { store.setEnabled(enabled) },
         onSuccess = {
             if (!enabled) {
@@ -123,7 +234,11 @@ internal fun saveDiscreetVaultNotificationLabel(
     unavailableErrorMsg: String,
     saveErrorMsg: String,
     retryLabel: String,
+    isUnlocked: () -> Boolean,
 ) {
+    if (!isUnlocked()) {
+        return
+    }
     if (store == null) {
         feedback.showErrorFeedback(message = unavailableErrorMsg)
         return
@@ -133,6 +248,7 @@ internal fun saveDiscreetVaultNotificationLabel(
         feedback = feedback,
         errorMessage = saveErrorMsg,
         retryLabel = retryLabel,
+        precondition = isUnlocked,
         mutation = { store.setCustomLabel(label) },
         onSuccess = {
             feedback.showTransientFeedback(savedStatusMsg)
