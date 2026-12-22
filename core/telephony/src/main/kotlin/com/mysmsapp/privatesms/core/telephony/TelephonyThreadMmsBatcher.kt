@@ -32,6 +32,7 @@ internal data class QueriedMmsParts(
  * with `msg_id IN (...)` chunking (at most 200 IDs per query) and automatic per-message fallback
  * when a custom provider omits `msg_id` or rejects collection URIs.
  */
+@Suppress("TooManyFunctions")
 internal class TelephonyThreadMmsBatcher(
     private val context: Context,
     private val normalizeAddress: (String) -> String,
@@ -44,6 +45,7 @@ internal class TelephonyThreadMmsBatcher(
         limit: Int? = null,
         descending: Boolean = false,
         pendingOnly: Boolean = false,
+        excludeDrafts: Boolean = false,
     ): List<RawThreadMmsHeader> {
         val (selection, selectionArgs) =
             buildMmsHeaderSelection(
@@ -51,6 +53,7 @@ internal class TelephonyThreadMmsBatcher(
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
                 beforeCursor = beforeCursor,
                 pendingOnly = pendingOnly,
+                excludeDrafts = excludeDrafts,
             )
         val baseSort =
             if (descending) {
@@ -79,6 +82,7 @@ internal class TelephonyThreadMmsBatcher(
                                 beforeCursor = beforeCursor,
                                 pendingOnly = pendingOnly,
                             ) ?: continue
+                        if (excludeDrafts && header.msgBox == Telephony.Mms.MESSAGE_BOX_DRAFTS) continue
                         headers += header
                     }
                 }
@@ -138,6 +142,13 @@ internal class TelephonyThreadMmsBatcher(
             mmsIds = mmsIds,
             tryQueryChunk = ::tryQueryMmsPartsBatchChunk,
             fallbackSingle = ::queryMmsParts,
+        )
+
+    fun queryMmsTextCaptionsBatch(mmsIds: List<Long>): Map<Long, String?> =
+        MmsBatchQueryHelper.queryChunkedWithFallback(
+            mmsIds = mmsIds,
+            tryQueryChunk = ::tryQueryMmsTextCaptionsBatchChunk,
+            fallbackSingle = ::queryMmsTextCaption,
         )
 
     fun resolveThreadIdFromMms(address: String): Long? =
@@ -200,6 +211,27 @@ internal class TelephonyThreadMmsBatcher(
             val caption = textById[mmsId]?.takeIf { it.isNotEmpty() }?.joinToString("\n")
             val attachments = attachmentsById[mmsId]?.toList().orEmpty()
             resolved[mmsId] = QueriedMmsParts(captionText = caption, attachments = attachments)
+        }
+        return true
+    }
+
+    private fun tryQueryMmsTextCaptionsBatchChunk(
+        chunk: List<Long>,
+        resolved: MutableMap<Long, String?>,
+    ): Boolean {
+        val textById = HashMap<Long, MutableList<String>>(chunk.size)
+        val chunkSucceeded =
+            MmsBatchQueryHelper.queryPartBatchChunk(
+                contentResolver = context.contentResolver,
+                chunk = chunk,
+                projection = MMS_TEXT_ONLY_BATCH_PART_PROJECTION,
+                extraFilter = "${Telephony.Mms.Part.CONTENT_TYPE} = ?" to arrayOf(MMS_MIME_TEXT_PLAIN),
+            ) { cursor, idSet ->
+                readBatchPartRowsInto(cursor, idSet, textById, attachmentsById = null)
+            }
+        if (!chunkSucceeded) return false
+        for (mmsId in chunk) {
+            resolved[mmsId] = textById[mmsId]?.takeIf { it.isNotEmpty() }?.joinToString("\n")
         }
         return true
     }
@@ -283,6 +315,29 @@ internal class TelephonyThreadMmsBatcher(
         )
     }
 
+    private fun queryMmsTextCaption(mmsId: Long): String? {
+        val textSegments = ArrayList<String>()
+        runCatching {
+            context.contentResolver
+                .query(
+                    MmsUris.partUriForMessage(mmsId),
+                    MMS_TEXT_ONLY_PART_PROJECTION,
+                    "${Telephony.Mms.Part.CONTENT_TYPE} = ?",
+                    arrayOf(MMS_MIME_TEXT_PLAIN),
+                    "${Telephony.Mms.Part.SEQ} ASC",
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val contentType =
+                            cursor.getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE).trim().lowercase(Locale.ROOT)
+                        if (contentType != MMS_MIME_TEXT_PLAIN) continue
+                        val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
+                        if (txt.isNotEmpty()) textSegments += txt
+                    }
+                }
+        }
+        return textSegments.takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
+
     companion object {
         private val MMS_PROJECTION =
             arrayOf(
@@ -322,6 +377,21 @@ internal class TelephonyThreadMmsBatcher(
                 Telephony.Mms.Part.NAME,
                 Telephony.Mms.Part.FILENAME,
                 Telephony.Mms.Part.CONTENT_LOCATION,
+            )
+
+        private val MMS_TEXT_ONLY_PART_PROJECTION =
+            arrayOf(
+                Telephony.Mms.Part.SEQ,
+                Telephony.Mms.Part.CONTENT_TYPE,
+                Telephony.Mms.Part.TEXT,
+            )
+
+        private val MMS_TEXT_ONLY_BATCH_PART_PROJECTION =
+            arrayOf(
+                Telephony.Mms.Part.MSG_ID,
+                Telephony.Mms.Part.SEQ,
+                Telephony.Mms.Part.CONTENT_TYPE,
+                Telephony.Mms.Part.TEXT,
             )
     }
 }

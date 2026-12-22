@@ -4,10 +4,13 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -43,7 +46,7 @@ class WaveN68FilteredTelephonySearchTest {
     }
 
     @Test
-    fun `searchSmsMatchesForThread uses parameterized BODY LIKE ESCAPE minimal projection and zero MMS queries`() =
+    fun `searchSmsMatchesForThread uses parameterized BODY LIKE ESCAPE minimal projection and bounded text-only MMS queries`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val repo = createRepository(dispatcher)
@@ -81,7 +84,16 @@ class WaveN68FilteredTelephonySearchTest {
             assertEquals(listOf("sms:10"), page.matches.map { it.stableMessageId })
             assertFalse(page.hasMoreOlder)
             assertNull(page.nextCursor)
-            assertEquals(0, mmsProvider.queryCount)
+            assertEquals(1, mmsProvider.headerQueries.size)
+            assertTrue(
+                "Expected bounded MMS header query LIMIT 51, got: ${mmsProvider.headerQueries.single().sortOrder}",
+                mmsProvider.headerQueries
+                    .single()
+                    .sortOrder
+                    ?.contains("LIMIT 51") == true,
+            )
+            assertTrue(mmsProvider.partQueries.isEmpty())
+            assertEquals(0, mmsProvider.binaryStreamOpenCount)
             assertEquals(1, smsProvider.recordedQueries.size)
 
             val recorded = smsProvider.recordedQueries.single()
@@ -135,6 +147,7 @@ class WaveN68FilteredTelephonySearchTest {
                 )
             assertTrue(blockedPage.matches.isEmpty())
             assertEquals(0, smsProvider.recordedQueries.size)
+            assertEquals(0, mmsProvider.queryCount)
 
             // Authorized paginated search
             val repo = createRepository(dispatcher, roleHeld = true)
@@ -158,8 +171,113 @@ class WaveN68FilteredTelephonySearchTest {
             assertEquals(listOf("sms:1"), page2.matches.map { it.stableMessageId })
             assertFalse(page2.hasMoreOlder)
             assertNull(page2.nextCursor)
-            assertEquals(0, mmsProvider.queryCount)
+            assertEquals(2, mmsProvider.headerQueries.size)
+            assertTrue(mmsProvider.partQueries.isEmpty())
+            assertEquals(0, mmsProvider.binaryStreamOpenCount)
         }
+
+    @Test
+    fun `searchSmsMatchesForThread finds MMS subject and text plain captions without reading binary attachments`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher)
+            seedMmsSubjectAndCaptionFixture()
+
+            val page =
+                repo.searchSmsMatchesForThread(
+                    threadId = 42L,
+                    fallbackAddress = "+15550001111",
+                    query = "receipt",
+                    limit = 20,
+                )
+
+            assertEquals(listOf("mms:101", "mms:100"), page.matches.map { it.stableMessageId })
+            assertFalse(page.hasMoreOlder)
+            assertNull(page.nextCursor)
+            assertEquals(1, mmsProvider.partQueries.size)
+            val partQuery = mmsProvider.partQueries.single()
+            assertTrue(
+                "Expected text/plain filter on MMS part query, got: ${partQuery.selection}",
+                partQuery.selection.contains("${Telephony.Mms.Part.CONTENT_TYPE} = ?"),
+            )
+            assertTrue(partQuery.selectionArgs.contains("text/plain"))
+            assertFalse(
+                "Expected subject-matched MMS 100 to skip part query",
+                partQuery.selectionArgs.contains("100"),
+            )
+            assertFalse(
+                "Expected minimal text-only part projection without _data",
+                partQuery.projection.contains(Telephony.Mms.Part._DATA),
+            )
+            assertEquals(0, mmsProvider.binaryStreamOpenCount)
+        }
+
+    @Test
+    fun `searchSmsMatchesForThread merges mixed SMS and MMS matches in descending keyset order with zero duplicates`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher)
+            seedMixedSmsAndMmsPaginationFixture()
+
+            val collected = ArrayList<String>()
+            var cursor: ThreadMessageCursor? = null
+            var pages = 0
+            while (pages < 10) {
+                pages++
+                val page =
+                    repo.searchSmsMatchesForThread(
+                        threadId = 42L,
+                        fallbackAddress = "+15550001111",
+                        query = "Invoice",
+                        beforeCursor = cursor,
+                        limit = 2,
+                    )
+                collected += page.matches.map { it.stableMessageId }
+                if (!page.hasMoreOlder || page.nextCursor == null) {
+                    assertFalse(page.hasMoreOlder)
+                    assertNull(page.nextCursor)
+                    break
+                }
+                val next = requireNotNull(page.nextCursor)
+                if (cursor != null) {
+                    assertTrue(cursor.isStrictlyAfter(next.timestampEpochMs, next.providerId, next.isMms))
+                }
+                cursor = next
+            }
+
+            assertEquals(listOf("sms:30", "mms:20", "sms:20", "mms:10", "sms:5"), collected)
+            assertEquals(collected.distinct(), collected)
+            assertTrue("Expected clean termination in fewer than 10 pages", pages < 10)
+            assertEquals(0, mmsProvider.binaryStreamOpenCount)
+        }
+
+    private fun seedMmsSubjectAndCaptionFixture() {
+        mmsProvider.addHeader(id = 100L, threadId = 42L, dateSeconds = 1_765_000_100L, subject = "Annual Receipt Summary")
+        mmsProvider.addHeader(id = 101L, threadId = 42L, dateSeconds = 1_765_000_101L, subject = null)
+        mmsProvider.addPart(partId = 1L, msgId = 101L, contentType = "image/jpeg", text = null)
+        mmsProvider.addPart(partId = 2L, msgId = 101L, contentType = "text/plain", text = "Here is the receipt photo")
+        mmsProvider.addHeader(id = 102L, threadId = 42L, dateSeconds = 1_765_000_102L, subject = "Weekend plans")
+        mmsProvider.addPart(partId = 3L, msgId = 102L, contentType = "text/plain", text = "See you Saturday")
+        mmsProvider.addHeader(id = 103L, threadId = 99L, dateSeconds = 1_765_000_103L, subject = "Receipt in another thread")
+        mmsProvider.addHeader(
+            id = 104L,
+            threadId = 42L,
+            dateSeconds = 1_765_000_104L,
+            subject = "Draft receipt",
+            msgBox = Telephony.Mms.MESSAGE_BOX_DRAFTS,
+        )
+    }
+
+    private fun seedMixedSmsAndMmsPaginationFixture() {
+        mmsProvider.addHeader(id = 50L, threadId = 42L, dateSeconds = 1_765_000_050L, subject = "Noise 1")
+        mmsProvider.addHeader(id = 40L, threadId = 42L, dateSeconds = 1_765_000_040L, subject = "Noise 2")
+        smsProvider.addRow(id = 30L, threadId = 42L, address = "+15550001111", body = "Invoice 30", dateMs = 1_765_000_030_000L)
+        mmsProvider.addHeader(id = 20L, threadId = 42L, dateSeconds = 1_765_000_020L, subject = null)
+        mmsProvider.addPart(partId = 20L, msgId = 20L, contentType = "text/plain", text = "Invoice 20 MMS")
+        smsProvider.addRow(id = 20L, threadId = 42L, address = "+15550001111", body = "Invoice 20 SMS", dateMs = 1_765_000_020_000L)
+        mmsProvider.addHeader(id = 10L, threadId = 42L, dateSeconds = 1_765_000_010L, subject = "Invoice 10")
+        smsProvider.addRow(id = 5L, threadId = 42L, address = "+15550001111", body = "Invoice 5", dateMs = 1_765_000_005_000L)
+    }
 
     private fun createRepository(
         dispatcher: CoroutineDispatcher,
@@ -350,9 +468,67 @@ class WaveN68FilteredTelephonySearchTest {
         ): Int = 0
     }
 
+    data class RecordedMmsQuery(
+        val uri: Uri,
+        val projection: Array<String>,
+        val selection: String,
+        val selectionArgs: Array<String>,
+        val sortOrder: String?,
+    )
+
     class RecordingMmsContentProvider : ContentProvider() {
-        var queryCount: Int = 0
+        private data class MmsHeaderRow(
+            val id: Long,
+            val threadId: Long,
+            val dateSeconds: Long,
+            val subject: String?,
+            val msgBox: Int,
+        )
+
+        private data class MmsPartRow(
+            val partId: Long,
+            val msgId: Long,
+            val seq: Int,
+            val contentType: String,
+            val text: String?,
+        )
+
+        private val headers = mutableListOf<MmsHeaderRow>()
+        private val parts = mutableListOf<MmsPartRow>()
+        val headerQueries = mutableListOf<RecordedMmsQuery>()
+        val partQueries = mutableListOf<RecordedMmsQuery>()
+        var binaryStreamOpenCount: Int = 0
             private set
+
+        val queryCount: Int
+            get() = headerQueries.size + partQueries.size
+
+        fun addHeader(
+            id: Long,
+            threadId: Long,
+            dateSeconds: Long,
+            subject: String? = null,
+            msgBox: Int = Telephony.Mms.MESSAGE_BOX_INBOX,
+        ) {
+            headers +=
+                MmsHeaderRow(
+                    id = id,
+                    threadId = threadId,
+                    dateSeconds = dateSeconds,
+                    subject = subject,
+                    msgBox = msgBox,
+                )
+        }
+
+        fun addPart(
+            partId: Long,
+            msgId: Long,
+            contentType: String,
+            text: String?,
+            seq: Int = 0,
+        ) {
+            parts += MmsPartRow(partId = partId, msgId = msgId, seq = seq, contentType = contentType, text = text)
+        }
 
         override fun onCreate(): Boolean = true
 
@@ -363,8 +539,89 @@ class WaveN68FilteredTelephonySearchTest {
             selectionArgs: Array<out String>?,
             sortOrder: String?,
         ): Cursor {
-            queryCount++
-            return MatrixCursor(arrayOf("_id"))
+            val cols = projection?.map { it }?.toTypedArray() ?: arrayOf(BaseColumns._ID)
+            val sel = selection.orEmpty()
+            val args = selectionArgs?.map { it }?.toTypedArray() ?: emptyArray()
+            val recorded = RecordedMmsQuery(uri, cols, sel, args, sortOrder)
+            return if (uri.path?.contains("part") == true) {
+                partQueries += recorded
+                queryParts(cols, sel, args)
+            } else {
+                headerQueries += recorded
+                queryHeaders(cols)
+            }
+        }
+
+        private fun queryHeaders(cols: Array<String>): Cursor {
+            val cursor = MatrixCursor(cols)
+            val sorted = headers.sortedWith(compareByDescending<MmsHeaderRow> { it.dateSeconds }.thenByDescending { it.id })
+            for (row in sorted) {
+                cursor.addRow(
+                    cols.map { col ->
+                        when (col) {
+                            BaseColumns._ID -> row.id
+                            Telephony.Mms.THREAD_ID -> row.threadId
+                            Telephony.Mms.DATE -> row.dateSeconds
+                            Telephony.Mms.DATE_SENT -> row.dateSeconds
+                            Telephony.Mms.READ -> 1
+                            Telephony.Mms.MESSAGE_BOX -> row.msgBox
+                            Telephony.Mms.MESSAGE_TYPE -> 132
+                            Telephony.Mms.SUBJECT -> row.subject
+                            Telephony.Mms.MESSAGE_SIZE -> 0L
+                            Telephony.Mms.STATUS -> 0
+                            Telephony.Mms.SUBSCRIPTION_ID -> -1
+                            else -> null
+                        }
+                    },
+                )
+            }
+            return cursor
+        }
+
+        private fun queryParts(
+            cols: Array<String>,
+            selection: String,
+            args: Array<String>,
+        ): Cursor {
+            val filterTextOnly =
+                selection.contains("${Telephony.Mms.Part.CONTENT_TYPE} = ?") &&
+                    args.contains("text/plain")
+            val cursor = MatrixCursor(cols)
+            val filtered =
+                parts
+                    .filter { !filterTextOnly || it.contentType == "text/plain" }
+                    .sortedBy { it.seq }
+            for (part in filtered) {
+                cursor.addRow(
+                    cols.map { col ->
+                        when (col) {
+                            BaseColumns._ID -> part.partId
+                            Telephony.Mms.Part.MSG_ID -> part.msgId
+                            Telephony.Mms.Part.SEQ -> part.seq
+                            Telephony.Mms.Part.CONTENT_TYPE -> part.contentType
+                            Telephony.Mms.Part.TEXT -> part.text
+                            else -> null
+                        }
+                    },
+                )
+            }
+            return cursor
+        }
+
+        override fun openFile(
+            uri: Uri,
+            mode: String,
+        ): ParcelFileDescriptor? {
+            binaryStreamOpenCount++
+            return null
+        }
+
+        override fun openAssetFile(
+            uri: Uri,
+            mode: String,
+        ): AssetFileDescriptor? {
+            binaryStreamOpenCount++
+            return null
         }
 
         override fun getType(uri: Uri): String? = null

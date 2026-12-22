@@ -82,12 +82,31 @@ object MmsBatchQueryHelper {
         contentResolver: ContentResolver,
         chunk: List<Long>,
         projection: Array<String>,
+        extraFilter: Pair<String, Array<String>>? = null,
         readRows: (cursor: Cursor, idSet: Set<Long>) -> Unit,
     ): Boolean {
         val idSet = chunk.toHashSet()
         val placeholders = chunk.joinToString(",") { "?" }
-        val selection = "${Telephony.Mms.Part.MSG_ID} IN ($placeholders)"
-        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        val baseSelection = "${Telephony.Mms.Part.MSG_ID} IN ($placeholders)"
+        val selection =
+            if (extraFilter == null || extraFilter.first.isBlank()) {
+                baseSelection
+            } else {
+                "$baseSelection AND ${extraFilter.first}"
+            }
+        val extraArgs = extraFilter?.second.orEmpty()
+        val selectionArgs =
+            if (extraArgs.isEmpty()) {
+                chunk.map { it.toString() }.toTypedArray()
+            } else {
+                Array(chunk.size + extraArgs.size) { index ->
+                    if (index < chunk.size) {
+                        chunk[index].toString()
+                    } else {
+                        extraArgs[index - chunk.size]
+                    }
+                }
+            }
 
         return try {
             var chunkSucceeded = false
