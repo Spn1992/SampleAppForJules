@@ -1459,6 +1459,31 @@ interface ExtractedOfferDao {
         return expiredIds
     }
 
+    suspend fun dismissExpiredActiveOffersByIds(
+        offerIds: List<String>,
+        nowMillis: Long,
+        updatedAtEpochMillis: Long,
+    ): List<String> {
+        val targetIds = offerIds.distinct().toSet()
+        if (targetIds.isEmpty()) return emptyList()
+        val expiredIds =
+            getAllOffersSnapshot()
+                .filter {
+                    it.offerId in targetIds &&
+                        it.status == ExtractedOfferStatus.ACTIVE &&
+                        it.expiryEpochMillis != null &&
+                        it.expiryEpochMillis <= nowMillis
+                }.map { it.offerId }
+        for (offerId in expiredIds) {
+            updateStatus(
+                offerId = offerId,
+                status = ExtractedOfferStatus.DISMISSED,
+                updatedAtEpochMillis = updatedAtEpochMillis,
+            )
+        }
+        return expiredIds
+    }
+
     suspend fun restoreDismissedOffers(
         offerIds: List<String>,
         updatedAtEpochMillis: Long,
@@ -1492,7 +1517,7 @@ internal interface RoomScopedMoveRuleDao : ScopedMoveRuleDao {
 }
 
 @Dao
-@Suppress("OptionalAbstractKeyword")
+@Suppress("OptionalAbstractKeyword", "TooManyFunctions")
 internal interface RoomExtractedOfferDao : ExtractedOfferDao {
     @Query(
         """
@@ -1627,6 +1652,62 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
             )
         }
         return expiredIds
+    }
+
+    @Query(
+        """
+        SELECT offer_id FROM extracted_offers
+        WHERE offer_id IN (:offerIds)
+          AND status = 'ACTIVE'
+          AND expiry_epoch_millis IS NOT NULL
+          AND expiry_epoch_millis <= :nowMillis
+        """,
+    )
+    suspend fun getExpiredActiveOfferIdsByIdsChunk(
+        offerIds: List<String>,
+        nowMillis: Long,
+    ): List<String>
+
+    @Query(
+        """
+        UPDATE extracted_offers
+        SET status = 'DISMISSED', updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE offer_id IN (:offerIds)
+          AND status = 'ACTIVE'
+          AND expiry_epoch_millis IS NOT NULL
+          AND expiry_epoch_millis <= :nowMillis
+        """,
+    )
+    suspend fun dismissExpiredActiveOffersByIdsChunk(
+        offerIds: List<String>,
+        nowMillis: Long,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Transaction
+    override suspend fun dismissExpiredActiveOffersByIds(
+        offerIds: List<String>,
+        nowMillis: Long,
+        updatedAtEpochMillis: Long,
+    ): List<String> {
+        if (offerIds.isEmpty()) return emptyList()
+        val dismissedIds = ArrayList<String>()
+        for (chunk in offerIds.distinct().chunked(ExtractedOfferDao.DELETE_CHUNK_SIZE)) {
+            val expiredInChunk =
+                getExpiredActiveOfferIdsByIdsChunk(
+                    offerIds = chunk,
+                    nowMillis = nowMillis,
+                )
+            if (expiredInChunk.isNotEmpty()) {
+                dismissExpiredActiveOffersByIdsChunk(
+                    offerIds = expiredInChunk,
+                    nowMillis = nowMillis,
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                )
+                dismissedIds.addAll(expiredInChunk)
+            }
+        }
+        return dismissedIds
     }
 
     @Query(

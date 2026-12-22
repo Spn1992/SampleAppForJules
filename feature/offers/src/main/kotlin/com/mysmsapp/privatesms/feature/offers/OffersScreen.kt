@@ -2,11 +2,18 @@
 
 package com.mysmsapp.privatesms.feature.offers
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,6 +38,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -94,12 +102,14 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
@@ -125,6 +135,9 @@ object OffersTestTags {
     const val FILTER_EXPIRED = "offers_filter_expired"
     const val FILTER_EXPIRED_BADGE = "offers_filter_expired_badge"
     const val CLEAR_EXPIRED_BUTTON = "offers_clear_expired_button"
+    const val CLEAR_EXPIRED_CONFIRM_DIALOG = "offers_clear_expired_confirm_dialog"
+    const val CLEAR_EXPIRED_CONFIRM_BUTTON = "offers_clear_expired_confirm_button"
+    const val CLEAR_EXPIRED_DISMISS_BUTTON = "offers_clear_expired_dismiss_button"
     const val AUTO_REMIND_TOGGLE = "offers_auto_remind_toggle"
     const val BRAND_FILTER_CHIP = "offers_brand_filter_chip"
     const val BRAND_FILTER_SHEET = "offers_brand_filter_sheet"
@@ -258,6 +271,7 @@ fun OffersScreen(
     onShareOffer: ((OfferCardItem) -> Unit)? = null,
     onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
     nowEpochMillisProvider: () -> Long = { System.currentTimeMillis() },
+    onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -265,6 +279,7 @@ fun OffersScreen(
     val scope = rememberCoroutineScope()
     var activeSnackbarJob by remember { mutableStateOf<Job?>(null) }
     var showBrandPickerSheet by remember { mutableStateOf(false) }
+    var showClearExpiredConfirmDialog by remember { mutableStateOf(false) }
 
     val showTransientSnackbar: (String) -> Unit = { message ->
         activeSnackbarJob?.cancel()
@@ -274,6 +289,20 @@ fun OffersScreen(
                 snackbarHostState.showSnackbar(message = message)
             }
     }
+
+    val handleAutoRemindToggle =
+        rememberAutoRemindToggleHandler(
+            context = context,
+            resources = resources,
+            snackbarHostState = snackbarHostState,
+            scope = scope,
+            onReplaceSnackbarJob = { newJob ->
+                activeSnackbarJob?.cancel()
+                activeSnackbarJob = newJob
+            },
+            onToggleAutoRemindBookmarkedOffers = onToggleAutoRemindBookmarkedOffers,
+            onRequestNotificationPermission = onRequestNotificationPermission,
+        )
 
     val triggerCopyWithConfirmation: (String) -> Unit = { code ->
         onCopyCode(code)
@@ -306,29 +335,17 @@ fun OffersScreen(
         onUndoBookmarkRemoval = onUndoBookmarkRemoval,
     )
 
-    val latestUndoClearExpired by rememberUpdatedState(onUndoClearExpiredOffers)
-    val undoLabel = stringResource(R.string.offers_dismissed_undo)
-    LaunchedEffect(expiredClearEvents) {
-        expiredClearEvents.collect { event ->
-            val count = event.clearedOfferIds.size
-            if (count <= 0) return@collect
-            val message = resources.getQuantityString(R.plurals.offers_cleared_expired_snackbar, count, count)
+    OffersExpiredClearEventEffect(
+        expiredClearEvents = expiredClearEvents,
+        resources = resources,
+        snackbarHostState = snackbarHostState,
+        scope = scope,
+        onReplaceSnackbarJob = { newJob ->
             activeSnackbarJob?.cancel()
-            snackbarHostState.currentSnackbarData?.dismiss()
-            activeSnackbarJob =
-                scope.launch {
-                    val result =
-                        snackbarHostState.showSnackbar(
-                            message = message,
-                            actionLabel = undoLabel,
-                            duration = SnackbarDuration.Long,
-                        )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        latestUndoClearExpired(event.clearedOfferIds)
-                    }
-                }
-        }
-    }
+            activeSnackbarJob = newJob
+        },
+        onUndoClearExpiredOffers = onUndoClearExpiredOffers,
+    )
 
     SearchFilterBackHandler(
         hasActiveQuery = state.query.isNotBlank(),
@@ -356,16 +373,7 @@ fun OffersScreen(
             OffersTopBar(
                 onBackClick = onBackClick,
                 autoRemindBookmarkedOffers = state.autoRemindBookmarkedOffers,
-                onToggleAutoRemindBookmarkedOffers = { enabled ->
-                    onToggleAutoRemindBookmarkedOffers(enabled)
-                    val messageRes =
-                        if (enabled) {
-                            R.string.offers_auto_remind_enabled_snackbar
-                        } else {
-                            R.string.offers_auto_remind_disabled_snackbar
-                        }
-                    showTransientSnackbar(resources.getString(messageRes))
-                },
+                onToggleAutoRemindBookmarkedOffers = handleAutoRemindToggle,
             )
         },
     ) { innerPadding ->
@@ -418,7 +426,7 @@ fun OffersScreen(
                 state = state,
                 onQueryChange = onQueryChange,
                 onClearFilters = onClearFilters,
-                onClearExpiredOffers = onClearExpiredOffers,
+                onClearExpiredOffers = { showClearExpiredConfirmDialog = true },
                 onRetryError = onRetryError,
                 onSelectOffer = onSelectOffer,
                 onCopyCode = triggerCopyWithConfirmation,
@@ -460,6 +468,162 @@ fun OffersScreen(
             onDismiss = { showBrandPickerSheet = false },
         )
     }
+
+    val visibleExpiredCount = computeVisibleExpiredCount(state)
+    if (showClearExpiredConfirmDialog && visibleExpiredCount > 0) {
+        OffersClearExpiredConfirmDialog(
+            visibleExpiredCount = visibleExpiredCount,
+            hasActiveFilters = state.hasActiveFilters,
+            onConfirm = {
+                showClearExpiredConfirmDialog = false
+                onClearExpiredOffers()
+            },
+            onDismiss = { showClearExpiredConfirmDialog = false },
+        )
+    }
+}
+
+private fun computeVisibleExpiredCount(state: OffersUiState): Int =
+    if (state.selectedFilter == OfferFilterTab.EXPIRED) {
+        state.visibleOffers.size + if (state.expiringTonightFeatured != null) 1 else 0
+    } else {
+        0
+    }
+
+@Composable
+@Suppress("LongParameterList")
+private fun OffersExpiredClearEventEffect(
+    expiredClearEvents: Flow<ExpiredOffersClearedEvent>,
+    resources: android.content.res.Resources,
+    snackbarHostState: SnackbarHostState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onReplaceSnackbarJob: (Job) -> Unit,
+    onUndoClearExpiredOffers: (offerIds: List<String>) -> Unit,
+) {
+    val latestUndoClearExpired by rememberUpdatedState(onUndoClearExpiredOffers)
+    val latestReplaceJob by rememberUpdatedState(onReplaceSnackbarJob)
+    val undoLabel = stringResource(R.string.offers_dismissed_undo)
+    LaunchedEffect(expiredClearEvents) {
+        expiredClearEvents.collect { event ->
+            val count = event.clearedOfferIds.size
+            if (count <= 0) return@collect
+            val message = resources.getQuantityString(R.plurals.offers_cleared_expired_snackbar, count, count)
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val job =
+                scope.launch {
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = message,
+                            actionLabel = undoLabel,
+                            duration = SnackbarDuration.Long,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        latestUndoClearExpired(event.clearedOfferIds)
+                    }
+                }
+            latestReplaceJob(job)
+        }
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun rememberAutoRemindToggleHandler(
+    context: Context,
+    resources: android.content.res.Resources,
+    snackbarHostState: SnackbarHostState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onReplaceSnackbarJob: (Job) -> Unit,
+    onToggleAutoRemindBookmarkedOffers: (Boolean) -> Unit,
+    onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)?,
+): (Boolean) -> Unit {
+    val showSnackbar: (String) -> Unit = { message ->
+        snackbarHostState.currentSnackbarData?.dismiss()
+        onReplaceSnackbarJob(scope.launch { snackbarHostState.showSnackbar(message = message) })
+    }
+    val showPermissionDeniedNotice: () -> Unit = {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        onReplaceSnackbarJob(
+            scope.launch {
+                val result =
+                    snackbarHostState.showSnackbar(
+                        message = resources.getString(R.string.offers_auto_remind_permission_denied_snackbar),
+                        actionLabel = resources.getString(R.string.offers_auto_remind_open_settings),
+                        duration = SnackbarDuration.Long,
+                    )
+                if (result == SnackbarResult.ActionPerformed) {
+                    launchAppNotificationSettings(context)
+                }
+            },
+        )
+    }
+    val handlePermissionResult: (Boolean) -> Unit = { granted ->
+        if (granted) {
+            onToggleAutoRemindBookmarkedOffers(true)
+            showSnackbar(resources.getString(R.string.offers_auto_remind_enabled_snackbar))
+        } else {
+            showPermissionDeniedNotice()
+        }
+    }
+    val permissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            handlePermissionResult(granted)
+        }
+    return { enabled ->
+        when {
+            !enabled -> {
+                onToggleAutoRemindBookmarkedOffers(false)
+                showSnackbar(resources.getString(R.string.offers_auto_remind_disabled_snackbar))
+            }
+
+            canPostOfferNotifications(context) -> {
+                onToggleAutoRemindBookmarkedOffers(true)
+                showSnackbar(resources.getString(R.string.offers_auto_remind_enabled_snackbar))
+            }
+
+            onRequestNotificationPermission != null -> onRequestNotificationPermission(handlePermissionResult)
+
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+
+            else -> handlePermissionResult(true)
+        }
+    }
+}
+
+@Composable
+private fun OffersClearExpiredConfirmDialog(
+    visibleExpiredCount: Int,
+    hasActiveFilters: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val impactSummary =
+        if (hasActiveFilters) {
+            pluralStringResource(
+                R.plurals.offers_clear_expired_confirm_filtered_body,
+                visibleExpiredCount,
+                visibleExpiredCount,
+            )
+        } else {
+            pluralStringResource(
+                R.plurals.offers_clear_expired_confirm_all_body,
+                visibleExpiredCount,
+                visibleExpiredCount,
+            )
+        }
+    DestructiveActionConfirmDialog(
+        title = stringResource(R.string.offers_clear_expired_confirm_title),
+        impactSummary = impactSummary,
+        confirmLabel = stringResource(R.string.offers_clear_expired_action),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        dialogTestTag = OffersTestTags.CLEAR_EXPIRED_CONFIRM_DIALOG,
+        confirmTestTag = OffersTestTags.CLEAR_EXPIRED_CONFIRM_BUTTON,
+        dismissTestTag = OffersTestTags.CLEAR_EXPIRED_DISMISS_BUTTON,
+    )
 }
 
 @Composable
@@ -684,13 +848,18 @@ internal fun OffersTopBar(
     onToggleAutoRemindBookmarkedOffers: ((Boolean) -> Unit)? = null,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
+    val isLargeFont = LocalDensity.current.fontScale >= 1.4f
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)
-                .testTag(OffersTestTags.TOP_BAR),
+                .padding(
+                    start = if (isLargeFont) 4.dp else 8.dp,
+                    end = 8.dp,
+                    top = if (isLargeFont) 4.dp else 12.dp,
+                    bottom = if (isLargeFont) 2.dp else 6.dp,
+                ).testTag(OffersTestTags.TOP_BAR),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(
@@ -706,7 +875,7 @@ internal fun OffersTopBar(
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(if (isLargeFont) 2.dp else 4.dp))
         Column(modifier = Modifier.weight(1f)) {
             SectionHeader(
                 title = title,
@@ -720,37 +889,110 @@ internal fun OffersTopBar(
             )
         }
         if (onToggleAutoRemindBookmarkedOffers != null) {
-            val toggleCd =
-                if (autoRemindBookmarkedOffers) {
-                    stringResource(R.string.offers_auto_remind_enabled_cd)
-                } else {
-                    stringResource(R.string.offers_auto_remind_disabled_cd)
-                }
-            IconButton(
-                onClick = { onToggleAutoRemindBookmarkedOffers(!autoRemindBookmarkedOffers) },
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics {
-                            role = Role.Switch
-                            toggleableState = ToggleableState(autoRemindBookmarkedOffers)
-                            contentDescription = toggleCd
-                        }.testTag(OffersTestTags.AUTO_REMIND_TOGGLE),
+            Spacer(modifier = Modifier.width(4.dp))
+            OffersAutoRemindToggle(
+                enabled = autoRemindBookmarkedOffers,
+                onToggle = onToggleAutoRemindBookmarkedOffers,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OffersAutoRemindToggle(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val isLargeFont = LocalDensity.current.fontScale >= 1.4f
+    val toggleShape = if (isLargeFont) MaterialTheme.shapes.medium else CircleShape
+    val toggleCd =
+        if (enabled) {
+            stringResource(R.string.offers_auto_remind_enabled_cd)
+        } else {
+            stringResource(R.string.offers_auto_remind_disabled_cd)
+        }
+    val containerColor =
+        if (enabled) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        }
+    val contentColor =
+        if (enabled) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    val borderColor =
+        if (enabled) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            extendedColors.controlBorder
+        }
+    Surface(
+        shape = toggleShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier =
+            modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(toggleShape)
+                .toggleable(
+                    value = enabled,
+                    role = Role.Switch,
+                    onValueChange = onToggle,
+                ).semantics {
+                    contentDescription = toggleCd
+                    toggleableState = ToggleableState(enabled)
+                    role = Role.Switch
+                }.testTag(OffersTestTags.AUTO_REMIND_TOGGLE),
+    ) {
+        if (isLargeFont) {
+            Column(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
                 Icon(
                     imageVector =
-                        if (autoRemindBookmarkedOffers) {
+                        if (enabled) {
                             Icons.Outlined.NotificationsActive
                         } else {
                             Icons.Outlined.NotificationsOff
                         },
                     contentDescription = null,
-                    tint =
-                        if (autoRemindBookmarkedOffers) {
-                            MaterialTheme.colorScheme.primary
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.offers_auto_remind_toggle_label),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = contentColor,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector =
+                        if (enabled) {
+                            Icons.Outlined.NotificationsActive
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            Icons.Outlined.NotificationsOff
                         },
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.offers_auto_remind_toggle_label),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = contentColor,
                 )
             }
         }
@@ -956,8 +1198,8 @@ private fun OffersContentGrid(
             OfferFilterTab.EXPIRED -> stringResource(R.string.offers_section_expired, totalCountForHeader)
         }
     val showClearExpiredAction =
-        state.selectedFilter == OfferFilterTab.EXPIRED && state.expiredCount > 0
-    val clearExpiredCd = stringResource(R.string.offers_clear_expired_cd, state.expiredCount)
+        state.selectedFilter == OfferFilterTab.EXPIRED && totalCountForHeader > 0
+    val clearExpiredCd = stringResource(R.string.offers_clear_expired_cd, totalCountForHeader)
     val extendedColors = LocalPrivateSmsExtendedColors.current
 
     LazyVerticalGrid(
@@ -1516,6 +1758,47 @@ internal fun resolveOfferFilterChipLeadingIconTint(
             else -> selectedContentColor
         }
     }
+
+internal fun canPostOfferNotifications(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+
+private fun launchAppNotificationSettings(context: Context) {
+    val notificationIntent =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    val launched =
+        runCatching {
+            context.startActivity(notificationIntent)
+            true
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            false
+        }
+    if (launched) return
+    val appDetailsIntent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    runCatching {
+        context.startActivity(appDetailsIntent)
+    }.onFailure { throwable ->
+        if (throwable is CancellationException) throw throwable
+    }
+}
 
 private fun copyCouponCodeToClipboard(
     context: Context,

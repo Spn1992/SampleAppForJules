@@ -38,11 +38,15 @@
     <string name="offers_section_used">Used Coupons (%1$d)</string>
     <string name="offers_section_expired">Expired Coupons (%1$d)</string>
     <string name="offers_clear_expired_action">Clear expired</string>
-    <string name="offers_clear_expired_cd">Clear all %1$d expired offers</string>
+    <string name="offers_clear_expired_cd">Clear %1$d expired offers</string>
+    <string name="offers_clear_expired_confirm_title">Clear expired offers?</string>
+    <string name="offers_auto_remind_toggle_label">Alerts</string>
     <string name="offers_auto_remind_enabled_cd">Automatic pre-expiry alerts for saved offers enabled</string>
     <string name="offers_auto_remind_disabled_cd">Automatic pre-expiry alerts for saved offers paused</string>
     <string name="offers_auto_remind_enabled_snackbar">Auto-alerts enabled for saved offers</string>
     <string name="offers_auto_remind_disabled_snackbar">Auto-alerts paused for saved offers</string>
+    <string name="offers_auto_remind_permission_denied_snackbar">Allow notifications in Settings to get pre-expiry alerts for saved offers.</string>
+    <string name="offers_auto_remind_open_settings">Settings</string>
     <string name="offers_inspect_offer_action">Inspect %1$s offer</string>
     <string name="offers_view_details_action">View %1$s coupon details</string>
     <string name="offers_copy_code_action">Copy coupon code %1$s</string>
@@ -92,6 +96,7 @@
     <string name="offers_error_try_again">Try again</string>
     <string name="offers_error_mutation">Could not update offer status.</string>
     <string name="offers_error_bookmark">Could not update saved offer.</string>
+    <string name="offers_error_reminder_sync">Could not sync pre-expiry alerts for saved offers.</string>
     <string name="offers_detail_open_deal_link">Open deal link</string>
     <string name="offers_detail_copy_and_open_deal">Copy code &amp; open deal</string>
     <string name="offers_detail_open_deal_cd">%1$s for %2$s after confirmation</string>
@@ -119,5 +124,13 @@
     <plurals name="offers_cleared_expired_snackbar">
         <item quantity="one">Cleared %1$d expired offer</item>
         <item quantity="other">Cleared %1$d expired offers</item>
+    </plurals>
+    <plurals name="offers_clear_expired_confirm_all_body">
+        <item quantity="one">Clear %1$d expired offer from Offers? Your original SMS will stay untouched.</item>
+        <item quantity="other">Clear %1$d expired offers from Offers? Your original SMS will stay untouched.</item>
+    </plurals>
+    <plurals name="offers_clear_expired_confirm_filtered_body">
+        <item quantity="one">Clear %1$d matching expired offer? Active filters limit this action so hidden expired offers stay untouched.</item>
+        <item quantity="other">Clear %1$d matching expired offers? Active filters limit this action so hidden expired offers stay untouched.</item>
     </plurals>
 </resources>

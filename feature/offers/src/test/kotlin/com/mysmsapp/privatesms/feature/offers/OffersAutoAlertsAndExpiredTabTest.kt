@@ -283,11 +283,18 @@ class OffersAutoAlertsAndExpiredTabTest {
                     .toSet(),
             )
 
-            // Tap Clear expired -> dismisses both expired rows, badge count drops to 0, SMS untouched
+            // Tap Clear expired -> opens confirmation dialog -> confirming dismisses both expired rows, badge count drops to 0, SMS untouched
             composeRule
                 .onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_BUTTON)
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
+                .performClick()
+            composeRule
+                .onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_DIALOG)
+                .assertIsDisplayed()
+            composeRule
+                .onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_BUTTON)
+                .assertIsDisplayed()
                 .performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) { viewModel.uiState.value.expiredCount == 0 }
             composeRule.onNodeWithTag(OffersTestTags.FILTER_EXPIRED_BADGE, useUnmergedTree = true).assertDoesNotExist()
