@@ -433,6 +433,7 @@ data class ComposeUiState(
     val isLoadingContactLabels: Boolean = false,
     val contactLabels: List<ContactLabelGroup> = emptyList(),
     val savedRecipientLists: List<SavedRecipientList> = emptyList(),
+    val savedRecipientListSheetFeedback: SavedRecipientListSheetFeedback? = null,
     val showSaveListDialog: Boolean = false,
     val saveListDialogTargetId: String? = null,
     val saveListDialogInitialName: String = "",
@@ -1554,20 +1555,35 @@ class ComposeViewModel(
     fun onOpenRecipientGroupsSheet() {
         val current = _uiState.value
         if (current.isEditingScheduledSms || current.isSendCountdownActive) return
-        _uiState.update { it.copy(showRecipientGroupsSheet = true) }
+        _uiState.update {
+            it.copy(
+                showRecipientGroupsSheet = true,
+                savedRecipientListSheetFeedback = null,
+            )
+        }
         loadSavedRecipientLists()
         loadContactLabels()
     }
 
     fun onDismissRecipientGroupsSheet() {
-        _uiState.update { it.copy(showRecipientGroupsSheet = false) }
+        _uiState.update {
+            it.copy(
+                showRecipientGroupsSheet = false,
+                savedRecipientListSheetFeedback = null,
+            )
+        }
     }
 
     fun onApplyContactLabelGroup(group: ContactLabelGroup) {
         val currentState = _uiState.value
         if (currentState.isEditingScheduledSms || currentState.isSendCountdownActive) return
         if (group.members.isEmpty()) {
-            _uiState.update { it.copy(showRecipientGroupsSheet = false) }
+            _uiState.update {
+                it.copy(
+                    showRecipientGroupsSheet = false,
+                    savedRecipientListSheetFeedback = null,
+                )
+            }
             return
         }
         contactSearchJob?.cancel()
@@ -1590,6 +1606,7 @@ class ComposeViewModel(
                 recipients = ComposeRecipientChipHelpers.formatRecipientsString(nextChips, ""),
                 contactSuggestions = emptyList(),
                 showRecipientGroupsSheet = false,
+                savedRecipientListSheetFeedback = null,
                 recipientValidationError = null,
                 recipientValidationErrorText = null,
                 statusMessage = null,
@@ -1607,7 +1624,12 @@ class ComposeViewModel(
         val currentState = _uiState.value
         if (currentState.isEditingScheduledSms || currentState.isSendCountdownActive) return
         if (savedList.members.isEmpty()) {
-            _uiState.update { it.copy(showRecipientGroupsSheet = false) }
+            _uiState.update {
+                it.copy(
+                    showRecipientGroupsSheet = false,
+                    savedRecipientListSheetFeedback = null,
+                )
+            }
             return
         }
         contactSearchJob?.cancel()
@@ -1638,6 +1660,7 @@ class ComposeViewModel(
                 multiRecipientSendMode = restoredMode,
                 contactSuggestions = emptyList(),
                 showRecipientGroupsSheet = false,
+                savedRecipientListSheetFeedback = null,
                 recipientValidationError = null,
                 recipientValidationErrorText = null,
                 statusMessage = null,
@@ -1776,6 +1799,8 @@ class ComposeViewModel(
         }
     }
 
+    private var nextSavedListFeedbackId: Long = 1L
+
     fun onOverwriteSavedRecipientList(listId: String) {
         val current = _uiState.value
         if (current.isEditingScheduledSms || current.isSendCountdownActive) return
@@ -1796,22 +1821,71 @@ class ComposeViewModel(
                 rawMembers = members,
                 nowEpochMillis = System.currentTimeMillis(),
             ) ?: return
+        val feedback =
+            SavedRecipientListSheetFeedback.Overwritten(
+                id = nextSavedListFeedbackId++,
+                listName = targetName,
+            )
         persistSavedRecipientLists(
             updatedLists = updated,
             statusText = ComposeUiText.Resource(R.string.compose_saved_list_updated_status, listOf(targetName)),
             closeDialog = false,
+            sheetFeedback = feedback,
         )
     }
 
     fun onDeleteSavedRecipientList(listId: String) {
         val current = _uiState.value
         if (current.isEditingScheduledSms || current.isSendCountdownActive) return
+        val originalIndex = current.savedRecipientLists.indexOfFirst { it.id == listId }
+        if (originalIndex < 0) return
+        val deletedSnapshot = current.savedRecipientLists[originalIndex]
         val updated = ComposeSavedListsStorage.deleteById(current.savedRecipientLists, listId)
+        val feedback =
+            SavedRecipientListSheetFeedback.Deleted(
+                id = nextSavedListFeedbackId++,
+                snapshot =
+                    SavedRecipientListDeletionSnapshot(
+                        list = deletedSnapshot,
+                        originalIndex = originalIndex,
+                    ),
+            )
         persistSavedRecipientLists(
             updatedLists = updated,
             statusText = null,
             closeDialog = false,
+            sheetFeedback = feedback,
         )
+    }
+
+    fun onUndoDeleteSavedRecipientList(snapshot: SavedRecipientListDeletionSnapshot) {
+        val current = _uiState.value
+        if (current.isEditingScheduledSms || current.isSendCountdownActive) return
+        if (current.savedRecipientLists.any { it.id == snapshot.list.id }) {
+            onClearSavedRecipientListSheetFeedback()
+            return
+        }
+        val restoredLists =
+            current.savedRecipientLists.toMutableList().apply {
+                add(snapshot.originalIndex.coerceIn(0, size), snapshot.list)
+            }
+        persistSavedRecipientLists(
+            updatedLists = restoredLists,
+            statusText = null,
+            closeDialog = false,
+            clearSheetFeedback = true,
+        )
+    }
+
+    fun onClearSavedRecipientListSheetFeedback(feedbackId: Long? = null) {
+        _uiState.update { current ->
+            val currentFeedback = current.savedRecipientListSheetFeedback
+            if (currentFeedback == null || (feedbackId != null && currentFeedback.id != feedbackId)) {
+                current
+            } else {
+                current.copy(savedRecipientListSheetFeedback = null)
+            }
+        }
     }
 
     private fun loadSavedRecipientLists() {
@@ -1826,10 +1900,19 @@ class ComposeViewModel(
         updatedLists: List<SavedRecipientList>,
         statusText: ComposeUiText?,
         closeDialog: Boolean,
+        sheetFeedback: SavedRecipientListSheetFeedback? = null,
+        clearSheetFeedback: Boolean = false,
     ) {
         _uiState.update { current ->
+            val nextFeedback =
+                when {
+                    sheetFeedback != null -> sheetFeedback
+                    clearSheetFeedback -> null
+                    else -> current.savedRecipientListSheetFeedback
+                }
             current.copy(
                 savedRecipientLists = updatedLists,
+                savedRecipientListSheetFeedback = nextFeedback,
                 showSaveListDialog = if (closeDialog) false else current.showSaveListDialog,
                 saveListDialogTargetId = if (closeDialog) null else current.saveListDialogTargetId,
                 saveListDialogInitialName = if (closeDialog) "" else current.saveListDialogInitialName,
@@ -3537,6 +3620,8 @@ fun ComposeRoute(
         onRenameSavedRecipientList = { savedList -> viewModel.onOpenSaveListDialog(targetListId = savedList.id) },
         onOverwriteSavedRecipientList = { savedList -> viewModel.onOverwriteSavedRecipientList(savedList.id) },
         onDeleteSavedRecipientList = { savedList -> viewModel.onDeleteSavedRecipientList(savedList.id) },
+        onUndoDeleteSavedRecipientList = viewModel::onUndoDeleteSavedRecipientList,
+        onConsumeSavedRecipientListSheetFeedback = viewModel::onClearSavedRecipientListSheetFeedback,
         onConfirmSaveRecipientList = viewModel::onConfirmSaveRecipientList,
         onDismissSaveListDialog = viewModel::onDismissSaveListDialog,
     )
@@ -3709,6 +3794,8 @@ fun ComposeScreen(
     onRenameSavedRecipientList: (SavedRecipientList) -> Unit = {},
     onOverwriteSavedRecipientList: (SavedRecipientList) -> Unit = {},
     onDeleteSavedRecipientList: (SavedRecipientList) -> Unit = {},
+    onUndoDeleteSavedRecipientList: (SavedRecipientListDeletionSnapshot) -> Unit = {},
+    onConsumeSavedRecipientListSheetFeedback: (Long) -> Unit = {},
     onConfirmSaveRecipientList: (String) -> Unit = {},
     onDismissSaveListDialog: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -4309,6 +4396,8 @@ fun ComposeScreen(
                 onRenameSavedList = onRenameSavedRecipientList,
                 onOverwriteSavedList = onOverwriteSavedRecipientList,
                 onDeleteSavedList = onDeleteSavedRecipientList,
+                onUndoDeleteSavedList = onUndoDeleteSavedRecipientList,
+                onConsumeSheetFeedback = onConsumeSavedRecipientListSheetFeedback,
                 onAllowContactsClick = onAllowContactsClick,
                 onOpenContactsSettingsClick = onOpenContactsSettingsClick,
             )
