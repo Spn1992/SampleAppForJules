@@ -38,7 +38,9 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -54,6 +56,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -1239,9 +1242,212 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             }
         }
 
+    @Test
+    fun `full-message multipart retry after dispatch failure dispatches via sendMultipart with delivery intents`() =
+        runTest {
+            val now = 1_765_810_000_000L
+            val scheduleUuid = "bbbbbbbb-1111-4111-8111-111111111111"
+            val threePartBody = buildThreePartHindiBody()
+            val expectedSegments = SmsSegmentSplitter.split(threePartBody)
+            assertEquals(3, expectedSegments.size)
+
+            val dispatcher =
+                createRadioDispatcher(
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
+                )
+            dispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 301L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = threePartBody,
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now - 30_000L,
+            )
+            assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
+            expectedSegments.indices.forEach { partIndex ->
+                dispatcher.onSegmentRadioResult(
+                    scheduleUuid = scheduleUuid,
+                    partIndex = partIndex,
+                    resultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+                    nowEpochMillis = now + 1_000L + partIndex * 100L,
+                )
+            }
+
+            smsRadioTransport.clearRecordedCalls()
+            val retriedCount = dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = now + 30_000L)
+
+            assertEquals(3, retriedCount)
+            assertEquals(1, smsRadioTransport.multipartCalls.size)
+            assertEquals(0, smsRadioTransport.singlePartCalls.size)
+            val call = smsRadioTransport.multipartCalls.single()
+            assertEquals(expectedSegments.map { it.text }, call.parts)
+            assertEquals(
+                expectedSegments.indices.map { PendingIntentRequestCodes.forSmsSegment(scheduleUuid, it) },
+                call.sentIntents.map { shadowOf(it).requestCode },
+            )
+            val deliveryIntents = requireNotNull(call.deliveryIntents)
+            assertEquals(3, deliveryIntents.size)
+            deliveryIntents.forEachIndexed { retryIndex, pendingIntent ->
+                val savedIntent = shadowOf(requireNotNull(pendingIntent)).savedIntent
+                assertEquals(retryIndex, savedIntent.getIntExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, -1))
+                assertEquals(3, savedIntent.getIntExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, -1))
+            }
+
+            expectedSegments.indices.forEach { partIndex ->
+                dispatcher.onSegmentRadioResult(scheduleUuid, partIndex, Activity.RESULT_OK, now + 31_000L + partIndex)
+            }
+            val finalBundle = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.SENT.name, finalBundle.message.state)
+            assertTrue(finalBundle.orderedParts.all { it.state == ScheduledMessagePartState.SENT.name })
+        }
+
+    @Test
+    fun `restored past-due multipart retry dispatches via sendMultipart with null deliveryIntents when disabled`() =
+        runTest {
+            val now = 1_765_820_000_000L
+            val scheduleUuid = "bbbbbbbb-2222-4222-8222-222222222222"
+            val threePartBody = buildThreePartHindiBody()
+            val expectedSegments = SmsSegmentSplitter.split(threePartBody)
+            assertEquals(3, expectedSegments.size)
+
+            val dispatcher = createRadioDispatcher()
+            val coordinator = createCoordinator(dispatcher)
+            dispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 302L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = threePartBody,
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now - 60_000L,
+                nowEpochMillis = now - 120_000L,
+            )
+
+            coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED, nowEpochMillis = now)
+            val held = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, held.message.state)
+            assertTrue(held.orderedParts.all { it.state == ScheduledMessagePartState.FAILED.name })
+
+            smsRadioTransport.clearRecordedCalls()
+            val retriedCount = dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = now + 5_000L)
+
+            assertEquals(3, retriedCount)
+            assertEquals(1, smsRadioTransport.multipartCalls.size)
+            assertEquals(0, smsRadioTransport.singlePartCalls.size)
+            val call = smsRadioTransport.multipartCalls.single()
+            assertEquals(expectedSegments.map { it.text }, call.parts)
+            assertEquals(
+                expectedSegments.indices.map { PendingIntentRequestCodes.forSmsSegment(scheduleUuid, it) },
+                call.sentIntents.map { shadowOf(it).requestCode },
+            )
+            assertNull(call.deliveryIntents)
+        }
+
+    @Test
+    fun `immediate sendMultipart failure on full-message retry rolls back all parts to FAILED and returns 0`() =
+        runTest {
+            val now = 1_765_830_000_000L
+            val scheduleUuid = "bbbbbbbb-3333-4333-8333-333333333333"
+            val threePartBody = buildThreePartHindiBody()
+            val expectedSegments = SmsSegmentSplitter.split(threePartBody)
+            assertEquals(3, expectedSegments.size)
+
+            val dispatcher = createRadioDispatcher()
+            dispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 303L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = threePartBody,
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now - 30_000L,
+            )
+            assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
+            expectedSegments.indices.forEach { partIndex ->
+                dispatcher.onSegmentRadioResult(
+                    scheduleUuid = scheduleUuid,
+                    partIndex = partIndex,
+                    resultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+                    nowEpochMillis = now + 1_000L + partIndex * 100L,
+                )
+            }
+
+            smsRadioTransport.clearRecordedCalls()
+            smsRadioTransport.nextMultipartFailure = IllegalStateException("radio transport unavailable")
+            val retriedCount = dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = now + 10_000L)
+
+            assertEquals(0, retriedCount)
+            assertEquals(0, smsRadioTransport.multipartCalls.size)
+            assertEquals(0, smsRadioTransport.singlePartCalls.size)
+            val rolledBack = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.FAILED.name, rolledBack.message.state)
+            rolledBack.orderedParts.forEach { part ->
+                assertEquals(ScheduledMessagePartState.FAILED.name, part.state)
+                assertEquals(SmsManager.RESULT_ERROR_GENERIC_FAILURE, part.radioResultCode)
+                assertNotNull(part.failureReason)
+            }
+        }
+
+    @Test
+    fun `partial failure with multiple non-contiguous failed segments retries via sendSinglePart without concatenation`() =
+        runTest {
+            val now = 1_765_840_000_000L
+            val scheduleUuid = "bbbbbbbb-4444-4444-8444-444444444444"
+            val threePartBody = buildThreePartHindiBody()
+            val expectedSegments = SmsSegmentSplitter.split(threePartBody)
+            assertEquals(3, expectedSegments.size)
+
+            val dispatcher =
+                createRadioDispatcher(
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
+                )
+            dispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 304L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = threePartBody,
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now - 30_000L,
+            )
+            assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
+            dispatcher.onSegmentRadioResult(scheduleUuid, 0, SmsManager.RESULT_ERROR_NO_SERVICE, now + 100L)
+            dispatcher.onSegmentRadioResult(scheduleUuid, 1, Activity.RESULT_OK, now + 200L)
+            dispatcher.onSegmentRadioResult(scheduleUuid, 2, SmsManager.RESULT_ERROR_NO_SERVICE, now + 300L)
+
+            smsRadioTransport.clearRecordedCalls()
+            val retriedCount = dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = now + 5_000L)
+
+            assertEquals(2, retriedCount)
+            assertEquals(0, smsRadioTransport.multipartCalls.size)
+            assertEquals(2, smsRadioTransport.singlePartCalls.size)
+            assertEquals(listOf(expectedSegments[0].text, expectedSegments[2].text), smsRadioTransport.singlePartCalls.map { it.partText })
+            assertEquals(
+                listOf(
+                    PendingIntentRequestCodes.forSmsSegment(scheduleUuid, 0),
+                    PendingIntentRequestCodes.forSmsSegment(scheduleUuid, 2),
+                ),
+                smsRadioTransport.singlePartCalls.map { shadowOf(it.sentIntent).requestCode },
+            )
+            smsRadioTransport.singlePartCalls.forEachIndexed { retryIndex, call ->
+                val savedIntent = shadowOf(requireNotNull(call.deliveryIntent)).savedIntent
+                assertEquals(retryIndex, savedIntent.getIntExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, -1))
+                assertEquals(2, savedIntent.getIntExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, -1))
+            }
+        }
+
     private fun createRadioDispatcher(
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         activeSimProvider: ActiveSimProvider? = null,
+        preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
     ): ScheduledSmsRadioDispatcher {
         lateinit var dispatcher: ScheduledSmsRadioDispatcher
         lateinit var coordinator: DirectBootScheduleCoordinator
@@ -1257,6 +1463,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                     providerStore = providerStore,
                     smsRoleController = smsRoleController,
                     coordinatorProvider = Provider { coordinator },
+                    preferenceReader = preferenceReader,
                     activeSimProvider = activeSimProvider,
                     ioDispatcher = ioDispatcher,
                 )
@@ -1271,6 +1478,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                     providerStore = providerStore,
                     smsRoleController = smsRoleController,
                     coordinatorProvider = Provider { coordinator },
+                    preferenceReader = preferenceReader,
                     ioDispatcher = ioDispatcher,
                 )
             }
@@ -1368,6 +1576,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             val destinationAddress: String,
             val parts: List<String>,
             val sentIntents: List<PendingIntent>,
+            val deliveryIntents: List<PendingIntent?>? = null,
         )
 
         data class SinglePartCall(
@@ -1375,11 +1584,13 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             val destinationAddress: String,
             val partText: String,
             val sentIntent: PendingIntent,
+            val deliveryIntent: PendingIntent? = null,
         )
 
         val multipartCalls = mutableListOf<MultipartCall>()
         val singlePartCalls = mutableListOf<SinglePartCall>()
         var lastMultipartPendingIntents: List<PendingIntent> = emptyList()
+        var nextMultipartFailure: Throwable? = null
 
         val totalTransmissions: Int
             get() = multipartCalls.size + singlePartCalls.size
@@ -1395,8 +1606,35 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             parts: List<String>,
             sentIntents: List<PendingIntent>,
         ) {
+            sendMultipart(
+                subId = subId,
+                recipientAddress = recipientAddress,
+                parts = parts,
+                sentIntents = sentIntents,
+                deliveryIntents = null,
+            )
+        }
+
+        override fun sendMultipart(
+            subId: Int?,
+            recipientAddress: String,
+            parts: List<String>,
+            sentIntents: List<PendingIntent>,
+            deliveryIntents: List<PendingIntent?>?,
+        ) {
+            nextMultipartFailure?.let { failure ->
+                nextMultipartFailure = null
+                throw failure
+            }
             lastMultipartPendingIntents = sentIntents.toList()
-            multipartCalls += MultipartCall(subId, recipientAddress, parts.toList(), sentIntents.toList())
+            multipartCalls +=
+                MultipartCall(
+                    subId = subId,
+                    destinationAddress = recipientAddress,
+                    parts = parts.toList(),
+                    sentIntents = sentIntents.toList(),
+                    deliveryIntents = deliveryIntents?.toList(),
+                )
         }
 
         override fun sendSinglePart(
@@ -1405,7 +1643,23 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             text: String,
             sentIntent: PendingIntent,
         ) {
-            singlePartCalls += SinglePartCall(subId, recipientAddress, text, sentIntent)
+            sendSinglePart(
+                subId = subId,
+                recipientAddress = recipientAddress,
+                text = text,
+                sentIntent = sentIntent,
+                deliveryIntent = null,
+            )
+        }
+
+        override fun sendSinglePart(
+            subId: Int?,
+            recipientAddress: String,
+            text: String,
+            sentIntent: PendingIntent,
+            deliveryIntent: PendingIntent?,
+        ) {
+            singlePartCalls += SinglePartCall(subId, recipientAddress, text, sentIntent, deliveryIntent)
         }
     }
 
