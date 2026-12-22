@@ -176,4 +176,8 @@ class WaveG4bInboxCleanupTest {
         assertEquals(context.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
         assertEquals(PERSONAL_NOTIFICATION_CHANNEL_ID, intent.getStringExtra(Settings.EXTRA_CHANNEL_ID))
     }
+
+    private companion object {
+        const val PERSONAL_NOTIFICATION_CHANNEL_ID = "messages_personal"
+    }
 }

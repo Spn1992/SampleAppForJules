@@ -4,15 +4,21 @@ import android.app.Application
 import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,8 +28,11 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.test.core.app.ApplicationProvider
@@ -227,5 +236,79 @@ class MySmsModalBottomSheetTest {
             "Expected FLAG_SECURE to be set when securePolicy = SecureFlagPolicy.SecureOn",
             (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
         )
+    }
+
+    @Test
+    fun `scrollable true enables vertical scrolling to reach overflow actions at 200 percent font scale`() {
+        var bottomClicked = false
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    MySmsModalBottomSheet(
+                        onDismissRequest = {},
+                        testTag = "scrollable_modal_sheet",
+                        scrollable = true,
+                    ) {
+                        repeat(12) { index ->
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(80.dp)
+                                        .padding(horizontal = 16.dp),
+                            ) {
+                                Text("Option row ${index + 1}")
+                            }
+                        }
+                        Button(
+                            onClick = { bottomClicked = true },
+                            modifier =
+                                Modifier
+                                    .padding(16.dp)
+                                    .testTag("scrollable_sheet_bottom_action"),
+                        ) {
+                            Text("Bottom Action")
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("scrollable_sheet_bottom_action")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(bottomClicked)
+    }
+
+    @Test
+    fun `default scrollable false allows hosting LazyColumn without infinite height crash`() {
+        composeRule.setContent {
+            MySmsTheme {
+                MySmsModalBottomSheet(
+                    onDismissRequest = {},
+                    testTag = "lazy_modal_sheet",
+                ) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().height(200.dp)) {
+                        items(5) { index ->
+                            Text(
+                                text = "Lazy item $index",
+                                modifier = Modifier.testTag("lazy_sheet_item_$index"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("lazy_modal_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("lazy_sheet_item_0").assertIsDisplayed()
     }
 }

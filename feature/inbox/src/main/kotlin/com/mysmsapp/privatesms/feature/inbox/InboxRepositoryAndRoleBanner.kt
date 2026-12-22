@@ -40,25 +40,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
-import javax.inject.Inject
-import javax.inject.Singleton
-
-/**
- * Inbox repository exposing strictly `PROVIDER_BACKED` visible chats (`SPEC.md` Section 4.1).
- * `VAULT_OWNED` and `TRASH_OWNED` records are excluded at the Room query level.
- */
-@Singleton
-class InboxMessagesRepository
-    @Inject
-    constructor(
-        @Suppress("unused")
-        private val dao: VaultTrashDao,
-    )
 
 /**
  * Role banner displayed in Inbox and Settings (`SPEC.md` Section 4.1 & Requirement 8):

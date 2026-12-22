@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions", "LargeClass")
+
 package com.mysmsapp.privatesms
 
 import android.content.Context
@@ -10,9 +12,11 @@ import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
@@ -23,6 +27,8 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsEnvelope
 import com.mysmsapp.privatesms.core.model.MmsPartEntry
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
@@ -32,6 +38,8 @@ import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.RetentionPolicy
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -305,6 +313,8 @@ class RetentionCleanupWorkerTest {
         category: SmsCategory = SmsCategory.TRANSACTIONS,
         labelsCsv: String = "",
         isRead: Boolean = true,
+        previewSummary: String = body,
+        normalizedTemplateHash: String = "h-$providerId",
     ): Long {
         val ts = if (ageDays == null) 0L else nowMillis - ageDays * RetentionPolicy.MILLIS_PER_DAY
         provider.smsRows[providerId] =
@@ -334,7 +344,7 @@ class RetentionCleanupWorkerTest {
                     timestampMillis = ts,
                     isRead = isRead,
                     displayTitle = address,
-                    previewSummary = body,
+                    previewSummary = previewSummary,
                     createdAtMillis = nowMillis,
                     updatedAtMillis = nowMillis,
                 ),
@@ -353,7 +363,7 @@ class RetentionCleanupWorkerTest {
                     traiPriorWeight = 0.5,
                     winningRuleId = "test",
                     rulePackVersion = "v1",
-                    normalizedTemplateHash = "h-$providerId",
+                    normalizedTemplateHash = normalizedTemplateHash,
                     phishingFlagged = false,
                     passbookEligible = false,
                     visibleInAllMessages = true,
@@ -375,6 +385,9 @@ class RetentionCleanupWorkerTest {
             vaultTrashStateMachine = stateMachine,
             singleMessageOverrideDao = db.singleMessageOverrideDao(),
             trustedSenderDao = db.trustedSenderDao(),
+            scopedMoveRuleDao = db.scopedMoveRuleDao(),
+            keywordSortingRuleDao = db.keywordSortingRuleDao(),
+            telephonyProviderGateway = provider,
             clockMillis = { nowMillis },
         )
 
@@ -490,6 +503,383 @@ class RetentionCleanupWorkerTest {
             assertEquals(0, secondReport.skippedUnreadCount)
             assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unreadOtpId)!!.storageState)
             assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unreadPromoId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `spares broad-block-matched messages with non-spam SingleMessageOverride while trashing unrescued matches`() =
+        runTest {
+            retentionStore.setBlockedRetention(FolderRetentionWindow.DAYS_7)
+            db.blockRuleDao().upsertRules(
+                listOf(
+                    BlockRuleEntity("blk-kw", BlockRuleType.KEYWORD.name, "instant loan", "instant loan", 1L, 1L),
+                    BlockRuleEntity("blk-pfx", BlockRuleType.PREFIX.name, "+919820", "+919820", 2L, 2L),
+                    BlockRuleEntity("blk-wild", "WILDCARD", "+1800*", "+1800*", 3L, 3L),
+                    BlockRuleEntity("blk-intl", "INTERNATIONAL_PREFIX", "+44", "+44", 4L, 4L),
+                ),
+            )
+
+            val rescuedKeywordId = seedSms(101L, "+919811112222", "Your instant loan closure letter", 14, SmsCategory.PERSONAL)
+            val rescuedPrefixId = seedSms(102L, "+919820123456", "Family dinner update", 14, SmsCategory.PERSONAL)
+            val rescuedWildcardId = seedSms(103L, "+18005551234", "Support ticket confirmation", 14, SmsCategory.PERSONAL)
+            val rescuedIntlId = seedSms(104L, "+447700900456", "London flight itinerary", 14, SmsCategory.PERSONAL)
+
+            db.singleMessageOverrideDao().upsertOverrides(
+                listOf("sms:101", "sms:102", "sms:103", "sms:104").map { msgId ->
+                    SingleMessageOverrideEntity(msgId, SmsCategory.PERSONAL.name, null, nowMillis)
+                },
+            )
+
+            val unrescuedKeywordId = seedSms(105L, "+919811113333", "Get instant loan today", 14, SmsCategory.PERSONAL)
+            val unrescuedIntlId = seedSms(106L, "+447700900789", "Overseas marketing", 14, SmsCategory.PERSONAL)
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedKeywordId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedPrefixId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedWildcardId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedIntlId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unrescuedKeywordId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unrescuedIntlId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `spares messages moved out of PROMOTIONS or SPAM via single override, scoped rules, and enabled keyword rules`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            val singleRescuedPromoId = seedSms(201L, "VM-SALE-P", "Member receipt", 14, SmsCategory.PROMOTIONS)
+            db.singleMessageOverrideDao().upsertOverride(
+                SingleMessageOverrideEntity("sms:201", SmsCategory.PERSONAL.name, null, nowMillis),
+            )
+
+            val similarSender = TraiHeaderParser.parse("AD-SHOP-S").normalizedSender
+            val similarRescuedPromoId =
+                seedSms(
+                    providerId = 202L,
+                    address = "AD-SHOP-S",
+                    body = "Order delivered",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    labelsCsv = MessageLabel.DELIVERY.name,
+                    normalizedTemplateHash = "tpl-order-delivery",
+                )
+            val nonMatchingSimilarPromoId =
+                seedSms(
+                    providerId = 203L,
+                    address = "AD-SHOP-S",
+                    body = "Weekend mega sale",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    labelsCsv = MessageLabel.OFFER.name,
+                    normalizedTemplateHash = "tpl-promo-sale",
+                )
+            db.scopedMoveRuleDao().upsertRule(
+                ScopedMoveRuleEntity.fromModel(
+                    ScopedMoveRule(
+                        ruleId = "rule-similar-order",
+                        normalizedSender = similarSender,
+                        displaySender = "AD-SHOP-S",
+                        scope = RuleScope.SIMILAR_MESSAGES,
+                        targetCategory = SmsCategory.TRANSACTIONS,
+                        normalizedTemplateHash = "tpl-order-delivery",
+                        intentLabels = setOf(MessageLabel.DELIVERY),
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                ),
+            )
+
+            val allNonOtpSender = TraiHeaderParser.parse("AX-CLUB-S").normalizedSender
+            val allNonOtpRescuedSpamId = seedSms(204L, "AX-CLUB-S", "Monthly statement ready", 14, SmsCategory.SPAM)
+            db.scopedMoveRuleDao().upsertRule(
+                ScopedMoveRuleEntity.fromModel(
+                    ScopedMoveRule(
+                        ruleId = "rule-all-non-otp",
+                        normalizedSender = allNonOtpSender,
+                        displaySender = "AX-CLUB-S",
+                        scope = RuleScope.ALL_NON_OTP,
+                        targetCategory = SmsCategory.PERSONAL,
+                        normalizedTemplateHash = "",
+                        intentLabels = emptySet(),
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                ),
+            )
+
+            val keywordRescuedPromoId = seedSms(205L, "VM-HOTEL-P", "Your booking invoice is ready", 14, SmsCategory.PROMOTIONS)
+            val disabledKeywordPromoId = seedSms(206L, "VM-HOTEL-P", "Special voucher code inside", 14, SmsCategory.PROMOTIONS)
+            db.keywordSortingRuleDao().upsertAll(
+                listOf(
+                    KeywordSortingRuleEntity(
+                        ruleId = "kw-invoice",
+                        keyword = "invoice",
+                        targetCategory = SmsCategory.TRANSACTIONS.name,
+                        matchMode = KeywordMatchMode.WHOLE_WORD.name,
+                        isEnabled = true,
+                        priority = 10,
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                    KeywordSortingRuleEntity(
+                        ruleId = "kw-disabled",
+                        keyword = "voucher",
+                        targetCategory = SmsCategory.PERSONAL.name,
+                        matchMode = KeywordMatchMode.CONTAINS.name,
+                        isEnabled = false,
+                        priority = 10,
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                ),
+            )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(singleRescuedPromoId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(similarRescuedPromoId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(allNonOtpRescuedSpamId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(keywordRescuedPromoId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(nonMatchingSimilarPromoId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(disabledKeywordPromoId)!!.storageState)
+        }
+
+    @Test
+    fun `verifies full provider body when previewSummary is truncated so rescuing keyword rule spares expired message`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            db.keywordSortingRuleDao().upsert(
+                KeywordSortingRuleEntity(
+                    ruleId = "kw-receipt",
+                    keyword = "tax-receipt",
+                    targetCategory = SmsCategory.TRANSACTIONS.name,
+                    matchMode = KeywordMatchMode.CONTAINS.name,
+                    isEnabled = true,
+                    priority = 5,
+                    createdAtEpochMs = nowMillis,
+                    updatedAtEpochMs = nowMillis,
+                ),
+            )
+
+            val longPrefix = "Seasonal update from your merchant partner with account details and loyalty summary. ".repeat(2)
+            val fullRescuedPromoBody = "${longPrefix}Download your official tax-receipt from the portal."
+            val fullRescuedSpamBody = "${longPrefix}Reference tax-receipt attached for reimbursement."
+            val fullUnrescuedPromoBody = "${longPrefix}Visit our store for weekend discounts."
+
+            val rescuedPromoId =
+                seedSms(
+                    providerId = 301L,
+                    address = "VM-MERCH-P",
+                    body = fullRescuedPromoBody,
+                    previewSummary = fullRescuedPromoBody.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                )
+            val rescuedSpamId =
+                seedSms(
+                    providerId = 302L,
+                    address = "+919800001234",
+                    body = fullRescuedSpamBody,
+                    previewSummary = fullRescuedSpamBody.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.SPAM,
+                )
+            val unrescuedPromoId =
+                seedSms(
+                    providerId = 303L,
+                    address = "VM-MERCH-P",
+                    body = fullUnrescuedPromoBody,
+                    previewSummary = fullUnrescuedPromoBody.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(1, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedPromoId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedSpamId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unrescuedPromoId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `moves Personal messages reclassified into PROMOTIONS or SPAM by user overrides or rules to Trash once expired`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            val overrideToPromoId = seedSms(401L, "+919800110001", "Personal moved to promo", 14, SmsCategory.PERSONAL)
+            val overrideToSpamId = seedSms(402L, "+919800110002", "Personal moved to spam", 14, SmsCategory.PERSONAL)
+            db.singleMessageOverrideDao().upsertOverrides(
+                listOf(
+                    SingleMessageOverrideEntity("sms:401", SmsCategory.PROMOTIONS.name, null, nowMillis),
+                    SingleMessageOverrideEntity("sms:402", SmsCategory.SPAM.name, null, nowMillis),
+                ),
+            )
+
+            val scopedPromoSender = TraiHeaderParser.parse("+919800110003").normalizedSender
+            val scopedToPromoId =
+                seedSms(
+                    providerId = 403L,
+                    address = "+919800110003",
+                    body = "Newsletter digest",
+                    ageDays = 14,
+                    category = SmsCategory.PERSONAL,
+                    normalizedTemplateHash = "tpl-digest",
+                )
+            val scopedSpamSender = TraiHeaderParser.parse("+919800110004").normalizedSender
+            val scopedToSpamId = seedSms(404L, "+919800110004", "Cold outreach", 14, SmsCategory.PERSONAL)
+            db.scopedMoveRuleDao().upsertRules(
+                listOf(
+                    ScopedMoveRuleEntity.fromModel(
+                        ScopedMoveRule(
+                            ruleId = "rule-personal-to-promo",
+                            normalizedSender = scopedPromoSender,
+                            displaySender = "+919800110003",
+                            scope = RuleScope.SIMILAR_MESSAGES,
+                            targetCategory = SmsCategory.PROMOTIONS,
+                            normalizedTemplateHash = "tpl-digest",
+                            intentLabels = emptySet(),
+                            createdAtEpochMs = nowMillis,
+                            updatedAtEpochMs = nowMillis,
+                        ),
+                    ),
+                    ScopedMoveRuleEntity.fromModel(
+                        ScopedMoveRule(
+                            ruleId = "rule-personal-to-spam",
+                            normalizedSender = scopedSpamSender,
+                            displaySender = "+919800110004",
+                            scope = RuleScope.ALL_NON_OTP,
+                            targetCategory = SmsCategory.SPAM,
+                            normalizedTemplateHash = "",
+                            intentLabels = emptySet(),
+                            createdAtEpochMs = nowMillis,
+                            updatedAtEpochMs = nowMillis,
+                        ),
+                    ),
+                ),
+            )
+
+            val keywordToPromoId = seedSms(405L, "+919800110005", "Exclusive coupon inside", 14, SmsCategory.PERSONAL)
+            val keywordToSpamId = seedSms(406L, "+919800110006", "Guaranteed jackpot winner", 14, SmsCategory.PERSONAL)
+            val untouchedPersonalId = seedSms(407L, "+919800110007", "See you at 5pm", 14, SmsCategory.PERSONAL)
+            db.keywordSortingRuleDao().upsertAll(
+                listOf(
+                    KeywordSortingRuleEntity(
+                        ruleId = "kw-to-promo",
+                        keyword = "coupon",
+                        targetCategory = SmsCategory.PROMOTIONS.name,
+                        matchMode = KeywordMatchMode.CONTAINS.name,
+                        isEnabled = true,
+                        priority = 1,
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                    KeywordSortingRuleEntity(
+                        ruleId = "kw-to-spam",
+                        keyword = "jackpot",
+                        targetCategory = SmsCategory.SPAM.name,
+                        matchMode = KeywordMatchMode.CONTAINS.name,
+                        isEnabled = true,
+                        priority = 1,
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                ),
+            )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(6, report.movedToTrashCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(overrideToPromoId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(overrideToSpamId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(scopedToPromoId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(scopedToSpamId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(keywordToPromoId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(keywordToSpamId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(untouchedPersonalId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `enforces JointSmsScorer override precedence and keeps OTP retention independent of category moves`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+
+            val sender = TraiHeaderParser.parse("AX-BANK-S").normalizedSender
+            db.scopedMoveRuleDao().upsertRules(
+                listOf(
+                    ScopedMoveRuleEntity.fromModel(
+                        ScopedMoveRule(
+                            ruleId = "rule-all-promo",
+                            normalizedSender = sender,
+                            displaySender = "AX-BANK-S",
+                            scope = RuleScope.ALL_NON_OTP,
+                            targetCategory = SmsCategory.PROMOTIONS,
+                            normalizedTemplateHash = "",
+                            intentLabels = emptySet(),
+                            createdAtEpochMs = nowMillis,
+                            updatedAtEpochMs = nowMillis,
+                        ),
+                    ),
+                    ScopedMoveRuleEntity.fromModel(
+                        ScopedMoveRule(
+                            ruleId = "rule-similar-personal",
+                            normalizedSender = sender,
+                            displaySender = "AX-BANK-S",
+                            scope = RuleScope.SIMILAR_MESSAGES,
+                            targetCategory = SmsCategory.PERSONAL,
+                            normalizedTemplateHash = "tpl-keep",
+                            intentLabels = emptySet(),
+                            createdAtEpochMs = nowMillis,
+                            updatedAtEpochMs = nowMillis,
+                        ),
+                    ),
+                ),
+            )
+            db.keywordSortingRuleDao().upsert(
+                KeywordSortingRuleEntity(
+                    ruleId = "kw-promo-low",
+                    keyword = "alert",
+                    targetCategory = SmsCategory.PROMOTIONS.name,
+                    matchMode = KeywordMatchMode.CONTAINS.name,
+                    isEnabled = true,
+                    priority = 1,
+                    createdAtEpochMs = nowMillis,
+                    updatedAtEpochMs = nowMillis,
+                ),
+            )
+
+            // 1. SingleMessageOverride(PERSONAL) beats ALL_NON_OTP(PROMOTIONS) -> spared
+            val singleBeatsScopedId = seedSms(501L, "AX-BANK-S", "Account alert", 14, SmsCategory.PROMOTIONS)
+            db.singleMessageOverrideDao().upsertOverride(
+                SingleMessageOverrideEntity("sms:501", SmsCategory.PERSONAL.name, null, nowMillis),
+            )
+            // 2. SIMILAR_MESSAGES(PERSONAL) beats ALL_NON_OTP(PROMOTIONS) and KeywordSortingRule(PROMOTIONS) -> spared
+            val similarBeatsAllId =
+                seedSms(502L, "AX-BANK-S", "Branch alert", 14, SmsCategory.PROMOTIONS, normalizedTemplateHash = "tpl-keep")
+            // 3. Expired OTP moved to PERSONAL via SingleMessageOverride -> still trashed under OTP retention
+            val movedOtpId =
+                seedSms(503L, "AD-HDFCBK-S", "OTP 456789", 3, SmsCategory.TRANSACTIONS, labelsCsv = MessageLabel.OTP.name)
+            db.singleMessageOverrideDao().upsertOverride(
+                SingleMessageOverrideEntity("sms:503", SmsCategory.PERSONAL.name, null, nowMillis),
+            )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(1, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(singleBeatsScopedId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(similarBeatsAllId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(movedOtpId)!!.storageState)
         }
 
     private class FakeProviderGateway : TelephonyProviderGateway {

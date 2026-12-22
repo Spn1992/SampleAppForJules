@@ -89,6 +89,11 @@ internal class PassbookPrivacyAmountState(
         }
     }
 
+    fun syncRevealState(revealed: Boolean) {
+        if (!isPrivacyProtected || isRevealed == revealed) return
+        toggleReveal()
+    }
+
     fun resolveRequiredPaise(): Long? {
         if (!hasUserEdited && savedPaise != null) {
             return savedPaise
@@ -136,6 +141,7 @@ internal fun PassbookPrivacyAmountField(
     revealContentDescription: String,
     hideContentDescription: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     errorMessage: String? = null,
     onUserValueChange: (() -> Unit)? = null,
     inputTestTag: String? = null,
@@ -164,6 +170,7 @@ internal fun PassbookPrivacyAmountField(
                     )
                 IconButton(
                     onClick = { state.toggleReveal() },
+                    enabled = enabled,
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -194,6 +201,7 @@ internal fun PassbookPrivacyAmountField(
             },
             label = label,
             placeholder = placeholder,
+            enabled = enabled,
             supportingText = if (showPrivacyHint) privacyHint else null,
             errorMessage = errorMessage,
             errorTestTag = errorTestTag,

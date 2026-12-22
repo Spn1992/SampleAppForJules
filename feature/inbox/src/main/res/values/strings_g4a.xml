@@ -68,7 +68,13 @@
         <item quantity="one">Choose a format for 1 message. OTP codes are automatically redacted.</item>
         <item quantity="other">Choose a format for %1$d messages. OTP codes are automatically redacted.</item>
     </plurals>
-    <string name="inbox_export_dialog_subtitle_full_history">Choose export scope and format. OTP codes are automatically redacted.</string>
+    <string name="inbox_export_dialog_subtitle_full_history">Choose scope, delivery, and format. OTP codes are automatically redacted.</string>
+    <string name="inbox_export_section_scope">Scope</string>
+    <string name="inbox_export_section_delivery">Delivery</string>
+    <string name="inbox_export_section_format">Format</string>
+    <string name="inbox_export_confirm_save_cta">Save %1$s</string>
+    <string name="inbox_export_confirm_share_cta">Share %1$s</string>
+    <string name="inbox_export_saving_feedback">Saving %1$s transcript…</string>
     <string name="inbox_export_scope_full_title">Full conversation</string>
     <string name="inbox_export_scope_full_subtitle">Include older unloaded messages in this thread</string>
     <string name="inbox_export_scope_loaded_title">Loaded messages only (%1$d)</string>

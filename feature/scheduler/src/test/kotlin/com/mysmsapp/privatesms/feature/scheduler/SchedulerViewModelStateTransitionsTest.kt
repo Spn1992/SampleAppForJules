@@ -157,6 +157,42 @@ class SchedulerViewModelStateTransitionsTest {
         }
 
     @Test
+    fun sentMmsRow_emitsSentMmsTimingDisplayWhileSentSmsEmitsSent() =
+        runTest(testDispatcher) {
+            val sentMmsBundle =
+                buildSentBundle(
+                    uuid = "aaaa1111-2222-4333-8444-555555555555",
+                    recipientName = "Maya",
+                    isMms = true,
+                )
+            val sentSmsBundle =
+                buildSentBundle(
+                    uuid = "bbbb1111-2222-4333-8444-555555555555",
+                    recipientName = "Aarav",
+                    isMms = false,
+                )
+            val dao =
+                DelegatingLedgerDao(database.scheduledMessageLedgerDao()) {
+                    flow { emit(listOf(sentMmsBundle, sentSmsBundle)) }
+                }
+            val viewModel = createViewModel(dao)
+            val collector = launch { viewModel.uiState.collect {} }
+
+            val loadedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading && it.sentItems.size == 2 }
+                }
+            val mmsItem = loadedState.sentItems.first { it.scheduleUuid == sentMmsBundle.message.scheduleUuid }
+            val smsItem = loadedState.sentItems.first { it.scheduleUuid == sentSmsBundle.message.scheduleUuid }
+
+            assertTrue(mmsItem.timingDisplay is ScheduledTimingDisplay.SentMms)
+            assertTrue(mmsItem.timingSubtitle.contains("Sent (MMS)"))
+            assertTrue(smsItem.timingDisplay is ScheduledTimingDisplay.Sent)
+            assertEquals(1, (smsItem.timingDisplay as ScheduledTimingDisplay.Sent).totalParts)
+            collector.cancel()
+        }
+
+    @Test
     fun streamLoadFailureAfterLoaded_preservesLoadedItemsAlongsideErrorBanner() =
         runTest(testDispatcher) {
             val sampleBundle = buildScheduledBundle("22222222-3333-4444-8555-666666666666", "Rohan")
@@ -528,6 +564,53 @@ class SchedulerViewModelStateTransitionsTest {
                         updatedAtEpochMillis = now,
                     ),
                 ),
+        )
+    }
+
+    private fun buildSentBundle(
+        uuid: String,
+        recipientName: String,
+        isMms: Boolean,
+    ): ScheduledMessageWithParts {
+        val now = 1_765_800_000_000L
+        val bodyText = if (isMms) "" else "Hello"
+        return ScheduledMessageWithParts(
+            message =
+                ScheduledMessageEntity(
+                    scheduleUuid = uuid,
+                    conversationId = 2L,
+                    recipientAddress = "+919820144121",
+                    recipientDisplayName = recipientName,
+                    bodyText = bodyText,
+                    scheduledForEpochMillis = now - 60_000L,
+                    exactAlarmGranted = true,
+                    state = ScheduledMessageState.SENT.name,
+                    attemptCount = 1,
+                    createdAtEpochMillis = now - 120_000L,
+                    updatedAtEpochMillis = now - 30_000L,
+                    isMms = isMms,
+                    mmsSubject = if (isMms) "Receipts" else null,
+                    attachmentCount = if (isMms) 1 else 0,
+                ),
+            parts =
+                if (isMms) {
+                    emptyList()
+                } else {
+                    listOf(
+                        ScheduledMessagePartEntity(
+                            scheduleUuid = uuid,
+                            partIndex = 0,
+                            totalParts = 1,
+                            charStartOffset = 0,
+                            charEndOffset = bodyText.length,
+                            state = ScheduledMessagePartState.SENT.name,
+                            requestCode = 2002,
+                            attemptCount = 1,
+                            createdAtEpochMillis = now - 120_000L,
+                            updatedAtEpochMillis = now - 30_000L,
+                        ),
+                    )
+                },
         )
     }
 

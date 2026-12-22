@@ -80,7 +80,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.SendDelayCountdownCallbacks
+import com.mysmsapp.privatesms.core.common.SendDelayCountdownCoordinator
+import com.mysmsapp.privatesms.core.common.SendDelayExitAction
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -136,10 +140,8 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -154,7 +156,6 @@ import java.time.ZoneId
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
@@ -257,6 +258,8 @@ object ComposeTestTags {
     fun recipientChip(index: Int): String = "compose_recipient_chip_$index"
 
     fun recipientChipRemove(index: Int): String = "compose_recipient_chip_remove_$index"
+
+    fun scheduledAttachmentItem(index: Int): String = "compose_scheduled_attachment_$index"
 }
 
 private val ComposeScheduleSendSheetTestTags =
@@ -327,10 +330,34 @@ enum class MultiRecipientSendMode {
     MASS_SMS,
 }
 
+/**
+ * Read-only summary of an encrypted staged MMS attachment hydrated for scheduled MMS editing.
+ * Intentionally omits raw app-private file paths and cryptographic metadata.
+ */
+data class ScheduledMmsAttachmentSummary(
+    val attachmentUuid: String,
+    val contentType: String,
+    val displayName: String,
+    val plaintextByteSize: Long,
+) {
+    val kind: StagedAttachmentKind
+        get() {
+            val normalized = contentType.trim().lowercase(Locale.ROOT)
+            return when {
+                normalized.startsWith("image/") -> StagedAttachmentKind.IMAGE
+                normalized.startsWith("video/") -> StagedAttachmentKind.VIDEO
+                normalized.startsWith("audio/") -> StagedAttachmentKind.AUDIO
+                normalized == "text/x-vcard" || normalized == "text/vcard" -> StagedAttachmentKind.VCARD
+                else -> StagedAttachmentKind.FILE
+            }
+        }
+}
+
 data class ComposeUiState(
     val recipients: String = "",
     val body: String = "",
     val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
+    val scheduledMmsAttachments: List<ScheduledMmsAttachmentSummary> = emptyList(),
     val mmsBudget: MmsDraftBudgetState? = null,
     val isSmsRoleHeld: Boolean = true,
     val isSending: Boolean = false,
@@ -357,6 +384,7 @@ data class ComposeUiState(
     val contactSuggestions: List<ContactSummary> = emptyList(),
     val multiNumberContactChoices: List<ContactSummary> = emptyList(),
     val editingScheduleUuid: String? = null,
+    val isEditingScheduledMms: Boolean = false,
     val showScheduleSheet: Boolean = false,
     val canScheduleExactAlarms: Boolean = true,
     val selectedPreset: SchedulePresetOption = SchedulePresetOption.TOMORROW_MORNING,
@@ -462,10 +490,13 @@ data class ComposeUiState(
     val hasMultipleRecipients: Boolean
         get() = parsedRecipients.size > 1
 
+    val hasAnyAttachments: Boolean
+        get() = pendingAttachments.isNotEmpty() || scheduledMmsAttachments.isNotEmpty()
+
     val effectiveMultiRecipientSendMode: MultiRecipientSendMode
         get() =
             when {
-                pendingAttachments.isNotEmpty() || hasSubject -> MultiRecipientSendMode.GROUP_MMS
+                isEditingScheduledMms || hasAnyAttachments || hasSubject -> MultiRecipientSendMode.GROUP_MMS
                 !isCarrierGroupMmsEnabled -> MultiRecipientSendMode.MASS_SMS
                 else -> multiRecipientSendMode
             }
@@ -473,7 +504,8 @@ data class ComposeUiState(
     val isMassSmsMode: Boolean
         get() =
             hasMultipleRecipients &&
-                pendingAttachments.isEmpty() &&
+                !isEditingScheduledMms &&
+                !hasAnyAttachments &&
                 !hasSubject &&
                 effectiveMultiRecipientSendMode == MultiRecipientSendMode.MASS_SMS
 
@@ -481,14 +513,15 @@ data class ComposeUiState(
         get() =
             !isEditingScheduledSms &&
                 !hasMultipleRecipients &&
-                pendingAttachments.isEmpty() &&
+                !hasAnyAttachments &&
                 !hasSubject &&
                 !forceSmsForLongDraft &&
                 smsToMmsThreshold.exceedsThreshold(smsBodyWithSignature)
 
     val isMmsMode: Boolean
         get() =
-            pendingAttachments.isNotEmpty() ||
+            isEditingScheduledMms ||
+                hasAnyAttachments ||
                 hasSubject ||
                 (hasMultipleRecipients && !isMassSmsMode) ||
                 isLongSmsAutoMms
@@ -507,10 +540,16 @@ data class ComposeUiState(
                 !isSending &&
                 !isSendCountdownActive &&
                 parsedRecipients.isNotEmpty() &&
-                (body.isNotBlank() || pendingAttachments.isNotEmpty() || hasSubject)
+                (body.isNotBlank() || hasAnyAttachments || hasSubject)
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
+
+    val canEditSubject: Boolean
+        get() = !isEditingScheduledSms || isEditingScheduledMms
+
+    val shouldShowSubjectField: Boolean
+        get() = canEditSubject && (isSubjectFieldVisible || subject.isNotBlank())
 
     val effectiveRecipientQuery: String
         get() =
@@ -666,13 +705,25 @@ class ComposeViewModel(
             ioDispatcher = ioDispatcher,
         )
     private var draftPersistJob: Job? = null
-    private var pendingSmsSendJob: Job? = null
     private var accessibilityRecommendedSendDelayMillis: Long? = null
-    private val pendingSmsSendSnapshot = AtomicReference<PendingSmsSendSnapshot?>(null)
 
     @Volatile
     private var hasLoadedSmsSendDelay: Boolean = false
     internal var sendDelayTickMillis: Long = DEFAULT_SMS_SEND_DELAY_TICK_MS
+    private val sendDelayCoordinator =
+        SendDelayCountdownCoordinator(
+            scope = viewModelScope,
+            ioDispatcher = ioDispatcher,
+            callbacks =
+                SendDelayCountdownCallbacks<PendingSmsSendSnapshot>(
+                    onEntryChanged = ::onPendingSmsSendEntryChanged,
+                    onCountdownExpired = ::dispatchSmsNow,
+                    onSendNow = ::dispatchSmsNow,
+                    onFlushSendOnExit = ::flushUnpausedSmsSendOnExit,
+                    onPreservePausedDraftOnExit = { preservePausedComposeDraftOnExit() },
+                ),
+            tickMillisProvider = { sendDelayTickMillis },
+        )
     private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
     private var hasUserToggledSignature: Boolean = false
     private var hasUserToggledSimpleCharacters: Boolean = false
@@ -802,13 +853,14 @@ class ComposeViewModel(
     }
 
     fun onToggleSubjectFieldVisibility() {
-        if (_uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
-        val hidingWithText = _uiState.value.isSubjectFieldVisible && _uiState.value.subject.isNotBlank()
-        _uiState.update { current ->
-            val nextVisible = !current.isSubjectFieldVisible
-            current.copy(
+        val current = _uiState.value
+        if (!current.canEditSubject || current.isSendCountdownActive) return
+        val hidingWithText = current.isSubjectFieldVisible && current.subject.isNotBlank()
+        _uiState.update { state ->
+            val nextVisible = !state.isSubjectFieldVisible
+            state.copy(
                 isSubjectFieldVisible = nextVisible,
-                subject = if (nextVisible) current.subject else "",
+                subject = if (nextVisible) state.subject else "",
                 statusMessage = null,
                 statusText = null,
                 isStatusError = false,
@@ -822,12 +874,13 @@ class ComposeViewModel(
     }
 
     fun onSubjectChanged(next: String) {
-        if (_uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
+        val current = _uiState.value
+        if (!current.canEditSubject || current.isSendCountdownActive) return
         val sanitized = sanitizeMmsSubjectInput(next)
-        _uiState.update { current ->
-            current.copy(
+        _uiState.update { state ->
+            state.copy(
                 subject = sanitized,
-                isSubjectFieldVisible = current.isSubjectFieldVisible || sanitized.isNotEmpty(),
+                isSubjectFieldVisible = state.isSubjectFieldVisible || sanitized.isNotEmpty(),
                 statusMessage = null,
                 statusText = null,
                 isStatusError = false,
@@ -850,7 +903,7 @@ class ComposeViewModel(
     }
 
     fun setMultiRecipientSendMode(mode: MultiRecipientSendMode) {
-        if (_uiState.value.isSendCountdownActive) return
+        if (_uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
         _uiState.update { current ->
             val effectiveMode =
                 if (!current.isCarrierGroupMmsEnabled && mode == MultiRecipientSendMode.GROUP_MMS) {
@@ -1116,21 +1169,7 @@ class ComposeViewModel(
                     dao.getWithParts(scheduleUuid)
                 } ?: return@launch
             _uiState.update { current ->
-                current.copy(
-                    recipients = loaded.message.recipientAddress,
-                    selectedRecipients = ComposeRecipientChipHelpers.parseChipsFromString(loaded.message.recipientAddress),
-                    recipientQuery = "",
-                    body = loaded.message.bodyText,
-                    selectedSubscriptionId = loaded.message.subId ?: current.selectedSubscriptionId,
-                    hasManualSimSelection = loaded.message.subId != null || current.hasManualSimSelection,
-                    editingScheduleUuid = loaded.message.scheduleUuid,
-                    selectedPreset = SchedulePresetOption.CUSTOM,
-                    customScheduledEpochMillis = loaded.message.scheduledForEpochMillis,
-                    selectedRecurrenceRule = loaded.message.recurrenceRule,
-                    isSignatureEnabled = false,
-                    statusMessage = null,
-                    statusText = null,
-                )
+                ComposeScheduledEditHelpers.hydrateScheduledMessage(current, loaded)
             }
         }
     }
@@ -1683,12 +1722,12 @@ class ComposeViewModel(
     }
 
     fun onAddAttachment(uri: Uri) {
-        if (_uiState.value.isSendCountdownActive) return
+        if (_uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
         stageSharedAttachmentUris(listOf(uri))
     }
 
     fun stageSharedAttachmentUriStrings(uriStrings: List<String>) {
-        if (uriStrings.isEmpty() || _uiState.value.isSendCountdownActive) return
+        if (uriStrings.isEmpty() || _uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
         val parsed = ArrayList<Uri>(uriStrings.size)
         var invalidCount = 0
         for (raw in uriStrings) {
@@ -1729,7 +1768,7 @@ class ComposeViewModel(
         uris: List<Uri>,
         preExistingError: ComposeUiText? = null,
     ) {
-        if (uris.isEmpty() || _uiState.value.isSendCountdownActive) return
+        if (uris.isEmpty() || _uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
         val subId = _uiState.value.selectedSubscriptionId
         viewModelScope.launch {
             val (validAttachments, errors) =
@@ -1812,7 +1851,7 @@ class ComposeViewModel(
     }
 
     fun onRemoveAttachment(uriString: String) {
-        if (_uiState.value.isSendCountdownActive) return
+        if (_uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
         var shouldRecalculate = false
         _uiState.update { current ->
             val transition = removeDraftAttachmentByUri(current.pendingAttachments, uriString)
@@ -1981,7 +2020,7 @@ class ComposeViewModel(
         val isSendActive = snapshot.isSending || snapshot.isSendCountdownActive
         val hasContent =
             snapshot.body.isNotBlank() ||
-                snapshot.pendingAttachments.isNotEmpty() ||
+                snapshot.hasAnyAttachments ||
                 snapshot.hasSubject
         if (recipientList.isEmpty() || !hasContent || isSendActive) {
             return
@@ -2135,8 +2174,7 @@ class ComposeViewModel(
         val isBusy =
             snapshot.isSending ||
                 snapshot.isSendCountdownActive ||
-                pendingSmsSendSnapshot.get() != null ||
-                pendingSmsSendJob?.isActive == true
+                sendDelayCoordinator.hasPending
         return recipientList.isEmpty() || !hasPayload || isBusy
     }
 
@@ -2166,6 +2204,22 @@ class ComposeViewModel(
         accessibilityRecommendedSendDelayMillis = recommendedMillis
     }
 
+    private fun onPendingSmsSendEntryChanged(entry: PendingSendDelayEntry<PendingSmsSendSnapshot>?) {
+        _uiState.update { current ->
+            if (entry == null) {
+                current.copy(
+                    pendingSmsSendCountdownSeconds = null,
+                    isPendingSmsSendPaused = false,
+                )
+            } else {
+                current.copy(
+                    pendingSmsSendCountdownSeconds = entry.state.remainingSeconds,
+                    isPendingSmsSendPaused = entry.state.isPaused,
+                )
+            }
+        }
+    }
+
     private fun sendSms(
         snapshot: ComposeUiState,
         recipientList: List<String>,
@@ -2190,10 +2244,10 @@ class ComposeViewModel(
             dispatchSmsNow(payload)
             return
         }
-        pendingSmsSendSnapshot.set(payload)
-        pendingSmsSendJob?.cancel()
-        pendingSmsSendJob =
-            viewModelScope.launch {
+        var resolvedPreferenceDelaySeconds = 0
+        sendDelayCoordinator.startDeferred(
+            payload = payload,
+            resolveDelaySeconds = {
                 val resolvedDelaySeconds =
                     withContext(ioDispatcher) {
                         runCatching { dao.getByKey(KEY_SMS_SEND_DELAY_SECONDS)?.metadataValue }
@@ -2203,122 +2257,56 @@ class ComposeViewModel(
                             ?: 0
                     }
                 hasLoadedSmsSendDelay = true
-                val accessibleDelaySeconds =
-                    resolveAccessibleSmsSendDelaySeconds(
-                        baseDelaySeconds = resolvedDelaySeconds,
-                        recommendedTimeoutMillis = accessibilityRecommendedSendDelayMillis,
+                resolvedPreferenceDelaySeconds = resolvedDelaySeconds
+                resolveAccessibleSmsSendDelaySeconds(
+                    baseDelaySeconds = resolvedDelaySeconds,
+                    recommendedTimeoutMillis = accessibilityRecommendedSendDelayMillis,
+                )
+            },
+            onCountdownStarting = {
+                _uiState.update {
+                    it.copy(
+                        smsSendDelaySeconds = resolvedPreferenceDelaySeconds,
+                        statusMessage = null,
+                        statusText = null,
+                        isStatusError = false,
+                        lastFailedAction = null,
                     )
-                if (accessibleDelaySeconds > 0) {
-                    if (pendingSmsSendSnapshot.get() !== payload) return@launch
-                    _uiState.update { it.copy(smsSendDelaySeconds = resolvedDelaySeconds) }
-                    persistDraftImmediately()
-                    runSmsSendCountdownLoop(payload, accessibleDelaySeconds)
-                } else {
-                    if (!pendingSmsSendSnapshot.compareAndSet(payload, null)) return@launch
-                    pendingSmsSendJob = null
-                    dispatchSmsNow(payload)
                 }
-            }
+                persistDraftImmediately()
+            },
+            onImmediateDispatch = ::dispatchSmsNow,
+        )
     }
 
     private fun startSmsSendCountdown(
         payload: PendingSmsSendSnapshot,
         delaySeconds: Int,
     ) {
-        pendingSmsSendSnapshot.set(payload)
         persistDraftImmediately()
         _uiState.update {
             it.copy(
-                pendingSmsSendCountdownSeconds = delaySeconds,
-                isPendingSmsSendPaused = false,
                 statusMessage = null,
                 statusText = null,
                 isStatusError = false,
                 lastFailedAction = null,
             )
         }
-        pendingSmsSendJob?.cancel()
-        pendingSmsSendJob =
-            viewModelScope.launch {
-                runSmsSendCountdownLoop(payload, delaySeconds)
-            }
-    }
-
-    private suspend fun runSmsSendCountdownLoop(
-        payload: PendingSmsSendSnapshot,
-        initialDelaySeconds: Int,
-    ) {
-        var remaining = initialDelaySeconds.coerceAtLeast(1)
-        _uiState.update {
-            it.copy(
-                pendingSmsSendCountdownSeconds = remaining,
-                isPendingSmsSendPaused = false,
-                statusMessage = null,
-                statusText = null,
-                isStatusError = false,
-                lastFailedAction = null,
-            )
-        }
-        while (remaining > 0) {
-            if (pendingSmsSendSnapshot.get() !== payload) return
-            delay(sendDelayTickMillis)
-            if (pendingSmsSendSnapshot.get() !== payload) return
-            val updated =
-                _uiState.updateAndGet { state ->
-                    val current = state.pendingSmsSendCountdownSeconds
-                    if (current == null || state.isPendingSmsSendPaused) {
-                        state
-                    } else {
-                        state.copy(pendingSmsSendCountdownSeconds = (current - 1).coerceAtLeast(0))
-                    }
-                }
-            if (updated.isPendingSmsSendPaused) return
-            remaining = updated.pendingSmsSendCountdownSeconds ?: 0
-        }
-        if (!pendingSmsSendSnapshot.compareAndSet(payload, null)) return
-        pendingSmsSendJob = null
-        dispatchSmsNow(payload)
+        sendDelayCoordinator.start(payload = payload, delaySeconds = delaySeconds)
     }
 
     fun onTogglePausePendingSmsSend() {
-        val payload = pendingSmsSendSnapshot.get() ?: return
-        val state = _uiState.value
-        val remaining = state.pendingSmsSendCountdownSeconds?.takeIf { it > 0 } ?: return
-        if (state.isPendingSmsSendPaused) {
-            _uiState.update { it.copy(isPendingSmsSendPaused = false) }
-            pendingSmsSendJob?.cancel()
-            pendingSmsSendJob =
-                viewModelScope.launch {
-                    runSmsSendCountdownLoop(payload, remaining)
-                }
-        } else {
-            pendingSmsSendJob?.cancel()
-            pendingSmsSendJob = null
-            _uiState.update { it.copy(isPendingSmsSendPaused = true) }
-        }
+        sendDelayCoordinator.togglePause()
     }
 
     fun onExtendPendingSmsSend(extraSeconds: Int = SEND_DELAY_EXTEND_SECONDS) {
-        if (extraSeconds <= 0 || pendingSmsSendSnapshot.get() == null) return
-        _uiState.update { state ->
-            val current = state.pendingSmsSendCountdownSeconds ?: return@update state
-            state.copy(
-                pendingSmsSendCountdownSeconds =
-                    com.mysmsapp.privatesms.core.common
-                        .extendSmsSendDelaySeconds(current, extraSeconds),
-            )
-        }
+        sendDelayCoordinator.extend(extraSeconds)
     }
 
     fun onCancelPendingSmsSend() {
-        val claimed = pendingSmsSendSnapshot.getAndSet(null)
-        val hasPending =
-            claimed != null ||
-                _uiState.value.isSendCountdownActive ||
-                pendingSmsSendJob?.isActive == true
+        val claimed = sendDelayCoordinator.cancel()
+        val hasPending = claimed != null || _uiState.value.isSendCountdownActive
         if (!hasPending) return
-        pendingSmsSendJob?.cancel()
-        pendingSmsSendJob = null
         _uiState.update {
             it.copy(
                 pendingSmsSendCountdownSeconds = null,
@@ -2333,42 +2321,40 @@ class ComposeViewModel(
     }
 
     fun onSendPendingSmsNow() {
-        val pending = pendingSmsSendSnapshot.getAndSet(null) ?: return
-        pendingSmsSendJob?.cancel()
-        pendingSmsSendJob = null
-        dispatchSmsNow(pending)
+        sendDelayCoordinator.sendNow()
     }
 
     /**
-     * Flushes any active send-delay countdown immediately when leaving Compose (back navigation or
-     * ViewModel disposal) so the user's message is never silently dropped. Atomic claiming prevents
-     * double-send across back click, countdown expiry, Send Now, and [onCleared].
+     * Flushes any active unpaused send-delay countdown immediately when leaving Compose (back
+     * navigation or ViewModel disposal) so the user's message is never silently dropped. If the
+     * countdown is paused, transmission is skipped and the persisted compose draft is preserved.
+     * Atomic claiming prevents double-send across back click, countdown expiry, Send Now, and
+     * [onCleared].
      */
     fun flushPendingSmsSendOnExit() {
-        val pending = pendingSmsSendSnapshot.getAndSet(null) ?: return
-        pendingSmsSendJob?.cancel()
-        pendingSmsSendJob = null
-        _uiState.update {
-            it.copy(
-                pendingSmsSendCountdownSeconds = null,
-                isPendingSmsSendPaused = false,
-                isSending = false,
-            )
+        if (sendDelayCoordinator.flushOnExit() != SendDelayExitAction.NONE) {
+            _uiState.update { it.copy(isSending = false) }
         }
-        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
-            val result =
-                runCatching {
-                    outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
-                        recipients = pending.recipients,
-                        body = pending.body,
-                        subId = pending.subId,
-                    )
-                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-            if (result is OutboundSmsResult.Sent) {
-                runCatching { clearPersistedDraft(pending.recipients) }
-                    .onFailure { if (it is CancellationException) throw it }
-            }
+    }
+
+    private suspend fun flushUnpausedSmsSendOnExit(pending: PendingSmsSendSnapshot) {
+        val result =
+            runCatching {
+                outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
+                    recipients = pending.recipients,
+                    body = pending.body,
+                    subId = pending.subId,
+                )
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        if (result is OutboundSmsResult.Sent) {
+            runCatching { clearPersistedDraft(pending.recipients) }
+                .onFailure { if (it is CancellationException) throw it }
         }
+    }
+
+    private suspend fun preservePausedComposeDraftOnExit() {
+        runCatching { persistDraftSnapshot(_uiState.value) }
+            .onFailure { if (it is CancellationException) throw it }
     }
 
     private fun dispatchSmsNow(payload: PendingSmsSendSnapshot) {
@@ -2433,6 +2419,125 @@ class ComposeViewModel(
             _uiState.update { ComposeViewModelHelpers.applyMmsDispatchOutcome(it, outcome) }
         }
     }
+}
+
+internal data class ScheduledMessageUpdateArgs(
+    val scheduleUuid: String,
+    val scheduledForEpochMillis: Long,
+    val bodyText: String,
+    val subId: Int?,
+    val simLabel: String?,
+    val nowEpochMillis: Long,
+    val recurrenceRule: String?,
+    val mmsSubject: String?,
+    val updateMmsSubject: Boolean,
+)
+
+internal object ComposeScheduledEditHelpers {
+    fun hydrateScheduledMessage(
+        current: ComposeUiState,
+        loaded: com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts,
+    ): ComposeUiState {
+        val (formattedRecipients, hydratedChips) = hydrateRecipients(loaded.message)
+        val orderedAttachments = loaded.orderedAttachments
+        val isMms =
+            loaded.message.isMms ||
+                orderedAttachments.isNotEmpty() ||
+                !loaded.message.mmsSubject.isNullOrBlank() ||
+                hydratedChips.size > 1
+        val hydratedSubject =
+            if (isMms) sanitizeMmsSubjectInput(loaded.message.mmsSubject.orEmpty()) else ""
+        val hydratedAttachments =
+            if (isMms) {
+                orderedAttachments.map { attachment ->
+                    ScheduledMmsAttachmentSummary(
+                        attachmentUuid = attachment.attachmentUuid,
+                        contentType = attachment.contentType,
+                        displayName = attachment.displayName,
+                        plaintextByteSize = attachment.plaintextByteSize,
+                    )
+                }
+            } else {
+                emptyList()
+            }
+        return current.copy(
+            recipients = formattedRecipients,
+            selectedRecipients = hydratedChips,
+            recipientQuery = "",
+            body = loaded.message.bodyText,
+            subject = hydratedSubject,
+            isSubjectFieldVisible = isMms,
+            pendingAttachments = emptyList(),
+            scheduledMmsAttachments = hydratedAttachments,
+            mmsBudget = null,
+            isEditingScheduledMms = isMms,
+            multiRecipientSendMode =
+                if (isMms && hydratedChips.size > 1) {
+                    MultiRecipientSendMode.GROUP_MMS
+                } else {
+                    current.multiRecipientSendMode
+                },
+            selectedSubscriptionId = loaded.message.subId ?: current.selectedSubscriptionId,
+            hasManualSimSelection = loaded.message.subId != null || current.hasManualSimSelection,
+            editingScheduleUuid = loaded.message.scheduleUuid,
+            selectedPreset = SchedulePresetOption.CUSTOM,
+            customScheduledEpochMillis = loaded.message.scheduledForEpochMillis,
+            selectedRecurrenceRule = loaded.message.recurrenceRule,
+            isSignatureEnabled = false,
+            statusMessage = null,
+            statusText = null,
+        )
+    }
+
+    private fun hydrateRecipients(
+        message: com.mysmsapp.privatesms.core.database.ScheduledMessageEntity,
+    ): Pair<String, List<SelectedRecipientChip>> {
+        val resolvedRecipients = message.resolvedRecipients()
+        val chips =
+            if (resolvedRecipients.isNotEmpty()) {
+                resolvedRecipients.fold(emptyList<SelectedRecipientChip>()) { acc, address ->
+                    ComposeRecipientChipHelpers.addChipIfAbsent(
+                        acc,
+                        SelectedRecipientChip(phoneNumber = address),
+                    )
+                }
+            } else {
+                ComposeRecipientChipHelpers.parseChipsFromString(message.recipientAddress)
+            }
+        val formatted =
+            if (chips.isNotEmpty()) {
+                ComposeRecipientChipHelpers.formatRecipientsString(chips, "")
+            } else {
+                message.recipientAddress
+            }
+        return formatted to chips
+    }
+
+    @Suppress("LongParameterList")
+    fun buildUpdateArgs(
+        editingUuid: String,
+        snapshot: ComposeUiState,
+        effectiveSubId: Int?,
+        simLabel: String?,
+        scheduledEpochMillis: Long,
+        nowEpochMillis: Long,
+    ): ScheduledMessageUpdateArgs =
+        ScheduledMessageUpdateArgs(
+            scheduleUuid = editingUuid,
+            scheduledForEpochMillis = scheduledEpochMillis,
+            bodyText =
+                if (snapshot.isMmsMode) {
+                    snapshot.effectiveBodyWithSignature
+                } else {
+                    snapshot.smsBodyWithSignature
+                },
+            subId = effectiveSubId,
+            simLabel = simLabel,
+            nowEpochMillis = nowEpochMillis,
+            recurrenceRule = snapshot.selectedRecurrenceRule,
+            mmsSubject = snapshot.normalizedSubject,
+            updateMmsSubject = snapshot.isMmsMode,
+        )
 }
 
 private object ComposeViewModelHelpers {
@@ -2516,6 +2621,7 @@ private object ComposeViewModelHelpers {
                 scheduledSuccessfully = true,
                 isDraftSaved = false,
                 pendingAttachments = emptyList(),
+                scheduledMmsAttachments = emptyList(),
                 subject = "",
                 isSubjectFieldVisible = false,
                 scheduledConfirmationMessage = null,
@@ -2588,23 +2694,27 @@ private object ComposeViewModelHelpers {
     ) {
         val editingUuid = snapshot.editingScheduleUuid?.takeIf { it.isNotBlank() }
         if (editingUuid != null) {
+            val args =
+                ComposeScheduledEditHelpers.buildUpdateArgs(
+                    editingUuid = editingUuid,
+                    snapshot = snapshot,
+                    effectiveSubId = effectiveSubId,
+                    simLabel = simLabel,
+                    scheduledEpochMillis = scheduledEpochMillis,
+                    nowEpochMillis = nowEpochMillis,
+                )
             dispatcher.updateScheduledMessage(
-                scheduleUuid = editingUuid,
-                scheduledForEpochMillis = scheduledEpochMillis,
-                bodyText =
-                    if (snapshot.isMmsMode) {
-                        snapshot.effectiveBodyWithSignature
-                    } else {
-                        snapshot.smsBodyWithSignature
-                    },
-                subId = effectiveSubId,
+                scheduleUuid = args.scheduleUuid,
+                scheduledForEpochMillis = args.scheduledForEpochMillis,
+                bodyText = args.bodyText,
+                subId = args.subId,
                 updateSubId = true,
-                simLabel = simLabel,
-                nowEpochMillis = nowEpochMillis,
-                recurrenceRule = snapshot.selectedRecurrenceRule,
+                simLabel = args.simLabel,
+                nowEpochMillis = args.nowEpochMillis,
+                recurrenceRule = args.recurrenceRule,
                 updateRecurrenceRule = true,
-                mmsSubject = snapshot.normalizedSubject,
-                updateMmsSubject = snapshot.isMmsMode,
+                mmsSubject = args.mmsSubject,
+                updateMmsSubject = args.updateMmsSubject,
             )
             return
         }
@@ -3066,6 +3176,7 @@ private object ComposeScreenHeader {
         isSubjectFieldVisible: Boolean,
         onBackClick: () -> Unit,
         onToggleSubjectField: (() -> Unit)? = null,
+        isEditingScheduledMms: Boolean = false,
     ) {
         var menuExpanded by remember { mutableStateOf(false) }
         FlowRow(
@@ -3114,7 +3225,7 @@ private object ComposeScreenHeader {
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 OfflinePrivateBadge()
-                if (!isEditingScheduledSms && onToggleSubjectField != null) {
+                if ((!isEditingScheduledSms || isEditingScheduledMms) && onToggleSubjectField != null) {
                     Box {
                         IconButton(
                             onClick = { menuExpanded = true },
@@ -3278,6 +3389,7 @@ fun ComposeScreen(
                     isSubjectFieldVisible = uiState.isSubjectFieldVisible || uiState.subject.isNotBlank(),
                     onBackClick = onBackClick,
                     onToggleSubjectField = if (uiState.isSendCountdownActive) null else onToggleSubjectField,
+                    isEditingScheduledMms = uiState.isEditingScheduledMms,
                 )
             },
         ) { innerPadding ->
@@ -3341,7 +3453,14 @@ fun ComposeScreen(
 
                     if (uiState.isEditingScheduledSms) {
                         Text(
-                            text = stringResource(R.string.compose_scheduled_recipient_readonly_note),
+                            text =
+                                stringResource(
+                                    if (uiState.isEditingScheduledMms) {
+                                        R.string.compose_scheduled_mms_readonly_note
+                                    } else {
+                                        R.string.compose_scheduled_recipient_readonly_note
+                                    },
+                                ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag(ComposeTestTags.SCHEDULED_RECIPIENT_READONLY_NOTE),
@@ -3388,9 +3507,7 @@ fun ComposeScreen(
                     }
                 }
 
-                if (!uiState.isEditingScheduledSms &&
-                    (uiState.isSubjectFieldVisible || uiState.subject.isNotBlank())
-                ) {
+                if (uiState.shouldShowSubjectField) {
                     OutlinedTextField(
                         value = uiState.subject,
                         onValueChange = { raw ->
@@ -3489,11 +3606,15 @@ fun ComposeScreen(
                     )
                 }
 
-                if (uiState.pendingAttachments.isNotEmpty()) {
+                if (uiState.scheduledMmsAttachments.isNotEmpty()) {
+                    ComposeReadOnlyAttachments.Strip(
+                        attachments = uiState.scheduledMmsAttachments,
+                    )
+                } else if (uiState.pendingAttachments.isNotEmpty()) {
                     StagedAttachmentStrip(
                         attachments = uiState.pendingAttachments.map { it.toStagedAttachmentItem() },
                         onRemoveAttachment = { uri ->
-                            if (!uiState.isSendCountdownActive) {
+                            if (!uiState.isEditingScheduledSms && !uiState.isSendCountdownActive) {
                                 onRemoveAttachment(uri)
                             }
                         },
@@ -3619,7 +3740,7 @@ fun ComposeScreen(
                     )
                 }
 
-                if (uiState.pendingAttachments.isNotEmpty()) {
+                if (uiState.hasAnyAttachments) {
                     ComposeScheduleAttachmentsNote()
                 } else if (uiState.hasSubject) {
                     ComposeScheduleSubjectNote()

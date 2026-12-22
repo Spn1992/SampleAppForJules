@@ -611,6 +611,12 @@ data class SafWriteAndVerifyResult(
     val streamingSummary: CompletedBackupSummary? = null,
 )
 
+data class SafArchiveVerificationResult(
+    val verifiedEntry: SafArchiveEntry,
+    val verifiedPayloadSha256: String,
+    val plaintextByteCount: Long,
+)
+
 /**
  * Result of a single pre-backup scan over retained SAF archives, reused across both
  * incremental blob-key seeding and post-rotation mark-and-sweep GC.
@@ -658,6 +664,119 @@ class SafBackupStorage(
     fun listBlobs(treeUri: String): Set<String> = gateway.listBlobs(treeUri)
 
     fun openBlobIndex(treeUri: String): SafBlobIndex = gateway.openBlobIndex(treeUri)
+
+    /**
+     * Locates the latest `.psmsbak` archive in [treeUri] and verifies its authenticated decryption
+     * and SHA-256 integrity without writing any plaintext bytes to disk or modifying any files.
+     * Prefers Slot 2 ([recoveryKey]) and falls back to Slot 1 ([passphrase]) if Slot 2 fails.
+     */
+    fun verifyLatestBackup(
+        treeUri: String,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+    ): SafArchiveVerificationResult {
+        if (!gateway.hasWritePermission(treeUri)) {
+            logger.error("saf_backup_verify_permission_missing")
+            throw SecurityException(SafStorageErrorMessages.folderAccessExpired(resources))
+        }
+        val latestArchive =
+            gateway.listArchives(treeUri).firstOrNull()
+                ?: throw IOException(
+                    SafStorageErrorMessages.resolve(
+                        resources,
+                        R.string.backup_saf_error_backup_file_not_found,
+                        SafStorageErrorMessages.BACKUP_FILE_NOT_FOUND,
+                    ),
+                )
+
+        return try {
+            val result = verifyArchiveEntry(treeUri, latestArchive, passphrase, recoveryKey)
+            logger.info(
+                event = "saf_backup_verified_on_demand",
+                attributes = mapOf("sizeBytes" to latestArchive.sizeBytes.toString()),
+            )
+            result
+        } catch (e: Exception) {
+            logger.error("saf_backup_on_demand_verification_failed")
+            throw e
+        }
+    }
+
+    private fun verifyArchiveEntry(
+        treeUri: String,
+        archive: SafArchiveEntry,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+    ): SafArchiveVerificationResult =
+        gateway.openArchiveInputStream(treeUri, archive.uriString).use { raw ->
+            val pushback = PushbackInputStream(raw, 8)
+            val prefix = ByteArray(8)
+            val read = pushback.read(prefix)
+            if (read > 0) pushback.unread(prefix, 0, read)
+
+            when {
+                read == 8 && PsmsbakArchiveCodec.hasStreamingMagic(prefix) ->
+                    verifyStreamingArchivePreferSlot2(treeUri, archive, pushback, passphrase, recoveryKey)
+                read == 8 && PsmsbakArchiveCodec.hasLegacyMagic(prefix) -> {
+                    val passphraseCopy = passphrase.copyOf()
+                    try {
+                        val bytes = pushback.readBytesBounded(MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES)
+                        val verified =
+                            PsmsbakArchiveCodec.decryptAndVerify(
+                                archiveBytes = bytes,
+                                credential = CoreBackupUnlockCredential.Passphrase(passphraseCopy),
+                            )
+                        SafArchiveVerificationResult(
+                            verifiedEntry = archive,
+                            verifiedPayloadSha256 = verified.header.payloadSha256Hex,
+                            plaintextByteCount = bytes.size.toLong(),
+                        )
+                    } finally {
+                        SecretMemory.zeroize(passphraseCopy)
+                    }
+                }
+                else ->
+                    throw GeneralSecurityException(SafStorageErrorMessages.unableToVerifyBackupFile(resources))
+            }
+        }
+
+    private fun verifyStreamingArchivePreferSlot2(
+        treeUri: String,
+        archive: SafArchiveEntry,
+        pushback: PushbackInputStream,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+    ): SafArchiveVerificationResult =
+        try {
+            val verified =
+                streamingEngine.verifyArchiveStream(
+                    encryptedInputStream = pushback,
+                    credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
+                )
+            SafArchiveVerificationResult(
+                verifiedEntry = archive,
+                verifiedPayloadSha256 = verified.plaintextSha256Hex,
+                plaintextByteCount = verified.plaintextByteCount,
+            )
+        } catch (_: GeneralSecurityException) {
+            val passphraseCopy = passphrase.copyOf()
+            try {
+                gateway.openArchiveInputStream(treeUri, archive.uriString).use { retryRaw ->
+                    val verified =
+                        streamingEngine.verifyArchiveStream(
+                            encryptedInputStream = retryRaw,
+                            credential = StreamingUnlockCredential.Passphrase(passphraseCopy),
+                        )
+                    SafArchiveVerificationResult(
+                        verifiedEntry = archive,
+                        verifiedPayloadSha256 = verified.plaintextSha256Hex,
+                        plaintextByteCount = verified.plaintextByteCount,
+                    )
+                }
+            } finally {
+                SecretMemory.zeroize(passphraseCopy)
+            }
+        }
 
     /**
      * Performs a single scan over pre-existing retained `PSMSBK01` archives (newest-first),

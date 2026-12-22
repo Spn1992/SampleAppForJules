@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -85,7 +86,10 @@ class WaveN72BackupArchiveRowSemanticsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("drive_delete_single_confirm_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("drive_delete_single_confirm_btn").performClick()
+        composeRule
+            .onNodeWithTag("drive_delete_single_confirm_btn")
+            .assertContentDescriptionEquals("Delete: Delete cloud backup?")
+            .performClick()
         composeRule.waitForIdle()
         assertEquals("arc-2", deletedId)
         composeRule.onNodeWithTag("drive_archive_row_arc-1").assertIsSelected()
