@@ -141,6 +141,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -170,6 +171,7 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -192,6 +194,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRational
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
@@ -708,6 +711,7 @@ fun ConversationMoveRuleScreen(
     var localCustomGroupName by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var hasLocalCustomGroupNameOverride by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showExportFormatDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var selectedExportFormat by remember(state.threadHeader.rawSender) { mutableStateOf(ChatExportFormat.TXT) }
     var pendingExportFormat by remember(state.threadHeader.rawSender) { mutableStateOf<ChatExportFormat?>(null) }
     var pendingExportScope by remember(state.threadHeader.rawSender) {
         mutableStateOf(ChatExportScope.FULL_CONVERSATION)
@@ -720,6 +724,12 @@ fun ConversationMoveRuleScreen(
     var selectedExportDelivery by remember(state.threadHeader.rawSender, state.isVaultOwnedThread) {
         mutableStateOf(ChatExportDelivery.SAVE_TO_DEVICE)
     }
+    var isExportInProgress by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var exportProgressMessage by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var lastFailedExportRequest by remember(state.threadHeader.rawSender) {
+        mutableStateOf<PendingChatExportRequest?>(null)
+    }
+    val accessibilityManager = LocalAccessibilityManager.current
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
@@ -1169,39 +1179,72 @@ fun ConversationMoveRuleScreen(
     val exportEmptyFeedbackText = stringResource(R.string.inbox_export_empty_feedback)
     val exportFailedFeedbackText = stringResource(R.string.inbox_export_failed_feedback)
     val exportShareFailedFeedbackText = stringResource(R.string.inbox_export_share_failed_feedback)
+    val exportRetryCtaText = stringResource(R.string.inbox_retry_cta)
+    lateinit var launchChatExport: (PendingChatExportRequest) -> Unit
+    val showExportFailureSnackbar: (String, PendingChatExportRequest) -> Unit = { errorMessage, failedRequest ->
+        lastFailedExportRequest = failedRequest
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result =
+                showAccessibleActionSnackbar(
+                    snackbarHostState = snackbarHostState,
+                    accessibilityManager = accessibilityManager,
+                    message = errorMessage,
+                    actionLabel = exportRetryCtaText,
+                )
+            if (result == SnackbarResult.ActionPerformed) {
+                launchChatExport(lastFailedExportRequest ?: failedRequest)
+            }
+        }
+    }
     val localExportDocumentLauncher =
         rememberLauncherForActivityResult(CreateChatExportDocumentContract()) { targetUri ->
             val format = pendingExportFormat
             val scope = pendingExportScope
             pendingExportFormat = null
-            if (targetUri == null || format == null) {
+            if (targetUri == null || format == null || isExportInProgress) {
                 return@rememberLauncherForActivityResult
             }
+            val request =
+                PendingChatExportRequest(
+                    format = format,
+                    scope = scope,
+                    delivery = ChatExportDelivery.SAVE_TO_DEVICE,
+                )
             val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
             val useFullHistory = scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
+            isExportInProgress = true
+            exportProgressMessage =
+                resources.getString(R.string.inbox_export_saving_feedback, format.displayName)
             coroutineScope.launch {
                 val result =
-                    runCatching {
-                        val exportMessages =
-                            if (useFullHistory && loadFullHistory != null) {
-                                loadFullHistory()
-                            } else {
-                                buildExportableChatMessages(
-                                    messages = state.messages,
-                                    outboundMetaByMessageId = state.outboundMetaByMessageId,
-                                    senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
-                                )
-                            }
-                        PerChatExporter.exportToUri(
-                            context = context,
-                            uri = targetUri,
-                            conversationTitle = effectiveHeaderDisplayTitle,
-                            messages = exportMessages,
-                            format = format,
-                        )
+                    try {
+                        runCatching {
+                            val exportMessages =
+                                if (useFullHistory && loadFullHistory != null) {
+                                    loadFullHistory()
+                                } else {
+                                    buildExportableChatMessages(
+                                        messages = state.messages,
+                                        outboundMetaByMessageId = state.outboundMetaByMessageId,
+                                        senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                                    )
+                                }
+                            PerChatExporter.exportToUri(
+                                context = context,
+                                uri = targetUri,
+                                conversationTitle = effectiveHeaderDisplayTitle,
+                                messages = exportMessages,
+                                format = format,
+                            )
+                        }
+                    } finally {
+                        isExportInProgress = false
+                        exportProgressMessage = null
                     }
                 result
                     .onSuccess { exportResult ->
+                        lastFailedExportRequest = null
                         val feedbackPluralsRes =
                             if (state.hasMoreOlderMessages && scope == ChatExportScope.LOADED_ONLY) {
                                 R.plurals.inbox_export_success_loaded_feedback
@@ -1217,10 +1260,114 @@ fun ConversationMoveRuleScreen(
                             )
                         reportActionFeedback(feedback)
                     }.onFailure {
-                        reportActionFeedback(exportFailedFeedbackText)
+                        showExportFailureSnackbar(exportFailedFeedbackText, request)
                     }
             }
         }
+    launchChatExport = { request ->
+        if (!isExportInProgress) {
+            val allowShare = !state.isVaultOwnedThread
+            val effectiveDelivery =
+                if (allowShare) request.delivery else ChatExportDelivery.SAVE_TO_DEVICE
+            val normalizedRequest = request.copy(delivery = effectiveDelivery)
+            if (state.messages.isEmpty() && !state.hasMoreOlderMessages) {
+                reportActionFeedback(exportEmptyFeedbackText)
+            } else if (effectiveDelivery == ChatExportDelivery.SHARE && allowShare) {
+                val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
+                val useFullHistory =
+                    normalizedRequest.scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
+                isExportInProgress = true
+                exportProgressMessage =
+                    resources.getString(
+                        R.string.inbox_export_share_preparing_feedback,
+                        normalizedRequest.format.displayName,
+                    )
+                coroutineScope.launch {
+                    var shareFailed = false
+                    var shareOutcomeFeedback: String? = null
+                    try {
+                        val exportMessages =
+                            runCatching {
+                                if (useFullHistory && loadFullHistory != null) {
+                                    loadFullHistory()
+                                } else {
+                                    buildExportableChatMessages(
+                                        messages = state.messages,
+                                        outboundMetaByMessageId = state.outboundMetaByMessageId,
+                                        senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                                    )
+                                }
+                            }.getOrNull()
+                        if (exportMessages == null) {
+                            shareFailed = true
+                        } else if (exportMessages.isEmpty()) {
+                            shareOutcomeFeedback = exportEmptyFeedbackText
+                        } else {
+                            when (
+                                val shareResult =
+                                    PerChatExporter.shareTranscript(
+                                        context = context,
+                                        conversationTitle = effectiveHeaderDisplayTitle,
+                                        messages = exportMessages,
+                                        format = normalizedRequest.format,
+                                    )
+                            ) {
+                                is ChatShareResult.Launched -> {
+                                    lastFailedExportRequest = null
+                                    shareOutcomeFeedback =
+                                        resources.getQuantityString(
+                                            R.plurals.inbox_export_share_success_feedback,
+                                            shareResult.exportResult.exportedMessageCount,
+                                            shareResult.exportResult.exportedMessageCount,
+                                            shareResult.exportResult.format.displayName,
+                                        )
+                                }
+
+                                ChatShareResult.NoTargetApp -> {
+                                    shareOutcomeFeedback =
+                                        resources.getString(
+                                            R.string.inbox_export_share_no_app_feedback,
+                                            normalizedRequest.format.displayName,
+                                        )
+                                }
+
+                                ChatShareResult.Failed -> {
+                                    shareFailed = true
+                                }
+                            }
+                        }
+                    } finally {
+                        isExportInProgress = false
+                        exportProgressMessage = null
+                    }
+                    if (shareFailed) {
+                        showExportFailureSnackbar(exportShareFailedFeedbackText, normalizedRequest)
+                    } else {
+                        shareOutcomeFeedback?.let(reportActionFeedback)
+                    }
+                }
+            } else {
+                pendingExportFormat = normalizedRequest.format
+                pendingExportScope = normalizedRequest.scope
+                val suggestedName =
+                    buildSanitizedExportFilename(
+                        conversationTitle = effectiveHeaderDisplayTitle,
+                        format = normalizedRequest.format,
+                    )
+                runCatching {
+                    localExportDocumentLauncher.launch(
+                        CreateExportDocumentRequest(
+                            format = normalizedRequest.format,
+                            fileName = suggestedName,
+                        ),
+                    )
+                }.onFailure {
+                    pendingExportFormat = null
+                    showExportFailureSnackbar(exportFailedFeedbackText, normalizedRequest)
+                }
+            }
+        }
+    }
 
     val contactVcardErrorText = stringResource(R.string.inbox_attach_contact_vcard_error)
     val contactPermissionDeniedText = stringResource(R.string.inbox_attach_contact_permission_denied)
@@ -1999,7 +2146,11 @@ fun ConversationMoveRuleScreen(
                                 onRequestEmptySpam = { showEmptySpamDialog = true },
                                 onExportChat =
                                     onExportChat ?: if (state.messages.isNotEmpty()) {
-                                        { showExportFormatDialog = true }
+                                        {
+                                            if (!isExportInProgress) {
+                                                showExportFormatDialog = true
+                                            }
+                                        }
                                     } else {
                                         null
                                     },
@@ -2452,6 +2603,20 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
+            exportProgressMessage?.let { progressText ->
+                AccessibleStatusBanner(
+                    message = progressText,
+                    severity = AccessibleStatusBannerSeverity.Progress,
+                    modifier = Modifier.testTag("conversation_export_progress_banner"),
+                    progressContent = {
+                        AccessibleProgressIndicator(
+                            contentDescription = progressText,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                )
+            }
+
             effectiveActionFeedback?.let { feedback ->
                 AccessibleStatusBanner(
                     message = feedback,
@@ -2773,6 +2938,7 @@ fun ConversationMoveRuleScreen(
             ChatExportFormatDialog(
                 conversationTitle = effectiveHeaderDisplayTitle,
                 messageCount = state.messages.size,
+                selectedFormat = selectedExportFormat,
                 hasMoreOlderMessages = state.hasMoreOlderMessages,
                 selectedScope = selectedExportScope,
                 onSelectScope = { selectedExportScope = it },
@@ -2783,92 +2949,29 @@ fun ConversationMoveRuleScreen(
                         if (allowShare) delivery else ChatExportDelivery.SAVE_TO_DEVICE
                 },
                 onSelectFormat = { format ->
+                    selectedExportFormat = format
+                },
+                onConfirmExport = {
                     showExportFormatDialog = false
-                    if (state.messages.isEmpty() && !state.hasMoreOlderMessages) {
-                        reportActionFeedback(exportEmptyFeedbackText)
-                    } else if (effectiveDelivery == ChatExportDelivery.SHARE && allowShare) {
-                        val scope = selectedExportScope
-                        val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
-                        val useFullHistory = scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
-                        reportActionFeedback(
-                            resources.getString(R.string.inbox_export_share_preparing_feedback, format.displayName),
-                        )
-                        coroutineScope.launch {
-                            val exportMessages =
-                                runCatching {
-                                    if (useFullHistory && loadFullHistory != null) {
-                                        loadFullHistory()
-                                    } else {
-                                        buildExportableChatMessages(
-                                            messages = state.messages,
-                                            outboundMetaByMessageId = state.outboundMetaByMessageId,
-                                            senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
-                                        )
-                                    }
-                                }.getOrNull()
-                            if (exportMessages == null) {
-                                reportActionFeedback(exportShareFailedFeedbackText)
-                                return@launch
-                            }
-                            if (exportMessages.isEmpty()) {
-                                reportActionFeedback(exportEmptyFeedbackText)
-                                return@launch
-                            }
-                            when (
-                                val shareResult =
-                                    PerChatExporter.shareTranscript(
-                                        context = context,
-                                        conversationTitle = effectiveHeaderDisplayTitle,
-                                        messages = exportMessages,
-                                        format = format,
-                                    )
-                            ) {
-                                is ChatShareResult.Launched -> {
-                                    reportActionFeedback(
-                                        resources.getQuantityString(
-                                            R.plurals.inbox_export_share_success_feedback,
-                                            shareResult.exportResult.exportedMessageCount,
-                                            shareResult.exportResult.exportedMessageCount,
-                                            shareResult.exportResult.format.displayName,
-                                        ),
-                                    )
-                                }
-
-                                ChatShareResult.NoTargetApp -> {
-                                    reportActionFeedback(
-                                        resources.getString(
-                                            R.string.inbox_export_share_no_app_feedback,
-                                            format.displayName,
-                                        ),
-                                    )
-                                }
-
-                                ChatShareResult.Failed -> {
-                                    reportActionFeedback(exportShareFailedFeedbackText)
-                                }
-                            }
-                        }
-                    } else {
-                        pendingExportFormat = format
-                        pendingExportScope = selectedExportScope
-                        val suggestedName =
-                            buildSanitizedExportFilename(
-                                conversationTitle = effectiveHeaderDisplayTitle,
-                                format = format,
-                            )
-                        localExportDocumentLauncher.launch(
-                            CreateExportDocumentRequest(
-                                format = format,
-                                fileName = suggestedName,
-                            ),
-                        )
-                    }
+                    launchChatExport(
+                        PendingChatExportRequest(
+                            format = selectedExportFormat,
+                            scope = selectedExportScope,
+                            delivery = effectiveDelivery,
+                        ),
+                    )
                 },
                 onDismiss = { showExportFormatDialog = false },
             )
         }
     }
 }
+
+private data class PendingChatExportRequest(
+    val format: ChatExportFormat,
+    val scope: ChatExportScope,
+    val delivery: ChatExportDelivery,
+)
 
 @Composable
 private fun ConversationModalSheetOverlay(
