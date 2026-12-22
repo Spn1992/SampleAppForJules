@@ -19,7 +19,9 @@ import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
+import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
@@ -1811,10 +1813,18 @@ class DirectBootScheduleCoordinator(
                 fallbackWorkScheduler.cancelInexactFallbackWork(
                     "${DirectBootItemType.SCHEDULED_SMS.name}:$canonicalUuid",
                 )
-                radioDispatcher.dispatchDueMessage(
-                    scheduleUuid = canonicalUuid,
-                    nowEpochMillis = nowEpochMillis,
-                )
+                if (reason == ReconcileReason.BACKUP_RESTORED && lockedEntry?.firedWhileLocked != true) {
+                    holdPastDueRestoredMessage(
+                        ledgerDao = ledgerDao,
+                        message = message,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                } else {
+                    radioDispatcher.dispatchDueMessage(
+                        scheduleUuid = canonicalUuid,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
             } else {
                 val entry =
                     DirectBootTriggerEntry(
@@ -1851,6 +1861,59 @@ class DirectBootScheduleCoordinator(
                 desiredEntries.size
             }
         _armedDirectBootCount.value = armedCount
+    }
+
+    private suspend fun holdPastDueRestoredMessage(
+        ledgerDao: ScheduledMessageLedgerDao,
+        message: ScheduledMessageEntity,
+        nowEpochMillis: Long,
+    ) {
+        val bundle = ledgerDao.getWithParts(message.scheduleUuid)
+        val queuedParts =
+            bundle
+                ?.orderedParts
+                ?.filter {
+                    it.state == ScheduledMessagePartState.QUEUED.name
+                }.orEmpty()
+        if (queuedParts.isNotEmpty()) {
+            ledgerDao.upsertParts(
+                queuedParts.map { part ->
+                    part.copy(
+                        state = ScheduledMessagePartState.FAILED.name,
+                        completedAtEpochMillis = nowEpochMillis,
+                        radioResultCode = null,
+                        failureReason = ScheduledSmsRadioDispatcher.FAILURE_REASON_RESTORED_PAST_DUE,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                },
+            )
+        } else if (bundle != null && bundle.orderedParts.isEmpty()) {
+            ledgerDao.upsertParts(
+                listOf(
+                    ScheduledMessagePartEntity(
+                        scheduleUuid = message.scheduleUuid,
+                        partIndex = 0,
+                        totalParts = 1,
+                        charStartOffset = 0,
+                        charEndOffset = message.bodyText.length,
+                        state = ScheduledMessagePartState.FAILED.name,
+                        requestCode = 0,
+                        attemptCount = 0,
+                        dispatchedAtEpochMillis = null,
+                        completedAtEpochMillis = nowEpochMillis,
+                        radioResultCode = null,
+                        failureReason = ScheduledSmsRadioDispatcher.FAILURE_REASON_RESTORED_PAST_DUE,
+                        createdAtEpochMillis = message.createdAtEpochMillis,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    ),
+                ),
+            )
+        }
+        ledgerDao.updateMessageState(
+            scheduleUuid = message.scheduleUuid,
+            state = ScheduledMessageState.NEEDS_ATTENTION.name,
+            updatedAtEpochMillis = nowEpochMillis,
+        )
     }
 
     private fun cancelOrphanedDirectBootEntries(

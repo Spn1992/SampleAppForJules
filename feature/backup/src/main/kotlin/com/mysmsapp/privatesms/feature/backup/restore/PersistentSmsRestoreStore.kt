@@ -151,6 +151,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>?
     private val dispatcherProvider: DispatcherProvider
     private val attachmentCrypto: TinkStreamingAttachmentCrypto?
+    private val clockMillis: () -> Long
     private val addressNormalizer = SenderAddressNormalizer()
     private val mmsAndVaultHelper: PersistentMmsAndVaultRestoreHelper
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor>
@@ -189,6 +190,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         providerGateway: TelephonyProviderGateway?,
         attachmentCrypto: TinkStreamingAttachmentCrypto?,
         externalPreferencesContributors: Set<BackupExternalPreferencesContributor>,
+        clockMillis: () -> Long = System::currentTimeMillis,
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -197,6 +199,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.scheduleCoordinatorProvider = scheduleCoordinatorProvider
         this.dispatcherProvider = dispatcherProvider
         this.attachmentCrypto = attachmentCrypto
+        this.clockMillis = clockMillis
         this.externalPreferencesContributors = externalPreferencesContributors
         this.mmsAndVaultHelper =
             PersistentMmsAndVaultRestoreHelper(
@@ -217,6 +220,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         logger: PrivacySafeLogger,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
         dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+        clockMillis: () -> Long = System::currentTimeMillis,
     ) : this(
         context = context,
         databaseProvider = databaseProvider,
@@ -227,6 +231,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         providerGateway = null,
         attachmentCrypto = null,
         externalPreferencesContributors = emptySet(),
+        clockMillis = clockMillis,
     )
 
     @Suppress("LongParameterList")
@@ -238,6 +243,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
         providerGateway: TelephonyProviderGateway? = null,
         attachmentCrypto: TinkStreamingAttachmentCrypto? = null,
+        clockMillis: () -> Long = System::currentTimeMillis,
     ) : this(
         context = context,
         databaseProvider = databaseProvider,
@@ -248,6 +254,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         providerGateway = providerGateway,
         attachmentCrypto = attachmentCrypto,
         externalPreferencesContributors = emptySet(),
+        clockMillis = clockMillis,
     )
 
     private class SmsRestoreSessionIndex(
@@ -819,7 +826,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (records.isEmpty()) return ScheduledSmsBatchRestoreResult()
         return withRestoreIoContext {
             val dao = databaseProvider.get().scheduledMessageLedgerDao()
-            val nowMs = System.currentTimeMillis()
+            val nowMs = clockMillis()
             var restoredCount = 0
             var armedScheduledCount = 0
             var attachmentsRestored = 0
@@ -845,7 +852,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             if (armedScheduledCount > 0) {
                 scheduleCoordinatorProvider?.get()?.let { coordinator ->
                     runCatching {
-                        coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED)
+                        coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED, nowEpochMillis = nowMs)
                     }.onFailure {
                         logger.warn(event = "restore_scheduled_sms_reconcile_failed")
                     }
@@ -889,12 +896,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 ScheduledMmsAttachmentsRestoreOutcome()
             }
         val isFailedDueToMissingAttachments = attachmentOutcome.missingCount > 0
+        val isPastDue = !isFailedDueToMissingAttachments && record.scheduledForEpochMillis <= nowMs
         val (messageEntity, partEntities) =
             toRestoredScheduledEntities(
                 record = record,
                 resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
                 expectedAttachmentCount = expectedAttachmentCount,
                 failedMissingAttachments = isFailedDueToMissingAttachments,
+                isPastDue = isPastDue,
                 nowMs = nowMs,
             ) ?: return null
         val stagedAttachments = if (isFailedDueToMissingAttachments) emptyList() else attachmentOutcome.entities
@@ -905,16 +914,21 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             throw t
         }
         return SingleScheduledRestoreOutcome(
-            armed = !isFailedDueToMissingAttachments,
+            armed = !isFailedDueToMissingAttachments && !isPastDue,
             attachmentsRestored = stagedAttachments.size,
             missingAttachments = attachmentOutcome.missingCount,
             warning =
-                if (isFailedDueToMissingAttachments) {
-                    "Scheduled MMS ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
-                        "was restored in FAILED state because ${attachmentOutcome.missingCount} " +
-                        "attachment blob(s) were unavailable."
-                } else {
-                    null
+                when {
+                    isFailedDueToMissingAttachments ->
+                        "Scheduled MMS ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
+                            "was restored in FAILED state because ${attachmentOutcome.missingCount} " +
+                            "attachment blob(s) were unavailable."
+                    isPastDue -> {
+                        val kindLabel = if (record.isMms) "Scheduled MMS" else "Scheduled SMS"
+                        "$kindLabel ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
+                            "was held in Needs attention because its scheduled time passed before backup restore."
+                    }
+                    else -> null
                 },
         )
     }
@@ -1014,30 +1028,28 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         )
     }
 
+    @Suppress("LongParameterList")
     private fun toRestoredScheduledEntities(
         record: PendingScheduledSmsBackupRecord,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
         expectedAttachmentCount: Int = 0,
         failedMissingAttachments: Boolean = false,
-        nowMs: Long = System.currentTimeMillis(),
+        isPastDue: Boolean = false,
+        nowMs: Long = clockMillis(),
     ): Pair<ScheduledMessageEntity, List<ScheduledMessagePartEntity>>? {
         if (record.scheduleUuid.isBlank() || record.recipientAddress.isBlank()) return null
         val groupRecipients = record.groupRecipients.map { it.trim() }.filter { it.isNotEmpty() }
-        val normalizedAddr =
-            if (groupRecipients.size > 1) {
-                canonicalMmsThreadAddressKey(groupRecipients, addressNormalizer)
-            } else {
-                record.normalizedRecipientAddress?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: addressNormalizer.normalize(record.recipientAddress).takeIf { it.isNotEmpty() }
-            }
         val remappedConversationId =
-            normalizedAddr?.let { resolveThreadIdByNormalizedAddress(it) }?.takeIf { it > 0L }
-                ?: record.conversationId
+            resolveRestoredScheduledConversationId(
+                record = record,
+                groupRecipients = groupRecipients,
+                resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            )
         val targetState =
-            if (failedMissingAttachments) {
-                ScheduledMessageState.FAILED.name
-            } else {
-                ScheduledMessageState.SCHEDULED.name
+            when {
+                failedMissingAttachments -> ScheduledMessageState.FAILED.name
+                isPastDue -> ScheduledMessageState.NEEDS_ATTENTION.name
+                else -> ScheduledMessageState.SCHEDULED.name
             }
         val messageEntity =
             ScheduledMessageEntity(
@@ -1054,23 +1066,47 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 attemptCount = 0,
                 providerMessageUri = null,
                 createdAtEpochMillis = record.createdAtEpochMillis,
-                updatedAtEpochMillis = if (failedMissingAttachments) nowMs else record.updatedAtEpochMillis,
+                updatedAtEpochMillis = if (failedMissingAttachments || isPastDue) nowMs else record.updatedAtEpochMillis,
                 recurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(record.recurrenceRule),
                 isMms = record.isMms,
                 mmsSubject = if (record.isMms) record.mmsSubject else null,
                 groupRecipientsJson = if (record.isMms) ScheduledMessageRecipientsCodec.encode(groupRecipients) else null,
                 attachmentCount = if (record.isMms) expectedAttachmentCount else 0,
             )
-        val partEntities = buildRestoredScheduledParts(record, failedMissingAttachments, nowMs)
+        val partEntities = buildRestoredScheduledParts(record, failedMissingAttachments, isPastDue, nowMs)
         return messageEntity to partEntities
+    }
+
+    private fun resolveRestoredScheduledConversationId(
+        record: PendingScheduledSmsBackupRecord,
+        groupRecipients: List<String>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Long {
+        val normalizedAddr =
+            if (groupRecipients.size > 1) {
+                canonicalMmsThreadAddressKey(groupRecipients, addressNormalizer)
+            } else {
+                record.normalizedRecipientAddress?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: addressNormalizer.normalize(record.recipientAddress).takeIf { it.isNotEmpty() }
+            }
+        return normalizedAddr?.let { resolveThreadIdByNormalizedAddress(it) }?.takeIf { it > 0L }
+            ?: record.conversationId
     }
 
     private fun buildRestoredScheduledParts(
         record: PendingScheduledSmsBackupRecord,
         failedMissingAttachments: Boolean,
+        isPastDue: Boolean,
         nowMs: Long,
     ): List<ScheduledMessagePartEntity> {
-        if (record.parts.isEmpty() && failedMissingAttachments) {
+        val failureReason =
+            when {
+                failedMissingAttachments -> ScheduledSmsRadioDispatcher.FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE
+                isPastDue -> ScheduledSmsRadioDispatcher.FAILURE_REASON_RESTORED_PAST_DUE
+                else -> null
+            }
+        val markPartsFailed = failureReason != null
+        if (record.parts.isEmpty() && markPartsFailed) {
             return listOf(
                 ScheduledMessagePartEntity(
                     scheduleUuid = record.scheduleUuid,
@@ -1084,7 +1120,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     dispatchedAtEpochMillis = null,
                     completedAtEpochMillis = nowMs,
                     radioResultCode = null,
-                    failureReason = ScheduledSmsRadioDispatcher.FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE,
+                    failureReason = failureReason,
                     createdAtEpochMillis = record.createdAtEpochMillis,
                     updatedAtEpochMillis = nowMs,
                 ),
@@ -1097,20 +1133,15 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 totalParts = part.totalParts,
                 charStartOffset = part.charStartOffset,
                 charEndOffset = part.charEndOffset,
-                state = if (failedMissingAttachments) ScheduledMessagePartState.FAILED.name else part.state,
+                state = if (markPartsFailed) ScheduledMessagePartState.FAILED.name else part.state,
                 requestCode = part.requestCode,
                 attemptCount = 0,
                 dispatchedAtEpochMillis = null,
-                completedAtEpochMillis = if (failedMissingAttachments) nowMs else null,
+                completedAtEpochMillis = if (markPartsFailed) nowMs else null,
                 radioResultCode = null,
-                failureReason =
-                    if (failedMissingAttachments) {
-                        ScheduledSmsRadioDispatcher.FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE
-                    } else {
-                        null
-                    },
+                failureReason = failureReason,
                 createdAtEpochMillis = part.createdAtEpochMillis,
-                updatedAtEpochMillis = if (failedMissingAttachments) nowMs else part.updatedAtEpochMillis,
+                updatedAtEpochMillis = if (markPartsFailed) nowMs else part.updatedAtEpochMillis,
             )
         }
     }
