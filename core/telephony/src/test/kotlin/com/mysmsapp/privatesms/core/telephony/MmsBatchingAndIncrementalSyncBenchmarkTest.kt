@@ -12,6 +12,7 @@ import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
@@ -44,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class MmsBatchingAndIncrementalSyncBenchmarkTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -632,6 +634,139 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
             assertEquals(3, dao.getMessagesByState(MessageStorageState.VAULT_OWNED).size)
             assertEquals(1, dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size)
         }
+
+    @Test
+    fun `benchmark deletion verification rotating slice (200 SMS + 200 MMS) and 1000-row count-drop full verification`() =
+        runTest {
+            val rotatingMedianMs = benchmarkRotatingSliceDeletionVerification()
+            val fullVerifyMedianMs = benchmarkCountDropFullDeletionVerification()
+            assertTrue(
+                "Benchmark timings must be non-negative (rotatingMedianMs=$rotatingMedianMs, fullVerifyMedianMs=$fullVerifyMedianMs)",
+                rotatingMedianMs >= 0.0 && fullVerifyMedianMs >= 0.0,
+            )
+        }
+
+    private suspend fun benchmarkRotatingSliceDeletionVerification(): Double {
+        val countingDao = BenchmarkCountingMetaDao(dao)
+        val rotatingProvider = AospSimulatingTelephonyProvider(tempFolder.newFolder("bench_rotating_parts"))
+        for (i in 1..200) {
+            rotatingProvider.seedSms(
+                address = "+91980011${String.format(Locale.US, "%04d", i % 50)}",
+                body = "Rotating bench SMS #$i",
+                dateMillis = 1_740_000_000_000L + i * 1000L,
+            )
+            rotatingProvider.seedGroupMms(
+                subject = "Rotating bench MMS #$i",
+                addresses =
+                    listOf(
+                        MmsAddressEntry(
+                            0,
+                            "+91990011${String.format(Locale.US, "%04d", i % 40)}",
+                            MmsAddressEntry.PDU_HEADER_FROM,
+                        ),
+                    ),
+                parts =
+                    listOf(
+                        AospSimulatingTelephonyProvider.SeedPartSpec(
+                            seq = 0,
+                            contentType = "text/plain",
+                            textContent = "Rotating MMS body #$i",
+                        ),
+                    ),
+                dateSeconds = 1_740_000_000L + i,
+            )
+        }
+        val rotatingGateway =
+            object : TelephonyProviderGateway by rotatingProvider {
+                override fun querySmsSyncDelta(
+                    afterProviderId: Long,
+                    limit: Int,
+                ): ProviderSyncDelta = rotatingProvider.querySmsSyncDelta(afterProviderId, limit).copy(totalProviderRowCount = null)
+
+                override fun queryMmsSyncDelta(
+                    afterProviderId: Long,
+                    limit: Int,
+                ): ProviderSyncDelta = rotatingProvider.queryMmsSyncDelta(afterProviderId, limit).copy(totalProviderRowCount = null)
+            }
+        var rotatingClock = 1_740_000_000_000L
+        val stateMachine = VaultTrashStateMachine(countingDao, rotatingGateway, crypto, clockMillis = { rotatingClock })
+        val reconciler = TelephonySyncReconciler(countingDao, rotatingGateway, stateMachine, clockMillis = { rotatingClock })
+        assertEquals(400, reconciler.reconcileWithProvider().importedProviderMessages)
+
+        val samplesMs = mutableListOf<Double>()
+        repeat(5) {
+            rotatingClock += TelephonySyncReconciler.DELETION_VERIFY_MIN_INTERVAL_MS
+            countingDao.resetCounters()
+            val startNs = System.nanoTime()
+            reconciler.reconcileWithProvider()
+            samplesMs += (System.nanoTime() - startNs) / 1_000_000.0
+            assertEquals(0, countingDao.getMessageMetaByIdCalls.get())
+            assertEquals(2, countingDao.getMessageMetasByIdsCalls.get())
+        }
+        return samplesMs.sorted()[samplesMs.size / 2]
+    }
+
+    private suspend fun benchmarkCountDropFullDeletionVerification(): Double {
+        val fullDb =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        return try {
+            val fullCountingDao = BenchmarkCountingMetaDao(fullDb.vaultTrashDao())
+            val fullProvider = AospSimulatingTelephonyProvider(tempFolder.newFolder("bench_full_verify_parts"))
+            val fullSmsIds =
+                (1..1000).map { i ->
+                    fullProvider.seedSms(
+                        address = "+91980022${String.format(Locale.US, "%04d", i % 50)}",
+                        body = "Full verify SMS #$i",
+                        dateMillis = 1_740_000_000_000L + i * 1000L,
+                    )
+                }
+            val fullStateMachine = VaultTrashStateMachine(fullCountingDao, fullProvider, crypto)
+            val fullReconciler = TelephonySyncReconciler(fullCountingDao, fullProvider, fullStateMachine)
+            assertEquals(1000, fullReconciler.reconcileWithProvider().importedProviderMessages)
+
+            val samplesMs = mutableListOf<Double>()
+            repeat(3) { iteration ->
+                fullProvider.deleteSms(fullSmsIds[iteration])
+                fullCountingDao.resetCounters()
+                val startNs = System.nanoTime()
+                val report = fullReconciler.reconcileWithProvider()
+                samplesMs += (System.nanoTime() - startNs) / 1_000_000.0
+                assertEquals(1, report.prunedExternallyDeletedProviderMessages)
+                assertEquals(0, fullCountingDao.getMessageMetaByIdCalls.get())
+                assertEquals(5, fullCountingDao.getMessageMetasByIdsCalls.get())
+            }
+            samplesMs.sorted()[samplesMs.size / 2]
+        } finally {
+            fullDb.close()
+        }
+    }
+}
+
+private class BenchmarkCountingMetaDao(
+    private val delegate: VaultTrashDao,
+) : VaultTrashDao by delegate {
+    val getMessageMetaByIdCalls = AtomicInteger(0)
+    val getMessageMetasByIdsCalls = AtomicInteger(0)
+
+    fun resetCounters() {
+        getMessageMetaByIdCalls.set(0)
+        getMessageMetasByIdsCalls.set(0)
+    }
+
+    override suspend fun getMessageMetaById(messageMetaId: Long): MessageMetaEntity? {
+        getMessageMetaByIdCalls.incrementAndGet()
+        return delegate.getMessageMetaById(messageMetaId)
+    }
+
+    override suspend fun getMessageMetasByIds(ids: List<Long>): List<MessageMetaEntity> {
+        getMessageMetasByIdsCalls.incrementAndGet()
+        return delegate.getMessageMetasByIds(ids)
+    }
 }
 
 private class BenchOnboardingStore(

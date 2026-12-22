@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
 import com.mysmsapp.privatesms.core.database.ProviderBackedSyncKeyProjection
+import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -975,6 +976,191 @@ class TelephonySyncReconcilerBatchingTest {
             assertEquals(0, reconciler.activePerRowLockCount())
         }
 
+    @Test
+    fun `rotating-slice deletion verification batches Room metadata reads with zero per-row getMessageMetaById calls`() =
+        runTest {
+            val (smsIds, mmsIds) = seedProtocolPairsForDeletionVerification(smsCount = 200, mmsCount = 200)
+            var currentClock = clock
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = nullTotalCountProviderGateway(provider),
+                    stateMachine = stateMachine,
+                    clockMillis = { currentClock },
+                )
+            assertEquals(400, reconciler.reconcileWithProvider().importedProviderMessages)
+
+            val mutations =
+                applyDeletionVerificationMutations(
+                    prunedSmsIds = listOf(smsIds[0], smsIds[1]),
+                    suppressedSmsId = smsIds[2],
+                    updatedSmsId = smsIds[3],
+                    prunedMmsIds = listOf(mmsIds[0], mmsIds[1]),
+                    suppressedMmsId = mmsIds[2],
+                    updatedMmsId = mmsIds[3],
+                    timestampMillis = currentClock,
+                )
+
+            currentClock += TelephonySyncReconciler.DELETION_VERIFY_MIN_INTERVAL_MS
+            countingDao.resetCounters()
+
+            val verifyReport = reconciler.reconcileWithProvider()
+
+            assertEquals(0, countingDao.getMessageMetaByIdCalls.get())
+            assertEquals(2, countingDao.getMessageMetasByIdsCalls.get())
+            assertDeletionVerificationMutationsApplied(verifyReport, mutations)
+        }
+
+    @Test
+    fun `count-drop full deletion verification batches Room metadata reads once per 200-row chunk`() =
+        runTest {
+            val (smsIds, mmsIds) = seedProtocolPairsForDeletionVerification(smsCount = 450, mmsCount = 250)
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+            assertEquals(700, reconciler.reconcileWithProvider().importedProviderMessages)
+
+            val mutations =
+                applyDeletionVerificationMutations(
+                    prunedSmsIds = listOf(smsIds[0], smsIds[205], smsIds[440]),
+                    suppressedSmsId = smsIds[210],
+                    updatedSmsId = smsIds[445],
+                    prunedMmsIds = listOf(mmsIds[10], mmsIds[220]),
+                    suppressedMmsId = mmsIds[225],
+                    updatedMmsId = mmsIds[240],
+                    timestampMillis = clock,
+                )
+
+            countingDao.resetCounters()
+
+            val verifyReport = reconciler.reconcileWithProvider()
+
+            // ceil(450 / 200) + ceil(250 / 200) = 3 + 2 = 5 chunk batch queries
+            assertEquals(0, countingDao.getMessageMetaByIdCalls.get())
+            assertEquals(5, countingDao.getMessageMetasByIdsCalls.get())
+            assertDeletionVerificationMutationsApplied(verifyReport, mutations)
+        }
+
+    private data class DeletionVerificationMutations(
+        val prunedSmsIds: List<Long>,
+        val suppressedSmsId: Long,
+        val updatedSmsId: Long,
+        val prunedMmsIds: List<Long>,
+        val suppressedMmsId: Long,
+        val updatedMmsId: Long,
+    )
+
+    private fun seedProtocolPairsForDeletionVerification(
+        smsCount: Int,
+        mmsCount: Int,
+    ): Pair<List<Long>, List<Long>> {
+        val smsIds =
+            (1..smsCount).map { i ->
+                provider.seedSms(
+                    address = "+91984400${String.format(Locale.US, "%04d", i % 25)}",
+                    body = "Deletion verify SMS #$i",
+                    read = false,
+                    subId = 1,
+                )
+            }
+        val mmsIds =
+            (1..mmsCount).map { i ->
+                seedSingleMms(
+                    address = "+91985500${String.format(Locale.US, "%04d", i % 25)}",
+                    subject = "Deletion verify MMS #$i",
+                    text = "Deletion verify MMS body #$i",
+                )
+            }
+        return smsIds to mmsIds
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun applyDeletionVerificationMutations(
+        prunedSmsIds: List<Long>,
+        suppressedSmsId: Long,
+        updatedSmsId: Long,
+        prunedMmsIds: List<Long>,
+        suppressedMmsId: Long,
+        updatedMmsId: Long,
+        timestampMillis: Long,
+    ): DeletionVerificationMutations {
+        val rawDao = database.vaultTrashDao()
+        val suppressedSmsMeta = rawDao.findByProviderMessage(MessageProtocol.SMS, suppressedSmsId)!!
+        val suppressedMmsMeta = rawDao.findByProviderMessage(MessageProtocol.MMS, suppressedMmsId)!!
+        rawDao.upsertSuppressionTombstone(
+            SuppressionTombstoneEntity(
+                messageMetaId = suppressedSmsMeta.messageMetaId,
+                protocol = MessageProtocol.SMS,
+                suppressedProviderId = suppressedSmsId,
+                suppressedProviderUri = provider.canonicalUri(MessageProtocol.SMS, suppressedSmsId),
+                envelopeFingerprint = "fp-sms-$suppressedSmsId",
+                ownershipState = MessageStorageState.VAULT_OWNED,
+                createdAtMillis = timestampMillis,
+            ),
+        )
+        rawDao.upsertSuppressionTombstone(
+            SuppressionTombstoneEntity(
+                messageMetaId = suppressedMmsMeta.messageMetaId,
+                protocol = MessageProtocol.MMS,
+                suppressedProviderId = suppressedMmsId,
+                suppressedProviderUri = provider.canonicalUri(MessageProtocol.MMS, suppressedMmsId),
+                envelopeFingerprint = "fp-mms-$suppressedMmsId",
+                ownershipState = MessageStorageState.VAULT_OWNED,
+                createdAtMillis = timestampMillis,
+            ),
+        )
+        prunedSmsIds.forEach { provider.deleteSms(it) }
+        provider.deleteSms(suppressedSmsId)
+        provider.setSmsRead(updatedSmsId, read = true)
+        prunedMmsIds.forEach { provider.deleteMms(it) }
+        provider.deleteMms(suppressedMmsId)
+        provider.setMmsRead(updatedMmsId, read = false)
+        return DeletionVerificationMutations(
+            prunedSmsIds = prunedSmsIds,
+            suppressedSmsId = suppressedSmsId,
+            updatedSmsId = updatedSmsId,
+            prunedMmsIds = prunedMmsIds,
+            suppressedMmsId = suppressedMmsId,
+            updatedMmsId = updatedMmsId,
+        )
+    }
+
+    private suspend fun assertDeletionVerificationMutationsApplied(
+        report: SyncReconciliationReport,
+        mutations: DeletionVerificationMutations,
+    ) {
+        val rawDao = database.vaultTrashDao()
+        assertEquals(mutations.prunedSmsIds.size + mutations.prunedMmsIds.size, report.prunedExternallyDeletedProviderMessages)
+        assertEquals(2, report.suppressedTombstoneMatches)
+        mutations.prunedSmsIds.forEach { pid ->
+            assertEquals(null, rawDao.findByProviderMessage(MessageProtocol.SMS, pid))
+        }
+        mutations.prunedMmsIds.forEach { pid ->
+            assertEquals(null, rawDao.findByProviderMessage(MessageProtocol.MMS, pid))
+        }
+        assertTrue(rawDao.findByProviderMessage(MessageProtocol.SMS, mutations.suppressedSmsId) != null)
+        assertTrue(rawDao.findByProviderMessage(MessageProtocol.MMS, mutations.suppressedMmsId) != null)
+        assertTrue(rawDao.findByProviderMessage(MessageProtocol.SMS, mutations.updatedSmsId)!!.isRead)
+        assertFalse(rawDao.findByProviderMessage(MessageProtocol.MMS, mutations.updatedMmsId)!!.isRead)
+    }
+
+    private fun nullTotalCountProviderGateway(delegate: TelephonyProviderGateway): TelephonyProviderGateway =
+        object : TelephonyProviderGateway by delegate {
+            override fun querySmsSyncDelta(
+                afterProviderId: Long,
+                limit: Int,
+            ): ProviderSyncDelta = delegate.querySmsSyncDelta(afterProviderId, limit).copy(totalProviderRowCount = null)
+
+            override fun queryMmsSyncDelta(
+                afterProviderId: Long,
+                limit: Int,
+            ): ProviderSyncDelta = delegate.queryMmsSyncDelta(afterProviderId, limit).copy(totalProviderRowCount = null)
+        }
+
     private suspend fun seedHiddenRows(count: Int) {
         for (i in 1..count) {
             val state = if (i % 2 == 0) MessageStorageState.VAULT_OWNED else MessageStorageState.TRASH_OWNED
@@ -1303,6 +1489,8 @@ class TelephonySyncReconcilerBatchingTest {
         val getHiddenMessageSummaryCountsCalls = AtomicInteger(0)
         val getProviderBackedSyncKeysPageCalls = AtomicInteger(0)
         val getProviderBackedDisplayTitlesPageCalls = AtomicInteger(0)
+        val getMessageMetaByIdCalls = AtomicInteger(0)
+        val getMessageMetasByIdsCalls = AtomicInteger(0)
         val updateMessageMetaCalls = AtomicInteger(0)
         val deleteMessageMetaByIdCalls = AtomicInteger(0)
         val deleteMessageMetasByIdsCalls = AtomicInteger(0)
@@ -1319,6 +1507,8 @@ class TelephonySyncReconcilerBatchingTest {
             getHiddenMessageSummaryCountsCalls.set(0)
             getProviderBackedSyncKeysPageCalls.set(0)
             getProviderBackedDisplayTitlesPageCalls.set(0)
+            getMessageMetaByIdCalls.set(0)
+            getMessageMetasByIdsCalls.set(0)
             updateMessageMetaCalls.set(0)
             deleteMessageMetaByIdCalls.set(0)
             deleteMessageMetasByIdsCalls.set(0)
@@ -1364,6 +1554,16 @@ class TelephonySyncReconcilerBatchingTest {
         ): List<ProviderBackedDisplayTitleProjection> {
             getProviderBackedDisplayTitlesPageCalls.incrementAndGet()
             return delegate.getProviderBackedDisplayTitlesPage(afterMessageMetaId, limit)
+        }
+
+        override suspend fun getMessageMetaById(messageMetaId: Long): MessageMetaEntity? {
+            getMessageMetaByIdCalls.incrementAndGet()
+            return delegate.getMessageMetaById(messageMetaId)
+        }
+
+        override suspend fun getMessageMetasByIds(ids: List<Long>): List<MessageMetaEntity> {
+            getMessageMetasByIdsCalls.incrementAndGet()
+            return delegate.getMessageMetasByIds(ids)
         }
 
         override suspend fun updateMessageMeta(entity: MessageMetaEntity) {
