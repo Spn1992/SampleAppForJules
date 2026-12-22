@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
@@ -251,6 +252,14 @@ class SharedPreferencesTelephonySyncWatermarkStore
     }
 
 /**
+ * Outcome of reconciling stored Telephony-backed IDs against live provider rows.
+ */
+data class DeletedTelephonyReconciliationResult(
+    val prunedCount: Int = 0,
+    val prunedIds: Set<String> = emptySet(),
+)
+
+/**
  * Persists batched Telephony SMS/MMS snapshots into SQLCipher and scores them against
  * persisted user scoped rules.
  */
@@ -265,6 +274,19 @@ interface TelephonySmsBatchIngestor {
         pageSize: Int,
         findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
     ): Int = 0
+
+    /**
+     * Reconciles stored Telephony-backed IDs (`sms:*`, `mms:*`) and returns both the pruned count
+     * and the specific pruned telephony IDs so callers can refresh only affected threads.
+     */
+    suspend fun reconcileDeletedTelephonyIdsDetailed(
+        pageSize: Int,
+        findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+    ): DeletedTelephonyReconciliationResult =
+        DeletedTelephonyReconciliationResult(
+            prunedCount = reconcileDeletedTelephonyIds(pageSize, findPresentIds),
+            prunedIds = emptySet(),
+        )
 
     suspend fun finalizePassbookSnapshot() {}
 
@@ -453,6 +475,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val _draftsByThreadKey = MutableStateFlow<Map<String, ThreadDraftSummary>>(emptyMap())
     override val draftsByThreadKey: StateFlow<Map<String, ThreadDraftSummary>> = _draftsByThreadKey.asStateFlow()
     private val trackedMessageIds = HashSet<String>()
+    private val messageThreadKeyById = HashMap<String, String>()
     private val pendingPersistThreadKeys = HashSet<String>()
     private val mmsSenderCache = HashMap<MessageCacheKey, String>()
     private val mmsPartsPreviewCache = HashMap<MessageCacheKey, MmsPartsPreview>()
@@ -769,21 +792,36 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 return@withContext emptyList()
             }
 
-            val prunedCount =
-                batchIngestorLazy.get().reconcileDeletedTelephonyIds(
+            val deletionResult =
+                batchIngestorLazy.get().reconcileDeletedTelephonyIdsDetailed(
                     pageSize = effectivePageSize,
                     findPresentIds = { chunk -> queryPresentTelephonyIds(chunk) },
                 )
+            val prunedCount = deletionResult.prunedCount
             if (!accessGuard.canReadHistoricalTelephony()) {
                 return@withContext emptyList()
             }
 
+            var didFullRebuildForDeletion = false
+            val removedThreadKeys = LinkedHashSet<String>()
             if (prunedCount > 0) {
-                rebuildThreadAccumulatorsFromProvider(
-                    pageSize = effectivePageSize,
-                    nowMs = nowMs,
-                    passResolvedContacts = passResolvedContacts,
-                )
+                val targetedRefreshed =
+                    refreshAffectedThreadsOnDeletion(
+                        prunedCount = prunedCount,
+                        prunedIds = deletionResult.prunedIds,
+                        nowMs = nowMs,
+                        dirtyThreadKeys = dirtyThreadKeys,
+                        removedThreadKeys = removedThreadKeys,
+                        passResolvedContacts = passResolvedContacts,
+                    )
+                if (!targetedRefreshed) {
+                    rebuildThreadAccumulatorsFromProvider(
+                        pageSize = effectivePageSize,
+                        nowMs = nowMs,
+                        passResolvedContacts = passResolvedContacts,
+                    )
+                    didFullRebuildForDeletion = true
+                }
                 if (!accessGuard.canReadHistoricalTelephony()) {
                     return@withContext emptyList()
                 }
@@ -792,7 +830,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             val rulesReconciled =
                 reconcileRulesOnThreadsIfNeeded(
                     wasFullScan = hydrationState.wasFullScan,
-                    prunedCount = prunedCount,
+                    didFullRebuildForDeletion = didFullRebuildForDeletion,
                     hydratedFromDb = hydrationState.hydratedFromDb,
                     maxPersistedUpdatedAtMs = hydrationState.maxPersistedUpdatedAtMs,
                     pageSize = effectivePageSize,
@@ -813,8 +851,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             dirtyThreadKeys.addAll(unreadAndDraftResult.unreadChangedKeys)
 
             persistThreadSummaries(
-                replaceAll = hydrationState.wasFullScan || prunedCount > 0 || unreadAndDraftResult.removedDraftOnlyThreads,
+                replaceAll = hydrationState.wasFullScan || didFullRebuildForDeletion || unreadAndDraftResult.removedDraftOnlyThreads,
                 dirtyThreadKeys = dirtyThreadKeys,
+                removedThreadKeys = removedThreadKeys,
                 nowMs = nowMs,
             )
 
@@ -864,7 +903,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 triageByThreadKey = triageByThreadKey,
                 passResolvedContacts = passResolvedContacts,
                 dirtyThreadKeys = dirtyThreadKeys,
-                forceFullRebuild = hydrationState.wasFullScan || prunedCount > 0 || rulesReconciled,
+                forceFullRebuild = hydrationState.wasFullScan || didFullRebuildForDeletion || rulesReconciled,
                 quarantineUnknownSenders = quarantineUnknownSenders,
                 restoredOverrideMessageIds = restoredOverrideMessageIds,
                 trustedSenders = trustedSenders,
@@ -909,6 +948,11 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                         ThreadAccumulator(threadKey = entity.threadKey)
                     }
                 acc.restoreFromEntity(entity)
+                acc.latestMessageSnapshot()?.let { latest ->
+                    if (latest.rowId > 0L) {
+                        messageThreadKeyById[latest.stableSmsId] = entity.threadKey
+                    }
+                }
             }
             hydratedFromStore = true
             accumulatorVersion += 1L
@@ -923,7 +967,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     @Suppress("LongParameterList")
     private suspend fun reconcileRulesOnThreadsIfNeeded(
         wasFullScan: Boolean,
-        prunedCount: Int,
+        didFullRebuildForDeletion: Boolean,
         hydratedFromDb: Boolean,
         maxPersistedUpdatedAtMs: Long,
         pageSize: Int,
@@ -937,7 +981,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             hydratedFromDb && rulesTokenNewerThan(currentToken, maxPersistedUpdatedAtMs)
         val shouldReconcile = rulesChangedInProcess || rulesNewerThanPersisted
         var reconciled = false
-        if (!wasFullScan && prunedCount == 0 && shouldReconcile) {
+        if (!wasFullScan && !didFullRebuildForDeletion && shouldReconcile) {
             reEvaluateThreadSnapshotsWithPersistedRules(pageSize, nowMs, dirtyThreadKeys)
             reconciled = true
         }
@@ -987,6 +1031,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private suspend fun persistThreadSummaries(
         replaceAll: Boolean,
         dirtyThreadKeys: Set<String>,
+        removedThreadKeys: Set<String> = emptySet(),
         nowMs: Long,
     ) {
         val dao = inboxThreadSummaryDaoLazy.get() ?: return
@@ -996,14 +1041,21 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     threadAccumulators.values.mapNotNull { it.toEntity(nowMs) }
                 }
             runCatching { dao.replaceAll(allEntities) }
-        } else if (dirtyThreadKeys.isNotEmpty()) {
-            val dirtyEntities =
-                synchronized(threadCacheLock) {
+            return
+        }
+        val (keysToDelete, dirtyEntities) =
+            synchronized(threadCacheLock) {
+                val deleteKeys =
+                    removedThreadKeys.filter { key -> !threadAccumulators.containsKey(key) }
+                val upsertEntities =
                     dirtyThreadKeys.mapNotNull { key -> threadAccumulators[key]?.toEntity(nowMs) }
-                }
-            if (dirtyEntities.isNotEmpty()) {
-                runCatching { dao.upsertInChunks(dirtyEntities) }
+                deleteKeys to upsertEntities
             }
+        if (keysToDelete.isNotEmpty()) {
+            runCatching { dao.deleteByThreadKeysInChunks(keysToDelete) }
+        }
+        if (dirtyEntities.isNotEmpty()) {
+            runCatching { dao.upsertInChunks(dirtyEntities) }
         }
     }
 
@@ -1250,6 +1302,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             }
             for (msg in page) {
                 trackedMessageIds += msg.stableSmsId
+                messageThreadKeyById[msg.stableSmsId] = msg.groupingKey
                 val decision = pageDecisions[msg.stableSmsId]
                 val acc =
                     threadAccumulators.getOrPut(msg.groupingKey) {
@@ -1261,6 +1314,210 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
+    @Suppress("LongParameterList")
+    private suspend fun refreshAffectedThreadsOnDeletion(
+        prunedCount: Int,
+        prunedIds: Set<String>,
+        nowMs: Long,
+        dirtyThreadKeys: MutableSet<String>,
+        removedThreadKeys: MutableSet<String>,
+        passResolvedContacts: MutableMap<String, ContactSummary?>,
+    ): Boolean {
+        if (prunedCount > BULK_DELETION_REBUILD_THRESHOLD || prunedIds.isEmpty()) {
+            return false
+        }
+        val affectedThreads = resolveAffectedThreadsForDeletion(prunedIds) ?: return false
+        val requeriedByThreadKey = LinkedHashMap<String, List<RawProviderMessage>>(affectedThreads.size)
+        for ((threadKey, threadId) in affectedThreads) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return false
+            }
+            val smsMessages = querySmsForThreadSafely(threadId) ?: return false
+            val mmsMessages = queryMmsForThreadSafely(threadId) ?: return false
+            requeriedByThreadKey[threadKey] = smsMessages + mmsMessages
+        }
+
+        synchronized(threadCacheLock) {
+            for (prunedId in prunedIds) {
+                trackedMessageIds.remove(prunedId)
+                messageThreadKeyById.remove(prunedId)
+                classificationCache.keys.removeAll { it.stableSmsId == prunedId }
+            }
+            for (threadKey in affectedThreads.keys) {
+                threadAccumulators.remove(threadKey)
+                draftByThreadKey.remove(threadKey)
+            }
+            accumulatorVersion += 1L
+        }
+
+        for ((threadKey, messages) in requeriedByThreadKey) {
+            val regularMessages = messages.filterNot { it.isDraft }
+            if (regularMessages.isEmpty()) {
+                val draftMessages = messages.filter { it.isDraft }
+                if (draftMessages.isNotEmpty()) {
+                    recordDraftMessages(draftMessages, dirtyThreadKeys)
+                }
+                removedThreadKeys += threadKey
+                dirtyThreadKeys += threadKey
+            } else {
+                processPage(
+                    page = messages,
+                    ingestIntoStore = false,
+                    evaluateWithPersistedRules = true,
+                    nowMs = nowMs,
+                    dirtyThreadKeys = dirtyThreadKeys,
+                    passResolvedContacts = passResolvedContacts,
+                )
+                dirtyThreadKeys += threadKey
+            }
+        }
+        return true
+    }
+
+    private fun resolveAffectedThreadsForDeletion(prunedIds: Set<String>): Map<String, Long>? =
+        synchronized(threadCacheLock) {
+            val affected = LinkedHashMap<String, Long>()
+            for (prunedId in prunedIds) {
+                val resolvedKey =
+                    messageThreadKeyById[prunedId]
+                        ?: threadAccumulators.entries
+                            .firstOrNull { (_, acc) -> acc.latestMessageSnapshot()?.stableSmsId == prunedId }
+                            ?.key
+                        ?: return null
+                val threadId =
+                    threadAccumulators[resolvedKey]?.latestMessageSnapshot()?.threadId
+                        ?: resolvedKey.removePrefix("thread:").toLongOrNull()
+                        ?: 0L
+                if (threadId <= 0L) {
+                    return null
+                }
+                affected[resolvedKey] = threadId
+            }
+            affected
+        }
+
+    private fun querySmsForThreadSafely(threadId: Long): List<RawProviderMessage>? {
+        return try {
+            val cursor =
+                context.contentResolver.query(
+                    Telephony.Sms.CONTENT_URI,
+                    SMS_PROJECTION,
+                    "${Telephony.Sms.THREAD_ID} = ?",
+                    arrayOf(threadId.toString()),
+                    "${Telephony.Sms._ID} ASC",
+                ) ?: return emptyList()
+            cursor.use { c ->
+                val messages = ArrayList<RawProviderMessage>(c.count.coerceAtLeast(0))
+                while (c.moveToNext()) {
+                    val msg = readThreadSmsRowOrNull(c, threadId) ?: continue
+                    messages += msg
+                }
+                messages
+            }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun readThreadSmsRowOrNull(
+        cursor: Cursor,
+        threadId: Long,
+    ): RawProviderMessage? {
+        val rowThreadId = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
+        if (rowThreadId != threadId) return null
+        val rowId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
+        val address = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+        val body = cursor.getStringOrEmpty(Telephony.Sms.BODY)
+        val timestamps = cursor.readSmsTimestamps()
+        val effectiveDate =
+            if (timestamps.date.value > 0L) {
+                timestamps.date.value
+            } else {
+                timestamps.dateSent.value
+            }
+        val smsType = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+        val isDraft = smsType == Telephony.Sms.MESSAGE_TYPE_DRAFT
+        val isOutbound = isOutboundSmsType(smsType)
+        val readFlag = if (isDraft) true else cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0
+        val subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
+        return RawProviderMessage(
+            rowId = rowId,
+            threadId = rowThreadId,
+            sender = address,
+            snippet = body,
+            timestampEpochMs = effectiveDate,
+            isRead = readFlag,
+            subId = subId,
+            isMms = false,
+            mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
+            isDraft = isDraft,
+            isOutbound = isOutbound,
+        )
+    }
+
+    private fun queryMmsForThreadSafely(threadId: Long): List<RawProviderMessage>? {
+        return try {
+            val cursor =
+                context.contentResolver.query(
+                    Telephony.Mms.CONTENT_URI,
+                    MMS_PROJECTION,
+                    "${Telephony.Mms.THREAD_ID} = ?",
+                    arrayOf(threadId.toString()),
+                    "${BaseColumns._ID} ASC",
+                ) ?: return emptyList()
+            cursor.use { c ->
+                val headers = ArrayList<RawMmsHeader>(c.count.coerceAtLeast(0))
+                while (c.moveToNext()) {
+                    val header = readThreadMmsHeaderOrNull(c, threadId) ?: continue
+                    headers += header
+                }
+                if (headers.isEmpty()) emptyList() else hydrateMmsHeadersBatch(headers)
+            }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun readThreadMmsHeaderOrNull(
+        cursor: Cursor,
+        threadId: Long,
+    ): RawMmsHeader? {
+        val rowThreadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
+        if (rowThreadId != threadId) return null
+        val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
+        if (mmsId <= 0L) return null
+        val timestamps = cursor.readMmsTimestamps()
+        val effectiveDate =
+            if (timestamps.date.value > 0L) {
+                timestamps.date.value
+            } else {
+                timestamps.dateSent.value
+            }
+        val readFlag = cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0
+        val subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1)
+        val subject = cursor.getStringOrEmpty(Telephony.Mms.SUBJECT).trim()
+        val messageSize = cursor.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L)
+        val mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
+        val status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
+        val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+        return RawMmsHeader(
+            mmsId = mmsId,
+            threadId = rowThreadId,
+            effectiveDate = effectiveDate,
+            readFlag = readFlag,
+            subId = subId,
+            subject = subject,
+            messageSize = messageSize,
+            mmsType = mmsType,
+            status = status,
+            isOutbound = isOutboundMmsBox(msgBox),
+        )
+    }
+
     private suspend fun rebuildThreadAccumulatorsFromProvider(
         pageSize: Int,
         nowMs: Long,
@@ -1270,6 +1527,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             threadAccumulators.clear()
             draftByThreadKey.clear()
             trackedMessageIds.clear()
+            messageThreadKeyById.clear()
             classificationCache.clear()
             cachedSortedSummaries = null
             cachedSummariesByThreadKey.clear()
@@ -3202,6 +3460,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     companion object {
         const val DEFAULT_BATCH_SIZE = 250
         const val MAX_IN_CLAUSE_CHUNK_SIZE = MMS_MAX_IN_CLAUSE_CHUNK_SIZE
+        internal const val BULK_DELETION_REBUILD_THRESHOLD = 25
         private const val MMS_REFRESH_CHUNK_SIZE = 100
         private const val ONE_HOUR_MS = 60L * 60_000L
         private val THREAD_SUMMARY_COMPARATOR =

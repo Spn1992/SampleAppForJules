@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class IncrementalSyncAndReconciliationTest {
     @Test
     fun `loadThreadsReadOnly streams in bounded 250-row keyset pages and only reads new rows after watermark`() =
@@ -725,6 +726,149 @@ class IncrementalSyncAndReconciliationTest {
             simSlot = simSlot,
         )
 
+    @Test
+    @Suppress("LongMethod")
+    fun `single-SMS external deletion refreshes only affected threads without full rescan or replaceAll`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val smsProvider = Robolectric.setupContentProvider(PagedSmsContentProvider::class.java, "sms")
+            Robolectric.setupContentProvider(BatchedMmsContentProvider::class.java, "mms")
+            smsProvider.rows.clear()
+            smsProvider.querySelections.clear()
+
+            val nowMs = System.currentTimeMillis()
+            // Seed 500 single-message threads (IDs 1..500, threadIds 1001..1500)
+            for (i in 1..500) {
+                val id = i.toLong()
+                smsProvider.rows[id] =
+                    PagedSmsRow(
+                        id = id,
+                        threadId = 1000L + id,
+                        address = "+9198000${i.toString().padStart(5, '0')}",
+                        body = "Thread message $i",
+                        dateMs = nowMs - (600 - i) * 1000L,
+                        read = 1,
+                    )
+            }
+            // Add a second (newer) message to thread 1002 so deleting it falls back to message #2
+            smsProvider.rows[501L] =
+                PagedSmsRow(
+                    id = 501L,
+                    threadId = 1002L,
+                    address = "+919800000002",
+                    body = "Newer message in thread 1002",
+                    dateMs = nowMs - 10L,
+                    read = 0,
+                )
+
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            var replaceAllCalls = 0
+            var deleteByThreadKeysCalls = 0
+            var upsertInChunksCalls = 0
+            val realDao = db.inboxThreadSummaryDao()
+            val spyDao =
+                object : com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao by realDao {
+                    override suspend fun replaceAll(summaries: List<com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity>) {
+                        replaceAllCalls += 1
+                        realDao.replaceAll(summaries)
+                    }
+
+                    override suspend fun deleteByThreadKeys(threadKeys: List<String>) {
+                        deleteByThreadKeysCalls += 1
+                        realDao.deleteByThreadKeys(threadKeys)
+                    }
+
+                    override suspend fun deleteByThreadKeysInChunks(threadKeys: List<String>) {
+                        if (threadKeys.isNotEmpty()) {
+                            deleteByThreadKeysCalls += 1
+                        }
+                        realDao.deleteByThreadKeysInChunks(threadKeys)
+                    }
+
+                    override suspend fun upsertInChunks(summaries: List<com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity>) {
+                        if (summaries.isNotEmpty()) {
+                            upsertInChunksCalls += 1
+                        }
+                        realDao.upsertInChunks(summaries)
+                    }
+                }
+
+            val storedIds = linkedSetOf<String>()
+            val ingestor =
+                object : TelephonySmsBatchIngestor {
+                    override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                        messages.forEach { storedIds += it.smsId }
+                        return emptyMap()
+                    }
+
+                    override suspend fun reconcileDeletedTelephonyIdsDetailed(
+                        pageSize: Int,
+                        findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+                    ): DeletedTelephonyReconciliationResult {
+                        val snapshot = storedIds.toList()
+                        val present = findPresentIds(snapshot) ?: return DeletedTelephonyReconciliationResult()
+                        val missing = snapshot.filter { it !in present }.toSet()
+                        storedIds.removeAll(missing)
+                        return DeletedTelephonyReconciliationResult(
+                            prunedCount = missing.size,
+                            prunedIds = missing,
+                        )
+                    }
+                }
+
+            try {
+                val loader =
+                    ContentResolverTelephonyInboxThreadLoader(
+                        context = context,
+                        accessGuard = authorizedGuard(),
+                        ioDispatcher = StandardTestDispatcher(testScheduler),
+                        batchIngestor = ingestor,
+                        batchSize = 250,
+                        watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                        inboxThreadSummaryDao = spyDao,
+                    )
+
+                val initialThreads = loader.loadThreadsReadOnly()
+                assertEquals(500, initialThreads.size)
+                assertEquals(1, replaceAllCalls)
+
+                // Reset counters and query log, then externally delete:
+                // 1) sms:1 (the only message in thread 1001 -> thread should be deleted)
+                // 2) sms:501 (the latest message in thread 1002 -> thread should revert to sms:2)
+                smsProvider.querySelections.clear()
+                replaceAllCalls = 0
+                deleteByThreadKeysCalls = 0
+                upsertInChunksCalls = 0
+                smsProvider.rows.remove(1L)
+                smsProvider.rows.remove(501L)
+
+                val afterDelete = loader.loadThreadsReadOnly()
+
+                assertEquals(499, afterDelete.size)
+                assertEquals(499, realDao.countAll())
+                assertTrue(afterDelete.none { it.threadId == 1001L })
+                val refreshedThread1002 = afterDelete.first { it.threadId == 1002L }
+                assertEquals("Thread message 2", refreshedThread1002.snippet)
+                assertEquals(0, refreshedThread1002.unreadCount)
+
+                // Must NOT trigger a full provider rescan from watermark 0 or replaceAll rewrite
+                assertTrue(
+                    "Targeted deletion refresh must not rescan from watermark 0; queries=${smsProvider.querySelections}",
+                    smsProvider.querySelections.none { it.contains("_id > ?") && it.contains("[0]") },
+                )
+                assertTrue(
+                    "Targeted deletion refresh must query only affected thread_ids",
+                    smsProvider.querySelections.any { it.contains("${Telephony.Sms.THREAD_ID} = ?") && it.contains("[1001]") } &&
+                        smsProvider.querySelections.any { it.contains("${Telephony.Sms.THREAD_ID} = ?") && it.contains("[1002]") },
+                )
+                assertEquals("Must not call replaceAll on targeted deletion", 0, replaceAllCalls)
+                assertTrue("Must delete emptied thread via deleteByThreadKeys", deleteByThreadKeysCalls >= 1)
+                assertTrue("Must upsert updated multi-message thread", upsertInChunksCalls >= 1)
+            } finally {
+                db.close()
+            }
+        }
+
     private fun authorizedGuard(): TelephonyAccessGuard =
         TelephonyAccessGuard(
             onboardingStateStore = TestOnboardingStore(OnboardingCompletionState.Completed),
@@ -806,6 +950,9 @@ class PagedSmsContentProvider : ContentProvider() {
         if (selection != null && selection.contains("_id > ?") && !selectionArgs.isNullOrEmpty()) {
             val afterId = selectionArgs[0].toLongOrNull() ?: 0L
             filtered = filtered.filter { it.id > afterId }
+        } else if (selection != null && selection.contains("${Telephony.Sms.THREAD_ID} = ?") && !selectionArgs.isNullOrEmpty()) {
+            val targetThreadId = selectionArgs[0].toLongOrNull() ?: 0L
+            filtered = filtered.filter { it.threadId == targetThreadId }
         } else if (selection != null && selection.contains("IN (") && !selectionArgs.isNullOrEmpty()) {
             val idSet = selectionArgs.mapNotNull { it.toLongOrNull() }.toSet()
             filtered = filtered.filter { it.id in idSet }
@@ -938,6 +1085,9 @@ class BatchedMmsContentProvider : ContentProvider() {
                 if (selection != null && selection.contains("_id > ?") && !selectionArgs.isNullOrEmpty()) {
                     val afterId = selectionArgs[0].toLongOrNull() ?: 0L
                     filtered = filtered.filter { it.id > afterId }
+                } else if (selection != null && selection.contains("${Telephony.Mms.THREAD_ID} = ?") && !selectionArgs.isNullOrEmpty()) {
+                    val targetThreadId = selectionArgs[0].toLongOrNull() ?: 0L
+                    filtered = filtered.filter { it.threadId == targetThreadId }
                 } else if (selection != null && selection.contains("IN (") && !selectionArgs.isNullOrEmpty()) {
                     val idSet = selectionArgs.mapNotNull { it.toLongOrNull() }.toSet()
                     filtered = filtered.filter { it.id in idSet }
