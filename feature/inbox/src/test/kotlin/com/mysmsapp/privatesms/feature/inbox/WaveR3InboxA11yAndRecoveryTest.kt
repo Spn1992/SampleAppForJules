@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,6 +24,7 @@ import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -114,6 +117,7 @@ class WaveR3InboxA11yAndRecoveryTest {
             .onNodeWithTag("why_is_this_here_card")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        assertNoDescendantContentDescriptions("why_is_this_here_card")
         composeRule
             .onNodeWithTag("radio_card_similar")
             .assertIsDisplayed()
@@ -154,4 +158,23 @@ class WaveR3InboxA11yAndRecoveryTest {
             .performClick()
         assertEquals(1, retryCount)
     }
+
+    private fun assertNoDescendantContentDescriptions(tag: String) {
+        val node =
+            composeRule
+                .onNodeWithTag(tag, useUnmergedTree = true)
+                .fetchSemanticsNode()
+        val childDescriptions =
+            node
+                .collectDescendants()
+                .mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription) }
+                .flatten()
+        assertTrue(
+            "Decorative icon inside $tag must have contentDescription = null, got: $childDescriptions",
+            childDescriptions.isEmpty(),
+        )
+    }
+
+    private fun SemanticsNode.collectDescendants(): List<SemanticsNode> =
+        children.flatMap { child -> listOf(child) + child.collectDescendants() }
 }

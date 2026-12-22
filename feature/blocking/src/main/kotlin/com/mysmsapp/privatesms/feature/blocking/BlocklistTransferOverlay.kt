@@ -37,7 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -373,7 +375,10 @@ private fun ImportModeSelectorSection(
             text = stringResource(modeHintRes),
             style = MaterialTheme.typography.bodySmall,
             color = if (selectedMode == BlocklistImportMode.REPLACE) colors.error else colors.onSurfaceVariant,
-            modifier = Modifier.testTag("blocklist_import_mode_hint"),
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("blocklist_import_mode_hint"),
         )
     }
 }

@@ -3,6 +3,10 @@ package com.mysmsapp.privatesms.feature.blocking
 import android.content.Context
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -160,6 +164,10 @@ class BlocklistTransferUiAndViewModelTest {
             }
 
             composeRule.onNodeWithTag("blocklist_import_preview_card").assertIsDisplayed()
+            composeRule
+                .onNodeWithTag("blocklist_import_mode_hint")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
             composeRule.onNodeWithTag("blocklist_import_count_rules").assertTextEquals("1")
             composeRule.onNodeWithTag("blocklist_import_count_trusted").assertTextEquals("1")
             composeRule.onNodeWithTag("blocklist_import_count_duplicates").assertTextEquals("2")
@@ -168,6 +176,10 @@ class BlocklistTransferUiAndViewModelTest {
             // Toggle to Replace mode and verify counts update to full imported set.
             composeRule.onNodeWithTag("blocklist_import_mode_replace").performClick()
             composeRule.waitForIdle()
+            composeRule
+                .onNodeWithTag("blocklist_import_mode_hint")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
             composeRule.onNodeWithTag("blocklist_import_count_rules").assertTextEquals("2")
             composeRule.onNodeWithTag("blocklist_import_count_trusted").assertTextEquals("2")
             composeRule.onNodeWithTag("blocklist_import_count_duplicates").assertTextEquals("0")

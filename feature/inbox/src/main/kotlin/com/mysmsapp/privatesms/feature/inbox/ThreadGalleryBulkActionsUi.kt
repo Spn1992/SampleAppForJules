@@ -22,7 +22,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +45,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -94,7 +95,9 @@ internal fun ThreadGalleryStorageSummaryCard(
                         modifier = Modifier.semantics { heading() },
                     )
                     if (isEnrichingSizes) {
-                        CircularProgressIndicator(
+                        AccessibleProgressIndicator(
+                            contentDescription = stringResource(R.string.inbox_gallery_storage_enriching_cd),
+                            variant = AccessibleProgressIndicatorVariant.Circular,
                             strokeWidth = 2.dp,
                             color = colors.primary,
                             modifier =

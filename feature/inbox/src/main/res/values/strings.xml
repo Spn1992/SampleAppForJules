@@ -181,7 +181,6 @@
     <string name="inbox_custom_folder_use_cta">Use folder</string>
     <string name="inbox_move_sheet_title">Move message &amp; set rule</string>
     <string name="inbox_why_is_this_here_title">Why is this here?</string>
-    <string name="inbox_why_is_this_here_info_cd">Why is this here info</string>
     <string name="inbox_move_sheet_apply_future">Apply to future messages from %1$s</string>
     <string name="inbox_move_sheet_move_to">Move to %1$s</string>
     <string name="inbox_move_sheet_just_this_message">Just this message</string>

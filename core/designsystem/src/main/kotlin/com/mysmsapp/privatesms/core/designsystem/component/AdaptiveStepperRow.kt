@@ -15,7 +15,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -127,7 +129,10 @@ private fun AdaptiveStepperControls(
         text = value,
         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = if (testTagPrefix != null) Modifier.testTag("${testTagPrefix}_value") else Modifier,
+        modifier =
+            Modifier
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .let { base -> if (testTagPrefix != null) base.testTag("${testTagPrefix}_value") else base },
     )
     OutlinedButton(
         onClick = onIncrement,

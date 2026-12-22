@@ -23,6 +23,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -362,7 +367,11 @@ class WaveN36InboxGalleryPerfUxTest {
             // Verify Compose dialog renders Media tab and subtle enriching indicator immediately
             renderGalleryDialogForState(immediateState)
             composeRule.onNodeWithTag("thread_gallery_media_grid").assertIsDisplayed()
-            composeRule.onNodeWithTag("thread_gallery_storage_enriching").assertIsDisplayed()
+            composeRule
+                .onNodeWithTag("thread_gallery_storage_enriching")
+                .assertIsDisplayed()
+                .assertContentDescriptionEquals(context.getString(R.string.inbox_gallery_storage_enriching_cd))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
             // Release size lookups
             gate.complete(Unit)
