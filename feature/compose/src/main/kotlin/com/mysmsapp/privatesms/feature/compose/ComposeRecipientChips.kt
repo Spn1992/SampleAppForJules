@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -344,7 +345,7 @@ private fun ComposeRecipientInputChip(
     Surface(
         shape = InputChipDefaults.shape,
         color = colors.surfaceContainerLow,
-        border = BorderStroke(1.dp, colors.outlineVariant),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             Modifier
                 .heightIn(min = 48.dp)

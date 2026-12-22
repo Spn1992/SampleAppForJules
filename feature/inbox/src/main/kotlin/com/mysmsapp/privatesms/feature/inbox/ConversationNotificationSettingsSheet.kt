@@ -7,8 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -31,7 +29,6 @@ import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +61,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveStepperRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import java.time.Instant
@@ -426,7 +425,6 @@ private fun ActiveMuteExpiryBanner(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TimedMuteDurationPicker(
     isMuted: Boolean,
@@ -457,10 +455,10 @@ private fun TimedMuteDurationPicker(
             color = colors.onSurfaceVariant,
             modifier = Modifier.semantics { heading() },
         )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
         ) {
             options.forEach { (option, labelRes) ->
                 val selected =
@@ -469,14 +467,11 @@ private fun TimedMuteDurationPicker(
                         TimedMuteDurationOption.CUSTOM -> showCustomPicker
                         else -> false
                     }
-                FilterChip(
+                RadioChip(
                     selected = selected,
                     onClick = { onSelectOption(option) },
                     label = { Text(text = stringResource(labelRes)) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("chat_notif_mute_duration_${option.name}"),
+                    modifier = Modifier.testTag("chat_notif_mute_duration_${option.name}"),
                 )
             }
         }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -35,6 +34,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveStepperRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
 import java.time.DayOfWeek
@@ -311,14 +312,11 @@ private fun QuietHoursWeekdaySelector(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             dayEntries.forEach { (day, labelRes) ->
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = day in activeDays,
                     onClick = { onToggleDay(day) },
                     label = { Text(text = stringResource(labelRes)) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("settings_quiet_hours_day_${day.value}"),
+                    modifier = Modifier.testTag("settings_quiet_hours_day_${day.value}"),
                 )
             }
         }
@@ -363,7 +361,15 @@ private fun QuietHoursDeliveryModeSelector(
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border =
+                    BorderStroke(
+                        if (selected) 1.5.dp else 1.dp,
+                        if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            LocalPrivateSmsExtendedColors.current.controlBorder
+                        },
+                    ),
                 modifier =
                     Modifier
                         .fillMaxWidth()

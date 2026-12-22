@@ -8,11 +8,14 @@ import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -27,6 +30,7 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceE
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -173,13 +177,56 @@ class TimedMuteSettingsSheetAndViewModelTest {
                 .onNodeWithTag(tag)
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         }
+        composeRule
+            .onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup) and
+                    hasAnyAncestor(hasTestTag("chat_notif_mute_duration_picker")),
+            ).assertExists()
 
         composeRule.onNodeWithTag("chat_notif_mute_duration_ONE_HOUR").performClick()
         composeRule.waitForIdle()
 
         assertEquals(TimedMuteDurationOption.ONE_HOUR, selectedOption)
         assertNull(selectedCustomMillis)
+    }
+
+    @Test
+    fun `TimedMuteDurationPicker displays checkmark icon on selected chip with RadioButton semantics`() {
+        composeRule.setContent {
+            MySmsTheme {
+                ChatNotificationSettingsSheet(
+                    isMuted = true,
+                    isSnoozed = false,
+                    mutedUntilEpochMillis = null,
+                    notificationMode = ChatNotificationMode.DEFAULT,
+                    onToggleMute = {},
+                    onSelectTimedMuteDuration = { _, _ -> },
+                    onSelectNotificationMode = {},
+                    onOpenSnoozeSheet = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag("chat_notif_mute_duration_ALWAYS")),
+                useUnmergedTree = true,
+            ).assertExists()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag("chat_notif_mute_duration_ONE_HOUR")),
+                useUnmergedTree = true,
+            ).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("chat_notif_mute_duration_ALWAYS")
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
     }
 
     @Test
