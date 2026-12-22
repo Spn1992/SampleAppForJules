@@ -955,6 +955,16 @@
     <string name="vault_discreet_alerts_status_enabled">Discreet Vault alerts turned on.</string>
     <string name="vault_discreet_alerts_status_disabled">Discreet Vault alerts turned off.</string>
     <string name="vault_discreet_alerts_status_label_saved">Discreet alert text updated.</string>
+    <string name="vault_discreet_alerts_error_unavailable">Discreet Vault alert settings are unavailable right now.</string>
+    <string name="vault_discreet_alerts_error_save_failed">Couldn\'t save discreet Vault alert settings. Please try again.</string>
+    <string name="vault_action_retry">Retry</string>
+    <string name="vault_error_unvault_failed">Couldn\'t restore conversation to Android SMS storage. Please try again.</string>
+    <string name="vault_error_move_to_bin_failed">Couldn\'t move message to Recycle Bin. Please try again.</string>
+    <string name="bin_error_restore_failed">Couldn\'t restore message from Recycle Bin. Please try again.</string>
+    <string name="bin_error_empty_failed">Couldn\'t delete Recycle Bin items. Please try again.</string>
+    <string name="offboarding_error_restore_failed">Couldn\'t restore hidden messages right now. Please try again before switching your default SMS app.</string>
+    <string name="vault_error_search_load_failed">Couldn\'t load archived Vault messages for full-text search.</string>
+    <string name="vault_error_reader_load_failed">Couldn\'t load the full encrypted message.</string>
 
     <!-- Offline Away Mode Auto-Reply -->
     <string name="settings_auto_reply_title">Auto-Reply</string>
