@@ -163,6 +163,12 @@ jobs:
           chmod +x scripts/ci/publish_junit_summary.sh
           ./scripts/ci/publish_junit_summary.sh --self-test
 
+      - name: Self-test CI cache pruning script
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci/prune_stale_caches.sh
+          ./scripts/ci/prune_stale_caches.sh --self-test
+
   verify-unit-tests:
     name: Verify Unit Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
