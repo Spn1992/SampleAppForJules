@@ -1,0 +1,206 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.content.Context
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentDao
+import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
+    @Test
+    fun roomStore_serializesBackToBackMutationsAndPreventsStaleObserveAllRollbacks() =
+        runBlocking {
+            val firstWriteStarted = CompletableDeferred<Unit>()
+            val allowFirstWriteToFinish = CompletableDeferred<Unit>()
+            val fakeDao =
+                ControlledFakeRecurringCommitmentDao(
+                    onBeforeFirstUpsert = {
+                        firstWriteStarted.complete(Unit)
+                        allowFirstWriteToFinish.await()
+                    },
+                )
+            val store =
+                RoomPassbookRecurringCommitmentStore(
+                    dao = fakeDao,
+                    ioDispatcher = Dispatchers.IO,
+                    clockMillis = { 1_800_000_000_000L },
+                )
+
+            // Back-to-back mutations on the same merchantKey while the first Room write is suspended
+            store.setLifecycleState("hdfc-emi", PassbookCommitmentLifecycleState.PAUSED)
+            firstWriteStarted.await()
+
+            store.setRemainingInstallments("hdfc-emi", 0)
+            store.setCadenceOverride("hdfc-emi", PassbookRecurringCadence.QUARTERLY)
+
+            // Inject a stale observeAll snapshot reflecting only the first write before queue drains
+            fakeDao.emitStaleSnapshot(
+                listOf(
+                    PassbookRecurringCommitmentEntity(
+                        merchantKey = "hdfc-emi",
+                        lifecycleState = PassbookCommitmentLifecycleState.PAUSED.name,
+                        remainingInstallments = null,
+                        cadenceOverride = null,
+                        commitmentKindOverride = null,
+                        updatedAtEpochMillis = 1_800_000_000_000L,
+                    ),
+                ),
+            )
+
+            // In-memory state must NOT roll back to the stale snapshot
+            assertEquals(0, store.overrides.value["hdfc-emi"]?.remainingInstallments)
+            assertEquals(PassbookRecurringCadence.QUARTERLY, store.overrides.value["hdfc-emi"]?.cadenceOverride)
+
+            allowFirstWriteToFinish.complete(Unit)
+            store.awaitPendingWrites()
+
+            val persisted = fakeDao.getByMerchantKey("hdfc-emi")
+            assertNotNull(persisted)
+            assertEquals(PassbookCommitmentLifecycleState.PAUSED.name, persisted!!.lifecycleState)
+            assertEquals(0, persisted.remainingInstallments)
+            assertEquals(PassbookRecurringCadence.QUARTERLY.name, persisted.cadenceOverride)
+            assertEquals(3, fakeDao.upsertCount)
+
+            // Now verify back-to-back update -> clearOverride persists deletion in call order
+            store.updateCommitmentOverride(
+                merchantKey = "hdfc-emi",
+                lifecycleState = PassbookCommitmentLifecycleState.CANCELLED,
+                remainingInstallments = 3,
+                cadenceOverride = PassbookRecurringCadence.MONTHLY,
+            )
+            store.clearOverride("hdfc-emi")
+            store.awaitPendingWrites()
+
+            // Stale emission after clearOverride must not resurrect deleted row
+            fakeDao.emitStaleSnapshot(listOf(persisted))
+            store.awaitPendingWrites()
+
+            assertNull(fakeDao.getByMerchantKey("hdfc-emi"))
+            assertNull(store.overrides.value["hdfc-emi"])
+            // updateCommitmentOverride issued exactly one additional upsert (total 4)
+            assertEquals(4, fakeDao.upsertCount)
+        }
+
+    @Test
+    fun roomStore_realInMemoryRoomPersistsRapidBackToBackEditsInCallOrder() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val store =
+                    RoomPassbookRecurringCommitmentStore(
+                        dao = db.passbookRecurringCommitmentDao(),
+                        ioDispatcher = Dispatchers.IO,
+                        clockMillis = { 1_800_000_000_000L },
+                    )
+
+                repeat(10) { iteration ->
+                    store.setLifecycleState("bajaj-emi", PassbookCommitmentLifecycleState.PAUSED)
+                    store.setRemainingInstallments("bajaj-emi", iteration)
+                    store.setLifecycleState("bajaj-emi", PassbookCommitmentLifecycleState.ACTIVE)
+                }
+                store.updateCommitmentOverride(
+                    merchantKey = "bajaj-emi",
+                    lifecycleState = PassbookCommitmentLifecycleState.PAUSED,
+                    remainingInstallments = 0,
+                    cadenceOverride = PassbookRecurringCadence.MONTHLY,
+                )
+                store.awaitPendingWrites()
+
+                val persisted = db.passbookRecurringCommitmentDao().getByMerchantKey("bajaj-emi")
+                assertNotNull(persisted)
+                assertEquals(PassbookCommitmentLifecycleState.PAUSED.name, persisted!!.lifecycleState)
+                assertEquals(0, persisted.remainingInstallments)
+                assertEquals(PassbookRecurringCadence.MONTHLY.name, persisted.cadenceOverride)
+                assertEquals(
+                    PassbookCommitmentLifecycleState.PAUSED,
+                    store.overrides.value["bajaj-emi"]?.lifecycleState,
+                )
+                assertEquals(0, store.overrides.value["bajaj-emi"]?.remainingInstallments)
+
+                store.clearOverride("bajaj-emi")
+                store.awaitPendingWrites()
+                assertNull(db.passbookRecurringCommitmentDao().getByMerchantKey("bajaj-emi"))
+                assertNull(store.overrides.value["bajaj-emi"])
+            } finally {
+                db.close()
+            }
+        }
+}
+
+private class ControlledFakeRecurringCommitmentDao(
+    private val onBeforeFirstUpsert: suspend () -> Unit = {},
+) : PassbookRecurringCommitmentDao {
+    private val lock = Any()
+    private val rows = LinkedHashMap<String, PassbookRecurringCommitmentEntity>()
+    private val emissions = MutableSharedFlow<List<PassbookRecurringCommitmentEntity>>(replay = 1)
+    private var firstUpsertHandled = false
+    var upsertCount: Int = 0
+        private set
+
+    init {
+        emissions.tryEmit(emptyList())
+    }
+
+    suspend fun emitStaleSnapshot(snapshot: List<PassbookRecurringCommitmentEntity>) {
+        emissions.emit(snapshot)
+    }
+
+    override fun observeAll(): Flow<List<PassbookRecurringCommitmentEntity>> = emissions.asSharedFlow()
+
+    override suspend fun getAllSnapshot(): List<PassbookRecurringCommitmentEntity> = synchronized(lock) { rows.values.toList() }
+
+    override suspend fun getByMerchantKey(merchantKey: String): PassbookRecurringCommitmentEntity? =
+        synchronized(lock) { rows[merchantKey] }
+
+    override suspend fun upsert(entity: PassbookRecurringCommitmentEntity) {
+        val shouldPause =
+            synchronized(lock) {
+                val pause = !firstUpsertHandled
+                firstUpsertHandled = true
+                pause
+            }
+        if (shouldPause) {
+            onBeforeFirstUpsert()
+        }
+        val snapshot =
+            synchronized(lock) {
+                upsertCount++
+                rows[entity.merchantKey] = entity
+                rows.values.toList()
+            }
+        emissions.emit(snapshot)
+    }
+
+    override suspend fun deleteByMerchantKey(merchantKey: String) {
+        val snapshot =
+            synchronized(lock) {
+                rows.remove(merchantKey)
+                rows.values.toList()
+            }
+        emissions.emit(snapshot)
+    }
+
+    override suspend fun clearAll() {
+        synchronized(lock) {
+            rows.clear()
+        }
+        emissions.emit(emptyList())
+    }
+}

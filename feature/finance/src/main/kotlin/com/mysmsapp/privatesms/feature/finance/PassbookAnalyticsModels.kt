@@ -135,7 +135,13 @@ data class PassbookRecurringBillItem(
     val remainingInstallments: Int? = null,
     val monthlyEquivalentPaise: Long = cadence.monthlyEquivalentPaise(amountPaise),
     val annualizedPaise: Long = cadence.annualizedPaise(amountPaise),
-)
+) {
+    val isPaidOff: Boolean
+        get() = remainingInstallments != null && remainingInstallments <= 0
+
+    val isActiveCommitment: Boolean
+        get() = lifecycleState == PassbookCommitmentLifecycleState.ACTIVE && !isPaidOff
+}
 
 /**
  * Aggregated recurring commitments summary derived purely from local Passbook ledger rows.
@@ -146,7 +152,7 @@ data class PassbookRecurringBillsSummary(
     val upcomingCount: Int = 0,
     val paidCount: Int = 0,
     val totalAnnualizedPaise: Long = totalMonthlyPaise * 12L,
-    val activeCount: Int = items.count { it.lifecycleState == PassbookCommitmentLifecycleState.ACTIVE },
+    val activeCount: Int = items.count { it.isActiveCommitment },
     val pausedCount: Int = items.count { it.lifecycleState == PassbookCommitmentLifecycleState.PAUSED },
     val cancelledCount: Int = items.count { it.lifecycleState == PassbookCommitmentLifecycleState.CANCELLED },
     val groupedSections: List<PassbookRecurringCommitmentGroup> = PassbookRecurringCommitmentsEngine.groupItems(items),

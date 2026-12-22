@@ -536,4 +536,139 @@ class PassbookRecurringCommitmentsTest {
         assertEquals(PassbookCommitmentLifecycleState.PAUSED, savedState)
         assertEquals(12, savedRemaining)
     }
+
+    @Test
+    fun cadenceEngine_excludesNonRecurringMerchantWithIrregularTwoMonthDebitsButPreservesOverride() {
+        val settled =
+            listOf(
+                // Discretionary food merchant with 2 irregular debits across 2 months (47 days apart -> IRREGULAR)
+                sampleDebit("swiggy-1", "Swiggy", 45_000L, epochOf(2026, 10, 2)),
+                sampleDebit("swiggy-2", "Swiggy", 52_000L, epochOf(2026, 11, 18)),
+                // Discretionary merchant with periodic monthly debits (31 days apart -> MONTHLY)
+                sampleDebit("gym-1", "Local Gym", 150_000L, epochOf(2026, 10, 5)),
+                sampleDebit("gym-2", "Local Gym", 150_000L, epochOf(2026, 11, 5)),
+            )
+        val summary = sampleSummary(monthLabel = "Nov 2026", settled = settled)
+        val novBounds = SmsDateFormatter.monthEpochBounds(YearMonth.of(2026, 11))
+
+        val withoutOverride =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
+                summary = summary,
+                periodBounds = novBounds,
+                selectedAccountId = null,
+                categorizer = defaultCategorizer,
+            )
+
+        assertFalse(withoutOverride.items.any { it.merchantKey == "swiggy" })
+        assertEquals(listOf("local gym"), withoutOverride.items.map { it.merchantKey })
+        assertEquals(150_000L, withoutOverride.totalMonthlyPaise)
+        assertEquals(1_800_000L, withoutOverride.totalAnnualizedPaise)
+
+        // Explicit user override preserves the IRREGULAR merchant while contributing 0L to projections
+        val withOverride =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
+                summary = summary,
+                periodBounds = novBounds,
+                selectedAccountId = null,
+                categorizer = defaultCategorizer,
+                commitmentOverrides =
+                    mapOf(
+                        "swiggy" to PassbookRecurringCommitmentOverride(merchantKey = "swiggy"),
+                    ),
+            )
+        val swiggyItem = withOverride.items.firstOrNull { it.merchantKey == "swiggy" }
+        assertNotNull(swiggyItem)
+        assertEquals(PassbookRecurringCadence.IRREGULAR, swiggyItem!!.cadence)
+        assertEquals(52_000L, swiggyItem.amountPaise)
+        assertEquals(0L, swiggyItem.monthlyEquivalentPaise)
+        assertEquals(0L, swiggyItem.annualizedPaise)
+        assertEquals(150_000L, withOverride.totalMonthlyPaise)
+        assertEquals(1_800_000L, withOverride.totalAnnualizedPaise)
+    }
+
+    @Test
+    fun cadence_irregularReturnsZeroMonthlyAndAnnualizedWhileKeepingAmountIntact() {
+        assertEquals(0L, PassbookRecurringCadence.IRREGULAR.monthlyEquivalentPaise(89_900L))
+        assertEquals(0L, PassbookRecurringCadence.IRREGULAR.annualizedPaise(89_900L))
+
+        val irregularItem =
+            PassbookRecurringBillItem(
+                merchantKey = "adhoc-bill",
+                merchantDisplayName = "Adhoc Bill",
+                amountPaise = 89_900L,
+                category = PassbookExpenseCategory.BILLS_AND_UTILITIES,
+                status = PassbookRecurringBillStatus.PAID_THIS_MONTH,
+                dateEpochMillis = epochOf(2026, 11, 15),
+                accountLast4 = "4321",
+                cadence = PassbookRecurringCadence.IRREGULAR,
+            )
+        assertEquals(89_900L, irregularItem.amountPaise)
+        assertEquals(0L, irregularItem.monthlyEquivalentPaise)
+        assertEquals(0L, irregularItem.annualizedPaise)
+    }
+
+    @Test
+    fun cadenceEngine_excludesPaidOffEmiFromActiveTotalsAndGroupTotalsWhileKeepingRowVisible() {
+        val settled =
+            listOf(
+                sampleDebit("emi-paid-1", "Bajaj Finserv EMI", 1_200_000L, epochOf(2026, 10, 5)),
+                sampleDebit("emi-paid-2", "Bajaj Finserv EMI", 1_200_000L, epochOf(2026, 11, 5)),
+                sampleDebit("emi-active-1", "LIC Housing Finance", 2_500_000L, epochOf(2026, 10, 8)),
+                sampleDebit("emi-active-2", "LIC Housing Finance", 2_500_000L, epochOf(2026, 11, 8)),
+                sampleDebit("sub-1", "Netflix", 64_900L, epochOf(2026, 10, 10), isAutoPayMatched = true),
+                sampleDebit("sub-2", "Netflix", 64_900L, epochOf(2026, 11, 10), isAutoPayMatched = true),
+            )
+        val summary = sampleSummary(monthLabel = "Nov 2026", settled = settled)
+        val novBounds = SmsDateFormatter.monthEpochBounds(YearMonth.of(2026, 11))
+        val overrides =
+            mapOf(
+                "bajaj finserv emi" to
+                    PassbookRecurringCommitmentOverride(
+                        merchantKey = "bajaj finserv emi",
+                        lifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
+                        remainingInstallments = 0,
+                    ),
+                "lic housing finance" to
+                    PassbookRecurringCommitmentOverride(
+                        merchantKey = "lic housing finance",
+                        lifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
+                        remainingInstallments = 10,
+                    ),
+            )
+
+        val result =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
+                summary = summary,
+                periodBounds = novBounds,
+                selectedAccountId = null,
+                categorizer = defaultCategorizer,
+                commitmentOverrides = overrides,
+            )
+
+        // Paid-off EMI remains visible with 0 remaining installments and no projected next debit
+        val paidOffEmi = result.items.firstOrNull { it.merchantKey == "bajaj finserv emi" }
+        assertNotNull(paidOffEmi)
+        assertEquals(0, paidOffEmi!!.remainingInstallments)
+        assertNull(paidOffEmi.projectedNextDebitEpochMillis)
+        assertTrue(paidOffEmi.isPaidOff)
+        assertFalse(paidOffEmi.isActiveCommitment)
+
+        // Paid-off EMI sorts after active commitments
+        assertEquals("bajaj finserv emi", result.items.last().merchantKey)
+
+        // Paid-off EMI contributes 0 paise to totals and is excluded from activeCount
+        assertEquals(2, result.activeCount)
+        assertEquals(2_500_000L + 64_900L, result.totalMonthlyPaise)
+        assertEquals((2_500_000L + 64_900L) * 12L, result.totalAnnualizedPaise)
+
+        // EMI group keeps both rows visible while excluding paid-off EMI from group active totals
+        val emiGroup = result.groupedSections.first { it.kind == PassbookCommitmentKind.EMI }
+        assertEquals(2, emiGroup.items.size)
+        assertEquals(2_500_000L, emiGroup.activeMonthlyPaise)
+        assertEquals(2_500_000L * 12L, emiGroup.activeAnnualizedPaise)
+
+        // Direct PassbookRecurringBillsSummary default activeCount also excludes paid-off EMIs
+        val directSummary = PassbookRecurringBillsSummary(items = result.items)
+        assertEquals(2, directSummary.activeCount)
+    }
 }
