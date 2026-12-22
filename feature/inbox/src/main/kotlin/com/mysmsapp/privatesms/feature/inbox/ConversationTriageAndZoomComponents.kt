@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
 import java.time.LocalTime
@@ -370,6 +371,8 @@ internal fun RemindMeBottomSheet(
     previewText: String?,
     onSelectPreset: (RemindMePreset) -> Unit,
     onDismiss: () -> Unit,
+    showNotificationPermissionBlockedBanner: Boolean = false,
+    onOpenNotificationSettings: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     MySmsModalBottomSheet(
@@ -403,6 +406,14 @@ internal fun RemindMeBottomSheet(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (showNotificationPermissionBlockedBanner) {
+                NotificationPermissionBlockedBanner(
+                    message = stringResource(R.string.inbox_remind_me_notification_permission_blocked),
+                    onOpenSettings = onOpenNotificationSettings,
+                    bannerTestTag = "remind_me_notification_permission_banner",
+                    settingsButtonTestTag = "remind_me_notification_permission_open_settings_button",
+                )
+            }
             val options =
                 listOf(
                     RemindMePreset.IN_ONE_HOUR to R.string.inbox_remind_me_preset_1h,

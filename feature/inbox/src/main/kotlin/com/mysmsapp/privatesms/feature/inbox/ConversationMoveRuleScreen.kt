@@ -185,6 +185,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -200,6 +201,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRational
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
@@ -684,6 +686,7 @@ fun ConversationMoveRuleScreen(
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onExportChat: (() -> Unit)? = null,
     onSelectChatThemeColor: ((ChatThemeColor) -> Unit)? = null,
+    onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -728,6 +731,7 @@ fun ConversationMoveRuleScreen(
     }
     var showRemindMeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var remindMeTargetMessage by remember(state.threadHeader.rawSender) { mutableStateOf<EvaluatedSmsMessage?>(null) }
+    var remindMeBlockedFormattedTime by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var localDismissedPhishingBanner by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showEmptySpamDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localReactionDetailMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
@@ -1113,6 +1117,28 @@ fun ConversationMoveRuleScreen(
     val resolvedOnOpenSystemNotificationSettings =
         onOpenSystemNotificationSettings ?: bridge?.onOpenSystemNotificationSettings
     val resolvedOnSelectChatThemeColor = onSelectChatThemeColor ?: bridge?.onSelectChatThemeColor
+    val notificationPermissionGuard =
+        rememberNotificationPermissionGuard(
+            onRequestPermission = onRequestNotificationPermission,
+            onOpenSettings = resolvedOnOpenSystemNotificationSettings,
+        )
+    val remindMeBlockedMessage =
+        remindMeBlockedFormattedTime?.let { formatted ->
+            stringResource(R.string.inbox_feedback_reminder_saved_notifications_blocked_format, formatted)
+        }
+    LaunchedEffect(notificationPermissionGuard.canPostNotifications) {
+        if (notificationPermissionGuard.canPostNotifications) {
+            if (remindMeBlockedMessage != null) {
+                if (localActionFeedback == remindMeBlockedMessage) {
+                    localActionFeedback = null
+                }
+                if (state.actionFeedbackMessage == remindMeBlockedMessage) {
+                    onDismissActionFeedback()
+                }
+            }
+            remindMeBlockedFormattedTime = null
+        }
+    }
 
     val effectiveSnoozedUntil = state.snoozedUntilEpochMillis ?: localSnoozedUntilEpochMillis
     val effectiveChatMuted =
@@ -1208,14 +1234,26 @@ fun ConversationMoveRuleScreen(
     }
     val handleScheduleRemindMe: (RemindMePreset) -> Unit = { preset ->
         val target = remindMeTargetMessage
-        showRemindMeSheet = false
-        remindMeTargetMessage = null
-        if (resolvedOnScheduleRemindMe != null) {
-            resolvedOnScheduleRemindMe(target, preset)
-        } else {
+        notificationPermissionGuard.requestPermission { granted ->
+            showRemindMeSheet = false
+            remindMeTargetMessage = null
             val targetTime = computeRemindMeEpochMillis(preset)
             val formatted = formatScheduleTargetTime(targetTime)
-            reportActionFeedback(resources.getString(R.string.inbox_feedback_reminder_set_format, formatted))
+            if (resolvedOnScheduleRemindMe != null) {
+                resolvedOnScheduleRemindMe(target, preset)
+            } else {
+                val feedback =
+                    if (granted) {
+                        resources.getString(R.string.inbox_feedback_reminder_set_format, formatted)
+                    } else {
+                        resources.getString(
+                            R.string.inbox_feedback_reminder_saved_notifications_blocked_format,
+                            formatted,
+                        )
+                    }
+                reportActionFeedback(feedback)
+            }
+            remindMeBlockedFormattedTime = if (granted) null else formatted
         }
     }
     val handleConfirmEmptySpam: () -> Unit = {
@@ -2195,6 +2233,8 @@ fun ConversationMoveRuleScreen(
                 showRemindMeSheet = false
                 remindMeTargetMessage = null
             },
+            showNotificationPermissionBlockedBanner = !notificationPermissionGuard.canPostNotifications,
+            onOpenNotificationSettings = notificationPermissionGuard::openSettings,
         )
     }
 
@@ -2854,24 +2894,38 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
-            effectiveActionFeedback?.let { feedback ->
-                AccessibleStatusBanner(
-                    message = feedback,
-                    severity = AccessibleStatusBannerSeverity.Info,
-                    modifier = Modifier.testTag("conversation_action_feedback_banner"),
-                    trailingContent = {
-                        TextButton(
-                            onClick = {
-                                localActionFeedback = null
-                                onDismissActionFeedback()
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(stringResource(R.string.inbox_action_ok), color = colors.primary)
-                        }
-                    },
+            val activeRemindMeBlockedMessage =
+                remindMeBlockedMessage.takeUnless { notificationPermissionGuard.canPostNotifications }
+            activeRemindMeBlockedMessage?.let { blockedMessage ->
+                NotificationPermissionBlockedBanner(
+                    message = blockedMessage,
+                    onOpenSettings = notificationPermissionGuard::openSettings,
+                    bannerTestTag = "conversation_remind_me_permission_blocked_banner",
+                    settingsButtonTestTag = "conversation_remind_me_open_settings_button",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
+
+            effectiveActionFeedback
+                ?.takeUnless { activeRemindMeBlockedMessage != null && it == activeRemindMeBlockedMessage }
+                ?.let { feedback ->
+                    AccessibleStatusBanner(
+                        message = feedback,
+                        severity = AccessibleStatusBannerSeverity.Info,
+                        modifier = Modifier.testTag("conversation_action_feedback_banner"),
+                        trailingContent = {
+                            TextButton(
+                                onClick = {
+                                    localActionFeedback = null
+                                    onDismissActionFeedback()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.inbox_action_ok), color = colors.primary)
+                            }
+                        },
+                    )
+                }
 
             effectiveMmsStatusMessage?.let { statusText ->
                 AccessibleStatusBanner(
