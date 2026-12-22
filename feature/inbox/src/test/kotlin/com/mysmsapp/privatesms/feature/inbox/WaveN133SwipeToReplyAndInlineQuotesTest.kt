@@ -14,6 +14,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
@@ -455,6 +457,169 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Original flight confirmation PNR 9981").assertIsDisplayed()
+    }
+
+    @Test
+    fun resolveQuotedOriginalMessageIds_matchesFindQuotedOriginalMessageIdParityAcrossEdgeCases() {
+        val header = TraiHeaderParser.parse("+919876543210")
+        val longText = "Project kickoff agenda: " + "discuss milestones ".repeat(10)
+        val truncatedAscii =
+            SmsInlineQuoteSupport
+                .parseInlineQuotedMessage(SmsInlineQuoteSupport.formatInlineQuotePrefix(longText))!!
+                .quotedText
+        val truncatedUnicode = truncatedAscii.removeSuffix("...") + "\u2026"
+        val messages =
+            listOf(
+                sampleEvaluated("sms:1", "+919876543210", "Meet at \u201Cna\u00EFve\u201D \u2014 7?", header),
+                sampleEvaluated("sms:2", "+919876543210", "Duplicate body", header),
+                sampleEvaluated("sms:3", "+919876543210", "Duplicate body", header),
+                sampleEvaluated("sms:4", "+919876543210", "naive", header),
+                sampleEvaluated("sms:5", "+919876543210", "na\u00EFve", header),
+                sampleEvaluated("sms:6", "+919876543210", longText, header),
+                sampleEvaluated("mms:7", "+919876543210", "", header),
+                sampleEvaluated("sms:8", "You", "> \"Duplicate body\"\nLatest duplicate", header),
+                sampleEvaluated("sms:9", "You", "> \"Meet at \"naive\" - 7?\"\nTransliterated", header),
+                sampleEvaluated("sms:10", "You", "> \"naive\"\nTransliterated duplicate", header),
+                sampleEvaluated("sms:11", "You", "> \"$truncatedAscii\"\nASCII ellipsis", header),
+                sampleEvaluated("sms:12", "You", "> \"$truncatedUnicode\"\nUnicode ellipsis", header),
+                sampleEvaluated("sms:13", "You", "> \"attachment\"\nAttachment fallback", header),
+                sampleEvaluated("sms:14", "You", "> \"Deleted outside slice\"\nMissing", header),
+            )
+        val mmsMeta = mapOf("mms:7" to createTestMmsMeta(mmsId = 7L, partId = 70L, filename = "photo.jpg"))
+        val fallbacks = setOf("Attachment")
+        val batchResolved = SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(messages, mmsMeta, fallbacks)
+
+        val expectedById =
+            mapOf(
+                "sms:8" to "sms:3",
+                "sms:9" to "sms:1",
+                "sms:10" to "sms:5",
+                "sms:11" to "sms:6",
+                "sms:12" to "sms:6",
+                "sms:13" to "mms:7",
+                "sms:14" to null,
+            )
+        expectedById.forEach { (messageId, expectedTarget) ->
+            val msg = messages.first { it.sms.messageId == messageId }
+            val parsed = SmsInlineQuoteSupport.parseInlineQuotedMessage(msg.sms.body)!!
+            val legacyTarget =
+                SmsInlineQuoteSupport.findQuotedOriginalMessageId(
+                    quotedText = parsed.quotedText,
+                    currentMessageId = messageId,
+                    messages = messages,
+                    mmsMetaByMessageId = mmsMeta,
+                    attachmentFallbackLabels = fallbacks,
+                )
+            assertEquals("Expected legacy parity for $messageId", expectedTarget, legacyTarget)
+            assertEquals("Expected batch parity for $messageId", legacyTarget, batchResolved[messageId])
+        }
+        assertNull(batchResolved["sms:14"])
+    }
+
+    @Test
+    fun resolveQuotedOriginalMessageIds_benchmarkOutperformsLegacyScanOn500MessageNonAsciiThread() {
+        val header = TraiHeaderParser.parse("+919876543210")
+        val messages =
+            buildList(500) {
+                for (index in 0 until 500) {
+                    val body =
+                        when {
+                            index >= 460 && index % 2 == 0 ->
+                                "> \"Deleted non-ASCII quote $index \u2014 \u0928\u092E\u0938\u094D\u0924\u0947\"\nReply $index"
+                            index >= 460 -> {
+                                val targetIdx = index - 400
+                                "> \"Message $targetIdx: cafe naive - \u0928\u092E\u0938\u094D\u0924\u0947 \uD83D\uDE80\"\nReply $index"
+                            }
+                            else ->
+                                "Message $index: caf\u00E9 na\u00EFve \u2014 \u0928\u092E\u0938\u094D\u0924\u0947 \uD83D\uDE80"
+                        }
+                    add(sampleEvaluated("sms:$index", "+919876543210", body, header))
+                }
+            }
+        val quotedMessages =
+            messages.mapNotNull { msg ->
+                SmsInlineQuoteSupport.parseInlineQuotedMessage(msg.sms.body)?.let { msg.sms.messageId to it.quotedText }
+            }
+
+        // Warmup
+        SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(messages, emptyMap())
+
+        val legacyStartNs = System.nanoTime()
+        val legacyResolved =
+            buildMap {
+                quotedMessages.forEach { (id, quotedText) ->
+                    SmsInlineQuoteSupport
+                        .findQuotedOriginalMessageId(quotedText, id, messages, emptyMap())
+                        ?.let { put(id, it) }
+                }
+            }
+        val legacyElapsedNs = System.nanoTime() - legacyStartNs
+
+        val batchStartNs = System.nanoTime()
+        val batchResolved = SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(messages, emptyMap())
+        val batchLookupResults =
+            buildMap {
+                quotedMessages.forEach { (id, _) -> batchResolved[id]?.let { put(id, it) } }
+            }
+        val batchElapsedNs = System.nanoTime() - batchStartNs
+
+        assertEquals(legacyResolved, batchLookupResults)
+        assertTrue(
+            "Expected batch resolver (${batchElapsedNs / 1_000_000.0}ms) to be faster than legacy scan " +
+                "(${legacyElapsedNs / 1_000_000.0}ms)",
+            batchElapsedNs < legacyElapsedNs,
+        )
+    }
+
+    @Test
+    fun swipeToReplyBubbleContainer_doesNotRecomposeBubbleContentDuringDragFrames() {
+        var contentRecompositionCount = 0
+        var swipeReplyTriggerCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                SwipeToReplyBubbleContainer(
+                    messageId = "sms:perf-1",
+                    isOutbound = false,
+                    enabled = true,
+                    onSwipeReply = { swipeReplyTriggerCount++ },
+                ) {
+                    contentRecompositionCount++
+                    Box(modifier = Modifier.width(320.dp).height(64.dp).testTag("swipe_perf_bubble"))
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val baselineRecompositions = contentRecompositionCount
+
+        // Drag right in multiple frames crossing both 0.05f indicator gate and 1.0f reply threshold, then release.
+        composeRule.onNodeWithTag("swipe_perf_bubble").performTouchInput {
+            down(Offset(20f, 32f))
+            for (step in 1..12) {
+                advanceEventTime(16L)
+                moveTo(Offset(20f + step * 20f, 32f))
+            }
+            advanceEventTime(16L)
+            up()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, swipeReplyTriggerCount)
+        assertEquals(baselineRecompositions, contentRecompositionCount)
+
+        // Rapid short drag followed by cancel must not trigger reply or recompose bubble content.
+        composeRule.onNodeWithTag("swipe_perf_bubble").performTouchInput {
+            down(Offset(20f, 32f))
+            for (step in 1..4) {
+                advanceEventTime(16L)
+                moveTo(Offset(20f + step * 10f, 32f))
+            }
+            cancel()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, swipeReplyTriggerCount)
+        assertEquals(baselineRecompositions, contentRecompositionCount)
     }
 
     private fun sampleEvaluated(

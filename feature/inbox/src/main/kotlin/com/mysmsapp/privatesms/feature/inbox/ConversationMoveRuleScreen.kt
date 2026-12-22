@@ -1914,11 +1914,16 @@ fun ConversationMoveRuleScreen(
     val currentHandleOpenInMaps by rememberUpdatedState(handleOpenInMaps)
     val currentHandleStartQuotedReply by rememberUpdatedState(handleStartQuotedReply)
     val currentHandleJumpToMessage by rememberUpdatedState(handleJumpToMessageFromGallery)
-    val currentMessages by rememberUpdatedState(state.messages)
-    val currentMmsMetaByMessageId by rememberUpdatedState(state.mmsMetaByMessageId)
-    val currentQuoteAttachmentFallback by rememberUpdatedState(quoteAttachmentFallbackLabel)
+    val quotedOriginalMessageIdByMessageId =
+        remember(state.messages, state.mmsMetaByMessageId, quoteAttachmentFallbackLabel) {
+            SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(
+                messages = state.messages,
+                mmsMetaByMessageId = state.mmsMetaByMessageId,
+                attachmentFallbackLabels = setOf(quoteAttachmentFallbackLabel),
+            )
+        }
     val rowCallbacks =
-        remember(context) {
+        remember(context, quotedOriginalMessageIdByMessageId) {
             ConversationRowCallbacks(
                 onSelectMessage = { id ->
                     if (currentEffectiveMultiSelectActive) {
@@ -1931,14 +1936,8 @@ fun ConversationMoveRuleScreen(
                 onToggleSelectionAction = { id -> currentHandleToggleSelection(id) },
                 onReplyMessage = { id -> currentHandleStartQuotedReply(id) },
                 onJumpToQuotedMessage = { id -> currentHandleJumpToMessage(id) },
-                resolveQuotedOriginalMessageId = { currentId, quotedText ->
-                    SmsInlineQuoteSupport.findQuotedOriginalMessageId(
-                        quotedText = quotedText,
-                        currentMessageId = currentId,
-                        messages = currentMessages,
-                        mmsMetaByMessageId = currentMmsMetaByMessageId,
-                        attachmentFallbackLabels = setOf(currentQuoteAttachmentFallback),
-                    )
+                resolveQuotedOriginalMessageId = { currentId, _ ->
+                    quotedOriginalMessageIdByMessageId[currentId]
                 },
                 onCopyOtp = { otpCode ->
                     copyTextToClipboard(
@@ -4661,7 +4660,9 @@ private fun IncomingSmsBubble(
                     val bodyTextToRender = parsedQuote?.replyBody ?: displayBody
                     if (parsedQuote != null) {
                         val originalMessageId =
-                            callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
+                            remember(messageId, parsedQuote.quotedText, callbacks) {
+                                callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
+                            }
                         QuotedMessageCard(
                             messageId = messageId,
                             quotedText = parsedQuote.quotedText,
@@ -4893,7 +4894,9 @@ private fun OutboundSmsBubble(
                     val bodyTextToRender = parsedQuote?.replyBody ?: displayBody
                     if (parsedQuote != null) {
                         val originalMessageId =
-                            callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
+                            remember(messageId, parsedQuote.quotedText, callbacks) {
+                                callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
+                            }
                         QuotedMessageCard(
                             messageId = messageId,
                             quotedText = parsedQuote.quotedText,
