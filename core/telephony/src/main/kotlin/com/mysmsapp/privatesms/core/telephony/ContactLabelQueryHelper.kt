@@ -205,25 +205,13 @@ internal object ContactLabelQueryHelper {
     ) {
         while (moveToNext()) {
             val contactId = getStringOrEmpty(ContactsContract.CommonDataKinds.Phone.CONTACT_ID).trim()
-            val number = getStringOrEmpty(ContactsContract.CommonDataKinds.Phone.NUMBER).trim()
+            val number = getStringOrEmpty(PHONE_COLUMNS.number).trim()
             if (contactId.isEmpty() || number.isEmpty()) continue
-            val displayName =
-                getStringOrEmpty(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                    .trim()
-                    .ifEmpty { number }
-            val photoUri =
-                getStringOrEmpty(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI)
-                    .takeIf { it.isNotBlank() }
-            val lookupKey =
-                getStringOrEmpty(ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY)
-                    .takeIf { it.isNotBlank() }
             target.getOrPut(contactId) { ArrayList() }.add(
-                ContactSummary(
-                    displayName = displayName,
+                readContactSummary(
+                    resources = resources,
                     phoneNumber = number,
-                    photoThumbnailUri = photoUri,
-                    phoneTypeLabel = resolvePhoneTypeLabel(resources),
-                    lookupKey = lookupKey,
+                    columns = PHONE_COLUMNS,
                 ),
             )
         }
@@ -231,17 +219,3 @@ internal object ContactLabelQueryHelper {
 }
 
 private fun Cursor.isFlagColumnTrue(columnIndex: Int): Boolean = columnIndex >= 0 && !isNull(columnIndex) && getInt(columnIndex) != 0
-
-private fun Cursor.resolvePhoneTypeLabel(resources: Resources): String? {
-    val typeIdx = getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
-    if (typeIdx < 0 || isNull(typeIdx)) return null
-    val type = getInt(typeIdx)
-    val customLabel = getStringOrEmpty(ContactsContract.CommonDataKinds.Phone.LABEL)
-    return runCatching {
-        ContactsContract.CommonDataKinds.Phone
-            .getTypeLabel(resources, type, customLabel)
-            ?.toString()
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-    }.getOrNull()
-}
