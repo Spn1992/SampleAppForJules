@@ -138,66 +138,6 @@ class WaveN37QueryPlanAndBatchDaoTest {
         }
 
     @Test
-    fun `observeAllHiddenMessages returns VAULT_OWNED and TRASH_OWNED ordered descending per state`() =
-        runTest {
-            val dao = database.vaultTrashDao()
-            dao.insertMessageMeta(
-                meta(
-                    threadId = 1L,
-                    address = "+15551001",
-                    displayTitle = "Inbox Active",
-                    storageState = MessageStorageState.PROVIDER_BACKED,
-                    timestampMillis = 9_999L,
-                ),
-            )
-            dao.insertMessageMeta(
-                meta(
-                    threadId = 2L,
-                    address = "+15551002",
-                    displayTitle = "Vault Old",
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    timestampMillis = 1_000L,
-                ),
-            )
-            dao.insertMessageMeta(
-                meta(
-                    threadId = 3L,
-                    address = "+15551003",
-                    displayTitle = "Vault New",
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    timestampMillis = 4_000L,
-                ),
-            )
-            dao.insertMessageMeta(
-                meta(
-                    threadId = 4L,
-                    address = "+15551004",
-                    displayTitle = "Trash Old",
-                    storageState = MessageStorageState.TRASH_OWNED,
-                    timestampMillis = 2_000L,
-                ),
-            )
-            dao.insertMessageMeta(
-                meta(
-                    threadId = 5L,
-                    address = "+15551005",
-                    displayTitle = "Trash New",
-                    storageState = MessageStorageState.TRASH_OWNED,
-                    timestampMillis = 5_000L,
-                ),
-            )
-
-            val hidden = dao.observeAllHiddenMessages().first()
-            assertEquals(4, hidden.size)
-            assertTrue(hidden.none { it.storageState == MessageStorageState.PROVIDER_BACKED })
-
-            val vaultRows = hidden.filter { it.storageState == MessageStorageState.VAULT_OWNED }
-            val trashRows = hidden.filter { it.storageState == MessageStorageState.TRASH_OWNED }
-            assertEquals(listOf("Vault New", "Vault Old"), vaultRows.map { it.displayTitle })
-            assertEquals(listOf("Trash New", "Trash Old"), trashRows.map { it.displayTitle })
-        }
-
-    @Test
     fun `getPendingActiveSchedulesWithReminderType orders snoozed and unsnoozed ascending and filters suppressed messages`() =
         runTest {
             val reminderDao = database.reminderScheduleDao()

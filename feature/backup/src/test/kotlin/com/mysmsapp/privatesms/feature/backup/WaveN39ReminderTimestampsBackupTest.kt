@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
@@ -222,7 +223,13 @@ class WaveN39ReminderTimestampsBackupTest {
                 blobSource = SafSidecarBlobSource(safStorage, treeUri),
             ) as RestoreOutcome.Completed
 
-            val restoredById = database.reminderDao().getAllReminders().associateBy { it.reminderId }
+            val restoredById =
+                database
+                    .reminderScheduleDao()
+                    .observeAllRemindersWithSchedules()
+                    .first()
+                    .map { it.reminder }
+                    .associateBy { it.reminderId }
             assertEquals(2, restoredById.size)
 
             val restoredEdited = restoredById["rem-edited-1"]
@@ -367,7 +374,13 @@ class WaveN39ReminderTimestampsBackupTest {
                 blobSource = SafSidecarBlobSource(safStorage, treeUri),
             ) as RestoreOutcome.Completed
 
-            val restoredById = database.reminderDao().getAllReminders().associateBy { it.reminderId }
+            val restoredById =
+                database
+                    .reminderScheduleDao()
+                    .observeAllRemindersWithSchedules()
+                    .first()
+                    .map { it.reminder }
+                    .associateBy { it.reminderId }
             val remA = restoredById.getValue("rem-A")
             assertEquals("Backup Edited Title A", remA.title)
             assertEquals(5_000L, remA.userModifiedAtEpochMillis)

@@ -348,7 +348,12 @@ class PrivateSmsDatabaseMigrationTest {
                     .allowMainThreadQueries()
                     .build()
             try {
-                val allReminders = reopenedDb.reminderDao().getAllReminders()
+                val allReminders =
+                    reopenedDb
+                        .reminderScheduleDao()
+                        .observeAllRemindersWithSchedules()
+                        .first()
+                        .map { it.reminder }
                 val persisted = allReminders.firstOrNull { it.reminderId == "rem-dao-reopen-1" }
                 assertNotNull(persisted)
                 assertEquals("Pay BESCOM Electricity Bill", persisted!!.title)
@@ -1098,22 +1103,6 @@ class PrivateSmsDatabaseMigrationTest {
                 assertFalse(
                     "Unexpected temp B-tree sort for getAllMessageMetas: $allMetasPlan",
                     allMetasPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
-                )
-
-                // 3. VaultTrashDao.observeAllHiddenMessages
-                val hiddenPlan =
-                    explainQueryPlan(
-                        sqliteDb,
-                        "SELECT * FROM message_meta WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED') ORDER BY timestamp_millis DESC",
-                    )
-                assertTrue(
-                    "Expected index search on storage_state for observeAllHiddenMessages, got: $hiddenPlan",
-                    hiddenPlan.contains("SEARCH message_meta USING INDEX ") &&
-                        hiddenPlan.contains("(storage_state=?)"),
-                )
-                assertFalse(
-                    "Unexpected full table scan for observeAllHiddenMessages: $hiddenPlan",
-                    Regex("""\bSCAN message_meta\b(?! USING)""").containsMatchIn(hiddenPlan),
                 )
 
                 // 4. PassbookDao.observeMessagesBySender
@@ -2113,37 +2102,6 @@ class PrivateSmsDatabaseMigrationTest {
                 assertFalse(
                     "Unexpected full table scan in observeLatestTrashLeadCandidates: $trashLeadPlan",
                     Regex("""\bSCAN message_meta\b(?! USING)""").containsMatchIn(trashLeadPlan),
-                )
-
-                // 3. VaultTrashDao.observeAllHiddenMessages (UNION ALL)
-                val allHiddenPlan =
-                    explainQueryPlan(
-                        sqliteDb,
-                        """
-                        SELECT * FROM (
-                            SELECT * FROM message_meta
-                            WHERE storage_state = 'VAULT_OWNED'
-                            ORDER BY timestamp_millis DESC
-                        )
-                        UNION ALL
-                        SELECT * FROM (
-                            SELECT * FROM message_meta
-                            WHERE storage_state = 'TRASH_OWNED'
-                            ORDER BY timestamp_millis DESC
-                        )
-                        """.trimIndent(),
-                    )
-                assertTrue(
-                    "Expected index_message_meta_storage_state_timestamp_millis in observeAllHiddenMessages, got: $allHiddenPlan",
-                    allHiddenPlan.contains("index_message_meta_storage_state_timestamp_millis"),
-                )
-                assertFalse(
-                    "Unexpected temp B-tree sort in observeAllHiddenMessages: $allHiddenPlan",
-                    allHiddenPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
-                )
-                assertFalse(
-                    "Unexpected full table scan in observeAllHiddenMessages: $allHiddenPlan",
-                    Regex("""\bSCAN message_meta\b(?! USING)""").containsMatchIn(allHiddenPlan),
                 )
 
                 // 4. ReminderScheduleDao.getPendingActiveSchedulesWithReminderTypeUnsorted

@@ -369,14 +369,12 @@ private class ControlledVaultTrashDao(
 ) : VaultTrashDao by delegate {
     private val vaultFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
     private val trashFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
-    private val hiddenFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
     private val metricsFlow = MutableSharedFlow<VaultTrashInventoryMetrics>(replay = 1)
     private val leadFlow = MutableSharedFlow<TrashLeadItemProjection?>(replay = 1)
 
     fun emitSingleTrashItem(trashItem: MessageMetaEntity) {
         vaultFlow.tryEmit(emptyList())
         trashFlow.tryEmit(listOf(trashItem))
-        hiddenFlow.tryEmit(listOf(trashItem))
         metricsFlow.tryEmit(
             VaultTrashInventoryMetrics(
                 vaultConversationCount = 0,
@@ -394,8 +392,6 @@ private class ControlledVaultTrashDao(
             ),
         )
     }
-
-    override fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>> = hiddenFlow
 
     override fun observeVaultTrashInventoryMetrics(): Flow<VaultTrashInventoryMetrics> = metricsFlow
 

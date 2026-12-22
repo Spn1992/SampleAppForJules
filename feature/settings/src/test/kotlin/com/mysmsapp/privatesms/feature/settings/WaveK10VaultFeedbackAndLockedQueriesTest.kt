@@ -441,7 +441,6 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule.onNodeWithText("2 messages · Auto-purges in 30 days").assertIsDisplayed()
         assertEquals(0, recordingDao.observeVaultCalls.get())
         assertEquals(0, recordingDao.observeTrashCalls.get())
-        assertEquals(0, recordingDao.observeAllHiddenCalls.get())
 
         // Locked Private Vault does not load VAULT_OWNED rows.
         composeRule.onNodeWithTag("manage_vault_button").performClick()
@@ -502,7 +501,6 @@ private class RecordingVaultTrashDao(
 ) : VaultTrashDao by delegate {
     val observeVaultCalls = AtomicInteger(0)
     val observeTrashCalls = AtomicInteger(0)
-    val observeAllHiddenCalls = AtomicInteger(0)
     val getByStateCalls = AtomicInteger(0)
 
     override fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>> {
@@ -512,11 +510,6 @@ private class RecordingVaultTrashDao(
             else -> Unit
         }
         return delegate.observeMessagesByState(state)
-    }
-
-    override fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>> {
-        observeAllHiddenCalls.incrementAndGet()
-        return delegate.observeAllHiddenMessages()
     }
 
     override suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity> {

@@ -47,6 +47,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -234,7 +235,12 @@ class InboxActiveInsightsRegressionTest {
             composeRule.waitForIdle()
 
             vm.scheduleRemindMe(message = null, preset = RemindMePreset.IN_ONE_HOUR)
-            val reminders = db.reminderDao().getAllReminders()
+            val reminders =
+                db
+                    .reminderScheduleDao()
+                    .observeAllRemindersWithSchedules()
+                    .first()
+                    .map { it.reminder }
             assertEquals(1, reminders.size)
             val parsedUuid = UUID.fromString(reminders.first().reminderId)
             assertNotNull(parsedUuid)

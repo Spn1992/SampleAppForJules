@@ -8,7 +8,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
-import com.mysmsapp.privatesms.core.database.ProviderBackedSimBackfillProjection
 import com.mysmsapp.privatesms.core.database.ProviderBackedSyncKeyProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
@@ -1304,8 +1303,6 @@ class TelephonySyncReconcilerBatchingTest {
         val getHiddenMessageSummaryCountsCalls = AtomicInteger(0)
         val getProviderBackedSyncKeysPageCalls = AtomicInteger(0)
         val getProviderBackedDisplayTitlesPageCalls = AtomicInteger(0)
-        val getProviderBackedMissingSimMetadataPageCalls = AtomicInteger(0)
-        val updateProviderBackedSimMetadataCalls = AtomicInteger(0)
         val updateMessageMetaCalls = AtomicInteger(0)
         val deleteMessageMetaByIdCalls = AtomicInteger(0)
         val deleteMessageMetasByIdsCalls = AtomicInteger(0)
@@ -1322,8 +1319,6 @@ class TelephonySyncReconcilerBatchingTest {
             getHiddenMessageSummaryCountsCalls.set(0)
             getProviderBackedSyncKeysPageCalls.set(0)
             getProviderBackedDisplayTitlesPageCalls.set(0)
-            getProviderBackedMissingSimMetadataPageCalls.set(0)
-            updateProviderBackedSimMetadataCalls.set(0)
             updateMessageMetaCalls.set(0)
             deleteMessageMetaByIdCalls.set(0)
             deleteMessageMetasByIdsCalls.set(0)
@@ -1369,29 +1364,6 @@ class TelephonySyncReconcilerBatchingTest {
         ): List<ProviderBackedDisplayTitleProjection> {
             getProviderBackedDisplayTitlesPageCalls.incrementAndGet()
             return delegate.getProviderBackedDisplayTitlesPage(afterMessageMetaId, limit)
-        }
-
-        override suspend fun getProviderBackedMissingSimMetadataPage(
-            afterMessageMetaId: Long,
-            limit: Int,
-        ): List<ProviderBackedSimBackfillProjection> {
-            getProviderBackedMissingSimMetadataPageCalls.incrementAndGet()
-            return delegate.getProviderBackedMissingSimMetadataPage(afterMessageMetaId, limit)
-        }
-
-        override suspend fun updateProviderBackedSimMetadata(
-            messageMetaId: Long,
-            subscriptionId: Int?,
-            simSlot: Int?,
-            updatedAtMillis: Long,
-        ): Int {
-            updateProviderBackedSimMetadataCalls.incrementAndGet()
-            return delegate.updateProviderBackedSimMetadata(
-                messageMetaId = messageMetaId,
-                subscriptionId = subscriptionId,
-                simSlot = simSlot,
-                updatedAtMillis = updatedAtMillis,
-            )
         }
 
         override suspend fun updateMessageMeta(entity: MessageMetaEntity) {

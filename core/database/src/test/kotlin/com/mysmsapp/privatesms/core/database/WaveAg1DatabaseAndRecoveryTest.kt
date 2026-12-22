@@ -116,50 +116,6 @@ class WaveAg1DatabaseAndRecoveryTest {
         }
 
     @Test
-    fun `VaultTrashDao missing SIM metadata projection filters in SQL and targeted update patches row`() =
-        runBlocking {
-            val dao = db.vaultTrashDao()
-            val missingBothId =
-                dao.insertMessageMeta(
-                    sampleMeta(providerId = 1L, subscriptionId = null, simSlot = null),
-                )
-            val missingSlotId =
-                dao.insertMessageMeta(
-                    sampleMeta(providerId = 2L, subscriptionId = 11, simSlot = null),
-                )
-            val completeId =
-                dao.insertMessageMeta(
-                    sampleMeta(providerId = 3L, subscriptionId = 11, simSlot = 1),
-                )
-            dao.insertMessageMeta(
-                sampleMeta(
-                    providerId = 4L,
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    subscriptionId = null,
-                    simSlot = null,
-                ),
-            )
-
-            val missingPage = dao.getProviderBackedMissingSimMetadataPage(afterMessageMetaId = 0L, limit = 10)
-            assertEquals(listOf(missingBothId, missingSlotId), missingPage.map { it.messageMetaId })
-            assertTrue(missingPage.none { it.messageMetaId == completeId })
-
-            val updated =
-                dao.updateProviderBackedSimMetadata(
-                    messageMetaId = missingBothId,
-                    subscriptionId = 22,
-                    simSlot = 2,
-                    updatedAtMillis = 99_999L,
-                )
-            assertEquals(1, updated)
-            val remaining = dao.getProviderBackedMissingSimMetadataPage(afterMessageMetaId = 0L, limit = 10)
-            assertEquals(listOf(missingSlotId), remaining.map { it.messageMetaId })
-            val patched = dao.getMessageMetaById(missingBothId)!!
-            assertEquals(22, patched.subscriptionId)
-            assertEquals(2, patched.simSlot)
-        }
-
-    @Test
     fun `PassbookDao observeRecentQuarantineCandidates bounds rows in descending timestamp order`() =
         runBlocking {
             val passbookDao = db.passbookDao()

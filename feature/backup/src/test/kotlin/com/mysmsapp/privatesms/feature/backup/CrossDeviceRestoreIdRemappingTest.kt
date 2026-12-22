@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.syntheticVaultedThreadId
 import com.mysmsapp.privatesms.feature.backup.worker.resolveFingerprintAndProtocol
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
@@ -380,6 +381,7 @@ class CrossDeviceRestoreIdRemappingTest {
         )
 
     @Test
+    @Suppress("LongMethod")
     fun reminders_reconcileSourceMessageIdCrossDevice_whilePreservingReferenceCode() =
         runBlocking {
             val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
@@ -433,7 +435,13 @@ class CrossDeviceRestoreIdRemappingTest {
                 resolveSmsProviderId = { fp -> targetSmsByFingerprint[fp] },
             )
 
-            val persisted = database.reminderDao().getAllReminders().associateBy { it.reminderId }
+            val persisted =
+                database
+                    .reminderScheduleDao()
+                    .observeAllRemindersWithSchedules()
+                    .first()
+                    .map { it.reminder }
+                    .associateBy { it.reminderId }
             assertEquals(2, persisted.size)
             assertEquals(808L, persisted.getValue("rem-1").sourceMessageId)
             assertEquals("REF-123", persisted.getValue("rem-1").referenceCode)

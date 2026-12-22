@@ -140,7 +140,6 @@ class WaveN61InventoryProjectionTest {
             val lockedFlow = MutableStateFlow(true)
             val lockedInventory = stateMachine.observeInventory(lockedFlow).first()
             assertEquals(1, countingDao.projectionQueryCalls.get())
-            assertEquals(0, countingDao.fullRowQueryCalls.get())
 
             val expectedHiddenThreads =
                 listOf(
@@ -202,7 +201,6 @@ class WaveN61InventoryProjectionTest {
                 ),
                 unlockedInventory,
             )
-            assertEquals(0, countingDao.fullRowQueryCalls.get())
         }
 
     @Suppress("LongParameterList")
@@ -241,16 +239,10 @@ class WaveN61InventoryProjectionTest {
         private val delegate: VaultTrashDao,
     ) : VaultTrashDao by delegate {
         val projectionQueryCalls = AtomicInteger(0)
-        val fullRowQueryCalls = AtomicInteger(0)
 
         override fun observeAllHiddenMessageInventoryProjections(): Flow<List<HiddenMessageInventoryProjection>> {
             projectionQueryCalls.incrementAndGet()
             return delegate.observeAllHiddenMessageInventoryProjections()
-        }
-
-        override fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>> {
-            fullRowQueryCalls.incrementAndGet()
-            return delegate.observeAllHiddenMessages()
         }
     }
 }

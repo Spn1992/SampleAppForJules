@@ -1150,31 +1150,6 @@ interface ReminderDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(reminder: ReminderEntity)
-
-    @Query(
-        """
-        SELECT r.* FROM reminders r
-        WHERE (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-        )
-        ORDER BY r.event_epoch_millis ASC
-        """,
-    )
-    suspend fun getAllReminders(): List<ReminderEntity>
 }
 
 @Dao

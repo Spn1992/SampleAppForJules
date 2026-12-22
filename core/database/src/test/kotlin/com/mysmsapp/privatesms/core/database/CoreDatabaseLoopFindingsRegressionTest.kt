@@ -50,7 +50,6 @@ class CoreDatabaseLoopFindingsRegressionTest {
         runTest {
             val now = 1_765_000_000_000L
             val reminderDao = db.reminderScheduleDao()
-            val legacyReminderDao = db.reminderDao()
             val vaultDao = db.vaultTrashDao()
 
             // Seed 3 reminders: sms 101 (normal), sms 102 (vaulted), sms 103 (trashed)
@@ -144,10 +143,6 @@ class CoreDatabaseLoopFindingsRegressionTest {
 
             val pendingActive = reminderDao.getPendingActiveSchedulesWithReminderType()
             assertEquals(listOf("sched-101"), pendingActive.map { it.schedule.scheduleId })
-
-            // Verify ReminderDao.getAllReminders() also filters out 102 and 103
-            val legacyAll = legacyReminderDao.getAllReminders()
-            assertEquals(listOf("rem-101"), legacyAll.map { it.reminderId })
 
             // Verify targeted deleteRemindersBySourceMessageIds removes rows + schedules cleanly
             val affectedBeforeDelete = reminderDao.getRemindersWithSchedulesBySourceMessageIds(listOf(102L, 103L))
