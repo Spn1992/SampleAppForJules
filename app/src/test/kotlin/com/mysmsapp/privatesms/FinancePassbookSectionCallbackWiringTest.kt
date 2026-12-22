@@ -45,6 +45,7 @@ import com.mysmsapp.privatesms.feature.finance.PassbookAnalyticsTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportScope
 import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryCreateResult
 import com.mysmsapp.privatesms.feature.finance.PassbookPeriodScope
+import com.mysmsapp.privatesms.feature.finance.PassbookTabTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.Dispatchers
@@ -238,18 +239,24 @@ class FinancePassbookSectionCallbackWiringTest {
         assertEquals(50_000L, viewModel.uiState.value.minAmountPaise)
         assertEquals(150_000L, viewModel.uiState.value.maxAmountPaise)
 
-        // 7. onToggleMerchantFilter
+        // 7. onToggleMerchantFilter (Overview tab -> drills down to Activity)
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("top_merchants_card")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAnalyticsTestTags.merchantRow(0)).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertNotNull(viewModel.uiState.value.selectedMerchantKey)
 
-        // 8. onToggleTrendMonthFilter
+        // 8. onToggleTrendMonthFilter (Overview tab -> drills down to Activity)
         val trendMonth =
             viewModel.uiState.value.spendTrendComparison.points
                 .first()
                 .yearMonth
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("spend_trends_card")
         composeRule.waitForIdle()
         composeRule
@@ -259,7 +266,10 @@ class FinancePassbookSectionCallbackWiringTest {
         composeRule.waitForIdle()
         assertEquals(trendMonth, viewModel.uiState.value.selectedTrendYearMonth)
 
-        // 9. onToggleRecurringBillFilter
+        // 9. onToggleRecurringBillFilter (Budgets & Bills tab -> drills down to Activity)
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("recurring_bills_card")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAnalyticsTestTags.recurringBillRow(0)).performScrollTo().performClick()
@@ -286,6 +296,8 @@ class FinancePassbookSectionCallbackWiringTest {
         assertEquals(expectedRecurringKey, restored.selectedRecurringMerchantKey)
 
         // Clear all filters resets ViewModel filter state without relying on local variables
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag(PassbookActiveFiltersTestTags.CLEAR_ALL_BUTTON))
@@ -503,7 +515,9 @@ class FinancePassbookSectionCallbackWiringTest {
         }
         composeRule.waitForIdle()
 
-        // Filter by custom category "Pets" (2 rows) and amount <= ₹1,000 (1 row: sms-1)
+        // Switch to Activity tab and filter by custom category "Pets" (2 rows) and amount <= ₹1,000 (1 row: sms-1)
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("passbook_category_${pets.key.rawKey}"))

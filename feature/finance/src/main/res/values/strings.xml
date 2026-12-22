@@ -481,4 +481,15 @@
     <string name="passbook_cycle_start_day_option_cd">Start on day %1$d</string>
     <string name="passbook_cycle_start_day_save">Apply</string>
     <string name="passbook_cycle_start_day_reset">Reset to day 1</string>
+
+    <!-- Passbook section tabs -->
+    <string name="passbook_tabs_cd">Passbook sections</string>
+    <string name="passbook_tab_overview">Overview</string>
+    <string name="passbook_tab_activity">Activity</string>
+    <string name="passbook_tab_budgets_and_bills">Budgets &amp; Bills</string>
+    <plurals name="passbook_tab_activity_with_filters_cd">
+        <item quantity="one">%1$s, %2$d active filter</item>
+        <item quantity="other">%1$s, %2$d active filters</item>
+    </plurals>
+    <string name="passbook_account_filter_indicator">Account: %1$s</string>
 </resources>

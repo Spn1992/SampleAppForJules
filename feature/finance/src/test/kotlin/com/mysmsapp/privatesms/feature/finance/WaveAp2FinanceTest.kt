@@ -273,6 +273,8 @@ class WaveAp2FinanceTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(PassbookBudgetTestTags.alertBanner(PassbookMonthlyBudgetEntity.SCOPE_OVERALL))
             .assertIsDisplayed()
@@ -335,6 +337,8 @@ class WaveAp2FinanceTest {
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD).assertIsDisplayed()
         composeRule
             .onNodeWithTag(PassbookBudgetTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING))

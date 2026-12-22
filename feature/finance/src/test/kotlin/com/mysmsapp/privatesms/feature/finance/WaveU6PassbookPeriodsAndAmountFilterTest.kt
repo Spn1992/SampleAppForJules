@@ -331,7 +331,10 @@ class WaveU6PassbookPeriodsAndAmountFilterTest {
         composeRule.onNodeWithTag("passbook_prev_month_btn").assertIsEnabled()
         composeRule.onNodeWithTag("passbook_next_month_btn").assertIsNotEnabled()
 
-        // Open Amount filter dialog, verify min > max inline error, then apply valid range
+        // Switch to Activity tab, open Amount filter dialog, verify min > max inline error, then apply valid range
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("settled_activity_filters")
         composeRule
             .onNodeWithTag("passbook_amount_filter_chip")

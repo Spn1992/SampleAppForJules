@@ -151,6 +151,8 @@ class PassbookMonthAndCategoryFilterTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("passbook_next_month_btn").assertIsNotEnabled()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_category_FOOD_AND_DINING").performClick()
         composeRule.waitForIdle()
         assertEquals(

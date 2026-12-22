@@ -1,0 +1,476 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.app.Application
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
+import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
+class PassbookTabsTest {
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = ApplicationProvider.getApplicationContext<Application>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        packageName = app.packageName
+                        name = ComponentActivity::class.java.name
+                    }
+                Shadows.shadowOf(app.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var repository: OfflinePassbookRepository
+    private val engine = PassbookLedgerEngine()
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        repository = OfflinePassbookRepository(database.passbookDao())
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    private fun utcEpoch(
+        year: Int,
+        month: Int,
+        day: Int,
+    ): Long =
+        LocalDateTime
+            .of(year, month, day, 12, 0)
+            .toInstant(ZoneOffset.UTC)
+            .toEpochMilli()
+
+    private fun seededSmsRecords(): List<PassbookSmsRecord> =
+        listOf(
+            PassbookSmsRecord(
+                smsId = "tab-sep-netflix",
+                senderAddress = "HDFCBK",
+                body = "Rs.649.00 debited from A/c XX1234 for Netflix subscription on 05-Sep-26. Avl Bal Rs.50,000.00.",
+                timestampEpochMillis = utcEpoch(2026, 9, 5),
+            ),
+            PassbookSmsRecord(
+                smsId = "tab-oct-netflix",
+                senderAddress = "HDFCBK",
+                body = "Rs.649.00 debited from A/c XX1234 for Netflix subscription on 05-Oct-26. Avl Bal Rs.49,351.00.",
+                timestampEpochMillis = utcEpoch(2026, 10, 5),
+            ),
+            PassbookSmsRecord(
+                smsId = "tab-oct-swiggy",
+                senderAddress = "HDFCBK",
+                body =
+                    "Rs.850.00 debited from A/c XX1234 to VPA swiggy@axisbank on 12-Oct-26. " +
+                        "UPI Ref 628510001122. Avl Bal Rs.48,501.00.",
+                timestampEpochMillis = utcEpoch(2026, 10, 12),
+            ),
+            PassbookSmsRecord(
+                smsId = "tab-nov-netflix",
+                senderAddress = "HDFCBK",
+                body = "Rs.649.00 debited from A/c XX1234 for Netflix subscription on 05-Nov-26. Avl Bal Rs.47,852.00.",
+                timestampEpochMillis = utcEpoch(2026, 11, 5),
+            ),
+            PassbookSmsRecord(
+                smsId = "tab-nov-swiggy",
+                senderAddress = "HDFCBK",
+                body =
+                    "Rs.1,200.00 debited from A/c XX1234 to VPA swiggy@axisbank on 14-Nov-26. " +
+                        "UPI Ref 631810009988. Avl Bal Rs.46,652.00.",
+                timestampEpochMillis = utcEpoch(2026, 11, 14),
+            ),
+            PassbookSmsRecord(
+                smsId = "tab-nov-autopay",
+                senderAddress = "HDFCBK",
+                body =
+                    "Pre-debit notification: INR 499.00 will be debited on 22 Nov 2026 from HDFC Bank A/c XX1234 " +
+                        "for Spotify e-Mandate (Ref: UMN123456).",
+                timestampEpochMillis = utcEpoch(2026, 11, 21),
+            ),
+        )
+
+    private fun createSeededViewModel(): PassbookViewModel {
+        val vm = PassbookViewModel(repository = repository, engine = engine)
+        runBlocking {
+            vm.ingestMessages(
+                messages = seededSmsRecords(),
+                referenceTimeMillis = utcEpoch(2026, 11, 21),
+                monthLabelOverride = "Nov 2026",
+            )
+        }
+        vm.setBudgetForCategoryKey(
+            categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+            limitPaise = 100_000L,
+            monthOnly = false,
+        )
+        return vm
+    }
+
+    private fun renderPassbook(vm: PassbookViewModel) {
+        composeRule.setContent {
+            MySmsTheme {
+                val uiState by vm.uiState.collectAsState()
+                PassbookScreen(
+                    state = uiState,
+                    onToggleHideBalances = vm::toggleHideBalances,
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = vm::selectTransaction,
+                    onApplyOverride = vm::applyTransactionOverride,
+                    onOpenSourceSms = {},
+                    onToggleAccountFilter = vm::toggleAccountFilter,
+                    onPreviousMonthClick = vm::previousMonth,
+                    onNextMonthClick = vm::nextMonth,
+                    onSelectPeriodScope = vm::setPeriodScope,
+                    onPreviousPeriodClick = vm::previousPeriod,
+                    onNextPeriodClick = vm::nextPeriod,
+                    onSetAmountRangeFilter = vm::setAmountRangeFilter,
+                    onSearchQueryChange = vm::setSearchQuery,
+                    onSelectDirectionFilter = vm::setDirectionFilter,
+                    onToggleCategoryFilter = vm::toggleCategoryFilter,
+                    onToggleCategoryKeyFilter = vm::toggleCategoryKeyFilter,
+                    onToggleCurrencyFilter = vm::toggleCurrencyFilter,
+                    onToggleMerchantFilter = vm::toggleMerchantFilter,
+                    onToggleTrendMonthFilter = vm::toggleTrendMonthFilter,
+                    onToggleRecurringBillFilter = vm::toggleRecurringBillFilter,
+                    onClearAllFilters = vm::clearActivityFilters,
+                    onSaveManualCashExpense = vm::upsertManualCashExpense,
+                    onRequestExportCsv = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun tabs_defaultToOverview_meetTouchTargetsAndRoleSemantics_andPartitionSections() {
+        val vm = createSeededViewModel()
+        renderPassbook(vm)
+
+        // All three tabs meet 48.dp touch target height and expose Role.Tab + selected semantics
+        val tabRoleMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        composeRule
+            .onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(tabRoleMatcher)
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(tabRoleMatcher)
+            .assertIsNotSelected()
+        composeRule
+            .onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(tabRoleMatcher)
+            .assertIsNotSelected()
+
+        // Overview surfaces Net Spend, Accounts & Cards, and the four spend/cashflow analytics cards
+        composeRule.onNodeWithTag("net_spend_title").assertIsDisplayed()
+        composeRule.onNodeWithTag("accounts_carousel").assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("category_spend_breakdown")
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CATEGORY_BREAKDOWN_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("top_merchants_card")
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.TOP_MERCHANTS_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("spend_trends_card")
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.SPEND_TRENDS_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("cashflow_trend_card")
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.CASHFLOW_TREND_CARD).assertIsDisplayed()
+
+        // Settled Activity and Budgets & Bills items are not inline on Overview
+        composeRule.onNodeWithTag("passbook_search_input").assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag("upcoming_autopay_banner").assertDoesNotExist()
+
+        // Switch to Activity tab -> Settled Activity search, filters, Add cash, Export CSV at top
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
+        composeRule.onNodeWithTag("passbook_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.ADD_CASH_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_export_csv_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("net_spend_title").assertDoesNotExist()
+
+        // Switch to Budgets & Bills tab -> budget alerts, Category Budgets, Upcoming AutoPay, Recurring Commitments
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag("upcoming_autopay_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("recurring_bills_card")
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.RECURRING_BILLS_CARD).assertIsDisplayed()
+    }
+
+    @Test
+    fun activeFilterBadge_shownOnOtherTabsWhenFiltersActive_andHiddenOnActivityOrWhenCleared() {
+        val vm = createSeededViewModel()
+        renderPassbook(vm)
+
+        // Initially no filters -> no badge
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE).assertDoesNotExist()
+
+        // Apply 2 filters (search + direction) on Activity tab
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_search_input").performTextInput("Swiggy")
+        composeRule.onNodeWithTag("passbook_direction_DEBIT").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, vm.uiState.value.activeActivityFilterCount)
+
+        // Badge is NOT shown while already viewing Activity
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE).assertDoesNotExist()
+
+        // Switch to Overview -> compact badge "2" appears on Activity tab
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to Budgets & Bills -> badge "2" still shown on Activity tab
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE, useUnmergedTree = true).assertIsDisplayed()
+
+        // Clearing filters from ViewModel removes badge without losing current tab selection (Budgets & Bills)
+        vm.clearActivityFilters()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).assertIsSelected()
+    }
+
+    @Test
+    fun analyticsAndRecurringDrillDowns_applyFilterAndSwitchToActivityTab() {
+        val vm = createSeededViewModel()
+        renderPassbook(vm)
+
+        // 1. Category drill-down from Overview -> switches to Activity with category chip
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("category_spend_breakdown")
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.CATEGORY_CHIP).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.CLEAR_ALL_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // 2. Top merchant drill-down from Overview -> switches to Activity with merchant chip
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("top_merchants_card")
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.merchantRow(0)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.MERCHANT_CHIP).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.CLEAR_ALL_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // 3. Trend month drill-down from Overview -> switches to Activity with trend month chip
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
+        val firstTrendMonth =
+            vm.uiState.value.spendTrendComparison.points
+                .first()
+                .yearMonth
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("spend_trends_card")
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.trendMonthRow(firstTrendMonth.toString()))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.TREND_MONTH_CHIP).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.CLEAR_ALL_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // 4. Recurring bill drill-down from Budgets & Bills -> switches to Activity with recurring chip
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("recurring_bills_card")
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.recurringBillRow(0)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.RECURRING_BILL_CHIP).assertIsDisplayed()
+    }
+
+    @Test
+    fun sharedStateAcrossTabs_preservesPeriodScopeAccountFilterHideBalances_withoutRecomputingAnalytics() {
+        val vm = createSeededViewModel()
+        renderPassbook(vm)
+
+        // Select Quarter scope on Overview
+        composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performClick()
+        composeRule.waitForIdle()
+        assertEquals(PassbookPeriodScope.Quarter(2026, 4), vm.uiState.value.periodScope)
+
+        // Select an account card in AccountAndCardGrid
+        composeRule.onNodeWithTag("bank_account_tile").performClick()
+        composeRule.waitForIdle()
+        assertNotNull(vm.uiState.value.selectedAccountId)
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE, useUnmergedTree = true).assertIsDisplayed()
+
+        // Record analytics compute counts before switching tabs
+        val cache = vm.uiState.value.derivedCache
+        val categoryBefore = cache.categoryTotalsComputeCount.get()
+        val merchantsBefore = cache.topMerchantSpendsComputeCount.get()
+        val trendsBefore = cache.spendTrendComparisonComputeCount.get()
+        val cashflowBefore = cache.cashflowTrendSummaryComputeCount.get()
+        val recurringBefore = cache.recurringBillsSummaryComputeCount.get()
+
+        // Switch to Activity -> account filter chip is active and period scope is Quarter
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.ACCOUNT_CHIP).assertIsDisplayed()
+        assertEquals(PassbookPeriodScope.Quarter(2026, 4), vm.uiState.value.periodScope)
+
+        // Toggle hideBalances while on Activity -> stays on Activity tab
+        composeRule.onNodeWithTag("toggle_hide_balances").performClick()
+        composeRule.waitForIdle()
+        assertTrue(vm.uiState.value.hideBalances)
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
+
+        // Switch to Budgets & Bills -> account filter indicator is visible, hideBalances stays true
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).assertIsDisplayed()
+        assertTrue(vm.uiState.value.hideBalances)
+
+        // Switch back to Overview -> zero redundant analytics recomputation occurred during tab switches
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
+        assertEquals(categoryBefore, cache.categoryTotalsComputeCount.get())
+        assertEquals(merchantsBefore, cache.topMerchantSpendsComputeCount.get())
+        assertEquals(trendsBefore, cache.spendTrendComparisonComputeCount.get())
+        assertEquals(cashflowBefore, cache.cashflowTrendSummaryComputeCount.get())
+        assertEquals(recurringBefore, cache.recurringBillsSummaryComputeCount.get())
+
+        // Verify Year and Custom scopes also update ViewModel consistently
+        vm.setPeriodScope(PassbookPeriodScope.Year(2026))
+        composeRule.waitForIdle()
+        assertEquals(PassbookPeriodScope.Year(2026), vm.uiState.value.periodScope)
+
+        val customScope = PassbookPeriodScope.CustomRange(LocalDate.of(2026, 10, 1), LocalDate.of(2026, 11, 21))
+        vm.setPeriodScope(customScope)
+        composeRule.waitForIdle()
+        assertEquals(customScope, vm.uiState.value.periodScope)
+        // Account + CustomRange = 2 active filters
+        assertEquals(2, vm.uiState.value.activeActivityFilterCount)
+        composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun tabBar_at320dpAnd200PercentFontScale_keeps48dpTouchTargetsWithoutOverlap() {
+        val vm = PassbookViewModel(repository = repository, engine = engine)
+        runBlocking {
+            vm.ingestMessages(
+                messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+                referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+                monthLabelOverride = "Nov 2026",
+            )
+        }
+        vm.setSearchQuery("Swiggy")
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    val uiState by vm.uiState.collectAsState()
+                    PassbookScreen(
+                        state = uiState,
+                        onToggleHideBalances = vm::toggleHideBalances,
+                        onHeaderLockClick = {},
+                        onUnlockWithBiometrics = {},
+                        onUnlockWithPin = {},
+                        onSelectTransaction = vm::selectTransaction,
+                        onApplyOverride = vm::applyTransactionOverride,
+                        onOpenSourceSms = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val barBounds = composeRule.onNodeWithTag(PassbookTabTestTags.TAB_BAR).fetchSemanticsNode().boundsInRoot
+        val tabs =
+            listOf(
+                PassbookTabTestTags.OVERVIEW_TAB,
+                PassbookTabTestTags.ACTIVITY_TAB,
+                PassbookTabTestTags.BUDGETS_BILLS_TAB,
+            ).map { tag ->
+                val node = composeRule.onNodeWithTag(tag)
+                node.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                node.fetchSemanticsNode().boundsInRoot
+            }
+
+        tabs.forEach { bounds ->
+            assertTrue("Tab left bound outside container", bounds.left >= barBounds.left - 1f)
+            assertTrue("Tab right bound outside container", bounds.right <= barBounds.right + 1f)
+        }
+        assertFalse("Overview and Activity tabs should not overlap", tabs[0].right > tabs[1].left + 1f)
+        assertFalse("Activity and Budgets & Bills tabs should not overlap", tabs[1].right > tabs[2].left + 1f)
+    }
+}

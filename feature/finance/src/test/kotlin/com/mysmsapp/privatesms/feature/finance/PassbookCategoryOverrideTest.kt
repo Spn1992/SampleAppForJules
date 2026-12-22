@@ -203,7 +203,9 @@ class PassbookCategoryOverrideTest {
         }
         composeRule.waitForIdle()
 
-        // Open detail sheet for local UPI merchant
+        // Switch to Activity tab and open detail sheet for local UPI merchant
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("txn_row_SMS-LOCAL-1").performScrollTo().performClick()
         composeRule.waitForIdle()
 

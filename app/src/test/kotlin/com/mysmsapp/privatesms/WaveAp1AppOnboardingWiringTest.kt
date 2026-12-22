@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.feature.finance.PassbookDirectionFilter
+import com.mysmsapp.privatesms.feature.finance.PassbookTabTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -172,6 +173,10 @@ class WaveAp1AppOnboardingWiringTest {
             viewModel.uiState.value.selectedYearMonth == initialMonth
         }
         assertEquals(initialMonth, viewModel.uiState.value.selectedYearMonth)
+
+        // Switch to Activity tab for search, direction, and export CSV callbacks
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
 
         // Search query callback
         composeRule
