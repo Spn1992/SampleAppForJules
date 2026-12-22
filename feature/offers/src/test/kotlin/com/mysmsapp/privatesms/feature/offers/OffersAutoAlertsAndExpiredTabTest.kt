@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.offers
 
+import android.Manifest
 import android.app.Application
 import android.os.Build
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -35,6 +36,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.ZoneId
@@ -55,6 +57,7 @@ class OffersAutoAlertsAndExpiredTabTest {
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val context = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         database = PrivateSmsDatabase.buildInMemoryForTest(context)
     }
 

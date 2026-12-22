@@ -2,18 +2,11 @@
 
 package com.mysmsapp.privatesms.feature.offers
 
-import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -102,7 +95,6 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -110,11 +102,13 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLa
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuardState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -157,6 +151,8 @@ object OffersTestTags {
     const val SHEET_REMIND_PROGRESS = "offer_sheet_remind_progress"
     const val SHEET_REMINDER_SUCCESS = "offer_sheet_reminder_success"
     const val SHEET_REMINDER_ERROR = "offer_sheet_reminder_error"
+    const val SHEET_REMINDER_PERMISSION_BANNER = "offer_sheet_reminder_permission_banner"
+    const val SHEET_REMINDER_OPEN_SETTINGS_BUTTON = "offer_sheet_reminder_open_settings_button"
     const val SHEET_OPEN_DEAL_BUTTON = "offer_sheet_open_deal"
     const val SHEET_ORIGINAL_SMS_BODY = "offer_sheet_original_sms_body"
     const val SHEET_DEAL_LINK_ERROR = "offer_sheet_deal_link_error"
@@ -290,9 +286,13 @@ fun OffersScreen(
             }
     }
 
+    val notificationPermissionGuard =
+        rememberNotificationPermissionGuard(
+            onRequestPermission = onRequestNotificationPermission,
+        )
+
     val handleAutoRemindToggle =
         rememberAutoRemindToggleHandler(
-            context = context,
             resources = resources,
             snackbarHostState = snackbarHostState,
             scope = scope,
@@ -301,7 +301,7 @@ fun OffersScreen(
                 activeSnackbarJob = newJob
             },
             onToggleAutoRemindBookmarkedOffers = onToggleAutoRemindBookmarkedOffers,
-            onRequestNotificationPermission = onRequestNotificationPermission,
+            notificationPermissionGuard = notificationPermissionGuard,
         )
 
     val triggerCopyWithConfirmation: (String) -> Unit = { code ->
@@ -454,6 +454,7 @@ fun OffersScreen(
             onShareOffer = triggerShareOffer,
             onScheduleExpiryReminder = onScheduleExpiryReminder,
             nowEpochMillisProvider = nowEpochMillisProvider,
+            notificationPermissionGuard = notificationPermissionGuard,
         )
     }
 
@@ -529,13 +530,12 @@ private fun OffersExpiredClearEventEffect(
 @Composable
 @Suppress("LongParameterList")
 private fun rememberAutoRemindToggleHandler(
-    context: Context,
     resources: android.content.res.Resources,
     snackbarHostState: SnackbarHostState,
     scope: kotlinx.coroutines.CoroutineScope,
     onReplaceSnackbarJob: (Job) -> Unit,
     onToggleAutoRemindBookmarkedOffers: (Boolean) -> Unit,
-    onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)?,
+    notificationPermissionGuard: NotificationPermissionGuardState,
 ): (Boolean) -> Unit {
     val showSnackbar: (String) -> Unit = { message ->
         snackbarHostState.currentSnackbarData?.dismiss()
@@ -552,43 +552,24 @@ private fun rememberAutoRemindToggleHandler(
                         duration = SnackbarDuration.Long,
                     )
                 if (result == SnackbarResult.ActionPerformed) {
-                    launchAppNotificationSettings(context)
+                    notificationPermissionGuard.openSettings()
                 }
             },
         )
     }
-    val handlePermissionResult: (Boolean) -> Unit = { granted ->
-        if (granted) {
-            onToggleAutoRemindBookmarkedOffers(true)
-            showSnackbar(resources.getString(R.string.offers_auto_remind_enabled_snackbar))
-        } else {
-            showPermissionDeniedNotice()
-        }
-    }
-    val permissionLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestPermission(),
-        ) { granted ->
-            handlePermissionResult(granted)
-        }
     return { enabled ->
-        when {
-            !enabled -> {
-                onToggleAutoRemindBookmarkedOffers(false)
-                showSnackbar(resources.getString(R.string.offers_auto_remind_disabled_snackbar))
+        if (!enabled) {
+            onToggleAutoRemindBookmarkedOffers(false)
+            showSnackbar(resources.getString(R.string.offers_auto_remind_disabled_snackbar))
+        } else {
+            notificationPermissionGuard.requestPermission { granted ->
+                if (granted) {
+                    onToggleAutoRemindBookmarkedOffers(true)
+                    showSnackbar(resources.getString(R.string.offers_auto_remind_enabled_snackbar))
+                } else {
+                    showPermissionDeniedNotice()
+                }
             }
-
-            canPostOfferNotifications(context) -> {
-                onToggleAutoRemindBookmarkedOffers(true)
-                showSnackbar(resources.getString(R.string.offers_auto_remind_enabled_snackbar))
-            }
-
-            onRequestNotificationPermission != null -> onRequestNotificationPermission(handlePermissionResult)
-
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
-                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-
-            else -> handlePermissionResult(true)
         }
     }
 }
@@ -718,6 +699,7 @@ private fun OfferDetailSheetHost(
     onShareOffer: (OfferCardItem) -> Unit,
     onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)?,
     nowEpochMillisProvider: () -> Long,
+    notificationPermissionGuard: NotificationPermissionGuardState,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -725,16 +707,25 @@ private fun OfferDetailSheetHost(
     var isSchedulingReminder by remember { mutableStateOf(false) }
     var reminderSuccessMessage by remember { mutableStateOf<String?>(null) }
     var reminderErrorMessage by remember { mutableStateOf<String?>(null) }
+    var reminderPermissionDenied by remember { mutableStateOf(false) }
     var pendingDealUrlAssessment by remember { mutableStateOf<OfferDealUrlAssessment?>(null) }
     var dealLinkErrorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(selectedOffer.offerId) {
         reminderSuccessMessage = null
         reminderErrorMessage = null
+        reminderPermissionDenied = false
         isSchedulingReminder = false
         pendingDealUrlAssessment = null
         dealLinkErrorMessage = null
     }
+    LaunchedEffect(notificationPermissionGuard.canPostNotifications) {
+        if (notificationPermissionGuard.canPostNotifications) {
+            reminderPermissionDenied = false
+        }
+    }
+    val showReminderPermissionBlocked =
+        reminderPermissionDenied && !notificationPermissionGuard.canPostNotifications
 
     val openVerifiedDealUrl: (String) -> Unit = { url ->
         pendingDealUrlAssessment = null
@@ -782,6 +773,8 @@ private fun OfferDetailSheetHost(
         isSchedulingReminder = isSchedulingReminder,
         reminderSuccessMessage = reminderSuccessMessage,
         reminderErrorMessage = reminderErrorMessage,
+        showReminderPermissionBlocked = showReminderPermissionBlocked,
+        onOpenNotificationSettings = notificationPermissionGuard::openSettings,
         onRemindBeforeExpiry = {
             val scheduler = onScheduleExpiryReminder ?: return@OfferDetailSheet
             val request =
@@ -794,24 +787,33 @@ private fun OfferDetailSheetHost(
                 reminderErrorMessage = resources.getString(R.string.offers_reminder_schedule_error)
                 return@OfferDetailSheet
             }
-            reminderSuccessMessage = null
-            reminderErrorMessage = null
-            isSchedulingReminder = true
-            scope.launch {
-                val result = runCatching { scheduler(request) }
-                isSchedulingReminder = false
-                result
-                    .onSuccess {
-                        reminderSuccessMessage =
-                            resources.getString(
-                                R.string.offers_reminder_scheduled_snackbar,
-                                selectedOffer.merchantDisplayName,
-                            )
-                    }.onFailure { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                        reminderSuccessMessage = null
-                        reminderErrorMessage = resources.getString(R.string.offers_reminder_schedule_error)
-                    }
+            notificationPermissionGuard.requestPermission { granted ->
+                if (!granted) {
+                    reminderSuccessMessage = null
+                    reminderErrorMessage = null
+                    reminderPermissionDenied = true
+                    return@requestPermission
+                }
+                reminderPermissionDenied = false
+                reminderSuccessMessage = null
+                reminderErrorMessage = null
+                isSchedulingReminder = true
+                scope.launch {
+                    val result = runCatching { scheduler(request) }
+                    isSchedulingReminder = false
+                    result
+                        .onSuccess {
+                            reminderSuccessMessage =
+                                resources.getString(
+                                    R.string.offers_reminder_scheduled_snackbar,
+                                    selectedOffer.merchantDisplayName,
+                                )
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            reminderSuccessMessage = null
+                            reminderErrorMessage = resources.getString(R.string.offers_reminder_schedule_error)
+                        }
+                }
             }
         },
         dealLinkErrorMessage = dealLinkErrorMessage,
@@ -1758,47 +1760,6 @@ internal fun resolveOfferFilterChipLeadingIconTint(
             else -> selectedContentColor
         }
     }
-
-internal fun canPostOfferNotifications(context: Context): Boolean =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
-    } else {
-        true
-    }
-
-private fun launchAppNotificationSettings(context: Context) {
-    val notificationIntent =
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            if (context !is Activity) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-    val launched =
-        runCatching {
-            context.startActivity(notificationIntent)
-            true
-        }.getOrElse { throwable ->
-            if (throwable is CancellationException) throw throwable
-            false
-        }
-    if (launched) return
-    val appDetailsIntent =
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.fromParts("package", context.packageName, null)
-            if (context !is Activity) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-    runCatching {
-        context.startActivity(appDetailsIntent)
-    }.onFailure { throwable ->
-        if (throwable is CancellationException) throw throwable
-    }
-}
 
 private fun copyCouponCodeToClipboard(
     context: Context,

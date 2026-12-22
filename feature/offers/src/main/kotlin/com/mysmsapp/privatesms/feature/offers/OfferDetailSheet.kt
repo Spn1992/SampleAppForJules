@@ -65,6 +65,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
@@ -84,6 +85,8 @@ internal fun OfferDetailSheet(
     isSchedulingReminder: Boolean = false,
     reminderSuccessMessage: String? = null,
     reminderErrorMessage: String? = null,
+    showReminderPermissionBlocked: Boolean = false,
+    onOpenNotificationSettings: () -> Unit = {},
     onRemindBeforeExpiry: () -> Unit = {},
     dealLinkErrorMessage: String? = null,
     onRequestOpenDealUrl: (String) -> Unit = {},
@@ -256,6 +259,15 @@ internal fun OfferDetailSheet(
                     merchantDisplayName = offer.merchantDisplayName,
                     isSchedulingReminder = isSchedulingReminder,
                     onClick = onRemindBeforeExpiry,
+                )
+            }
+
+            if (showReminderPermissionBlocked) {
+                NotificationPermissionBlockedBanner(
+                    message = stringResource(R.string.offers_reminder_permission_blocked),
+                    onOpenSettings = onOpenNotificationSettings,
+                    bannerTestTag = OffersTestTags.SHEET_REMINDER_PERMISSION_BANNER,
+                    settingsButtonTestTag = OffersTestTags.SHEET_REMINDER_OPEN_SETTINGS_BUTTON,
                 )
             }
 

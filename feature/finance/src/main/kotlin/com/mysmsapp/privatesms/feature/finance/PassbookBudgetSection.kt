@@ -31,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,8 +55,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 
 object PassbookBudgetTestTags {
     const val BUDGET_ACTION_BUTTON = "passbook_budget_action_button"
@@ -68,6 +71,8 @@ object PassbookBudgetTestTags {
     const val BUDGET_AMOUNT_PRIVACY_HINT = "passbook_budget_amount_privacy_hint"
     const val BUDGET_MONTH_ONLY_CHECKBOX = "passbook_budget_month_only_checkbox"
     const val BUDGET_ALERT_NOTIFICATIONS_TOGGLE = "passbook_budget_alert_notifications_toggle"
+    const val BUDGET_ALERT_PERMISSION_BANNER = "passbook_budget_alert_permission_banner"
+    const val BUDGET_ALERT_OPEN_SETTINGS_BUTTON = "passbook_budget_alert_open_settings_button"
     const val BUDGET_SAVE_BUTTON = "passbook_budget_save_button"
     const val BUDGET_CANCEL_BUTTON = "passbook_budget_cancel_button"
     const val BUDGET_CLEAR_BUTTON = "passbook_budget_clear_button"
@@ -480,6 +485,7 @@ internal fun PassbookBudgetEditorDialog(
     onClearByKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
     budgetAlertNotificationsEnabled: Boolean = true,
     onSetBudgetAlertNotificationsEnabled: ((Boolean) -> Unit)? = null,
+    onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
 ) {
     var selectedCategoryKey by remember(initialCategoryKey) { mutableStateOf(initialCategoryKey) }
     val selectedScopeKey =
@@ -514,6 +520,19 @@ internal fun PassbookBudgetEditorDialog(
     var alertsEnabled by remember(budgetAlertNotificationsEnabled) {
         mutableStateOf(budgetAlertNotificationsEnabled)
     }
+    var permissionDeniedInSession by remember { mutableStateOf(false) }
+    val notificationPermissionGuard =
+        rememberNotificationPermissionGuard(
+            onRequestPermission = onRequestNotificationPermission,
+        )
+    LaunchedEffect(notificationPermissionGuard.canPostNotifications) {
+        if (notificationPermissionGuard.canPostNotifications) {
+            permissionDeniedInSession = false
+        }
+    }
+    val showPermissionBlockedBanner =
+        !notificationPermissionGuard.canPostNotifications &&
+            (alertsEnabled || permissionDeniedInSession)
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
 
@@ -635,8 +654,22 @@ internal fun PassbookBudgetEditorDialog(
                         .toggleable(
                             value = alertsEnabled,
                             onValueChange = { nextEnabled ->
-                                alertsEnabled = nextEnabled
-                                onSetBudgetAlertNotificationsEnabled?.invoke(nextEnabled)
+                                if (!nextEnabled) {
+                                    permissionDeniedInSession = false
+                                    alertsEnabled = false
+                                    onSetBudgetAlertNotificationsEnabled?.invoke(false)
+                                } else {
+                                    notificationPermissionGuard.requestPermission { granted ->
+                                        if (granted) {
+                                            permissionDeniedInSession = false
+                                            alertsEnabled = true
+                                            onSetBudgetAlertNotificationsEnabled?.invoke(true)
+                                        } else {
+                                            permissionDeniedInSession = true
+                                            alertsEnabled = false
+                                        }
+                                    }
+                                }
                             },
                             role = Role.Switch,
                         ).semantics(mergeDescendants = true) {
@@ -663,6 +696,15 @@ internal fun PassbookBudgetEditorDialog(
                 Switch(
                     checked = alertsEnabled,
                     onCheckedChange = null,
+                )
+            }
+
+            if (showPermissionBlockedBanner) {
+                NotificationPermissionBlockedBanner(
+                    message = stringResource(R.string.passbook_budget_alerts_permission_blocked),
+                    onOpenSettings = notificationPermissionGuard::openSettings,
+                    bannerTestTag = PassbookBudgetTestTags.BUDGET_ALERT_PERMISSION_BANNER,
+                    settingsButtonTestTag = PassbookBudgetTestTags.BUDGET_ALERT_OPEN_SETTINGS_BUTTON,
                 )
             }
 

@@ -72,6 +72,7 @@
     <string name="offers_remind_before_expiry_cd">Remind before expiry for %1$s offer</string>
     <string name="offers_reminder_scheduled_snackbar">Reminder set for %1$s offer</string>
     <string name="offers_reminder_schedule_error">Could not set expiry reminder. Please try again.</string>
+    <string name="offers_reminder_permission_blocked">Notifications are blocked in Android Settings. Allow notifications to receive offer expiry reminders.</string>
     <string name="offers_empty_search_title">No matching offers</string>
     <string name="offers_empty_search_body">Try a different brand name or coupon code.</string>
     <string name="offers_empty_filters_title">No offers match these filters</string>
