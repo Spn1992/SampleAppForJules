@@ -487,39 +487,10 @@ class BlockingRepository internal constructor(
             .toHashSet()
     }
 
-    suspend fun deleteQuarantinedMessage(smsId: String) {
-        val meta =
-            resolveVaultTrashMetasWithReconciliation(
-                smsIds = listOf(smsId),
-                vaultTrashDao = vaultTrashDao,
-                reconcileProviderUri = reconcileProviderUri,
-            )[smsId]
-
-        if (meta != null) {
-            val stateMachine =
-                checkNotNull(vaultTrashStateMachine) {
-                    "VaultTrashStateMachine is required to permanently delete message $smsId."
-                }
-            when (meta.storageState) {
-                MessageStorageState.PROVIDER_BACKED -> {
-                    stateMachine.moveToTrash(listOf(meta.messageMetaId))
-                    stateMachine.emptyRecycleBin(listOf(meta.messageMetaId))
-                }
-
-                MessageStorageState.TRASH_OWNED -> {
-                    stateMachine.emptyRecycleBin(listOf(meta.messageMetaId))
-                }
-
-                MessageStorageState.VAULT_OWNED -> {
-                    stateMachine.purgeVaultMessagesPermanently(listOf(meta.messageMetaId))
-                }
-            }
-            passbookDao?.deleteMessagesAndDerivedByIds(listOf(smsId))
-            return
-        }
-
-        passbookDao?.deleteMessagesAndDerivedByIds(listOf(smsId))
-    }
+    suspend fun deleteQuarantinedMessage(
+        smsId: String,
+        mode: QuarantineBatchDeleteMode = QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN,
+    ): BatchDeleteResult = deleteQuarantinedMessages(smsIds = listOf(smsId), mode = mode)
 
     suspend fun deleteQuarantinedMessages(
         smsIds: List<String>,

@@ -148,6 +148,10 @@ sealed interface BlockingOverlayState {
         val item: QuarantinedMessageItem,
     ) : BlockingOverlayState
 
+    data class ConfirmPermanentDeleteQuarantined(
+        val item: QuarantinedMessageItem,
+    ) : BlockingOverlayState
+
     data class ConfirmBulkDeleteQuarantined(
         val smsIds: List<String>,
         val isEmptyQuarantine: Boolean = false,
@@ -1097,6 +1101,15 @@ class BlockingViewModel(
                 }
             }
 
+            is BlockingOverlayState.ConfirmPermanentDeleteQuarantined -> {
+                val refreshed = messages.firstOrNull { it.smsId == overlay.item.smsId }
+                if (refreshed != null) {
+                    BlockingOverlayState.ConfirmPermanentDeleteQuarantined(refreshed)
+                } else {
+                    BlockingOverlayState.None
+                }
+            }
+
             is BlockingOverlayState.ConfirmBulkDeleteQuarantined -> {
                 val allIds = messages.mapTo(HashSet(messages.size)) { it.smsId }
                 val remaining = overlay.smsIds.filter { it in allIds }
@@ -1140,12 +1153,24 @@ class BlockingViewModel(
         }
     }
 
+    fun requestPermanentDeleteQuarantinedMessage() {
+        _uiState.update { current ->
+            val overlay =
+                current.activeOverlay as? BlockingOverlayState.ConfirmDeleteQuarantined
+                    ?: return@update current
+            current.copy(
+                activeOverlay = BlockingOverlayState.ConfirmPermanentDeleteQuarantined(overlay.item),
+            )
+        }
+    }
+
     fun dismissDeleteQuarantinedConfirmation() {
         _uiState.update { current ->
-            if (current.activeOverlay is BlockingOverlayState.ConfirmDeleteQuarantined) {
-                current.copy(activeOverlay = BlockingOverlayState.None)
-            } else {
-                current
+            when (current.activeOverlay) {
+                is BlockingOverlayState.ConfirmDeleteQuarantined,
+                is BlockingOverlayState.ConfirmPermanentDeleteQuarantined,
+                -> current.copy(activeOverlay = BlockingOverlayState.None)
+                else -> current
             }
         }
     }
@@ -1165,6 +1190,20 @@ class BlockingViewModel(
             }
         }
     }
+
+    private fun clearSingleQuarantinedOverlayIfMatches(
+        overlay: BlockingOverlayState,
+        smsId: String,
+    ): BlockingOverlayState =
+        when (overlay) {
+            is BlockingOverlayState.ReviewingQuarantined ->
+                if (overlay.item.smsId == smsId) BlockingOverlayState.None else overlay
+            is BlockingOverlayState.ConfirmDeleteQuarantined ->
+                if (overlay.item.smsId == smsId) BlockingOverlayState.None else overlay
+            is BlockingOverlayState.ConfirmPermanentDeleteQuarantined ->
+                if (overlay.item.smsId == smsId) BlockingOverlayState.None else overlay
+            else -> overlay
+        }
 
     fun restoreQuarantinedMessage(item: QuarantinedMessageItem) {
         viewModelScope.launch {
@@ -1197,16 +1236,8 @@ class BlockingViewModel(
                         BlockingTextResource.Plain(R.string.blocking_status_restored)
                     }
                 _uiState.update { current ->
-                    val nextOverlay =
-                        when (val overlay = current.activeOverlay) {
-                            is BlockingOverlayState.ReviewingQuarantined ->
-                                if (overlay.item.smsId == item.smsId) BlockingOverlayState.None else overlay
-                            is BlockingOverlayState.ConfirmDeleteQuarantined ->
-                                if (overlay.item.smsId == item.smsId) BlockingOverlayState.None else overlay
-                            else -> overlay
-                        }
                     current.copy(
-                        activeOverlay = nextOverlay,
+                        activeOverlay = clearSingleQuarantinedOverlayIfMatches(current.activeOverlay, item.smsId),
                         statusBannerMessage = bannerText,
                         statusBannerRes = bannerRes,
                         statusBannerIsError = false,
@@ -1225,28 +1256,27 @@ class BlockingViewModel(
         }
     }
 
-    fun deleteQuarantinedMessage(item: QuarantinedMessageItem) {
+    fun deleteQuarantinedMessage(
+        item: QuarantinedMessageItem,
+        mode: QuarantineBatchDeleteMode = QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN,
+    ) {
         _uiState.update { current ->
-            val nextOverlay =
-                when (val overlay = current.activeOverlay) {
-                    is BlockingOverlayState.ReviewingQuarantined ->
-                        if (overlay.item.smsId == item.smsId) BlockingOverlayState.None else overlay
-                    is BlockingOverlayState.ConfirmDeleteQuarantined ->
-                        if (overlay.item.smsId == item.smsId) BlockingOverlayState.None else overlay
-                    else -> overlay
-                }
-            current.copy(activeOverlay = nextOverlay)
+            current.copy(
+                activeOverlay = clearSingleQuarantinedOverlayIfMatches(current.activeOverlay, item.smsId),
+            )
         }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    repository.deleteQuarantinedMessage(item.smsId)
+                    repository.deleteQuarantinedMessage(item.smsId, mode)
                 }
-            }.onSuccess {
-                _uiState.update {
-                    it.copy(
-                        statusBannerMessage = "Quarantined message deleted.",
-                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_status_quarantined_deleted),
+            }.onSuccess { result ->
+                val (bannerText, bannerRes) = formatBulkDeleteBanner(mode, result)
+                _uiState.update { state ->
+                    state.copy(
+                        selectedQuarantinedIds = state.selectedQuarantinedIds - item.smsId,
+                        statusBannerMessage = bannerText,
+                        statusBannerRes = bannerRes,
                         statusBannerIsError = false,
                     )
                 }
@@ -1255,7 +1285,7 @@ class BlockingViewModel(
                 _uiState.update {
                     it.copy(
                         statusBannerMessage =
-                            "Could not permanently delete message. Make sure this app is your default SMS app and try again.",
+                            "Could not remove quarantined message. Make sure this app is your default SMS app and try again.",
                         statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_delete_quarantined),
                         statusBannerIsError = true,
                     )

@@ -171,7 +171,11 @@ fun BlockingRoute(
         onRestoreQuarantinedMessage = viewModel::restoreQuarantinedMessage,
         onRequestDeleteQuarantinedMessage = viewModel::requestDeleteQuarantinedMessage,
         onDismissDeleteQuarantinedMessage = viewModel::dismissDeleteQuarantinedConfirmation,
-        onDeleteQuarantinedMessage = viewModel::deleteQuarantinedMessage,
+        onDeleteQuarantinedMessage = { item -> viewModel.deleteQuarantinedMessage(item) },
+        onRequestPermanentDeleteQuarantinedMessage = viewModel::requestPermanentDeleteQuarantinedMessage,
+        onConfirmPermanentDeleteQuarantinedMessage = { item ->
+            viewModel.deleteQuarantinedMessage(item, QuarantineBatchDeleteMode.DELETE_PERMANENTLY)
+        },
         onReportQuarantinedMessage = viewModel::reportQuarantinedMessageTo1909,
         onRetryQuarantinedLoad = viewModel::retryQuarantinedLoad,
         onToggleQuarantineUnknownSenders = { enabled ->
@@ -272,6 +276,8 @@ fun BlockingScreen(
     onSelectBlocklistImportMode: (BlocklistImportMode) -> Unit = {},
     onConfirmBlocklistImport: () -> Unit = {},
     onDismissBlocklistImport: () -> Unit = {},
+    onRequestPermanentDeleteQuarantinedMessage: () -> Unit = {},
+    onConfirmPermanentDeleteQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -519,6 +525,8 @@ fun BlockingScreen(
             onConfirmDeleteRule = { rule -> onRemoveRule(rule.ruleId) },
             onDismissDeleteRule = onDismissRemoveRule,
             onConfirmDeleteQuarantined = onDeleteQuarantinedMessage,
+            onRequestPermanentDeleteQuarantined = onRequestPermanentDeleteQuarantinedMessage,
+            onConfirmPermanentDeleteQuarantined = onConfirmPermanentDeleteQuarantinedMessage,
             onDismissDeleteQuarantined = onDismissDeleteQuarantinedMessage,
             onRequestPermanentBulkDeleteQuarantined = onRequestPermanentBulkDeleteQuarantined,
             onConfirmBulkDeleteQuarantined = onConfirmBulkDeleteQuarantined,
@@ -550,6 +558,8 @@ private fun BlockingOverlays(
     onConfirmDeleteRule: (BlockRuleItem) -> Unit,
     onDismissDeleteRule: () -> Unit,
     onConfirmDeleteQuarantined: (QuarantinedMessageItem) -> Unit,
+    onRequestPermanentDeleteQuarantined: () -> Unit,
+    onConfirmPermanentDeleteQuarantined: (QuarantinedMessageItem) -> Unit,
     onDismissDeleteQuarantined: () -> Unit,
     onRequestPermanentBulkDeleteQuarantined: () -> Unit,
     onConfirmBulkDeleteQuarantined: (QuarantineBatchDeleteMode) -> Unit,
@@ -614,7 +624,17 @@ private fun BlockingOverlays(
             val item = activeOverlay.item
             ConfirmDeleteQuarantinedDialog(
                 item = item,
-                onConfirm = { onConfirmDeleteQuarantined(item) },
+                onMoveToRecycleBin = { onConfirmDeleteQuarantined(item) },
+                onRequestPermanentDelete = onRequestPermanentDeleteQuarantined,
+                onDismiss = onDismissDeleteQuarantined,
+            )
+        }
+
+        is BlockingOverlayState.ConfirmPermanentDeleteQuarantined -> {
+            val item = activeOverlay.item
+            ConfirmPermanentDeleteQuarantinedDialog(
+                item = item,
+                onConfirmPermanentDelete = { onConfirmPermanentDeleteQuarantined(item) },
                 onDismiss = onDismissDeleteQuarantined,
             )
         }

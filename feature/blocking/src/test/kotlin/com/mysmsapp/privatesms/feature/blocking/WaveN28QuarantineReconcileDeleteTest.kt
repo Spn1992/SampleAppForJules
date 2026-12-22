@@ -264,7 +264,7 @@ class WaveN28QuarantineReconcileDeleteTest {
     }
 
     @Test
-    fun deleteQuarantinedMessage_reconcilesUnindexedSpamAndPurgesFromProvider() =
+    fun deleteQuarantinedMessage_defaultsToMoveToRecycleBinAndReconcilesUnindexedSpam() =
         runBlocking {
             val gateway = FakeTelephonyProviderGateway()
             val reconciledUris = mutableListOf<String>()
@@ -290,14 +290,61 @@ class WaveN28QuarantineReconcileDeleteTest {
             assertNull(database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, 501L))
 
             val repository = createRepository(gateway, recordedReconciledUris = reconciledUris)
-            repository.deleteQuarantinedMessage("sms:501")
+            val result = repository.deleteQuarantinedMessage("sms:501")
 
             assertEquals(listOf("content://sms/501"), reconciledUris)
+            assertEquals(
+                BatchDeleteResult(
+                    affectedCount = 1,
+                    movedToRecycleBinCount = 1,
+                    permanentlyDeletedCount = 0,
+                    orphanedCount = 0,
+                ),
+                result,
+            )
             assertEquals(listOf(501L), gateway.deletedSmsIds)
             assertNull(gateway.readSmsEnvelope(501L))
             assertNotNull(gateway.readSmsEnvelope(502L))
-            assertNull(database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, 501L))
+            val trashedMetas = database.vaultTrashDao().getMessagesByState(MessageStorageState.TRASH_OWNED)
+            assertEquals(1, trashedMetas.size)
+            assertEquals("VM-UNINDEXED-P", trashedMetas.single().address)
             assertNull(database.passbookDao().getSmsById("sms:501"))
+        }
+
+    @Test
+    fun deleteQuarantinedMessage_deletePermanently_reconcilesUnindexedSpamAndPurgesFromProvider() =
+        runBlocking {
+            val gateway = FakeTelephonyProviderGateway()
+            val reconciledUris = mutableListOf<String>()
+            seedUnindexedProviderSpamSms(
+                providerGateway = gateway,
+                providerId = 503L,
+                sender = "VM-UNINDEXED-PERM-P",
+                body = "Unindexed permanent delete spam",
+            )
+            assertNull(database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, 503L))
+
+            val repository = createRepository(gateway, recordedReconciledUris = reconciledUris)
+            val result =
+                repository.deleteQuarantinedMessage(
+                    smsId = "sms:503",
+                    mode = QuarantineBatchDeleteMode.DELETE_PERMANENTLY,
+                )
+
+            assertEquals(listOf("content://sms/503"), reconciledUris)
+            assertEquals(
+                BatchDeleteResult(
+                    affectedCount = 1,
+                    movedToRecycleBinCount = 0,
+                    permanentlyDeletedCount = 1,
+                    orphanedCount = 0,
+                ),
+                result,
+            )
+            assertEquals(listOf(503L), gateway.deletedSmsIds)
+            assertNull(gateway.readSmsEnvelope(503L))
+            assertNull(database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, 503L))
+            assertNull(database.passbookDao().getSmsById("sms:503"))
         }
 
     @Test
