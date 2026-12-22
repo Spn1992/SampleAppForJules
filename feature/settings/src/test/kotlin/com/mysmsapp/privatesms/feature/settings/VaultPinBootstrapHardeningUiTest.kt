@@ -281,8 +281,6 @@ class VaultPinBootstrapHardeningUiTest {
     ) : VaultTrashDao by delegate {
         override fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>> = emptyFlow()
 
-        override fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>> = emptyFlow()
-
         override fun observeVaultTrashInventoryMetrics(): Flow<VaultTrashInventoryMetrics> = emptyFlow()
     }
 }

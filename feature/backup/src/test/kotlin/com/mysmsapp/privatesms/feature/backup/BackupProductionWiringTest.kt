@@ -63,6 +63,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -1055,7 +1056,12 @@ class BackupProductionWiringTest {
                 assertEquals("Travel", draftAudit!!.category)
                 assertEquals("FLIGHT", draftAudit.labelsCsv)
 
-                val reminders = reopenedDb.reminderDao().getAllReminders()
+                val reminders =
+                    reopenedDb
+                        .reminderScheduleDao()
+                        .observeAllRemindersWithSchedules()
+                        .first()
+                        .map { it.reminder }
                 assertEquals(1, reminders.size)
                 assertEquals("rem-bill-1", reminders.first().reminderId)
                 assertEquals("Pay HDFC Credit Card Bill", reminders.first().title)
