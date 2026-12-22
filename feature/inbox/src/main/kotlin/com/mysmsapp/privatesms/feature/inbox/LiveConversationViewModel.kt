@@ -83,10 +83,13 @@ import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.StrictMmsAttachmentBatchResult
 import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.loadDraftMmsAttachmentsStrict
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
@@ -100,8 +103,6 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledMmsAttachmentStagingException
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
-import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
-import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThresholdResolver
 import com.mysmsapp.privatesms.feature.compose.SharedSchedulePresetValidator
 import com.mysmsapp.privatesms.feature.compose.calculateDraftMmsBudgetOrNull
 import com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures
@@ -216,6 +217,7 @@ class LiveConversationViewModel(
     private val threadSearchIndexedPageLimit: Int = BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT,
     private val threadSearchMaxIndexedPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_INDEXED_PAGES,
     private val threadSearchMaxTelephonyPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_TELEPHONY_SCAN_PAGES,
+    private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -247,6 +249,7 @@ class LiveConversationViewModel(
         mmsSmsManagerGateway: MmsSmsManagerGateway,
         boundedMessageQueryDao: BoundedMessageQueryDao,
         trustedSenderDao: TrustedSenderDao,
+        outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -277,6 +280,7 @@ class LiveConversationViewModel(
         boundedMessageQueryDao = boundedMessageQueryDao,
         trustedSenderDao = trustedSenderDao,
         threadSearchDebounceMs = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
+        outgoingSendModeCoordinator = outgoingSendModeCoordinator,
     )
 
     private var observeJob: Job? = null
@@ -422,9 +426,19 @@ class LiveConversationViewModel(
     private val _replyDraftState = MutableStateFlow(ConversationReplyDraftState())
     val replyDraftState: StateFlow<ConversationReplyDraftState> = _replyDraftState.asStateFlow()
 
+    private val effectiveSendModeCoordinator: OutgoingSendModeCoordinator =
+        outgoingSendModeCoordinator
+            ?: OutgoingSendModeCoordinator(
+                appMetadataDao = appMetadataDao,
+                carrierConfigResolver =
+                    mmsCarrierConfigResolver
+                        ?: mmsSmsManagerGateway?.let(::AndroidMmsCarrierConfigResolver),
+            )
+
     init {
         loadSignatureSettings()
         observeSmsSendDelaySetting()
+        observeOutgoingSendModeSetting()
         customFolderDao?.let { dao ->
             viewModelScope.launch {
                 dao
@@ -450,6 +464,21 @@ class LiveConversationViewModel(
                 .collect { delaySeconds ->
                     _uiState.update { current ->
                         current.copy(smsSendDelaySeconds = delaySeconds)
+                    }
+                }
+        }
+    }
+
+    private fun observeOutgoingSendModeSetting() {
+        viewModelScope.launch {
+            effectiveSendModeCoordinator
+                .observePreferences()
+                .flowOn(ioDispatcher)
+                .collect { preferences ->
+                    _uiState.update { current ->
+                        current.copy(
+                            outgoingSendMode = current.outgoingSendMode.copy(preferences = preferences),
+                        )
                     }
                 }
         }
@@ -1682,11 +1711,8 @@ class LiveConversationViewModel(
         return selfNumbers
     }
 
-    private fun resolveCarrierGroupMmsEnabled(subscriptionId: Int): Boolean {
-        val resolver = mmsCarrierConfigResolver ?: return true
-        val effectiveSubId = if (subscriptionId >= 0) subscriptionId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-        return runCatching { resolver.resolveForSubscription(effectiveSubId).groupMmsEnabled }.getOrDefault(true)
-    }
+    private fun resolveCarrierGroupMmsEnabled(subscriptionId: Int): Boolean =
+        effectiveSendModeCoordinator.resolveCarrierConfig(subscriptionId).groupMmsEnabled
 
     private suspend fun evaluateThreadRecordsDelta(
         threadRecords: List<ThreadSmsRecord>,
@@ -1990,7 +2016,8 @@ class LiveConversationViewModel(
         val sims: List<ActiveSimSlot>,
         val roleHeld: Boolean,
         val persistedSimSignatures: Map<Int, String>,
-        val smsToMmsThreshold: CarrierSmsToMmsThreshold,
+        val effectiveSubId: Int,
+        val carrierConfig: MmsCarrierConfig,
     )
 
     private fun refreshSimAndRoleStateInternal(expectedGeneration: Long) {
@@ -2010,20 +2037,15 @@ class LiveConversationViewModel(
                                 persistedThreadSubscriptionId = persistedThreadSubscriptionId,
                                 threadRecords = loadedThreadRecords,
                             )
-                        val effectiveSubId =
-                            if (preferredSubId >= 0) preferredSubId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-                        val threshold =
-                            if (mmsSmsManagerGateway != null) {
-                                CarrierSmsToMmsThresholdResolver.resolve(mmsSmsManagerGateway, effectiveSubId)
-                            } else {
-                                _uiState.value.smsToMmsThreshold
-                            }
+                        val effectiveSubId = OutgoingSendModeCoordinator.normalizeSubscriptionId(preferredSubId)
+                        val carrierConfig = effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId)
                         SimRoleRefreshSnapshot(
                             hasPerm = perm,
                             sims = activeSims,
                             roleHeld = held,
                             persistedSimSignatures = simSigs,
-                            smsToMmsThreshold = threshold,
+                            effectiveSubId = effectiveSubId,
+                            carrierConfig = carrierConfig,
                         )
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
@@ -2034,7 +2056,13 @@ class LiveConversationViewModel(
                             hasPerm = refreshed.hasPerm,
                             sims = refreshed.sims,
                             roleHeld = refreshed.roleHeld,
-                        ).copy(smsToMmsThreshold = refreshed.smsToMmsThreshold)
+                        ).copy(
+                            outgoingSendMode =
+                                current.outgoingSendMode.copy(
+                                    subscriptionId = refreshed.effectiveSubId,
+                                    carrierConfig = refreshed.carrierConfig,
+                                ),
+                        )
                     if (refreshed.persistedSimSignatures.isEmpty()) {
                         next
                     } else {
@@ -2839,7 +2867,8 @@ class LiveConversationViewModel(
             snapshot.isGroupMmsThread ||
                 resolvedRecipients.size > 1 ||
                 snapshot.pendingAttachments.isNotEmpty() ||
-                normalizedSubject != null
+                normalizedSubject != null ||
+                isLongSmsAutoMmsReply(snapshot, draft, normalizedSubject)
 
         _uiState.update {
             it.copy(
@@ -3041,17 +3070,20 @@ class LiveConversationViewModel(
             )
         }
         recalculateMmsBudget()
-        if (mmsSmsManagerGateway != null) {
-            val effectiveSubId =
-                if (subscriptionId >= 0) subscriptionId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-            viewModelScope.launch {
-                val threshold =
-                    withContext(ioDispatcher) {
-                        CarrierSmsToMmsThresholdResolver.resolve(mmsSmsManagerGateway, effectiveSubId)
-                    }
-                _uiState.update { current ->
-                    current.copy(smsToMmsThreshold = threshold)
+        val effectiveSubId = OutgoingSendModeCoordinator.normalizeSubscriptionId(subscriptionId)
+        viewModelScope.launch {
+            val carrierConfig =
+                withContext(ioDispatcher) {
+                    effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId)
                 }
+            _uiState.update { current ->
+                current.copy(
+                    outgoingSendMode =
+                        current.outgoingSendMode.copy(
+                            subscriptionId = effectiveSubId,
+                            carrierConfig = carrierConfig,
+                        ),
+                )
             }
         }
         if (subscriptionId >= 0) {
@@ -3554,7 +3586,7 @@ class LiveConversationViewModel(
                 simpleCharactersEnabled = snapshot.simpleCharactersEnabled,
                 isMms = false,
             )
-        return snapshot.smsToMmsThreshold.exceedsThreshold(smsCandidate)
+        return snapshot.outgoingSendMode.evaluateLongSms(smsCandidate).shouldConvertToMms
     }
 
     @Suppress("CyclomaticComplexMethod")

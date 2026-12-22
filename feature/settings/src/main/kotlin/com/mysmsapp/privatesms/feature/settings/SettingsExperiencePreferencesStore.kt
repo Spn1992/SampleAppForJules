@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeContract
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -81,15 +82,16 @@ enum class SwipeActionUiOption(
 enum class LongSmsToMmsModeOption(
     val storageValue: String,
 ) {
-    CARRIER_DEFAULT(storageValue = "CARRIER_DEFAULT"),
-    CUSTOM_THRESHOLD(storageValue = "CUSTOM_THRESHOLD"),
-    ALWAYS_SMS(storageValue = "ALWAYS_SMS"),
+    CARRIER_DEFAULT(storageValue = OutgoingSendModeContract.LONG_SMS_MODE_CARRIER_DEFAULT),
+    CUSTOM_THRESHOLD(storageValue = OutgoingSendModeContract.LONG_SMS_MODE_CUSTOM_THRESHOLD),
+    ALWAYS_SMS(storageValue = OutgoingSendModeContract.LONG_SMS_MODE_ALWAYS_SMS),
     ;
 
     companion object {
-        fun fromStorageValue(raw: String?): LongSmsToMmsModeOption =
-            entries.firstOrNull { it.storageValue.equals(raw, ignoreCase = true) }
-                ?: CARRIER_DEFAULT
+        fun fromStorageValue(raw: String?): LongSmsToMmsModeOption {
+            val normalized = OutgoingSendModeContract.normalizeLongSmsToMmsModeStorageValue(raw)
+            return entries.firstOrNull { it.storageValue == normalized } ?: CARRIER_DEFAULT
+        }
     }
 }
 
@@ -340,8 +342,9 @@ class SettingsExperiencePreferencesStore
             const val KEY_CHAT_FONT_SIZE = "chat_font_size_option"
             const val KEY_CHAT_FONT_SCALE = "chat_font_scale"
             const val KEY_SIMPLE_CHARACTERS_ENABLED = "sms_simple_characters_enabled"
-            const val KEY_LONG_SMS_TO_MMS_MODE = "long_sms_to_mms_mode"
-            const val KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = "long_sms_to_mms_custom_threshold"
+            const val KEY_LONG_SMS_TO_MMS_MODE = OutgoingSendModeContract.KEY_LONG_SMS_TO_MMS_MODE
+            const val KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
+                OutgoingSendModeContract.KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD
             const val KEY_SMS_SEND_DELAY_SECONDS = "sms_send_delay_seconds"
             const val KEY_SWIPE_LEFT_OVERRIDE = "inbox_swipe_left_override"
             const val KEY_SWIPE_RIGHT_OVERRIDE = "inbox_swipe_right_override"
@@ -372,16 +375,15 @@ class SettingsExperiencePreferencesStore
                 )
             const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
             const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
-            const val MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = 2
-            const val MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = 10
-            const val DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = 4
+            const val MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
+                OutgoingSendModeContract.MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD
+            const val MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
+                OutgoingSendModeContract.MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD
+            const val DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
+                OutgoingSendModeContract.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD
             val LONG_SMS_TO_MMS_PRESET_THRESHOLDS: List<Int> = listOf(3, 4, 5, 7)
 
-            fun normalizeCustomThreshold(raw: Int): Int =
-                raw.coerceIn(
-                    MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
-                    MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
-                )
+            fun normalizeCustomThreshold(raw: Int): Int = OutgoingSendModeContract.normalizeLongSmsToMmsCustomThreshold(raw)
 
             fun normalizeRepeatUnreadIntervalMinutes(raw: Int): Int =
                 if (raw <= 0) {

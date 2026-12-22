@@ -218,9 +218,11 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionReason
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsDecision
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeSnapshot
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
-import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
 import com.mysmsapp.privatesms.feature.compose.MMS_SUBJECT_MAX_LENGTH
 import com.mysmsapp.privatesms.feature.compose.SmsSegmentWarningLevel
 import com.mysmsapp.privatesms.feature.compose.normalizeMmsSubjectForSend
@@ -401,7 +403,7 @@ data class ConversationMoveUiState(
     val replySubject: String = "",
     val activeQuotedReply: QuotedReplyTarget? = null,
     val isSubjectFieldVisible: Boolean = false,
-    val smsToMmsThreshold: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold.None,
+    val outgoingSendMode: OutgoingSendModeSnapshot = OutgoingSendModeSnapshot(),
     val forceSmsForLongDraft: Boolean = false,
     val isDraftSaved: Boolean = false,
     val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
@@ -2863,7 +2865,7 @@ fun ConversationMoveRuleScreen(
                 fallbackSubject = state.replySubject,
                 isSubjectFieldVisible = state.isSubjectFieldVisible,
                 onSubjectChanged = state.actionBridge?.onSubjectChanged,
-                smsToMmsThreshold = state.smsToMmsThreshold,
+                outgoingSendMode = state.outgoingSendMode,
                 forceSmsForLongDraft = state.forceSmsForLongDraft,
                 onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
                 quotedReplyTarget = effectiveQuotedReply,
@@ -6351,9 +6353,18 @@ private fun ConversationSimpleCharactersChip(
 }
 
 @Composable
-private fun ConversationLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
+internal fun ConversationLongSmsAutoMmsRow(
+    decision: LongSmsToMmsDecision? = null,
+    onSendAsSmsClick: (() -> Unit)?,
+) {
     val colors = MaterialTheme.colorScheme
     val sendAsSmsCd = stringResource(R.string.inbox_send_as_sms_override_cd)
+    val noteText =
+        if (decision != null) {
+            resolveConversationLongSmsAutoMmsNote(decision)
+        } else {
+            stringResource(R.string.inbox_long_sms_auto_mms_note)
+        }
     FlowRow(
         modifier =
             Modifier
@@ -6364,7 +6375,7 @@ private fun ConversationLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = stringResource(R.string.inbox_long_sms_auto_mms_note),
+            text = noteText,
             style = MaterialTheme.typography.labelMedium,
             color = colors.onSurfaceVariant,
             modifier =
@@ -6388,6 +6399,21 @@ private fun ConversationLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun resolveConversationLongSmsAutoMmsNote(decision: LongSmsToMmsDecision): String {
+    val segmentLimit = decision.effectiveSegmentThreshold
+    val lengthLimit = decision.effectiveTextLengthThreshold
+    return when {
+        decision.reason == LongSmsToMmsConversionReason.CUSTOM_SEGMENT_THRESHOLD && segmentLimit != null ->
+            pluralStringResource(R.plurals.inbox_long_sms_auto_mms_custom_segment_note, segmentLimit, segmentLimit)
+        decision.reason == LongSmsToMmsConversionReason.CARRIER_SEGMENT_THRESHOLD && segmentLimit != null ->
+            pluralStringResource(R.plurals.inbox_long_sms_auto_mms_carrier_segment_note, segmentLimit, segmentLimit)
+        decision.reason == LongSmsToMmsConversionReason.CARRIER_TEXT_LENGTH_THRESHOLD && lengthLimit != null ->
+            pluralStringResource(R.plurals.inbox_long_sms_auto_mms_carrier_length_note, lengthLimit, lengthLimit)
+        else -> stringResource(R.string.inbox_long_sms_auto_mms_note)
     }
 }
 
@@ -6494,7 +6520,7 @@ private fun ConversationReplyBar(
     fallbackSubject: String = "",
     isSubjectFieldVisible: Boolean = false,
     onSubjectChanged: ((String) -> Unit)? = null,
-    smsToMmsThreshold: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold.None,
+    outgoingSendMode: OutgoingSendModeSnapshot = OutgoingSendModeSnapshot(),
     forceSmsForLongDraft: Boolean = false,
     onForceSmsForLongDraft: (() -> Unit)? = null,
     quotedReplyTarget: QuotedReplyTarget? = null,
@@ -6523,12 +6549,16 @@ private fun ConversationReplyBar(
                 isMms = false,
             )
         }
+    val longSmsDecision =
+        remember(smsCandidateForThreshold, outgoingSendMode) {
+            outgoingSendMode.evaluateLongSms(smsCandidateForThreshold)
+        }
     val isLongSmsAutoMms =
         !isGroupMmsThread &&
             pendingAttachments.isEmpty() &&
             !hasSubject &&
             !forceSmsForLongDraft &&
-            smsToMmsThreshold.exceedsThreshold(smsCandidateForThreshold)
+            longSmsDecision.shouldConvertToMms
     val handleVoiceTypingClick =
         rememberReplyBarVoiceTypingClick(
             draft = draft,
@@ -6638,6 +6668,7 @@ private fun ConversationReplyBar(
 
                 if (isLongSmsAutoMms) {
                     ConversationLongSmsAutoMmsRow(
+                        decision = longSmsDecision,
                         onSendAsSmsClick = onForceSmsForLongDraft,
                     )
                 }

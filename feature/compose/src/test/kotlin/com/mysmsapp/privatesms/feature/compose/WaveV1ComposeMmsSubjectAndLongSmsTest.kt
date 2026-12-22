@@ -37,6 +37,8 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsPolicy
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
@@ -154,40 +156,47 @@ class WaveV1ComposeMmsSubjectAndLongSmsTest {
 
     @Test
     fun carrierThresholdResolver_normalizesMissingOrNonPositiveValuesAndDetectsThresholds() {
-        val empty = CarrierSmsToMmsThresholdResolver.fromCarrierConfigBundle(null)
-        assertEquals(CarrierSmsToMmsThreshold.None, empty)
-        assertFalse(empty.isEnabled)
-        assertFalse(empty.exceedsThreshold("A".repeat(1000)))
+        val empty = MmsCarrierConfig.fromCarrierBundle(subscriptionId = 1, bundle = null)
+        assertEquals(MmsCarrierConfig.DISABLED_SMS_TO_MMS_THRESHOLD, empty.smsToMmsTextThreshold)
+        assertEquals(MmsCarrierConfig.DISABLED_SMS_TO_MMS_THRESHOLD, empty.smsToMmsTextLengthThreshold)
+        assertFalse(LongSmsToMmsPolicy.evaluate("A".repeat(1000), empty).shouldConvertToMms)
 
         val nonPositiveBundle =
             Bundle().apply {
                 putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD, 0)
                 putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_LENGTH_THRESHOLD, -5)
             }
-        assertEquals(
-            CarrierSmsToMmsThreshold.None,
-            CarrierSmsToMmsThresholdResolver.fromCarrierConfigBundle(nonPositiveBundle),
-        )
+        val nonPositive = MmsCarrierConfig.fromCarrierBundle(subscriptionId = 1, bundle = nonPositiveBundle)
+        assertEquals(MmsCarrierConfig.DISABLED_SMS_TO_MMS_THRESHOLD, nonPositive.smsToMmsTextThreshold)
+        assertEquals(MmsCarrierConfig.DISABLED_SMS_TO_MMS_THRESHOLD, nonPositive.smsToMmsTextLengthThreshold)
 
         val partThresholdBundle =
             Bundle().apply {
                 putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD, 2)
                 putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_LENGTH_THRESHOLD, -1)
             }
-        val partThreshold = CarrierSmsToMmsThresholdResolver.fromCarrierConfigBundle(partThresholdBundle)
-        assertEquals(2, partThreshold.textThresholdParts)
-        assertEquals(-1, partThreshold.textLengthThresholdChars)
-        assertFalse(partThreshold.exceedsThreshold("A".repeat(160)))
-        assertTrue(partThreshold.exceedsThreshold("A".repeat(161)))
+        val partThreshold = MmsCarrierConfig.fromCarrierBundle(subscriptionId = 1, bundle = partThresholdBundle)
+        assertEquals(2, partThreshold.smsToMmsTextThreshold)
+        assertEquals(-1, partThreshold.smsToMmsTextLengthThreshold)
+        assertFalse(
+            LongSmsToMmsPolicy
+                .evaluate("A".repeat(160), partThreshold, LongSmsToMmsConversionMode.CarrierDefault)
+                .shouldConvertToMms,
+        )
+        assertTrue(
+            LongSmsToMmsPolicy
+                .evaluate("A".repeat(161), partThreshold, LongSmsToMmsConversionMode.CarrierDefault)
+                .shouldConvertToMms,
+        )
 
         val lengthThresholdBundle =
             Bundle().apply {
                 putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD, -1)
                 putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_LENGTH_THRESHOLD, 120)
             }
-        val lengthThreshold = CarrierSmsToMmsThresholdResolver.fromCarrierConfigBundle(lengthThresholdBundle)
-        assertFalse(lengthThreshold.exceedsThreshold("A".repeat(119)))
-        assertTrue(lengthThreshold.exceedsThreshold("A".repeat(120)))
+        val lengthThreshold = MmsCarrierConfig.fromCarrierBundle(subscriptionId = 1, bundle = lengthThresholdBundle)
+        assertFalse(LongSmsToMmsPolicy.evaluate("A".repeat(119), lengthThreshold).shouldConvertToMms)
+        assertTrue(LongSmsToMmsPolicy.evaluate("A".repeat(120), lengthThreshold).shouldConvertToMms)
     }
 
     @Test
@@ -472,10 +481,11 @@ class WaveV1ComposeMmsSubjectAndLongSmsTest {
         val carrierConfigResolver =
             object : MmsCarrierConfigResolver {
                 override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig =
-                    MmsCarrierConfig(
-                        subscriptionId = subscriptionId,
-                        maxMessageSizeBytes = 307_200,
-                    )
+                    MmsCarrierConfig
+                        .fromCarrierBundle(
+                            subscriptionId = subscriptionId,
+                            bundle = carrierConfigBundle,
+                        ).copy(maxMessageSizeBytes = 307_200)
             }
         val mmsGateway =
             object : MmsSmsManagerGateway {

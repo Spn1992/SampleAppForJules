@@ -83,6 +83,18 @@
     <string name="inbox_reply_mms_status">MMS</string>
     <string name="inbox_schedule_subject_unsupported">Scheduled send isn\'t supported when an MMS subject is added.</string>
     <string name="inbox_long_sms_auto_mms_note">Long message will send as MMS.</string>
+    <plurals name="inbox_long_sms_auto_mms_carrier_segment_note">
+        <item quantity="one">Long message will send as MMS (carrier %1$d-message limit).</item>
+        <item quantity="other">Long message will send as MMS (carrier %1$d-message limit).</item>
+    </plurals>
+    <plurals name="inbox_long_sms_auto_mms_carrier_length_note">
+        <item quantity="one">Long message will send as MMS (carrier %1$d-character limit).</item>
+        <item quantity="other">Long message will send as MMS (carrier %1$d-character limit).</item>
+    </plurals>
+    <plurals name="inbox_long_sms_auto_mms_custom_segment_note">
+        <item quantity="one">Long message will send as MMS (custom %1$d-message limit).</item>
+        <item quantity="other">Long message will send as MMS (custom %1$d-message limit).</item>
+    </plurals>
     <string name="inbox_send_as_sms_override_cta">Send as SMS</string>
     <string name="inbox_send_as_sms_override_cd">Send as SMS instead of MMS</string>
     <string name="inbox_message_details_sim">SIM</string>
