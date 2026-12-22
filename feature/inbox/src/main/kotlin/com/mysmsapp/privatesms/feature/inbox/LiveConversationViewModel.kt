@@ -2471,6 +2471,13 @@ class LiveConversationViewModel(
         _uiState.update { it.copy(mmsStatusMessage = resolveText(resId, fallback)) }
     }
 
+    private fun canSaveEmptyScheduledBody(scheduleUuid: String): Boolean {
+        val matchingScheduled =
+            _uiState.value.pendingScheduledMessages.firstOrNull { it.scheduleUuid == scheduleUuid }
+        return matchingScheduled != null &&
+            (matchingScheduled.attachmentCount > 0 || !matchingScheduled.mmsSubject.isNullOrBlank())
+    }
+
     fun onEditScheduledMessage(
         scheduleUuid: String,
         updatedBody: String,
@@ -2480,7 +2487,10 @@ class LiveConversationViewModel(
         updateRecurrenceRule: Boolean = false,
     ) {
         val trimmedBody = updatedBody.trim()
-        if (trimmedBody.isEmpty()) return
+        if (trimmedBody.isEmpty() && !canSaveEmptyScheduledBody(scheduleUuid)) {
+            postScheduleStatusError(R.string.inbox_inline_scheduled_edit_empty_error, "Enter a message before saving.")
+            return
+        }
         if (!ScheduleSendTimeCalculator.isFutureTimestamp(updatedEpochMillis, nowEpochMillis)) {
             postScheduleStatusError(R.string.inbox_schedule_future_time_error, "Choose a future date and time")
             return
