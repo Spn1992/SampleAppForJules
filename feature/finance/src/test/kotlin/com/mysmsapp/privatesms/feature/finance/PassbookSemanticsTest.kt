@@ -188,7 +188,9 @@ class PassbookSemanticsTest {
         assertTrue("Spend bar description must include 40%: $barDescription", barDescription.contains("40%"))
         assertTrue("Spend bar description must include ₹400: $barDescription", barDescription.contains("₹400"))
 
-        // Mandate row exposes Role.Button + onClickLabel
+        // Switch to Budgets & Bills tab: mandate row exposes Role.Button + onClickLabel
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
         val mandateRow = composeRule.onNodeWithTag("mandate_row_SMS-M1")
         mandateRow.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         assertEquals(
@@ -196,7 +198,9 @@ class PassbookSemanticsTest {
             mandateRow.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
         )
 
-        // Transaction row exposes Role.Button + onClickLabel
+        // Switch to Activity tab: transaction row exposes Role.Button + onClickLabel
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         val txnRow = composeRule.onNodeWithTag("txn_row_SMS-T1")
         txnRow.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         assertEquals(
@@ -346,6 +350,8 @@ class PassbookSemanticsTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("txn_row_SMS-0").assertIsDisplayed()
         // Far offscreen item is not eagerly composed in LazyColumn
         composeRule.onNodeWithTag("txn_row_SMS-59").assertDoesNotExist()

@@ -186,32 +186,54 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
         composeRule.waitForIdle()
 
         assertAnalyticsDrillDownToggles(
+            sourceTabTag = PassbookTabTestTags.OVERVIEW_TAB,
+            cardKey = "category_spend_breakdown",
             rowTag = PassbookAnalyticsTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING),
             activeChipTag = PassbookActiveFiltersTestTags.CATEGORY_CHIP,
         )
         assertAnalyticsDrillDownToggles(
+            sourceTabTag = PassbookTabTestTags.OVERVIEW_TAB,
+            cardKey = "top_merchants_card",
             rowTag = PassbookAnalyticsTestTags.merchantRow(0),
             activeChipTag = PassbookActiveFiltersTestTags.MERCHANT_CHIP,
         )
         assertAnalyticsDrillDownToggles(
+            sourceTabTag = PassbookTabTestTags.OVERVIEW_TAB,
+            cardKey = "spend_trends_card",
             rowTag = PassbookAnalyticsTestTags.trendMonthRow(firstTrendMonth.yearMonth.toString()),
             activeChipTag = PassbookActiveFiltersTestTags.TREND_MONTH_CHIP,
         )
         assertAnalyticsDrillDownToggles(
+            sourceTabTag = PassbookTabTestTags.BUDGETS_BILLS_TAB,
+            cardKey = "recurring_bills_card",
             rowTag = PassbookAnalyticsTestTags.recurringBillRow(0),
             activeChipTag = PassbookActiveFiltersTestTags.RECURRING_BILL_CHIP,
         )
     }
 
     private fun assertAnalyticsDrillDownToggles(
+        sourceTabTag: String,
+        cardKey: String,
         rowTag: String,
         activeChipTag: String,
     ) {
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
+        composeRule.onNodeWithTag(sourceTabTag).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(cardKey)
         composeRule.onNodeWithTag(rowTag).performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).assertIsSelected()
         composeRule.onNodeWithTag(activeChipTag).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
+        composeRule.onNodeWithTag(sourceTabTag).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(cardKey)
         composeRule.onNodeWithTag(rowTag).performScrollTo().assertIsSelected()
         composeRule.onNodeWithTag(rowTag).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("passbook_tab_bar")
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.ACTIVE_FILTERS_ROW).assertDoesNotExist()
     }
@@ -272,6 +294,9 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
                 )
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
 
         // Apply category + search that still match Swiggy (non-empty results!)

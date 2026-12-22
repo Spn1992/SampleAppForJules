@@ -1469,18 +1469,21 @@ data class PassbookUiState(
     val hasActiveAmountFilter: Boolean
         get() = minAmountPaise != null || maxAmountPaise != null
 
-    val hasActiveActivityFilters: Boolean
+    val activeActivityFilterCount: Int
         get() =
-            selectedAccountId != null ||
-                searchQuery.isNotBlank() ||
-                directionFilter != PassbookDirectionFilter.ALL ||
-                selectedCurrencyCode != null ||
-                effectiveSelectedCategoryKey != null ||
-                selectedMerchantKey != null ||
-                selectedTrendYearMonth != null ||
-                selectedRecurringMerchantKey != null ||
-                hasActiveAmountFilter ||
-                periodScope is PassbookPeriodScope.CustomRange
+            (if (selectedAccountId != null) 1 else 0) +
+                (if (searchQuery.isNotBlank()) 1 else 0) +
+                (if (directionFilter != PassbookDirectionFilter.ALL) 1 else 0) +
+                (if (selectedCurrencyCode != null) 1 else 0) +
+                (if (effectiveSelectedCategoryKey != null) 1 else 0) +
+                (if (selectedMerchantKey != null) 1 else 0) +
+                (if (selectedTrendYearMonth != null) 1 else 0) +
+                (if (selectedRecurringMerchantKey != null) 1 else 0) +
+                (if (hasActiveAmountFilter) 1 else 0) +
+                (if (periodScope is PassbookPeriodScope.CustomRange) 1 else 0)
+
+    val hasActiveActivityFilters: Boolean
+        get() = activeActivityFilterCount > 0
 
     val filteredSettledActivity: List<FinancialTransaction>
         get() = derivedCache.filteredSettledActivity(this)

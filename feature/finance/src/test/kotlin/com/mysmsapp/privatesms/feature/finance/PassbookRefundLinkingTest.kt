@@ -449,7 +449,9 @@ class PassbookRefundLinkingTest {
         composeRule.waitForIdle()
         ShadowLooper.idleMainLooper()
 
-        // Tap 1: open Swiggy refund detail sheet
+        // Switch to Activity tab and tap Swiggy refund row
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("txn_row_sms-g34-refund"))

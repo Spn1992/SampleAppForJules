@@ -199,6 +199,7 @@ class WaveD10FinanceFixesTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun manualCashCategoryConsistency_syncsBetweenDetailOverlayEditorAndAutoReset() {
         val localStore = InMemoryPassbookLocalMetadataStore()
         val categoryStore = InMemoryPassbookCategoryOverrideStore()
@@ -214,7 +215,9 @@ class WaveD10FinanceFixesTest {
         vm.upsertManualCashExpense(initialExpense)
         renderPassbook(vm)
 
-        // Open detail overlay and change category from TRAVEL to SHOPPING (buffered until explicit save)
+        // Switch to Activity tab, open detail overlay and change category from TRAVEL to SHOPPING
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("txn_row_manual_cash_cat_1"))
@@ -285,7 +288,9 @@ class WaveD10FinanceFixesTest {
         )
         renderPassbook(vm)
 
-        // Verify DatePicker modal opens from Add Cash sheet
+        // Switch to Activity tab and verify DatePicker modal opens from Add Cash sheet
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag(PassbookManualCashTestTags.ADD_CASH_BUTTON))
@@ -369,6 +374,9 @@ class WaveD10FinanceFixesTest {
         composeRule.waitForIdle()
         assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, vm.uiState.value.selectedCategory)
 
+        // Clicking a category row drills down to Activity; return to Overview for remaining analytics cards
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag(PassbookAnalyticsTestTags.TOP_MERCHANTS_CARD))

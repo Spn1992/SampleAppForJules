@@ -318,6 +318,8 @@ class WaveN14PassbookParityComposeTest {
             },
         )
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("txn_row_${txn.sourceSmsId}").assertTextContains("Your share ₹800", substring = true)
         composeRule.onNodeWithTag("txn_row_${txn.sourceSmsId}").assertTextContains("-₹2,000", substring = true)
 

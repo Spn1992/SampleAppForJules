@@ -181,6 +181,7 @@ class WaveN48MultiCurrencyPassbookTest {
         }
 
         // Foreign currency spend strip is visible with formatted pills
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("foreign_currency_spend_strip"))
         composeRule.onNodeWithTag("foreign_currency_spend_strip").assertIsDisplayed()
         composeRule.onNodeWithText("USD · $20.00").assertIsDisplayed()
         composeRule.onNodeWithText("EUR · €15.50").assertIsDisplayed()
@@ -220,6 +221,7 @@ class WaveN48MultiCurrencyPassbookTest {
             }
         }
 
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("foreign_currency_spend_strip"))
         composeRule.onNodeWithTag("foreign_currency_spend_strip").assertIsDisplayed()
         composeRule.onNodeWithText("USD · $•••••").assertIsDisplayed()
         composeRule.onNodeWithText("USD · $20.00").assertDoesNotExist()

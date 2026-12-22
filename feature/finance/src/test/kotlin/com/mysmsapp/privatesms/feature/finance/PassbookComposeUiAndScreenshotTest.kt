@@ -139,6 +139,7 @@ class PassbookComposeUiAndScreenshotTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `renders Passbook screen, captures screenshots, links to source SMS, and updates spend chart on reclassification`() {
         val viewModel = createSeededViewModel()
         var navigatedSmsId: String? = null
@@ -180,10 +181,12 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("Card Liability").assertIsDisplayed()
         composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice").assertDoesNotExist()
 
-        // Capture month-end Passbook dashboard screenshot
+        // Capture month-end Passbook dashboard screenshot (Overview tab)
         composeRule.saveScreenshot("src/test/screenshots/passbook_month_end_ledger.png")
 
-        // Tap Paytm Wallet Load (SMS-11, ₹1,000 Internal Transfer) to open detail & override sheet
+        // Switch to Activity tab and tap Paytm Wallet Load (SMS-11, ₹1,000 Internal Transfer)
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("txn_row_SMS-11").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
@@ -210,6 +213,8 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithTag("save_override_button").performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("₹13,499").assertIsDisplayed()
 
         // Toggle hide balances -> masks Net Spend as ₹•••••
@@ -309,6 +314,9 @@ class PassbookComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("upcoming_autopay_banner").assertIsDisplayed()
         composeRule.saveScreenshot("src/test/screenshots/passbook_active_24h_notice.png")
     }
 
@@ -555,6 +563,9 @@ class PassbookComposeUiAndScreenshotTest {
         }
         listOf("8899", "3344").forEach { last4 ->
             val wallet = accounts.first { it.last4 == last4 }
+            composeRule
+                .onNodeWithTag("passbook_lazy_list")
+                .performScrollToNode(hasTestTag("account_card_${wallet.accountId}"))
             composeRule.onNodeWithTag("account_card_${wallet.accountId}").assertIsDisplayed()
         }
 
@@ -572,9 +583,15 @@ class PassbookComposeUiAndScreenshotTest {
                 .first()
                 .sourceSmsId,
         )
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR))
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("clear_account_filter_chip"))
         composeRule.onNodeWithTag("clear_account_filter_chip").assertIsDisplayed()
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("accounts_carousel"))
         composeRule.onNodeWithTag("account_card_${hdfc.accountId}").performClick()
         composeRule.waitForIdle()
@@ -635,7 +652,9 @@ class PassbookComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        // Open sheet -> verify modal dialog window semantics and preserved test tags
+        // Switch to Activity tab and open sheet -> verify modal dialog window semantics and preserved test tags
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("txn_row_SMS-11").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNode(isDialog()).assertIsDisplayed()
@@ -670,6 +689,7 @@ class PassbookComposeUiAndScreenshotTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `Passbook screen, section, and detail sheet titles expose Heading semantics`() {
         val viewModel =
             createSeededViewModel(
@@ -712,10 +732,14 @@ class PassbookComposeUiAndScreenshotTest {
             .onNodeWithText("Offline · As per SMS alerts")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithText("Upcoming AutoPay · 24h RBI Notice")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithText("Settled Activity")
             .assertIsDisplayed()
@@ -771,6 +795,8 @@ class PassbookComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("txn_row_SMS-11"))

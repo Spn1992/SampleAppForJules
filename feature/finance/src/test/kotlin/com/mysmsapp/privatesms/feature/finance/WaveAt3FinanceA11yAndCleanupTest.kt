@@ -111,6 +111,8 @@ class WaveAt3FinanceA11yAndCleanupTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("passbook_filter_chips_row"))
@@ -338,6 +340,8 @@ class WaveAt3FinanceA11yAndCleanupTest {
             .onNodeWithTag("passbook_csv_exporting_banner")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("upcoming_autopay_banner"))

@@ -528,6 +528,8 @@ class PassbookManualCashAndNotesTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
     }
 
     private fun addManualCashExpenseViaSheet(vm: PassbookViewModel): ManualCashExpense {

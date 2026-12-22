@@ -93,7 +93,9 @@ class WaveK2FinancePassbookTest {
                 .first { it.sourceSmsId == "SMS-NOV-HDFC" }
                 .id
 
-        // Open detail overlay and select a new category chip (buffered, not persisted yet)
+        // Switch to Activity tab, open detail overlay and select a new category chip (buffered, not persisted yet)
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("txn_row_SMS-NOV-HDFC"))
@@ -145,6 +147,8 @@ class WaveK2FinancePassbookTest {
         )
         renderPassbook(vm)
 
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("txn_row_manual_cash_handoff_1"))
@@ -326,6 +330,8 @@ class WaveK2FinancePassbookTest {
         assertTrue(recurring.totalMonthlyPaise >= 64_900L)
 
         renderPassbook(vm)
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag(PassbookAnalyticsTestTags.RECURRING_BILLS_CARD))
