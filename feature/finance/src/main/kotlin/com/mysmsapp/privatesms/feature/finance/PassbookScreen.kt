@@ -209,6 +209,7 @@ fun PassbookScreen(
     onSetFinancialMonthStartDay: ((Int) -> Unit)? = null,
     onSetRecurringCommitmentLifecycleState: ((String, PassbookCommitmentLifecycleState) -> Unit)? = null,
     onSetRecurringCommitmentRemainingInstallments: ((String, Int?) -> Unit)? = null,
+    onSetRecurringCommitmentCadenceOverride: ((String, PassbookRecurringCadence?) -> Unit)? = null,
     onUpdateRecurringCommitmentOverride: ((String, PassbookCommitmentLifecycleState, Int?) -> Unit)? = null,
     onClearRecurringCommitmentOverride: ((String) -> Unit)? = null,
 ) {
@@ -300,20 +301,38 @@ fun PassbookScreen(
                 .getOrCreate(context)
                 .setRemainingInstallments(merchantKey, remaining)
         }
-    val effectiveOnUpdateRecurringCommitmentOverride: (String, PassbookCommitmentLifecycleState, Int?) -> Unit =
-        onUpdateRecurringCommitmentOverride
-            ?: if (onSetRecurringCommitmentLifecycleState != null || onSetRecurringCommitmentRemainingInstallments != null) {
-                { merchantKey, lifecycleState, remaining ->
+    val effectiveOnSetRecurringCadenceOverride: (String, PassbookRecurringCadence?) -> Unit =
+        onSetRecurringCommitmentCadenceOverride ?: { merchantKey, cadenceOverride ->
+            PassbookRecurringCommitmentStoreRegistry
+                .getOrCreate(context)
+                .setCadenceOverride(merchantKey, cadenceOverride)
+        }
+    val hasCustomRecurringCallback =
+        listOf<Any?>(
+            onUpdateRecurringCommitmentOverride,
+            onSetRecurringCommitmentLifecycleState,
+            onSetRecurringCommitmentRemainingInstallments,
+            onSetRecurringCommitmentCadenceOverride,
+        ).any { it != null }
+    val effectiveOnUpdateRecurringCommitmentOverride:
+        (String, PassbookCommitmentLifecycleState, Int?, PassbookRecurringCadence?) -> Unit =
+        if (hasCustomRecurringCallback) {
+            { merchantKey, lifecycleState, remaining, cadenceOverride ->
+                if (onUpdateRecurringCommitmentOverride != null) {
+                    onUpdateRecurringCommitmentOverride(merchantKey, lifecycleState, remaining)
+                } else {
                     effectiveOnSetRecurringLifecycleState(merchantKey, lifecycleState)
                     effectiveOnSetRecurringRemainingInstallments(merchantKey, remaining)
                 }
-            } else {
-                { merchantKey, lifecycleState, remaining ->
-                    PassbookRecurringCommitmentStoreRegistry
-                        .getOrCreate(context)
-                        .updateCommitmentOverride(merchantKey, lifecycleState, remaining)
-                }
+                effectiveOnSetRecurringCadenceOverride(merchantKey, cadenceOverride)
             }
+        } else {
+            { merchantKey, lifecycleState, remaining, cadenceOverride ->
+                PassbookRecurringCommitmentStoreRegistry
+                    .getOrCreate(context)
+                    .updateCommitmentOverride(merchantKey, lifecycleState, remaining, cadenceOverride)
+            }
+        }
     val effectiveOnClearRecurringOverride: (String) -> Unit =
         onClearRecurringCommitmentOverride ?: { merchantKey ->
             PassbookRecurringCommitmentStoreRegistry
@@ -1361,6 +1380,7 @@ fun PassbookScreen(
             PassbookRecurringCommitmentSheet(
                 item = recurringTarget,
                 hideBalances = hideBalances,
+                initialCadenceOverride = activeOverride?.cadenceOverride,
                 hasOverride = hasRecurringOverride,
                 onDismiss = { managingRecurringCommitment = null },
                 onSave = { lifecycleState, remainingInstallments ->
@@ -1368,6 +1388,15 @@ fun PassbookScreen(
                         recurringTarget.merchantKey,
                         lifecycleState,
                         remainingInstallments,
+                        activeOverride?.cadenceOverride,
+                    )
+                },
+                onSaveAll = { lifecycleState, remainingInstallments, cadenceOverride ->
+                    effectiveOnUpdateRecurringCommitmentOverride(
+                        recurringTarget.merchantKey,
+                        lifecycleState,
+                        remainingInstallments,
+                        cadenceOverride,
                     )
                 },
                 onReset = {

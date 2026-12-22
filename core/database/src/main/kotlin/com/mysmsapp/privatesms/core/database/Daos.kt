@@ -206,6 +206,12 @@ data class TransactionTimeBoundsProjection(
     val maxTimestampMillis: Long?,
 )
 
+data class RecurringCadenceDebitProjection(
+    val merchantKey: String,
+    val accountId: String,
+    val occurredAtEpochMillis: Long,
+)
+
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
 interface PassbookDao {
@@ -666,6 +672,37 @@ interface PassbookDao {
         startInclusiveMillis: Long,
         endExclusiveMillis: Long,
     ): Flow<List<FinancialTransactionEntity>>
+
+    @Query(
+        """
+        SELECT
+            CASE
+                WHEN o.overriddenMerchantName IS NOT NULL AND TRIM(o.overriddenMerchantName) != ''
+                    THEN LOWER(TRIM(o.overriddenMerchantName))
+                WHEN TRIM(t.merchantNormalized) != ''
+                    THEN LOWER(TRIM(t.merchantNormalized))
+                WHEN TRIM(t.merchantDisplayName) != ''
+                    THEN LOWER(TRIM(t.merchantDisplayName))
+                ELSE LOWER(TRIM(t.merchantRaw))
+            END AS merchantKey,
+            t.accountId AS accountId,
+            t.occurredAtEpochMillis AS occurredAtEpochMillis
+        FROM financial_transactions AS t
+        LEFT JOIN user_transaction_overrides AS o
+            ON o.transactionId = t.id
+        WHERE t.occurredAtEpochMillis >= :startInclusiveMillis
+          AND t.occurredAtEpochMillis < :endExclusiveMillis
+          AND COALESCE(o.overriddenState, t.state) IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND')
+          AND t.direction = 'DEBIT'
+          AND t.amountPaise > 0
+          AND UPPER(t.currencyCode) = 'INR'
+        ORDER BY t.occurredAtEpochMillis ASC
+        """,
+    )
+    fun observeRecurringCadenceHistoryInWindow(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): Flow<List<RecurringCadenceDebitProjection>>
 
     @Query(
         """

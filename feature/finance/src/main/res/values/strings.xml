@@ -249,6 +249,7 @@
     <string name="passbook_insights_recurring_paid_detail">Paid %1$s · %2$s</string>
     <string name="passbook_insights_recurring_next_detail">Next %1$s · %2$s</string>
     <string name="passbook_insights_recurring_row_cd">%1$s, %2$s, %3$s, %4$s</string>
+    <string name="passbook_recurring_cadence_auto">Auto</string>
     <string name="passbook_recurring_cadence_monthly">Monthly</string>
     <string name="passbook_recurring_cadence_quarterly">Quarterly</string>
     <string name="passbook_recurring_cadence_annual">Annual</string>
@@ -280,6 +281,7 @@
     <string name="passbook_recurring_sheet_title">Manage Commitment</string>
     <string name="passbook_recurring_sheet_status_label">Tracking status</string>
     <string name="passbook_recurring_sheet_status_hint">Paused and cancelled commitments are excluded from monthly and annual totals.</string>
+    <string name="passbook_recurring_sheet_cadence_label">Billing cadence</string>
     <string name="passbook_recurring_sheet_emi_label">Remaining EMI installments (optional)</string>
     <string name="passbook_recurring_sheet_emi_placeholder">e.g. 12</string>
     <string name="passbook_recurring_sheet_emi_hint">Enter a whole number from 0 to 600</string>
@@ -287,7 +289,7 @@
     <string name="passbook_recurring_sheet_save">Save</string>
     <string name="passbook_recurring_sheet_reset">Reset to defaults</string>
     <string name="passbook_recurring_sheet_reset_confirm_title">Reset commitment overrides?</string>
-    <string name="passbook_recurring_sheet_reset_confirm_body">This will restore default tracking status and clear any custom EMI count for %1$s.</string>
+    <string name="passbook_recurring_sheet_reset_confirm_body">This will restore default tracking status, automatic billing cadence, and clear any custom EMI count for %1$s.</string>
     <string name="passbook_recurring_sheet_reset_confirm_action">Reset</string>
     <string name="passbook_recurring_sheet_cancel">Cancel</string>
     <string name="passbook_as_per_last_sms">as per last SMS on %1$s</string>

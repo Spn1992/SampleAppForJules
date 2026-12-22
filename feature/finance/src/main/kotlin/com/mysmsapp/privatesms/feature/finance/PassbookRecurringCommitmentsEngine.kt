@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
@@ -159,6 +160,7 @@ object PassbookRecurringCommitmentsEngine {
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         commitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+        cadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
     ): PassbookRecurringBillsSummary {
         val inputsByMerchant =
             collectMerchantInputs(
@@ -169,14 +171,18 @@ object PassbookRecurringCommitmentsEngine {
             )
         if (inputsByMerchant.isEmpty()) return PassbookRecurringBillsSummary()
 
+        val cadenceEpochsByMerchant = groupCadenceHistoryByMerchant(cadenceHistory, selectedAccountId)
+
         val allItems =
             inputsByMerchant.values.mapNotNull { input ->
+                val normalizedLookupKey = input.merchantKey.trim().lowercase(Locale.ROOT)
                 buildCommitmentItem(
                     input = input,
                     periodBounds = periodBounds,
                     categorizer = categorizer,
                     financialMonthStartDay = financialMonthStartDay,
                     override = commitmentOverrides[input.merchantKey],
+                    extendedDebitEpochs = cadenceEpochsByMerchant[normalizedLookupKey].orEmpty(),
                 )
             }
         if (allItems.isEmpty()) return PassbookRecurringBillsSummary()
@@ -379,13 +385,43 @@ object PassbookRecurringCommitmentsEngine {
         }
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
+    private fun groupCadenceHistoryByMerchant(
+        cadenceHistory: List<RecurringCadenceDebitProjection>,
+        selectedAccountId: String?,
+    ): Map<String, List<Long>> {
+        if (cadenceHistory.isEmpty()) return emptyMap()
+        val grouped = LinkedHashMap<String, MutableList<Long>>()
+        cadenceHistory.forEach { row ->
+            if (selectedAccountId != null && row.accountId != selectedAccountId) return@forEach
+            val key = row.merchantKey.trim().lowercase(Locale.ROOT)
+            if (key.isEmpty()) return@forEach
+            grouped.getOrPut(key) { mutableListOf() }.add(row.occurredAtEpochMillis)
+        }
+        return grouped
+    }
+
+    private fun mergeDebitEpochs(
+        sortedDebits: List<SettledDebitSample>,
+        extendedDebitEpochs: List<Long>,
+    ): List<Long> {
+        if (extendedDebitEpochs.isEmpty()) {
+            return sortedDebits.map { it.txn.occurredAtEpochMillis }
+        }
+        val merged = ArrayList<Long>(sortedDebits.size + extendedDebitEpochs.size)
+        sortedDebits.forEach { merged.add(it.txn.occurredAtEpochMillis) }
+        merged.addAll(extendedDebitEpochs)
+        merged.sort()
+        return merged
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList", "ReturnCount")
     private fun buildCommitmentItem(
         input: MerchantCommitmentInputs,
         periodBounds: Pair<Long, Long>?,
         categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         financialMonthStartDay: Int,
         override: PassbookRecurringCommitmentOverride?,
+        extendedDebitEpochs: List<Long> = emptyList(),
     ): PassbookRecurringBillItem? {
         val latestSettled = input.settledDebits.lastOrNull()
         val matchingMandate = findOpenMandateForPeriod(input.openMandates, periodBounds)
@@ -407,24 +443,38 @@ object PassbookRecurringCommitmentsEngine {
                 builtInCategory == PassbookExpenseCategory.EMI_AND_LOANS ||
                 builtInCategory == PassbookExpenseCategory.SIP_AND_INVESTMENTS ||
                 builtInCategory == PassbookExpenseCategory.BILLS_AND_UTILITIES
-        val isRecurring =
-            hasAutoPay ||
-                isRecurringCategory ||
-                distinctMonths.size >= 2 ||
-                override != null
-        if (!isRecurring) return null
-
         val fallbackCadence =
             if (hasAutoPay || isRecurringCategory) {
                 PassbookRecurringCadence.MONTHLY
             } else {
                 PassbookRecurringCadence.IRREGULAR
             }
+        val mergedDebitEpochs = mergeDebitEpochs(input.settledDebits, extendedDebitEpochs)
         val inferredCadence =
-            inferCadenceFromSortedDebits(
-                sortedDebits = input.settledDebits,
-                fallbackCadence = fallbackCadence,
-            )
+            if (extendedDebitEpochs.isNotEmpty()) {
+                if (mergedDebitEpochs.size < 2) {
+                    fallbackCadence
+                } else {
+                    inferCadenceFromSortedEpochs(mergedDebitEpochs, fallbackCadence)
+                }
+            } else {
+                inferCadenceFromSortedDebits(
+                    sortedDebits = input.settledDebits,
+                    fallbackCadence = fallbackCadence,
+                )
+            }
+        val hasExtendedRecurringCadence =
+            extendedDebitEpochs.isNotEmpty() &&
+                mergedDebitEpochs.size >= 2 &&
+                inferredCadence != PassbookRecurringCadence.IRREGULAR
+        val isRecurring =
+            hasAutoPay ||
+                isRecurringCategory ||
+                distinctMonths.size >= 2 ||
+                hasExtendedRecurringCadence ||
+                override != null
+        if (!isRecurring) return null
+
         val cadence = override?.cadenceOverride ?: inferredCadence
         val lifecycleState = override?.lifecycleState ?: PassbookCommitmentLifecycleState.ACTIVE
         val remainingInstallments = override?.remainingInstallments

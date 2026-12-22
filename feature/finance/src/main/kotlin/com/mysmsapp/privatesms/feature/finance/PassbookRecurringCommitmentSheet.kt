@@ -56,8 +56,11 @@ object PassbookRecurringSheetTestTags {
     const val RESET_CONFIRM_DIALOG = "passbook_recurring_reset_confirm_dialog"
     const val RESET_CONFIRM_BUTTON = "passbook_recurring_reset_confirm_button"
     const val RESET_CANCEL_BUTTON = "passbook_recurring_reset_cancel_button"
+    const val CADENCE_AUTO_CHIP = "passbook_recurring_cadence_chip_AUTO"
 
     fun lifecycleChip(state: PassbookCommitmentLifecycleState): String = "passbook_recurring_lifecycle_chip_${state.name}"
+
+    fun cadenceChip(cadence: PassbookRecurringCadence): String = "passbook_recurring_cadence_chip_${cadence.name}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,9 +71,13 @@ internal fun PassbookRecurringCommitmentSheet(
     onDismiss: () -> Unit,
     onSave: (PassbookCommitmentLifecycleState, Int?) -> Unit,
     onReset: () -> Unit,
+    initialCadenceOverride: PassbookRecurringCadence? = null,
     hasOverride: Boolean =
         item.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
-            item.remainingInstallments != null,
+            item.remainingInstallments != null ||
+            initialCadenceOverride != null,
+    onSaveCadenceOverride: ((PassbookRecurringCadence?) -> Unit)? = null,
+    onSaveAll: ((PassbookCommitmentLifecycleState, Int?, PassbookRecurringCadence?) -> Unit)? = null,
 ) {
     val initialLifecycle = item.lifecycleState
     val initialInstallmentsText = item.remainingInstallments?.toString().orEmpty()
@@ -79,6 +86,9 @@ internal fun PassbookRecurringCommitmentSheet(
 
     var selectedLifecycle by remember(item.merchantKey, item.lifecycleState) {
         mutableStateOf(initialLifecycle)
+    }
+    var selectedCadenceOverride by remember(item.merchantKey, initialCadenceOverride) {
+        mutableStateOf(initialCadenceOverride)
     }
     var installmentsText by remember(item.merchantKey, item.remainingInstallments) {
         mutableStateOf(initialInstallmentsText)
@@ -89,6 +99,7 @@ internal fun PassbookRecurringCommitmentSheet(
 
     val hasUnsavedChanges =
         selectedLifecycle != initialLifecycle ||
+            selectedCadenceOverride != initialCadenceOverride ||
             (showInstallmentsField && installmentsText.trim() != initialInstallmentsText)
 
     val requestDismiss: () -> Unit = {
@@ -104,7 +115,8 @@ internal fun PassbookRecurringCommitmentSheet(
             stringResource(R.string.passbook_unknown_merchant)
         }
     val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
-    val cadenceLabel = stringResource(item.cadence.labelResId)
+    val effectiveCadence = selectedCadenceOverride ?: item.cadence
+    val cadenceLabel = stringResource(effectiveCadence.labelResId)
 
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
@@ -118,7 +130,7 @@ internal fun PassbookRecurringCommitmentSheet(
                     .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = stringResource(R.string.passbook_recurring_sheet_title),
@@ -140,47 +152,44 @@ internal fun PassbookRecurringCommitmentSheet(
             )
 
             if (showInstallmentsField) {
-                PrivateSmsLabeledTextField(
-                    value = installmentsText,
+                RecurringEmiInstallmentsField(
+                    installmentsText = installmentsText,
+                    inputError = inputError,
                     onValueChange = { updated ->
                         installmentsText = updated
                         inputError = false
                     },
-                    label = stringResource(R.string.passbook_recurring_sheet_emi_label),
-                    placeholder = stringResource(R.string.passbook_recurring_sheet_emi_placeholder),
-                    supportingText = stringResource(R.string.passbook_recurring_sheet_emi_hint),
-                    errorMessage =
-                        if (inputError) {
-                            stringResource(R.string.passbook_recurring_sheet_emi_error)
-                        } else {
-                            null
-                        },
-                    errorTestTag = PassbookRecurringSheetTestTags.EMI_ERROR,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(PassbookRecurringSheetTestTags.EMI_INPUT),
                 )
             }
+
+            RecurringCadenceSection(
+                selectedCadenceOverride = selectedCadenceOverride,
+                onSelectCadenceOverride = { selectedCadenceOverride = it },
+            )
 
             RecurringSheetActionArea(
                 hasOverride = hasOverride,
                 onCancel = requestDismiss,
                 onSave = {
-                    if (!showInstallmentsField) {
-                        onSave(selectedLifecycle, item.remainingInstallments)
-                        onDismiss()
+                    val resolvedRemaining =
+                        resolveRemainingInstallmentsForSave(
+                            showInstallmentsField = showInstallmentsField,
+                            installmentsText = installmentsText,
+                            fallbackInstallments = item.remainingInstallments,
+                        )
+                    if (resolvedRemaining.isInvalid) {
+                        inputError = true
                     } else {
-                        val trimmed = installmentsText.trim()
-                        val parsed = parseRemainingInstallments(trimmed)
-                        if (trimmed.isNotEmpty() && parsed == null) {
-                            inputError = true
-                        } else {
-                            onSave(selectedLifecycle, parsed)
-                            onDismiss()
-                        }
+                        dispatchRecurringCommitmentSave(
+                            lifecycleState = selectedLifecycle,
+                            remainingInstallments = resolvedRemaining.value,
+                            selectedCadenceOverride = selectedCadenceOverride,
+                            initialCadenceOverride = initialCadenceOverride,
+                            onSave = onSave,
+                            onSaveCadenceOverride = onSaveCadenceOverride,
+                            onSaveAll = onSaveAll,
+                        )
+                        onDismiss()
                     }
                 },
                 onRequestReset = { showResetConfirm = true },
@@ -216,7 +225,7 @@ private fun RecurringLifecycleStatusSection(
     selectedLifecycle: PassbookCommitmentLifecycleState,
     onSelectLifecycle: (PassbookCommitmentLifecycleState) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = stringResource(R.string.passbook_recurring_sheet_status_label),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
@@ -246,6 +255,114 @@ private fun RecurringLifecycleStatusSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+private data class ResolvedInstallmentsSave(
+    val value: Int?,
+    val isInvalid: Boolean = false,
+)
+
+private fun resolveRemainingInstallmentsForSave(
+    showInstallmentsField: Boolean,
+    installmentsText: String,
+    fallbackInstallments: Int?,
+): ResolvedInstallmentsSave {
+    if (!showInstallmentsField) return ResolvedInstallmentsSave(value = fallbackInstallments)
+    val trimmed = installmentsText.trim()
+    val parsed = parseRemainingInstallments(trimmed)
+    return if (trimmed.isNotEmpty() && parsed == null) {
+        ResolvedInstallmentsSave(value = null, isInvalid = true)
+    } else {
+        ResolvedInstallmentsSave(value = parsed)
+    }
+}
+
+@Suppress("LongParameterList")
+private fun dispatchRecurringCommitmentSave(
+    lifecycleState: PassbookCommitmentLifecycleState,
+    remainingInstallments: Int?,
+    selectedCadenceOverride: PassbookRecurringCadence?,
+    initialCadenceOverride: PassbookRecurringCadence?,
+    onSave: (PassbookCommitmentLifecycleState, Int?) -> Unit,
+    onSaveCadenceOverride: ((PassbookRecurringCadence?) -> Unit)?,
+    onSaveAll: ((PassbookCommitmentLifecycleState, Int?, PassbookRecurringCadence?) -> Unit)?,
+) {
+    if (onSaveAll != null) {
+        onSaveAll(lifecycleState, remainingInstallments, selectedCadenceOverride)
+    } else {
+        onSave(lifecycleState, remainingInstallments)
+        if (selectedCadenceOverride != initialCadenceOverride) {
+            onSaveCadenceOverride?.invoke(selectedCadenceOverride)
+        }
+    }
+}
+
+@Composable
+private fun RecurringEmiInstallmentsField(
+    installmentsText: String,
+    inputError: Boolean,
+    onValueChange: (String) -> Unit,
+) {
+    PrivateSmsLabeledTextField(
+        value = installmentsText,
+        onValueChange = onValueChange,
+        label = stringResource(R.string.passbook_recurring_sheet_emi_label),
+        placeholder = stringResource(R.string.passbook_recurring_sheet_emi_placeholder),
+        supportingText = stringResource(R.string.passbook_recurring_sheet_emi_hint),
+        errorMessage =
+            if (inputError) {
+                stringResource(R.string.passbook_recurring_sheet_emi_error)
+            } else {
+                null
+            },
+        errorTestTag = PassbookRecurringSheetTestTags.EMI_ERROR,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookRecurringSheetTestTags.EMI_INPUT),
+    )
+}
+
+@Composable
+private fun RecurringCadenceSection(
+    selectedCadenceOverride: PassbookRecurringCadence?,
+    onSelectCadenceOverride: (PassbookRecurringCadence?) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.passbook_recurring_sheet_cadence_label),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PrivateSmsFilterChip(
+                selected = selectedCadenceOverride == null,
+                onClick = { onSelectCadenceOverride(null) },
+                label = { Text(text = stringResource(R.string.passbook_recurring_cadence_auto)) },
+                role = Role.RadioButton,
+                modifier = Modifier.testTag(PassbookRecurringSheetTestTags.CADENCE_AUTO_CHIP),
+            )
+            PassbookRecurringCadence.entries.forEach { cadence ->
+                val label = stringResource(cadence.labelResId)
+                PrivateSmsFilterChip(
+                    selected = selectedCadenceOverride == cadence,
+                    onClick = { onSelectCadenceOverride(cadence) },
+                    label = { Text(text = label) },
+                    role = Role.RadioButton,
+                    modifier = Modifier.testTag(PassbookRecurringSheetTestTags.cadenceChip(cadence)),
+                )
+            }
+        }
     }
 }
 

@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
+import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -139,6 +140,7 @@ internal data class PassbookAnalyticsInputKey(
     val persistedAvailableYearMonths: List<YearMonth>,
     val excludedIncomeSmsIds: Set<String>,
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
+    val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
 )
 
 @Suppress("LargeClass", "TooManyFunctions")
@@ -271,6 +273,7 @@ class PassbookDerivedCache {
     internal data class RecurringBillsKey(
         val categoryKey: CategoryTotalsKey,
         val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+        val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
     )
 
     private data class TopMerchantSpendsResult(
@@ -1027,6 +1030,7 @@ class PassbookDerivedCache {
             RecurringBillsKey(
                 categoryKey = categoryKey,
                 recurringCommitmentOverrides = state.recurringCommitmentOverrides,
+                recurringCadenceHistory = state.recurringCadenceHistory,
             )
         cachedRecurringBillsSummary?.takeIf { it.key == key }?.let { return it.summary }
         recurringBillsSummaryComputeCount.incrementAndGet()
@@ -1048,6 +1052,7 @@ class PassbookDerivedCache {
                 refundTotalsByDebitId = refundTotalsByDebitId,
                 financialMonthStartDay = recurringStartDay,
                 commitmentOverrides = state.recurringCommitmentOverrides,
+                cadenceHistory = state.recurringCadenceHistory,
             )
         cachedRecurringBillsSummary = RecurringBillsResult(key = key, summary = computed)
         return computed
@@ -1343,6 +1348,7 @@ data class PassbookUiState(
     val cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
     internal val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
     internal val loadedSelectedTransaction: FinancialTransaction? = null,
+    internal val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
     internal val precomputedAnalytics: PassbookAnalyticsSnapshot? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
@@ -1521,6 +1527,7 @@ data class PassbookUiState(
             persistedAvailableYearMonths = persistedAvailableYearMonths,
             excludedIncomeSmsIds = derivedCache.excludedIncomeSmsIds(messages),
             recurringCommitmentOverrides = recurringCommitmentOverrides,
+            recurringCadenceHistory = recurringCadenceHistory,
         )
 
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -1640,6 +1647,7 @@ class PassbookViewModel(
         val overrides: Map<String, UserTransactionOverride>,
         val isHydrated: Boolean,
         val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
+        val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
     )
 
     private data class LocalSummaryAdjustments(
@@ -2075,6 +2083,12 @@ class PassbookViewModel(
                 } else {
                     current.persistedAvailableYearMonths
                 },
+            recurringCadenceHistory =
+                if (projection.base.isHydrated) {
+                    projection.base.recurringCadenceHistory
+                } else {
+                    current.recurringCadenceHistory
+                },
             isLoading = if (projection.base.isHydrated) false else current.isLoading,
             loadErrorMessage = if (projection.base.isHydrated) null else current.loadErrorMessage,
             loadErrorMessageRes = if (projection.base.isHydrated) null else current.loadErrorMessageRes,
@@ -2191,16 +2205,31 @@ class PassbookViewModel(
             }.distinctUntilChanged()
 
         return windowRequestFlow.flatMapLatest { request ->
+            val cadenceStartInclusiveMillis =
+                minOf(
+                    request.startInclusiveMillis,
+                    resolveCadenceHistoryStartMillis(request.endExclusiveMillis),
+                )
+            val windowAndCadenceFlow =
+                combine(
+                    repo.observeTransactionsInWindow(
+                        startInclusiveMillis = request.startInclusiveMillis,
+                        endExclusiveMillis = request.endExclusiveMillis,
+                    ),
+                    repo.observeRecurringCadenceHistoryInWindow(
+                        startInclusiveMillis = cadenceStartInclusiveMillis,
+                        endExclusiveMillis = request.endExclusiveMillis,
+                    ),
+                ) { windowTransactions, cadenceHistory ->
+                    windowTransactions to cadenceHistory
+                }
             combine(
-                repo.observeTransactionsInWindow(
-                    startInclusiveMillis = request.startInclusiveMillis,
-                    endExclusiveMillis = request.endExclusiveMillis,
-                ),
+                windowAndCadenceFlow,
                 repo.observeActiveMandates(),
                 repo.observeAccounts(),
                 repo.observeReminders(),
                 repo.observeUserOverrides(),
-            ) { windowTransactions, activeMandates, accounts, reminders, overrides ->
+            ) { (windowTransactions, cadenceHistory), activeMandates, accounts, reminders, overrides ->
                 LedgerPipelineInput(
                     persisted =
                         PersistedLedgerSnapshot(
@@ -2208,6 +2237,7 @@ class PassbookViewModel(
                             accounts = accounts,
                             reminders = reminders,
                             overrides = overrides,
+                            recurringCadenceHistory = cadenceHistory,
                         ),
                     metadata = request.metadata,
                     timeConfig = request.timeConfig,
@@ -2216,6 +2246,17 @@ class PassbookViewModel(
                 )
             }
         }
+    }
+
+    private fun resolveCadenceHistoryStartMillis(endExclusiveMillis: Long): Long {
+        val anchorEpochMillis = (endExclusiveMillis - 1L).coerceAtLeast(0L)
+        val endMonth =
+            SmsDateFormatter.financialCycleYearMonthOf(
+                anchorEpochMillis,
+                SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+            )
+        val startMonth = endMonth.minusMonths(RECURRING_CADENCE_LOOKBACK_MONTHS - 1L)
+        return SmsDateFormatter.monthEpochBounds(startMonth).first
     }
 
     private fun applyObservedBaseLedgerState(
@@ -2230,7 +2271,8 @@ class PassbookViewModel(
                 currentBase.referenceTimeMillis == baseState.referenceTimeMillis &&
                 currentBase.monthLabelOverride == baseState.monthLabelOverride &&
                 currentBase.overrides == baseState.overrides &&
-                currentBase.persistedAvailableYearMonths == baseState.persistedAvailableYearMonths
+                currentBase.persistedAvailableYearMonths == baseState.persistedAvailableYearMonths &&
+                currentBase.recurringCadenceHistory == baseState.recurringCadenceHistory
         if (!isEquivalent) {
             baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
         }
@@ -2336,6 +2378,7 @@ class PassbookViewModel(
             overrides = persisted.overrides,
             isHydrated = true,
             persistedAvailableYearMonths = effectiveAvailableYearMonths,
+            recurringCadenceHistory = persisted.recurringCadenceHistory,
         )
     }
 
@@ -2549,6 +2592,21 @@ class PassbookViewModel(
         }
     }
 
+    fun setCadenceOverride(
+        merchantKey: String,
+        cadenceOverride: PassbookRecurringCadence?,
+    ) {
+        recurringCommitmentStore.setCadenceOverride(merchantKey, cadenceOverride)
+        val latest = recurringCommitmentStore.overrides.value
+        _uiState.update { current ->
+            if (current.recurringCommitmentOverrides == latest) {
+                current
+            } else {
+                current.copy(recurringCommitmentOverrides = latest)
+            }
+        }
+    }
+
     fun updateRecurringCommitmentOverride(
         merchantKey: String,
         lifecycleState: PassbookCommitmentLifecycleState,
@@ -2558,6 +2616,28 @@ class PassbookViewModel(
             merchantKey = merchantKey,
             lifecycleState = lifecycleState,
             remainingInstallments = remainingInstallments,
+        )
+        val latest = recurringCommitmentStore.overrides.value
+        _uiState.update { current ->
+            if (current.recurringCommitmentOverrides == latest) {
+                current
+            } else {
+                current.copy(recurringCommitmentOverrides = latest)
+            }
+        }
+    }
+
+    fun updateRecurringCommitmentOverride(
+        merchantKey: String,
+        lifecycleState: PassbookCommitmentLifecycleState,
+        remainingInstallments: Int?,
+        cadenceOverride: PassbookRecurringCadence?,
+    ) {
+        recurringCommitmentStore.updateCommitmentOverride(
+            merchantKey = merchantKey,
+            lifecycleState = lifecycleState,
+            remainingInstallments = remainingInstallments,
+            cadenceOverride = cadenceOverride,
         )
         val latest = recurringCommitmentStore.overrides.value
         _uiState.update { current ->
@@ -3554,6 +3634,7 @@ class PassbookViewModel(
         const val DEFAULT_LEDGER_DEBOUNCE_MILLIS: Long = 50L
         private const val MONTH_TREND_LOOKBACK_OFFSET: Long =
             (PassbookSpendTrendComparison.MAX_TREND_MONTHS - 1).toLong()
+        internal const val RECURRING_CADENCE_LOOKBACK_MONTHS: Long = 25L
     }
 }
 
@@ -3582,6 +3663,7 @@ private data class PersistedLedgerSnapshot(
     val accounts: List<FinancialAccountRef>,
     val reminders: List<SmartReminderItem>,
     val overrides: Map<String, UserTransactionOverride>,
+    val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
 )
 
 private data class OverriddenSummaryResult(

@@ -52,6 +52,16 @@ class OfflinePassbookRepository
                     endExclusiveMillis = endExclusiveMillis,
                 ).map { list -> list.map { it.toDomain() } }
 
+        fun observeRecurringCadenceHistoryInWindow(
+            startInclusiveMillis: Long,
+            endExclusiveMillis: Long,
+        ): Flow<List<RecurringCadenceDebitProjection>> =
+            dao
+                .observeRecurringCadenceHistoryInWindow(
+                    startInclusiveMillis = startInclusiveMillis,
+                    endExclusiveMillis = endExclusiveMillis,
+                ).distinctUntilChanged()
+
         fun observeActiveMandates(): Flow<List<FinancialTransaction>> =
             dao.observeActiveMandates().map { list -> list.map { it.toDomain() } }
 
