@@ -150,6 +150,35 @@ interface ThreadTriageStateDao {
         return updatedRows
     }
 
+    @Query(
+        """
+        UPDATE thread_triage_state
+        SET is_archived = 0,
+            is_muted = 0,
+            updated_at_millis = :updatedAtMillis
+        WHERE thread_key IN (:threadKeys)
+          AND is_archived = 1
+          AND is_muted = 1
+        """,
+    )
+    suspend fun clearArchivedAndMutedForThreadKeysChunk(
+        threadKeys: List<String>,
+        updatedAtMillis: Long,
+    ): Int
+
+    @Transaction
+    suspend fun clearArchivedAndMutedForThreadKeys(
+        threadKeys: List<String>,
+        updatedAtMillis: Long,
+    ): Int {
+        if (threadKeys.isEmpty()) return 0
+        var updatedRows = 0
+        for (chunk in threadKeys.distinct().chunked(BATCH_CHUNK_SIZE)) {
+            updatedRows += clearArchivedAndMutedForThreadKeysChunk(chunk, updatedAtMillis)
+        }
+        return updatedRows
+    }
+
     companion object {
         const val DEFAULT_PAGE_LIMIT: Int = 500
         private const val BATCH_CHUNK_SIZE: Int = 500

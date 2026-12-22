@@ -19,10 +19,11 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantineInput
+import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantinePolicy
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
@@ -379,7 +380,8 @@ class BlockingRepository internal constructor(
         messages: List<QuarantineCandidateMessageProjection>,
         outboundParticipatedSenders: List<String> = emptyList(),
     ): (String) -> Boolean {
-        if (!quarantineUnknownSenders || !contactsResolver.hasReadContactsPermission()) {
+        val hasContactsPermission = contactsResolver.hasReadContactsPermission()
+        if (!quarantineUnknownSenders || !hasContactsPermission) {
             return { false }
         }
         val normalizedOutboundSenders =
@@ -393,10 +395,16 @@ class BlockingRepository internal constructor(
                 .asSequence()
                 .take(scanConfig.maxMessagesToScan)
                 .map { it.senderAddress }
-                .filter { AndroidContactsResolver.isPhoneLookupCandidate(it) }
-                .filterNot { sender ->
+                .filter { sender ->
                     val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
-                    normalized.isNotBlank() && normalized in normalizedOutboundSenders
+                    UnknownSenderQuarantinePolicy.shouldQuarantine(
+                        UnknownSenderQuarantineInput(
+                            senderAddress = sender,
+                            quarantineUnknownSendersEnabled = quarantineUnknownSenders,
+                            hasReadContactsPermission = hasContactsPermission,
+                            hasOutboundParticipation = normalized.isNotBlank() && normalized in normalizedOutboundSenders,
+                        ),
+                    )
                 }.distinct()
                 .toList()
         if (phoneSenders.isEmpty()) {
@@ -410,9 +418,15 @@ class BlockingRepository internal constructor(
             val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
             val hasOutboundParticipation =
                 normalized.isNotBlank() && normalized in normalizedOutboundSenders
-            !hasOutboundParticipation &&
-                AndroidContactsResolver.isPhoneLookupCandidate(sender) &&
-                savedStatusBySender[sender] == false
+            UnknownSenderQuarantinePolicy.shouldQuarantine(
+                UnknownSenderQuarantineInput(
+                    senderAddress = sender,
+                    quarantineUnknownSendersEnabled = quarantineUnknownSenders,
+                    hasReadContactsPermission = hasContactsPermission,
+                    hasOutboundParticipation = hasOutboundParticipation,
+                    isSavedContact = savedStatusBySender[sender] != false,
+                ),
+            )
         }
     }
 

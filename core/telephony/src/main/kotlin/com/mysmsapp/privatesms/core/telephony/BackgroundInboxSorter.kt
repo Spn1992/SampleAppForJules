@@ -354,6 +354,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val singleMessageOverrideDaoLazy: Lazy<SingleMessageOverrideDao?>,
     private val trustedSenderDaoLazy: Lazy<TrustedSenderDao?>,
     private val keywordSortingRuleDaoLazy: Lazy<KeywordSortingRuleDao?>,
+    private val unknownSenderQuarantineRemediatorLazy: Lazy<UnknownSenderQuarantineRemediator?> = Lazy { null },
 ) : TelephonyInboxThreadLoader {
     constructor(
         context: Context,
@@ -371,6 +372,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
         trustedSenderDao: TrustedSenderDao? = null,
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
+        unknownSenderQuarantineRemediator: UnknownSenderQuarantineRemediator? = null,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -387,6 +389,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         singleMessageOverrideDaoLazy = Lazy { singleMessageOverrideDao },
         trustedSenderDaoLazy = Lazy { trustedSenderDao },
         keywordSortingRuleDaoLazy = Lazy { keywordSortingRuleDao },
+        unknownSenderQuarantineRemediatorLazy = Lazy { unknownSenderQuarantineRemediator },
     )
 
     constructor(
@@ -429,6 +432,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
+        unknownSenderQuarantineRemediator: Lazy<UnknownSenderQuarantineRemediator>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -445,6 +449,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         singleMessageOverrideDaoLazy = Lazy { singleMessageOverrideDao.get() },
         trustedSenderDaoLazy = Lazy { trustedSenderDao.get() },
         keywordSortingRuleDaoLazy = Lazy { keywordSortingRuleDao.get() },
+        unknownSenderQuarantineRemediatorLazy = Lazy { unknownSenderQuarantineRemediator.get() },
     )
 
     private val threadCacheLock = Any()
@@ -817,6 +822,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 dirtyThreadKeys = dirtyThreadKeys,
                 nowMs = nowMs,
             )
+
+            runCatching {
+                unknownSenderQuarantineRemediatorLazy.get()?.remediateIfNeeded(nowEpochMillis = nowMs)
+            }
 
             val triageByThreadKey =
                 runCatching {
@@ -1793,26 +1802,25 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         currentMeta: SummarySnapshotMeta,
         resolvedBySender: Map<String, ContactSummary?>,
     ): Boolean {
-        if (input.isLatestMessageOutbound == true || input.hasOutboundMessage == true) {
-            return false
-        }
-        if (input.latestMessageId in currentMeta.restoredOverrideMessageIds) {
-            return false
-        }
-        if (!AndroidContactsResolver.isPhoneLookupCandidate(input.rawSender)) {
-            return false
-        }
         val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(input.rawSender)
-        if (normalizedSender.isNotBlank() && normalizedSender in currentMeta.trustedSenders) {
-            return false
-        }
         val resolvedContact =
             if (input.hasValidCachedContact) {
                 input.cachedContact
             } else {
                 resolvedBySender[input.rawSender]
             }
-        return resolvedContact == null
+        return UnknownSenderQuarantinePolicy.shouldQuarantine(
+            UnknownSenderQuarantineInput(
+                senderAddress = input.rawSender,
+                quarantineUnknownSendersEnabled = currentMeta.quarantineUnknownSenders,
+                hasReadContactsPermission = currentMeta.hasContactsPermission,
+                hasOutboundParticipation = input.isLatestMessageOutbound == true || input.hasOutboundMessage == true,
+                hasRestoredOverride = input.latestMessageId in currentMeta.restoredOverrideMessageIds,
+                isVaultSuppressed = false,
+                isTrustedSender = normalizedSender.isNotBlank() && normalizedSender in currentMeta.trustedSenders,
+                isSavedContact = resolvedContact != null,
+            ),
+        )
     }
 
     private fun prepareIncrementalSnapshotPlan(
