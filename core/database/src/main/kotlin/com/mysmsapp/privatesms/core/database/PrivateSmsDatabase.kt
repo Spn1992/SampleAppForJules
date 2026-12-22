@@ -2464,6 +2464,41 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v38 -> v39: Extend `scheduled_messages` with nullable recurrence end-rule columns
+     * (`recurrence_end_epoch_millis`, `recurrence_max_occurrences`) and occurrence progress
+     * tracking (`recurrence_completed_count`) without data loss.
+     */
+    val MIGRATION_38_39: Migration =
+        object : Migration(38, 39) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`scheduled_messages`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("recurrence_end_epoch_millis" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `recurrence_end_epoch_millis` INTEGER",
+                    )
+                }
+                if ("recurrence_max_occurrences" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `recurrence_max_occurrences` INTEGER",
+                    )
+                }
+                if ("recurrence_completed_count" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `recurrence_completed_count` INTEGER",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2503,6 +2538,7 @@ object DatabaseMigrations {
             MIGRATION_35_36,
             MIGRATION_36_37,
             MIGRATION_37_38,
+            MIGRATION_38_39,
         )
 }
 
@@ -2546,7 +2582,7 @@ object DatabaseMigrations {
         ConversationNotificationPreferenceEntity::class,
         PinnedMessageEntity::class,
     ],
-    version = 38,
+    version = 39,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

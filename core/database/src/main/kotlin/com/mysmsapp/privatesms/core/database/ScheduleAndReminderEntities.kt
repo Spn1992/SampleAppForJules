@@ -164,6 +164,12 @@ data class ScheduledMessageEntity(
     val updatedAtEpochMillis: Long,
     @ColumnInfo(name = "recurrence_rule")
     val recurrenceRule: String? = null,
+    @ColumnInfo(name = "recurrence_end_epoch_millis")
+    val recurrenceEndEpochMillis: Long? = null,
+    @ColumnInfo(name = "recurrence_max_occurrences")
+    val recurrenceMaxOccurrences: Int? = null,
+    @ColumnInfo(name = "recurrence_completed_count")
+    val recurrenceCompletedCount: Int? = null,
     @ColumnInfo(name = "is_mms", defaultValue = "0")
     val isMms: Boolean = false,
     @ColumnInfo(name = "mms_subject")

@@ -43,6 +43,20 @@
     <string name="schedule_send_repeat_monthly">Monthly</string>
     <string name="schedule_send_repeat_yearly">Yearly</string>
     <string name="schedule_send_repeat_option_cd_format">%1$s, repeat schedule</string>
+    <string name="schedule_send_ends_label">Ends</string>
+    <string name="schedule_send_ends_never">Never</string>
+    <string name="schedule_send_ends_on_date">On date</string>
+    <string name="schedule_send_ends_after_count">After sends</string>
+    <string name="schedule_send_ends_option_cd_format">%1$s, repeat end rule</string>
+    <string name="schedule_send_ends_date_button_format">Ends %1$s</string>
+    <string name="schedule_send_ends_pick_date_cd">Pick recurrence end date</string>
+    <string name="schedule_send_ends_count_summary_format">After %1$d sends</string>
+    <string name="schedule_send_ends_count_decrease_label">-1</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated schedule_send_ends_count_decrease_label text. -->
+    <string name="schedule_send_ends_count_decrease_cd">-1, decrease repeat send count</string>
+    <string name="schedule_send_ends_count_increase_label">+1</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated schedule_send_ends_count_increase_label text. -->
+    <string name="schedule_send_ends_count_increase_cd">+1, increase repeat send count</string>
 
     <!-- Shared Date/Time Picker Modals & Delta Adjuster -->
     <string name="date_time_picker_ok">OK</string>

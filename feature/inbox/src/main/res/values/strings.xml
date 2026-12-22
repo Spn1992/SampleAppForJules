@@ -217,6 +217,10 @@
     <string name="inbox_inline_scheduled_mms_meta_with_sim">Scheduled MMS · %1$s · %2$s</string>
     <string name="inbox_inline_scheduled_subject_format">Subject: %1$s</string>
     <string name="inbox_inline_scheduled_group_recipients_format">Group MMS · %1$d recipients</string>
+    <string name="inbox_inline_scheduled_recurrence_progress_count_format">Sent %1$d of %2$d</string>
+    <string name="inbox_inline_scheduled_recurrence_ends_on_format">Ends %1$s</string>
+    <string name="inbox_inline_scheduled_recurrence_progress_and_end_format">Sent %1$d of %2$d · Ends %3$s</string>
+    <string name="inbox_inline_scheduled_paused_badge">Paused</string>
     <plurals name="inbox_inline_scheduled_attachments_count">
         <item quantity="one">%1$d attachment</item>
         <item quantity="other">%1$d attachments</item>

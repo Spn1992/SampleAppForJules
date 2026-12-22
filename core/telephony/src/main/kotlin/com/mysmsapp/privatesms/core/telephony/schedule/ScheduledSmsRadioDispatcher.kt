@@ -448,7 +448,7 @@ class ScheduledSmsRadioDispatcher(
         }
     }
 
-    @Suppress("LongParameterList")
+    @Suppress("LongParameterList", "LongMethod")
     suspend fun scheduleMessage(
         scheduleUuid: String = UUID.randomUUID().toString(),
         conversationId: Long,
@@ -460,14 +460,22 @@ class ScheduledSmsRadioDispatcher(
         scheduledForEpochMillis: Long,
         nowEpochMillis: Long = System.currentTimeMillis(),
         recurrenceRule: String? = null,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
     ): ScheduledMessageWithParts =
         withContext(ioDispatcher) {
             val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
             val normalizedRecurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+            val resolvedEndEpochMillis =
+                if (normalizedRecurrenceRule != null) recurrenceEndEpochMillis?.takeIf { it > 0L } else null
+            val resolvedMaxOccurrences =
+                if (normalizedRecurrenceRule != null) recurrenceMaxOccurrences?.takeIf { it > 0 } else null
             val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
             val dao = ledgerDaoProvider.get()
             val existingBundle = dao.getWithParts(canonicalUuid)
             val existing = existingBundle?.message
+            val resolvedCompletedCount =
+                if (normalizedRecurrenceRule != null) existing?.recurrenceCompletedCount ?: 0 else null
             val hasImmutable = hasImmutableParts(existingBundle?.orderedParts.orEmpty())
             val effectiveBodyText =
                 if (!hasImmutable && preferenceReader.isSmsSimpleCharactersEnabledSuspend()) {
@@ -509,6 +517,9 @@ class ScheduledSmsRadioDispatcher(
                     createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
                     updatedAtEpochMillis = nowEpochMillis,
                     recurrenceRule = normalizedRecurrenceRule,
+                    recurrenceEndEpochMillis = resolvedEndEpochMillis,
+                    recurrenceMaxOccurrences = resolvedMaxOccurrences,
+                    recurrenceCompletedCount = resolvedCompletedCount,
                 )
             dao.replaceScheduledMessageWithParts(message, parts)
             if (isMessageVaulted(dao, message)) {
@@ -539,6 +550,8 @@ class ScheduledSmsRadioDispatcher(
         scheduledForEpochMillis: Long,
         nowEpochMillis: Long = System.currentTimeMillis(),
         recurrenceRule: String? = null,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
     ): ScheduledMessageWithParts =
         withContext(ioDispatcher) {
             val cleanedRecipients = recipientAddresses.map { it.trim() }.filter { it.isNotEmpty() }
@@ -546,10 +559,16 @@ class ScheduledSmsRadioDispatcher(
             val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
             val normalizedSubject = mmsSubject?.trim()?.takeIf { it.isNotEmpty() }
             val normalizedRecurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+            val resolvedEndEpochMillis =
+                if (normalizedRecurrenceRule != null) recurrenceEndEpochMillis?.takeIf { it > 0L } else null
+            val resolvedMaxOccurrences =
+                if (normalizedRecurrenceRule != null) recurrenceMaxOccurrences?.takeIf { it > 0 } else null
             val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
             val dao = ledgerDaoProvider.get()
             val existingBundle = dao.getWithParts(canonicalUuid)
             val existing = existingBundle?.message
+            val resolvedCompletedCount =
+                if (normalizedRecurrenceRule != null) existing?.recurrenceCompletedCount ?: 0 else null
 
             val stagedAttachments =
                 if (attachments.isEmpty()) {
@@ -598,6 +617,9 @@ class ScheduledSmsRadioDispatcher(
                     createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
                     updatedAtEpochMillis = nowEpochMillis,
                     recurrenceRule = normalizedRecurrenceRule,
+                    recurrenceEndEpochMillis = resolvedEndEpochMillis,
+                    recurrenceMaxOccurrences = resolvedMaxOccurrences,
+                    recurrenceCompletedCount = resolvedCompletedCount,
                     isMms = true,
                     mmsSubject = normalizedSubject,
                     groupRecipientsJson = ScheduledMessageRecipientsCodec.encode(cleanedRecipients),
@@ -711,6 +733,22 @@ class ScheduledSmsRadioDispatcher(
         }
     }
 
+    private fun cancelDirectBootTrigger(
+        canonicalUuid: String,
+        nowEpochMillis: Long,
+    ) {
+        val armedCount =
+            directBootIndexStore.removeEntry(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+        coordinatorProvider.get().cancelScheduledSmsTrigger(
+            scheduleUuid = canonicalUuid,
+            armedDirectBootCount = armedCount,
+        )
+    }
+
     /**
      * Updates an existing scheduled SMS without creating a duplicate row and refreshes
      * [DirectBootTriggerIndexStore] and alarm/fallback triggers.
@@ -733,6 +771,9 @@ class ScheduledSmsRadioDispatcher(
         updateRecurrenceRule: Boolean = false,
         mmsSubject: String? = null,
         updateMmsSubject: Boolean = false,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
+        updateRecurrenceEndRules: Boolean = false,
     ): ScheduledMessageWithParts? =
         withContext(ioDispatcher) {
             require(scheduledForEpochMillis > nowEpochMillis) {
@@ -762,6 +803,30 @@ class ScheduledSmsRadioDispatcher(
                     } else {
                         existing.message.recurrenceRule
                     }
+                val resolvedEndEpochMillis =
+                    when {
+                        resolvedRecurrenceRule == null -> null
+                        updateRecurrenceEndRules -> recurrenceEndEpochMillis?.takeIf { it > 0L }
+                        else -> existing.message.recurrenceEndEpochMillis
+                    }
+                val resolvedMaxOccurrences =
+                    when {
+                        resolvedRecurrenceRule == null -> null
+                        updateRecurrenceEndRules -> recurrenceMaxOccurrences?.takeIf { it > 0 }
+                        else -> existing.message.recurrenceMaxOccurrences
+                    }
+                val resolvedCompletedCount =
+                    if (resolvedRecurrenceRule == null) {
+                        null
+                    } else {
+                        existing.message.recurrenceCompletedCount ?: 0
+                    }
+                val targetState =
+                    if (existingState == ScheduledMessageState.PAUSED) {
+                        ScheduledMessageState.PAUSED.name
+                    } else {
+                        ScheduledMessageState.SCHEDULED.name
+                    }
                 val resolvedMmsSubject =
                     resolveUpdatedMmsSubject(
                         updateMmsSubject = updateMmsSubject,
@@ -784,9 +849,12 @@ class ScheduledSmsRadioDispatcher(
                             simLabel = resolvedSimLabel,
                             scheduledForEpochMillis = scheduledForEpochMillis,
                             exactAlarmGranted = exactGranted,
-                            state = ScheduledMessageState.SCHEDULED.name,
+                            state = targetState,
                             updatedAtEpochMillis = nowEpochMillis,
                             recurrenceRule = resolvedRecurrenceRule,
+                            recurrenceEndEpochMillis = resolvedEndEpochMillis,
+                            recurrenceMaxOccurrences = resolvedMaxOccurrences,
+                            recurrenceCompletedCount = resolvedCompletedCount,
                         )
                     updatedParts =
                         listOf(
@@ -813,9 +881,12 @@ class ScheduledSmsRadioDispatcher(
                             simLabel = resolvedSimLabel,
                             scheduledForEpochMillis = scheduledForEpochMillis,
                             exactAlarmGranted = exactGranted,
-                            state = ScheduledMessageState.SCHEDULED.name,
+                            state = targetState,
                             updatedAtEpochMillis = nowEpochMillis,
                             recurrenceRule = resolvedRecurrenceRule,
+                            recurrenceEndEpochMillis = resolvedEndEpochMillis,
+                            recurrenceMaxOccurrences = resolvedMaxOccurrences,
+                            recurrenceCompletedCount = resolvedCompletedCount,
                         )
                     updatedParts =
                         existing.orderedParts.map { part ->
@@ -848,9 +919,12 @@ class ScheduledSmsRadioDispatcher(
                             simLabel = resolvedSimLabel,
                             scheduledForEpochMillis = scheduledForEpochMillis,
                             exactAlarmGranted = exactGranted,
-                            state = ScheduledMessageState.SCHEDULED.name,
+                            state = targetState,
                             updatedAtEpochMillis = nowEpochMillis,
                             recurrenceRule = resolvedRecurrenceRule,
+                            recurrenceEndEpochMillis = resolvedEndEpochMillis,
+                            recurrenceMaxOccurrences = resolvedMaxOccurrences,
+                            recurrenceCompletedCount = resolvedCompletedCount,
                         )
                     updatedParts =
                         slices.map { slice ->
@@ -872,6 +946,8 @@ class ScheduledSmsRadioDispatcher(
 
                 if (isMessageVaulted(dao, updatedMessage)) {
                     suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                } else if (targetState == ScheduledMessageState.PAUSED.name) {
+                    cancelDirectBootTrigger(canonicalUuid, nowEpochMillis)
                 } else {
                     val armedCount =
                         directBootIndexStore.upsertEntry(
@@ -897,6 +973,184 @@ class ScheduledSmsRadioDispatcher(
                 )
             }
         }
+
+    /**
+     * Suspends a pending `SCHEDULED` message by transitioning it to [ScheduledMessageState.PAUSED]
+     * and canceling its Direct Boot index entry and OS alarm/fallback triggers.
+     */
+    suspend fun pauseScheduledMessage(
+        scheduleUuid: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): ScheduledMessageWithParts? =
+        withContext(ioDispatcher) {
+            val canonicalUuid =
+                runCatching {
+                    UUID.fromString(scheduleUuid).toString().lowercase()
+                }.getOrNull() ?: return@withContext null
+
+            withMessageDispatchLock(canonicalUuid) {
+                val dao = ledgerDaoProvider.get()
+                val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                val existingState =
+                    runCatching { ScheduledMessageState.valueOf(existing.message.state) }
+                        .getOrDefault(ScheduledMessageState.SCHEDULED)
+                if (existingState != ScheduledMessageState.SCHEDULED && existingState != ScheduledMessageState.PAUSED) {
+                    return@withMessageDispatchLock null
+                }
+                val pausedMessage =
+                    existing.message.copy(
+                        state = ScheduledMessageState.PAUSED.name,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                dao.upsertMessage(pausedMessage)
+                cancelDirectBootTrigger(canonicalUuid, nowEpochMillis)
+                existing.copy(message = pausedMessage)
+            }
+        }
+
+    /**
+     * Resumes a [ScheduledMessageState.PAUSED] message, recalculating the next strictly-future
+     * trigger timestamp when the prior schedule time has elapsed and re-syncing its Direct Boot
+     * trigger (without storing any PII). Returns `null` if the schedule is not paused or its
+     * recurrence end condition has already been reached.
+     */
+    suspend fun resumeScheduledMessage(
+        scheduleUuid: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): ScheduledMessageWithParts? =
+        withContext(ioDispatcher) {
+            val canonicalUuid =
+                runCatching {
+                    UUID.fromString(scheduleUuid).toString().lowercase()
+                }.getOrNull() ?: return@withContext null
+
+            withMessageDispatchLock(canonicalUuid) {
+                val dao = ledgerDaoProvider.get()
+                val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                if (existing.message.state != ScheduledMessageState.PAUSED.name) {
+                    return@withMessageDispatchLock null
+                }
+                val nextTriggerEpochMillis =
+                    computeResumeTriggerEpochMillis(existing.message, nowEpochMillis)
+                        ?: return@withMessageDispatchLock null
+                val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
+                val resumedMessage =
+                    existing.message.copy(
+                        scheduledForEpochMillis = nextTriggerEpochMillis,
+                        exactAlarmGranted = exactGranted,
+                        state = ScheduledMessageState.SCHEDULED.name,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                dao.upsertMessage(resumedMessage)
+                if (isMessageVaulted(dao, resumedMessage)) {
+                    suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                } else {
+                    val hasQueuedParts =
+                        existing.orderedParts.any { it.state == ScheduledMessagePartState.QUEUED.name }
+                    syncDirectBootTrigger(
+                        canonicalUuid = canonicalUuid,
+                        scheduledForEpochMillis = nextTriggerEpochMillis,
+                        hasQueuedParts = hasQueuedParts,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+                existing.copy(message = resumedMessage)
+            }
+        }
+
+    /**
+     * Advances a recurring `SCHEDULED` or `PAUSED` SMS/MMS schedule to the following recurrence
+     * cycle without sending the current occurrence or incrementing `recurrenceCompletedCount`.
+     * Returns `null` if the schedule is not recurring, not pending, or the next cycle would
+     * exceed `recurrenceEndEpochMillis`.
+     */
+    suspend fun skipNextRecurringOccurrence(
+        scheduleUuid: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): ScheduledMessageWithParts? =
+        withContext(ioDispatcher) {
+            val canonicalUuid =
+                runCatching {
+                    UUID.fromString(scheduleUuid).toString().lowercase()
+                }.getOrNull() ?: return@withContext null
+
+            withMessageDispatchLock(canonicalUuid) {
+                val dao = ledgerDaoProvider.get()
+                val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                val existingState =
+                    runCatching { ScheduledMessageState.valueOf(existing.message.state) }
+                        .getOrDefault(ScheduledMessageState.SCHEDULED)
+                if (existingState != ScheduledMessageState.SCHEDULED && existingState != ScheduledMessageState.PAUSED) {
+                    return@withMessageDispatchLock null
+                }
+                val normalizedRule =
+                    ReminderRecurrenceCalculator.normalizeSupportedRule(existing.message.recurrenceRule)
+                        ?: return@withMessageDispatchLock null
+                val nextEpochMillis =
+                    ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                        baseEpochMillis = existing.message.scheduledForEpochMillis,
+                        recurrenceRule = normalizedRule,
+                        nowEpochMillis = maxOf(nowEpochMillis, existing.message.scheduledForEpochMillis),
+                    ) ?: return@withMessageDispatchLock null
+                val endEpochMillis = existing.message.recurrenceEndEpochMillis?.takeIf { it > 0L }
+                if (endEpochMillis != null && nextEpochMillis > endEpochMillis) {
+                    return@withMessageDispatchLock null
+                }
+                val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
+                val skippedMessage =
+                    existing.message.copy(
+                        scheduledForEpochMillis = nextEpochMillis,
+                        exactAlarmGranted = exactGranted,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                dao.upsertMessage(skippedMessage)
+                if (isMessageVaulted(dao, skippedMessage)) {
+                    suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                } else if (existingState == ScheduledMessageState.PAUSED) {
+                    cancelDirectBootTrigger(canonicalUuid, nowEpochMillis)
+                } else {
+                    val hasQueuedParts =
+                        existing.orderedParts.any { it.state == ScheduledMessagePartState.QUEUED.name }
+                    syncDirectBootTrigger(
+                        canonicalUuid = canonicalUuid,
+                        scheduledForEpochMillis = nextEpochMillis,
+                        hasQueuedParts = hasQueuedParts,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+                existing.copy(message = skippedMessage)
+            }
+        }
+
+    private fun computeResumeTriggerEpochMillis(
+        message: ScheduledMessageEntity,
+        nowEpochMillis: Long,
+    ): Long? {
+        val normalizedRule = ReminderRecurrenceCalculator.normalizeSupportedRule(message.recurrenceRule)
+        if (normalizedRule != null) {
+            val maxOccurrences = message.recurrenceMaxOccurrences?.takeIf { it > 0 }
+            val completedCount = message.recurrenceCompletedCount ?: 0
+            if (maxOccurrences != null && completedCount >= maxOccurrences) {
+                return null
+            }
+        }
+        val candidateEpochMillis =
+            when {
+                message.scheduledForEpochMillis > nowEpochMillis -> message.scheduledForEpochMillis
+                normalizedRule != null ->
+                    ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                        baseEpochMillis = message.scheduledForEpochMillis,
+                        recurrenceRule = normalizedRule,
+                        nowEpochMillis = nowEpochMillis,
+                    ) ?: return null
+                else -> nowEpochMillis + RESUME_NON_RECURRING_LEAD_MILLIS
+            }
+        val endEpochMillis = message.recurrenceEndEpochMillis?.takeIf { it > 0L }
+        if (normalizedRule != null && endEpochMillis != null && candidateEpochMillis > endEpochMillis) {
+            return null
+        }
+        return candidateEpochMillis
+    }
 
     /**
      * Dispatches a scheduled message that has become due. Only transitions from `SCHEDULED` with
@@ -1907,21 +2161,56 @@ class ScheduledSmsRadioDispatcher(
         )
     }
 
+    private data class NextRecurringOccurrenceSpec(
+        val normalizedRule: String,
+        val nextEpochMillis: Long,
+        val completedCount: Int,
+    )
+
+    private suspend fun evaluateNextRecurringOccurrenceLocked(
+        dao: ScheduledMessageLedgerDao,
+        completedMessage: ScheduledMessageEntity,
+        nowEpochMillis: Long,
+    ): NextRecurringOccurrenceSpec? {
+        val normalizedRule =
+            ReminderRecurrenceCalculator.normalizeSupportedRule(completedMessage.recurrenceRule) ?: return null
+        val updatedCompletedCount = (completedMessage.recurrenceCompletedCount ?: 0) + 1
+        dao.upsertMessage(
+            completedMessage.copy(
+                state = ScheduledMessageState.SENT.name,
+                recurrenceCompletedCount = updatedCompletedCount,
+                updatedAtEpochMillis = nowEpochMillis,
+            ),
+        )
+        val maxOccurrences = completedMessage.recurrenceMaxOccurrences?.takeIf { it > 0 }
+        if (maxOccurrences != null && updatedCompletedCount >= maxOccurrences) {
+            return null
+        }
+        val nextEpochMillis =
+            ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                baseEpochMillis = completedMessage.scheduledForEpochMillis,
+                recurrenceRule = normalizedRule,
+                nowEpochMillis = nowEpochMillis,
+            ) ?: return null
+        val endEpochMillis = completedMessage.recurrenceEndEpochMillis?.takeIf { it > 0L }
+        if (endEpochMillis != null && nextEpochMillis > endEpochMillis) {
+            return null
+        }
+        return NextRecurringOccurrenceSpec(
+            normalizedRule = normalizedRule,
+            nextEpochMillis = nextEpochMillis,
+            completedCount = updatedCompletedCount,
+        )
+    }
+
     private suspend fun enqueueNextRecurringMmsOccurrenceLocked(
         dao: ScheduledMessageLedgerDao,
         completedBundle: ScheduledMessageWithParts,
         nowEpochMillis: Long,
     ) {
         val completedMessage = completedBundle.message
-        val normalizedRule =
-            ReminderRecurrenceCalculator.normalizeSupportedRule(completedMessage.recurrenceRule) ?: return
-        val nextEpochMillis =
-            ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
-                baseEpochMillis = completedMessage.scheduledForEpochMillis,
-                recurrenceRule = normalizedRule,
-                nowEpochMillis = nowEpochMillis,
-            ) ?: return
-        val nextUuid = deriveNextOccurrenceUuid(completedMessage.scheduleUuid, nextEpochMillis)
+        val spec = evaluateNextRecurringOccurrenceLocked(dao, completedMessage, nowEpochMillis) ?: return
+        val nextUuid = deriveNextOccurrenceUuid(completedMessage.scheduleUuid, spec.nextEpochMillis)
         if (dao.getWithParts(nextUuid) != null) return
         val nextAttachments =
             if (completedBundle.orderedAttachments.isEmpty()) {
@@ -1952,20 +2241,23 @@ class ScheduledSmsRadioDispatcher(
         val nextMessage =
             completedMessage.copy(
                 scheduleUuid = nextUuid,
-                scheduledForEpochMillis = nextEpochMillis,
+                scheduledForEpochMillis = spec.nextEpochMillis,
                 exactAlarmGranted = exactGranted,
                 state = ScheduledMessageState.SCHEDULED.name,
                 attemptCount = 0,
                 providerMessageUri = null,
                 createdAtEpochMillis = nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
-                recurrenceRule = normalizedRule,
+                recurrenceRule = spec.normalizedRule,
+                recurrenceEndEpochMillis = completedMessage.recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences = completedMessage.recurrenceMaxOccurrences,
+                recurrenceCompletedCount = spec.completedCount,
                 attachmentCount = nextAttachments.size,
                 mmsTransferId = null,
                 providerMmsId = null,
             )
         dao.insertScheduledMessageWithPartsAndAttachments(nextMessage, listOf(nextPart), nextAttachments)
-        syncDirectBootTrigger(nextUuid, nextEpochMillis, true, nowEpochMillis)
+        syncDirectBootTrigger(nextUuid, spec.nextEpochMillis, true, nowEpochMillis)
     }
 
     private suspend fun recomputeAggregateMessageStateLocked(
@@ -2009,15 +2301,8 @@ class ScheduledSmsRadioDispatcher(
         completedMessage: ScheduledMessageEntity,
         nowEpochMillis: Long,
     ) {
-        val normalizedRule =
-            ReminderRecurrenceCalculator.normalizeSupportedRule(completedMessage.recurrenceRule) ?: return
-        val nextEpochMillis =
-            ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
-                baseEpochMillis = completedMessage.scheduledForEpochMillis,
-                recurrenceRule = normalizedRule,
-                nowEpochMillis = nowEpochMillis,
-            ) ?: return
-        val nextUuid = deriveNextOccurrenceUuid(completedMessage.scheduleUuid, nextEpochMillis)
+        val spec = evaluateNextRecurringOccurrenceLocked(dao, completedMessage, nowEpochMillis) ?: return
+        val nextUuid = deriveNextOccurrenceUuid(completedMessage.scheduleUuid, spec.nextEpochMillis)
         if (dao.getWithParts(nextUuid) != null) {
             return
         }
@@ -2038,19 +2323,22 @@ class ScheduledSmsRadioDispatcher(
                 bodyText = completedMessage.bodyText,
                 subId = completedMessage.subId,
                 simLabel = completedMessage.simLabel,
-                scheduledForEpochMillis = nextEpochMillis,
+                scheduledForEpochMillis = spec.nextEpochMillis,
                 exactAlarmGranted = exactGranted,
                 state = ScheduledMessageState.SCHEDULED.name,
                 attemptCount = 0,
                 providerMessageUri = null,
                 createdAtEpochMillis = nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
-                recurrenceRule = normalizedRule,
+                recurrenceRule = spec.normalizedRule,
+                recurrenceEndEpochMillis = completedMessage.recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences = completedMessage.recurrenceMaxOccurrences,
+                recurrenceCompletedCount = spec.completedCount,
             )
         dao.insertScheduledMessageWithParts(nextMessage, nextParts)
         syncDirectBootTrigger(
             canonicalUuid = nextUuid,
-            scheduledForEpochMillis = nextEpochMillis,
+            scheduledForEpochMillis = spec.nextEpochMillis,
             hasQueuedParts = nextParts.isNotEmpty(),
             nowEpochMillis = nowEpochMillis,
         )
@@ -2324,6 +2612,7 @@ class ScheduledSmsRadioDispatcher(
         const val FAILURE_REASON_MMS_UNAVAILABLE = "MMS transport unavailable"
         const val FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE = "Staged attachment unavailable"
         const val FAILURE_REASON_RESTORED_PAST_DUE = "Scheduled time passed before backup restore"
+        private const val RESUME_NON_RECURRING_LEAD_MILLIS = 60_000L
 
         fun deriveNextOccurrenceUuid(
             completedScheduleUuid: String,
