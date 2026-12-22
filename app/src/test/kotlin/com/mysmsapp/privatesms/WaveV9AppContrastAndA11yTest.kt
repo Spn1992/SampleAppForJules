@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.feature.inbox.InboxSimColorResolver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -66,7 +67,7 @@ class WaveV9AppContrastAndA11yTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun `AppSimColorResolver guarantees WCAG 2_2 AA contrast across Light Dark and AMOLED for slots 1-4 and extreme tints`() {
+    fun `InboxSimColorResolver guarantees WCAG 2_2 AA contrast across Light Dark and AMOLED for slots 1-4 and extreme tints`() {
         val capturedSchemes = LinkedHashMap<ThemePreference, Pair<ColorScheme, PrivateSmsExtendedColors>>()
         composeRule.setContent {
             listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED).forEach { pref ->
@@ -106,7 +107,7 @@ class WaveV9AppContrastAndA11yTest {
                             iconTintArgb = tint,
                         )
                     val resolved =
-                        AppSimColorResolver.resolveColorsForSim(
+                        InboxSimColorResolver.resolveColorsForSim(
                             sim = sim,
                             isDarkTheme = isDark,
                             surfaceColor = surface,
@@ -115,7 +116,7 @@ class WaveV9AppContrastAndA11yTest {
                 }
 
                 val labelResolved =
-                    AppSimColorResolver.resolveColorsForSimBadgeLabel(
+                    InboxSimColorResolver.resolveColorsForSimBadgeLabel(
                         simBadgeLabel = "SIM ${slotIdx + 1}",
                         isDarkTheme = isDark,
                         surfaceColor = surface,

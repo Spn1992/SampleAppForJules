@@ -14,7 +14,7 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
  * `:core:designsystem`'s [SimColorResolver], guaranteeing WCAG 2.2 AA contrast across light and
  * dark themes and disambiguating colliding OEM tints.
  */
-internal object InboxSimColorResolver {
+object InboxSimColorResolver {
     fun readSubscriptionTintMap(context: Context): Map<Int, Int> = ActiveSimProvider.readSubscriptionTintMap(context)
 
     fun toSelectorOptions(
@@ -67,7 +67,21 @@ internal object InboxSimColorResolver {
         )
     }
 
-    fun resolveBubbleSimColors(
+    fun resolveColorsForSimBadgeLabel(
+        simBadgeLabel: String?,
+        availableSims: List<ActiveSimSlot> = emptyList(),
+        subscriptionTints: Map<Int, Int> = emptyMap(),
+        surfaceColor: Color,
+        isDarkTheme: Boolean = false,
+    ): SimChipColors? =
+        SimColorResolver.resolveColorsForBadgeLabel(
+            simBadgeLabel = simBadgeLabel,
+            options = toSelectorOptions(availableSims, subscriptionTints),
+            surfaceColor = surfaceColor,
+            isDarkTheme = isDarkTheme,
+        )
+
+    internal fun resolveBubbleSimColors(
         simLabel: String?,
         simIconTint: Int? = null,
         simSlotIndex: Int? = null,
@@ -87,7 +101,7 @@ internal object InboxSimColorResolver {
         )
     }
 
-    fun resolveContrastTextColor(
+    internal fun resolveContrastTextColor(
         simColors: SimChipColors?,
         bubbleContainerColor: Color,
         fallback: Color,
