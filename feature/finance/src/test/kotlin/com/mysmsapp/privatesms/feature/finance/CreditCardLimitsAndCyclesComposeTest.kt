@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -239,5 +240,237 @@ class CreditCardLimitsAndCyclesComposeTest {
         assertEquals(card.accountId, savedAccountId)
         assertNull(savedLimit)
         assertNull(savedCycleDay)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `hideBalances masks ManageAccountRow summary and inline limit field with reveal toggle`() {
+        val card = standardCreditCard()
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookManageAccountsSheet(
+                    visibleAccounts = listOf(card),
+                    hiddenAccounts = emptyList(),
+                    hideBalances = true,
+                    onSetAccountHidden = { _, _ -> },
+                    onRestoreAllHiddenAccounts = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        val summaryNode =
+            composeRule
+                .onNodeWithTag(PassbookAccountCardsTestTags.accountCardConfigSummary(card.accountId), useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val summaryText = summaryNode.config[SemanticsProperties.Text].joinToString(" ") { it.text }
+        val summaryCd = summaryNode.config[SemanticsProperties.ContentDescription].joinToString(" ")
+        assertFalse("Summary text must not leak plaintext limit: $summaryText", summaryText.contains("1,50,000"))
+        assertFalse("Summary TalkBack CD must not leak plaintext limit: $summaryCd", summaryCd.contains("1,50,000"))
+        assertTrue("Summary should retain billing cycle day: $summaryText", summaryText.contains("Cycle day 15"))
+
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+
+        val limitInputNode =
+            composeRule
+                .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitInput(card.accountId))
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val editableText = limitInputNode.config[SemanticsProperties.EditableText].text
+        assertEquals("Masked limit input must start empty", "", editableText)
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitPrivacyHint(card.accountId))
+            .assertIsDisplayed()
+
+        // Reveal toggle exposes saved value; tapping again hides it
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitRevealButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitInput(card.accountId))
+            .assertTextContains("150000")
+
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitRevealButton(card.accountId))
+            .performClick()
+        val rehiddenText =
+            composeRule
+                .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitInput(card.accountId))
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText]
+                .text
+        assertEquals("Re-hidden limit input must be empty", "", rehiddenText)
+    }
+
+    @Test
+    fun `saving billing cycle day under hideBalances preserves hidden totalCreditLimitPaise`() {
+        val card = standardCreditCard()
+        var savedAccountId: String? = null
+        var savedLimit: Long? = -1L
+        var savedCycleDay: Int? = -1
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookManageAccountsSheet(
+                    visibleAccounts = listOf(card),
+                    hiddenAccounts = emptyList(),
+                    hideBalances = true,
+                    onSetAccountHidden = { _, _ -> },
+                    onRestoreAllHiddenAccounts = {},
+                    onSetCreditCardConfig = { id, limit, cycle ->
+                        savedAccountId = id
+                        savedLimit = limit
+                        savedCycleDay = cycle
+                    },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .performScrollTo()
+            .performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .performTextInput("20")
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsSaveButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+
+        assertEquals(card.accountId, savedAccountId)
+        assertEquals(card.totalCreditLimitPaise, savedLimit)
+        assertEquals(20, savedCycleDay)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `discard guard ignores untouched or reveal-toggled masked limit and prompts on dirty edit`() {
+        val card = standardCreditCard()
+        var dismissedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookManageAccountsSheet(
+                    visibleAccounts = listOf(card),
+                    hiddenAccounts = emptyList(),
+                    hideBalances = true,
+                    onSetAccountHidden = { _, _ -> },
+                    onRestoreAllHiddenAccounts = {},
+                    onDismiss = { dismissedCount++ },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+
+        // Untouched masked editor must not trigger discard dialog on Done
+        composeRule.onNodeWithTag("passbook_manage_accounts_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissedCount)
+
+        // Reveal and re-hide without editing must still not trigger discard dialog
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitRevealButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitRevealButton(card.accountId))
+            .performClick()
+        composeRule.onNodeWithTag("passbook_manage_accounts_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(2, dismissedCount)
+
+        // Editing billing cycle day triggers discard guard
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .performScrollTo()
+            .performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .performTextInput("24")
+        composeRule.onNodeWithTag("passbook_manage_accounts_done_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        assertEquals(2, dismissedCount)
+
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        assertEquals(3, dismissedCount)
+    }
+
+    @Test
+    fun `PassbookScreen plumbs hideBalances and onSetCreditCardConfig to PassbookManageAccountsSheet`() {
+        val card = standardCreditCard()
+        var savedAccountId: String? = null
+        var savedLimit: Long? = -1L
+        var savedCycleDay: Int? = -1
+        val emptyState = PassbookUiState.empty()
+        val uiState =
+            emptyState.copy(
+                isLoading = false,
+                hideBalances = true,
+                summary =
+                    emptyState.summary.copy(
+                        monthLabel = "Apr 2026",
+                        netSpendPaise = 3_000_000L,
+                        accounts = listOf(card),
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = uiState,
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onSetCreditCardConfig = { id, limit, cycle ->
+                        savedAccountId = id
+                        savedLimit = limit
+                        savedCycleDay = cycle
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitPrivacyHint(card.accountId))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .performScrollTo()
+            .performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .performTextInput("19")
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsSaveButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+
+        assertEquals(card.accountId, savedAccountId)
+        assertEquals(card.totalCreditLimitPaise, savedLimit)
+        assertEquals(19, savedCycleDay)
     }
 }
