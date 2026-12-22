@@ -1201,6 +1201,41 @@ class ScheduledSmsRadioDispatcher(
         }
         providerStore.refreshInboxIfAuthorized()
 
+        return if (failedParts.size > 1 && failedParts.size == current.orderedParts.size) {
+            retryFullMultipartLocked(
+                dao = dao,
+                canonicalUuid = canonicalUuid,
+                current = current,
+                failedParts = failedParts,
+                effectiveSubId = effectiveSubId,
+                requestDeliveryReport = requestDeliveryReport,
+                outboxUri = outboxUri,
+                nowEpochMillis = nowEpochMillis,
+            )
+        } else {
+            retrySinglePartsLocked(
+                dao = dao,
+                canonicalUuid = canonicalUuid,
+                current = current,
+                failedParts = failedParts,
+                effectiveSubId = effectiveSubId,
+                requestDeliveryReport = requestDeliveryReport,
+                outboxUri = outboxUri,
+                nowEpochMillis = nowEpochMillis,
+            )
+        }
+    }
+
+    private suspend fun retrySinglePartsLocked(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        current: ScheduledMessageWithParts,
+        failedParts: List<ScheduledMessagePartEntity>,
+        effectiveSubId: Int?,
+        requestDeliveryReport: Boolean,
+        outboxUri: Uri?,
+        nowEpochMillis: Long,
+    ): Int {
         var dispatchedCount = 0
         for ((retryIndex, part) in failedParts.withIndex()) {
             val sentIntent =
@@ -1248,6 +1283,66 @@ class ScheduledSmsRadioDispatcher(
             recomputeAggregateMessageStateLocked(canonicalUuid, nowEpochMillis)
         }
         return dispatchedCount
+    }
+
+    private suspend fun retryFullMultipartLocked(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        current: ScheduledMessageWithParts,
+        failedParts: List<ScheduledMessagePartEntity>,
+        effectiveSubId: Int?,
+        requestDeliveryReport: Boolean,
+        outboxUri: Uri?,
+        nowEpochMillis: Long,
+    ): Int {
+        val partTexts = failedParts.map { part -> current.slicePartText(part) }
+        val sentIntents =
+            failedParts.map { part ->
+                SmsSegmentSentIntentFactory.createSentPendingIntent(
+                    context = context,
+                    scheduleUuid = canonicalUuid,
+                    partIndex = part.partIndex,
+                )
+            }
+        val deliveryIntents =
+            if (requestDeliveryReport && outboxUri != null) {
+                failedParts.mapIndexed { retryIndex, part ->
+                    context.buildScheduledDeliveryPendingIntent(
+                        smsUri = outboxUri,
+                        scheduleUuid = canonicalUuid,
+                        segmentPartIndex = part.partIndex,
+                        deliveryPartIndex = retryIndex,
+                        deliveryTotalParts = failedParts.size,
+                    )
+                }
+            } else {
+                null
+            }
+        return try {
+            smsRadioTransport.sendMultipart(
+                subId = effectiveSubId,
+                recipientAddress = current.message.recipientAddress,
+                parts = partTexts,
+                sentIntents = sentIntents,
+                deliveryIntents = deliveryIntents,
+            )
+            failedParts.size
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            failedParts.forEach { part ->
+                dao.updatePartRadioOutcome(
+                    scheduleUuid = canonicalUuid,
+                    partIndex = part.partIndex,
+                    state = ScheduledMessagePartState.FAILED.name,
+                    completedAtEpochMillis = nowEpochMillis,
+                    radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                    failureReason = describeImmediateDispatchError(t),
+                )
+            }
+            recomputeAggregateMessageStateLocked(canonicalUuid, nowEpochMillis)
+            0
+        }
     }
 
     /**
