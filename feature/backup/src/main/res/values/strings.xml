@@ -134,6 +134,8 @@
     <string name="backup_export_plaintext_dialog_title">Export unencrypted backup?</string>
     <string name="backup_export_plaintext_dialog_warning">Warning: Unencrypted exports are not protected by encryption. Anyone with access to the saved file can read your messages. Detected OTP codes are automatically redacted as ••••••.</string>
     <string name="backup_export_plaintext_include_vault">Include Private Vault &amp; Recycle Bin messages (excluded by default)</string>
+    <string name="backup_export_plaintext_unlock_vault_hint">Unlock Private Vault first to include Vault &amp; Recycle Bin messages.</string>
+    <string name="backup_auth_required_plaintext_vault_export_error">Unlock Private Vault before exporting Vault and Recycle Bin messages.</string>
     <string name="backup_export_plaintext_confirm_btn">Export unencrypted</string>
     <string name="backup_restore_summary_sms">Restored %1$d SMS</string>
     <string name="backup_restore_summary_mms">, %1$d MMS</string>

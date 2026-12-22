@@ -370,36 +370,19 @@ class PlaintextMessageExporter(
         includeVaultAndTrash: Boolean = false,
         threadId: Long? = null,
         threadKey: String? = null,
+        isRealVaultExportAuthorized: () -> Boolean = { true },
         onProgress: ((PlaintextExportProgress) -> Unit)? = null,
     ): PlaintextExportResult {
         val filter = ConversationExportFilter.from(threadId, threadKey, addressNormalizer)
-        val messageFlow: Flow<SmsMessageRecord> =
-            flow {
-                dataSource.smsMessages().collect { sms ->
-                    currentCoroutineContext().ensureActive()
-                    if (filter == null || filter.matchesSms(sms, dataSource)) {
-                        emit(sms)
-                    }
-                }
-                if (includeVaultAndTrash) {
-                    dataSource.vaultTrashSmsMessages().collect { hidden ->
-                        currentCoroutineContext().ensureActive()
-                        if (filter == null || filter.matchesVaultTrashSms(hidden)) {
-                            emit(
-                                SmsMessageRecord(
-                                    address = hidden.address,
-                                    body = hidden.body,
-                                    timestampEpochMs = hidden.timestampMillis,
-                                    isIncoming = hidden.smsType == 1,
-                                    simSlot = hidden.simSlot ?: 1,
-                                    category = hidden.storageState,
-                                    smsType = hidden.smsType,
-                                ),
-                            )
-                        }
-                    }
-                }
+        var vaultExportAuthorized = false
+        val canStreamVaultAndTrash: () -> Boolean = {
+            val allowed = includeVaultAndTrash && isRealVaultExportAuthorized()
+            if (allowed) {
+                vaultExportAuthorized = true
             }
+            allowed
+        }
+        val messageFlow = buildMessageFlow(dataSource, filter, canStreamVaultAndTrash)
 
         val count =
             when (format) {
@@ -411,7 +394,7 @@ class PlaintextMessageExporter(
                     writeXml(
                         dataSource = dataSource,
                         filter = filter,
-                        includeVaultAndTrash = includeVaultAndTrash,
+                        canIncludeVaultAndTrash = canStreamVaultAndTrash,
                         outputStream = outputStream,
                         onProgress = onProgress,
                     )
@@ -420,9 +403,41 @@ class PlaintextMessageExporter(
         return PlaintextExportResult(
             exportedCount = count,
             format = format,
-            includedVaultAndTrash = includeVaultAndTrash,
+            includedVaultAndTrash = vaultExportAuthorized,
         )
     }
+
+    private fun buildMessageFlow(
+        dataSource: StreamingBackupDataSource,
+        filter: ConversationExportFilter?,
+        canStreamVaultAndTrash: () -> Boolean,
+    ): Flow<SmsMessageRecord> =
+        flow {
+            dataSource.smsMessages().collect { sms ->
+                currentCoroutineContext().ensureActive()
+                if (filter == null || filter.matchesSms(sms, dataSource)) {
+                    emit(sms)
+                }
+            }
+            if (canStreamVaultAndTrash()) {
+                dataSource.vaultTrashSmsMessages().collect { hidden ->
+                    currentCoroutineContext().ensureActive()
+                    if (canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
+                        emit(
+                            SmsMessageRecord(
+                                address = hidden.address,
+                                body = hidden.body,
+                                timestampEpochMs = hidden.timestampMillis,
+                                isIncoming = hidden.smsType == 1,
+                                simSlot = hidden.simSlot ?: 1,
+                                category = hidden.storageState,
+                                smsType = hidden.smsType,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
 
     private class ConversationExportFilter private constructor(
         private val targetThreadId: Long?,
@@ -680,7 +695,7 @@ class PlaintextMessageExporter(
     private suspend fun writeXml(
         dataSource: StreamingBackupDataSource,
         filter: ConversationExportFilter?,
-        includeVaultAndTrash: Boolean,
+        canIncludeVaultAndTrash: () -> Boolean,
         outputStream: OutputStream,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
@@ -700,7 +715,7 @@ class PlaintextMessageExporter(
                 serializer = serializer,
                 dataSource = dataSource,
                 filter = filter,
-                includeVaultAndTrash = includeVaultAndTrash,
+                canIncludeVaultAndTrash = canIncludeVaultAndTrash,
                 initialCount = count,
                 onProgress = onProgress,
             )
@@ -710,7 +725,7 @@ class PlaintextMessageExporter(
                 serializer = serializer,
                 dataSource = dataSource,
                 filter = filter,
-                includeVaultAndTrash = includeVaultAndTrash,
+                canIncludeVaultAndTrash = canIncludeVaultAndTrash,
                 initialCount = count,
                 onProgress = onProgress,
             )
@@ -729,7 +744,7 @@ class PlaintextMessageExporter(
         serializer: XmlSerializer,
         dataSource: StreamingBackupDataSource,
         filter: ConversationExportFilter?,
-        includeVaultAndTrash: Boolean,
+        canIncludeVaultAndTrash: () -> Boolean,
         initialCount: Int,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
@@ -752,10 +767,10 @@ class PlaintextMessageExporter(
                 }
             }
         }
-        if (includeVaultAndTrash) {
+        if (canIncludeVaultAndTrash()) {
             dataSource.vaultTrashSmsMessages().collect { hidden ->
                 currentCoroutineContext().ensureActive()
-                if (filter == null || filter.matchesVaultTrashSms(hidden)) {
+                if (canIncludeVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
                     XmlElementWriter.writeSms(
                         serializer = serializer,
                         address = hidden.address,
@@ -780,7 +795,7 @@ class PlaintextMessageExporter(
         serializer: XmlSerializer,
         dataSource: StreamingBackupDataSource,
         filter: ConversationExportFilter?,
-        includeVaultAndTrash: Boolean,
+        canIncludeVaultAndTrash: () -> Boolean,
         initialCount: Int,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
@@ -794,10 +809,11 @@ class PlaintextMessageExporter(
                 }
             }
         }
-        if (includeVaultAndTrash) {
+        if (canIncludeVaultAndTrash()) {
             dataSource.vaultTrashMmsMessages().collect { hidden ->
                 currentCoroutineContext().ensureActive()
-                if ((filter == null || filter.matchesVaultTrashMms(hidden)) && XmlElementWriter.writeVaultTrashMms(serializer, hidden)) {
+                val allowed = canIncludeVaultAndTrash() && (filter == null || filter.matchesVaultTrashMms(hidden))
+                if (allowed && XmlElementWriter.writeVaultTrashMms(serializer, hidden)) {
                     count++
                     if (count % PROGRESS_STEP == 0) {
                         onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))

@@ -145,6 +145,7 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.security.findHostActivity
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import com.mysmsapp.privatesms.feature.backup.R
@@ -215,7 +216,7 @@ private fun PendingBackupAuthAction.requiresFinanceLockCheck(): Boolean =
 fun BackupSettingsRoute(
     viewModel: BackupSettingsViewModel,
     onNavigateBack: () -> Unit = {},
-    authSessionManager: VaultAuthSessionManager = remember { VaultAuthSessionManager() },
+    authSessionManager: VaultAuthSessionManager = viewModel.vaultAuthSessionManager ?: remember { VaultAuthSessionManager() },
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
     hasExistingProtectedVaultItems: Boolean = false,
     financeAuthSessionManager: FinanceAuthSessionManager? = viewModel.financeAuthSessionManager,
@@ -241,15 +242,21 @@ fun BackupSettingsRoute(
     val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
-    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+    val vaultSessionMode by authSessionManager.vaultSessionMode.collectAsStateWithLifecycle()
+    val isHideVaultEntryPointsEnabled by authSessionManager.isHideVaultEntryPointsEnabled.collectAsStateWithLifecycle()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
-    val canAccessVaultMetadata =
-        isAuthStateHydrated && !hasPinStorageReadError && (!isPinConfigured || isVaultUnlocked)
-    var previousCanAccessVaultMetadata by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(canAccessVaultMetadata) {
-        val previous = previousCanAccessVaultMetadata
-        previousCanAccessVaultMetadata = canAccessVaultMetadata
-        if (previous != null && previous != canAccessVaultMetadata) {
+    val canExportRealVault =
+        isAuthStateHydrated &&
+            !hasPinStorageReadError &&
+            (!isPinConfigured || vaultSessionMode == VaultSessionMode.UNLOCKED_REAL)
+    val showVaultPlaintextExportOption =
+        vaultSessionMode != VaultSessionMode.UNLOCKED_DECOY && !isHideVaultEntryPointsEnabled
+    var previousVaultAccessKey by remember { mutableStateOf<Pair<Boolean, VaultSessionMode>?>(null) }
+    LaunchedEffect(canExportRealVault, vaultSessionMode) {
+        val current = canExportRealVault to vaultSessionMode
+        val previous = previousVaultAccessKey
+        previousVaultAccessKey = current
+        if (previous != null && previous != current) {
             viewModel.onVaultAccessStateChanged()
         }
     }
@@ -663,12 +670,17 @@ fun BackupSettingsRoute(
                 openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
             },
             onClickExportPlaintext = { launchBackupAuth(PendingBackupAuthAction.EXPORT_PLAINTEXT) },
+            canExportRealVault = canExportRealVault,
+            showVaultPlaintextExportOption = showVaultPlaintextExportOption,
             onDismissPlaintextExportDialog = viewModel::onCancelPlaintextExportAuth,
             onConfirmPlaintextExport = { format, includeVaultAndTrash ->
-                viewModel.onOpenPlaintextExportDialog(false)
-                pendingPlaintextExport = format to includeVaultAndTrash
-                isLaunchingPlaintextExportPicker = true
-                createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
+                val effectiveIncludeVault =
+                    includeVaultAndTrash && canExportRealVault && showVaultPlaintextExportOption
+                if (viewModel.onConfirmPlaintextExportForPicker(effectiveIncludeVault)) {
+                    pendingPlaintextExport = format to effectiveIncludeVault
+                    isLaunchingPlaintextExportPicker = true
+                    createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
+                }
             },
             onCancelPlaintextExport = viewModel::onCancelPlaintextExport,
             onClickRetention = { viewModel.onOpenRetentionDialog(true) },
@@ -952,6 +964,8 @@ fun BackupSettingsScreen(
     onConfirmDeleteAllDriveBackups: () -> Unit = {},
     onClickImportXml: () -> Unit = {},
     onClickExportPlaintext: () -> Unit = {},
+    canExportRealVault: Boolean = false,
+    showVaultPlaintextExportOption: Boolean = true,
     onDismissPlaintextExportDialog: () -> Unit = {},
     onConfirmPlaintextExport: (PlaintextExportFormat, Boolean) -> Unit = { _, _ -> },
     onCancelPlaintextExport: () -> Unit = {},
@@ -1570,6 +1584,8 @@ fun BackupSettingsScreen(
         PlaintextExportConfirmationDialog(
             onDismiss = onDismissPlaintextExportDialog,
             onConfirm = onConfirmPlaintextExport,
+            canExportRealVault = canExportRealVault,
+            showVaultExportControls = showVaultPlaintextExportOption,
         )
     }
 }

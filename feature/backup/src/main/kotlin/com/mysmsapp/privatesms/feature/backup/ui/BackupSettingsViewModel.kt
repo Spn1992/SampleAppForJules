@@ -15,6 +15,8 @@ import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
@@ -88,6 +90,7 @@ class BackupSettingsViewModel
         internal val financeAuthSessionManager: FinanceAuthSessionManager? = null,
         private val resources: Resources? = null,
         private val preEstimator: BackupPreEstimator? = null,
+        internal val vaultAuthSessionManager: VaultAuthSessionManager? = null,
     ) : ViewModel() {
         @Inject
         @Suppress("LongParameterList")
@@ -105,6 +108,7 @@ class BackupSettingsViewModel
             driveSyncClient: DriveSyncClient,
             financeAuthSessionManager: FinanceAuthSessionManager,
             preEstimator: BackupPreEstimator,
+            vaultAuthSessionManager: VaultAuthSessionManager,
         ) : this(
             configRepository = configRepository,
             orchestrator = orchestrator,
@@ -123,6 +127,7 @@ class BackupSettingsViewModel
             financeAuthSessionManager = financeAuthSessionManager,
             resources = context.resources,
             preEstimator = preEstimator,
+            vaultAuthSessionManager = vaultAuthSessionManager,
         )
 
         private val onScheduleUpdated get() = options.onScheduleUpdated
@@ -716,6 +721,11 @@ class BackupSettingsViewModel
         }
 
         fun onVaultAccessStateChanged() {
+            if (isVaultSessionBlockedForExport()) {
+                authGate.revokeRealVaultForPlaintextExport()
+            } else if (!canAccessRealVault() && !authGate.isRealVaultPreservedForPickerStop) {
+                authGate.revokeRealVaultForPlaintextExport()
+            }
             schedulePreBackupEstimateRefresh(_uiState.value.contentSelection, immediate = true)
             if (_uiState.value.showConversationPickerSheet) {
                 _uiState.update { it.copy(isLoadingConversations = preEstimator != null) }
@@ -1143,8 +1153,21 @@ class BackupSettingsViewModel
                 }
                 return
             }
-            authGate.authorizePlaintextExport(financeVerified = financeVerified)
+            val realVaultAuthorized = canAccessRealVault()
+            authGate.authorizePlaintextExport(
+                financeVerified = financeVerified,
+                realVaultAuthorized = realVaultAuthorized,
+            )
             _uiState.update { it.copy(showPlaintextExportDialog = true, failedOperation = null) }
+        }
+
+        fun onConfirmPlaintextExportForPicker(includeVaultAndTrash: Boolean): Boolean {
+            if (includeVaultAndTrash && (!authGate.isRealVaultAuthorizedForPlaintextExport || !canAccessRealVault())) {
+                rejectPlaintextVaultExport()
+                return false
+            }
+            _uiState.update { it.copy(showPlaintextExportDialog = false) }
+            return true
         }
 
         fun onCancelPlaintextExportAuth() {
@@ -1181,6 +1204,59 @@ class BackupSettingsViewModel
             return locked && !authGate.isFinanceVerifiedForPlaintextExport
         }
 
+        private fun isVaultSessionBlockedForExport(): Boolean {
+            val vault = vaultAuthSessionManager ?: return false
+            if (!vault.isAuthStateHydrated.value || vault.hasPinStorageReadError.value) {
+                return true
+            }
+            vault.checkVaultAutoLockOnTimeout()
+            return vault.vaultSessionMode.value == VaultSessionMode.UNLOCKED_DECOY
+        }
+
+        private fun canAccessRealVault(): Boolean {
+            val vault = vaultAuthSessionManager ?: return true
+            if (isVaultSessionBlockedForExport()) {
+                return false
+            }
+            return !vault.isPinConfigured.value || vault.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL
+        }
+
+        private fun isRealVaultExportAuthorizedForStream(): Boolean {
+            if (!authGate.isRealVaultAuthorizedForPlaintextExport) return false
+            if (isVaultSessionBlockedForExport()) return false
+            if (canAccessRealVault()) return true
+            val isLockedAfterPickerStop =
+                authGate.isRealVaultPreservedForPickerStop &&
+                    vaultAuthSessionManager?.vaultSessionMode?.value == VaultSessionMode.LOCKED
+            return isLockedAfterPickerStop
+        }
+
+        private fun realVaultExportPredicate(
+            includeVaultAndTrash: Boolean,
+            preservedAcrossPicker: Boolean,
+        ): () -> Boolean =
+            when {
+                !includeVaultAndTrash -> { -> false }
+                preservedAcrossPicker -> { -> !isVaultSessionBlockedForExport() }
+                else -> { -> canAccessRealVault() }
+            }
+
+        private fun rejectPlaintextVaultExport() {
+            authGate.revokePlaintextExport()
+            _uiState.update {
+                it.copy(
+                    showPlaintextExportDialog = false,
+                    statusMessage =
+                        resources.resolveString(
+                            R.string.backup_auth_required_plaintext_vault_export_error,
+                            AUTH_REQUIRED_PLAINTEXT_VAULT_EXPORT_ERROR,
+                        ),
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.PlaintextExport,
+                )
+            }
+        }
+
         @Suppress("LongMethod")
         fun onExportPlaintextToStream(
             format: PlaintextExportFormat,
@@ -1188,7 +1264,7 @@ class BackupSettingsViewModel
             openOutputStream: () -> OutputStream?,
         ) {
             if (_uiState.value.isExportingPlaintext) return
-            if (isFinanceLockBlockingPlaintextExport() || !authGate.consumePlaintextExport()) {
+            if (isFinanceLockBlockingPlaintextExport() || !authGate.isPlaintextExportAuthorized) {
                 authGate.revokePlaintextExport()
                 _uiState.update {
                     it.copy(
@@ -1204,6 +1280,32 @@ class BackupSettingsViewModel
                 }
                 return
             }
+            if (includeVaultAndTrash && !isRealVaultExportAuthorizedForStream()) {
+                rejectPlaintextVaultExport()
+                return
+            }
+            val preservedAcrossPicker = authGate.isRealVaultPreservedForPickerStop
+            if (!authGate.consumePlaintextExport()) {
+                authGate.revokePlaintextExport()
+                _uiState.update {
+                    it.copy(
+                        showPlaintextExportDialog = false,
+                        statusMessage =
+                            resources.resolveString(
+                                R.string.backup_auth_required_plaintext_export_error,
+                                AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                            ),
+                        statusKind = BackupStatusKind.ERROR,
+                        failedOperation = BackupRetryOperation.PlaintextExport,
+                    )
+                }
+                return
+            }
+            val realVaultAuthorizedPredicate =
+                realVaultExportPredicate(
+                    includeVaultAndTrash = includeVaultAndTrash,
+                    preservedAcrossPicker = preservedAcrossPicker,
+                )
             val formatDisplayName = resources.resolveString(format.displayNameRes, format.displayName)
             val formatUpper = format.extension.uppercase(java.util.Locale.ROOT)
             _uiState.update {
@@ -1241,6 +1343,7 @@ class BackupSettingsViewModel
                                             format = format,
                                             outputStream = out,
                                             includeVaultAndTrash = includeVaultAndTrash,
+                                            isRealVaultExportAuthorized = realVaultAuthorizedPredicate,
                                             onProgress = { progress ->
                                                 val progressLabel =
                                                     resources?.getQuantityString(
@@ -1965,6 +2068,8 @@ class BackupSettingsViewModel
             const val AUTH_REQUIRED_SAVED_KEY_ERROR = "Verify your identity before unlocking with this device's saved backup key."
             const val AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR =
                 "Verify your identity before exporting unencrypted messages."
+            const val AUTH_REQUIRED_PLAINTEXT_VAULT_EXPORT_ERROR =
+                "Unlock Private Vault before exporting Vault and Recycle Bin messages."
             const val AUTH_REQUIRED_DRIVE_DELETE_ERROR =
                 "Verify your identity before deleting cloud backups from Google Drive."
             const val CREDENTIAL_RECOVERY_NOTICE_TEXT =
@@ -1991,6 +2096,14 @@ private class BackupSensitiveActionAuthGate {
         private set
 
     @Volatile
+    var isRealVaultAuthorizedForPlaintextExport: Boolean = false
+        private set
+
+    @Volatile
+    var isRealVaultPreservedForPickerStop: Boolean = false
+        private set
+
+    @Volatile
     private var driveDeleteAuthorized: Boolean = false
 
     fun setPassphraseChangeAuthorized(authorized: Boolean) {
@@ -2011,21 +2124,35 @@ private class BackupSensitiveActionAuthGate {
         savedDeviceKeyRestoreAuthorized = false
     }
 
-    fun authorizePlaintextExport(financeVerified: Boolean = false) {
+    fun authorizePlaintextExport(
+        financeVerified: Boolean = false,
+        realVaultAuthorized: Boolean = false,
+    ) {
         isPlaintextExportAuthorized = true
         isFinanceVerifiedForPlaintextExport = financeVerified
+        isRealVaultAuthorizedForPlaintextExport = realVaultAuthorized
+        isRealVaultPreservedForPickerStop = false
+    }
+
+    fun revokeRealVaultForPlaintextExport() {
+        isRealVaultAuthorizedForPlaintextExport = false
+        isRealVaultPreservedForPickerStop = false
     }
 
     fun consumePlaintextExport(): Boolean {
         if (!isPlaintextExportAuthorized) return false
         isPlaintextExportAuthorized = false
         isFinanceVerifiedForPlaintextExport = false
+        isRealVaultAuthorizedForPlaintextExport = false
+        isRealVaultPreservedForPickerStop = false
         return true
     }
 
     fun revokePlaintextExport() {
         isPlaintextExportAuthorized = false
         isFinanceVerifiedForPlaintextExport = false
+        isRealVaultAuthorizedForPlaintextExport = false
+        isRealVaultPreservedForPickerStop = false
     }
 
     fun authorizeDriveDelete() {
@@ -2049,6 +2176,10 @@ private class BackupSensitiveActionAuthGate {
         if (!preservePlaintextExport) {
             isPlaintextExportAuthorized = false
             isFinanceVerifiedForPlaintextExport = false
+            isRealVaultAuthorizedForPlaintextExport = false
+            isRealVaultPreservedForPickerStop = false
+        } else if (isRealVaultAuthorizedForPlaintextExport) {
+            isRealVaultPreservedForPickerStop = true
         }
     }
 }
