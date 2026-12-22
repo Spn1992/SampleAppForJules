@@ -356,7 +356,6 @@ interface PassbookDao {
         WHERE state = 'INTERNAL_TRANSFER'
           AND accountKind = 'BANK_ACCOUNT'
           AND counterpartyLast4 IN (:counterpartyLast4Values)
-        ORDER BY occurredAtEpochMillis ASC
         """,
     )
     suspend fun getInternalTransferBankTransactionsByCounterpartyLast4(

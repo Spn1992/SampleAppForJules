@@ -2464,6 +2464,22 @@ object DatabaseMigrations {
             }
         }
 
+    val MIGRATION_38_39: Migration =
+        object : Migration(38, 39) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_financial_transactions_state_accountKind_occurredAtEpochMillis` " +
+                        "ON `financial_transactions` (`state`, `accountKind`, `occurredAtEpochMillis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_financial_transactions_state_accountKind_counterpartyLast4` " +
+                        "ON `financial_transactions` (`state`, `accountKind`, `counterpartyLast4`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2503,6 +2519,7 @@ object DatabaseMigrations {
             MIGRATION_35_36,
             MIGRATION_36_37,
             MIGRATION_37_38,
+            MIGRATION_38_39,
         )
 }
 
@@ -2546,7 +2563,7 @@ object DatabaseMigrations {
         ConversationNotificationPreferenceEntity::class,
         PinnedMessageEntity::class,
     ],
-    version = 38,
+    version = 39,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
