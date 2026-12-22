@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -483,10 +484,8 @@ private fun ManualRefundPickerBlock(
             }
         }
     if (filtered.isEmpty()) {
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.passbook_refund_picker_empty),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag(PassbookRefundLinkingTestTags.MANUAL_PICKER_EMPTY),
         )
     } else {

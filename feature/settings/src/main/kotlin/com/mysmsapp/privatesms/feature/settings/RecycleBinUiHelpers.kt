@@ -1,13 +1,11 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -19,7 +17,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,15 +25,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleSearchEmptyStateCard
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -228,41 +222,20 @@ internal fun RecycleBinNoResultsCard(
     onResetFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = extended.surfaceLowest,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag("recycle_bin_no_results_state"),
+    AccessibleSearchEmptyStateCard(
+        title = stringResource(R.string.recycle_bin_no_results_title),
+        message = stringResource(R.string.recycle_bin_no_results_body),
+        modifier = modifier.testTag("recycle_bin_no_results_state"),
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        OutlinedButton(
+            onClick = onResetFilters,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("recycle_bin_reset_filters_btn"),
         ) {
-            Text(
-                text = stringResource(R.string.recycle_bin_no_results_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = stringResource(R.string.recycle_bin_no_results_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedButton(
-                onClick = onResetFilters,
-                shape = CircleShape,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("recycle_bin_reset_filters_btn"),
-            ) {
-                Text(text = stringResource(R.string.recycle_bin_reset_filters_cta))
-            }
+            Text(text = stringResource(R.string.recycle_bin_reset_filters_cta))
         }
     }
 }
