@@ -289,6 +289,7 @@ class MessageNotificationPrivacyFilter private constructor(
             )
         if (candidateKeys.isEmpty()) return false
 
+        val nowMillis = clockMillis()
         val snoozeStatus =
             PerThreadNotificationChannelManager.reconcileChatSnoozeState(
                 appMetadataDao = appMetadataDao,
@@ -296,14 +297,14 @@ class MessageNotificationPrivacyFilter private constructor(
                 conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
                 threadId = threadId,
                 sender = senderAddress,
-                nowMillis = clockMillis(),
+                nowMillis = nowMillis,
             )
         if (snoozeStatus == ChatSnoozeStatus.ACTIVE) {
             return true
         }
 
         val prefDao = conversationNotificationPreferenceDao
-        if (prefDao != null && prefDao.getByThreadKeys(candidateKeys).any { it.isEffectivelyMuted() }) {
+        if (prefDao != null && prefDao.getByThreadKeys(candidateKeys).any { it.isEffectivelyMutedAt(nowMillis) }) {
             return true
         }
 

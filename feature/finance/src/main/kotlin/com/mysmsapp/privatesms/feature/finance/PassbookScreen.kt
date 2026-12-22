@@ -623,11 +623,14 @@ fun PassbookScreen(
             state.effectiveCategoryKeyOverrides,
             state.manualCashCategories,
             state.merchantCategoryRules,
+            state.customCategories,
         ) {
             val localKey = localCustomCategoryFilter
             if (localKey == null || state.effectiveSelectedCategoryKey != null) {
                 baseFilteredSettledActivity
             } else {
+                val validCustomCategoryIds =
+                    state.customCategories.mapTo(HashSet(state.customCategories.size)) { it.id }
                 baseFilteredSettledActivity.filter { txn ->
                     val overrideKey =
                         state.effectiveCategoryKeyOverrides[txn.id]
@@ -636,7 +639,7 @@ fun PassbookScreen(
                         txn = txn,
                         categoryOverrideKey = overrideKey,
                         merchantRules = state.merchantCategoryRules,
-                        validCustomCategoryIds = state.customCategories.mapTo(hashSetOf()) { it.id },
+                        validCustomCategoryIds = validCustomCategoryIds,
                     ) == localKey
                 }
             }

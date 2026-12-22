@@ -72,6 +72,15 @@ object NotificationActionContract {
     const val METADATA_KEY_REPEAT_UNREAD_MAX_COUNT = "notification_repeat_unread_max_count"
     const val METADATA_KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED = "notification_per_sim_channels_enabled"
     const val METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX = "chat_repeat_interval_minutes:"
+    const val METADATA_KEY_QUIET_HOURS_ENABLED = "notification_quiet_hours_enabled"
+    const val METADATA_KEY_QUIET_HOURS_START_MINUTES = "notification_quiet_hours_start_minutes"
+    const val METADATA_KEY_QUIET_HOURS_END_MINUTES = "notification_quiet_hours_end_minutes"
+    const val METADATA_KEY_QUIET_HOURS_DAYS_CSV = "notification_quiet_hours_days_csv"
+    const val METADATA_KEY_QUIET_HOURS_DELIVERY_MODE = "notification_quiet_hours_delivery_mode"
+    const val METADATA_KEY_QUIET_HOURS_ALLOW_OTP = "notification_quiet_hours_allow_otp"
+    const val METADATA_KEY_QUIET_HOURS_ALLOW_VIP = "notification_quiet_hours_allow_vip"
+    const val DEFAULT_QUIET_HOURS_START_MINUTES = 22 * 60
+    const val DEFAULT_QUIET_HOURS_END_MINUTES = 7 * 60
     const val DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES = 0
     const val DEFAULT_REPEAT_UNREAD_MAX_COUNT = 3
     val REPEAT_UNREAD_INTERVAL_PRESET_MINUTES: List<Int> = listOf(0, 2, 5, 10, 15)

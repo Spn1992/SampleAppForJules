@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -239,11 +240,13 @@ object BackupModule {
         @ApplicationContext context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
         dispatcherProvider: DispatcherProvider,
+        vaultAuthSessionManager: VaultAuthSessionManager,
     ): BackupPreEstimator =
         DeviceBackupPreEstimator(
             context = context,
             databaseProvider = databaseProvider,
             dispatcherProvider = dispatcherProvider,
+            vaultAuthSessionManager = vaultAuthSessionManager,
         )
 
     @Provides
