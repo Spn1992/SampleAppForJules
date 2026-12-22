@@ -152,6 +152,10 @@ class TrashPurgeWorkerFactory
                         PassbookCleanupHook { passbookSmsIds ->
                             db.passbookDao().deleteMessagesAndDerivedByIds(passbookSmsIds)
                         },
+                    offerCleanupHook =
+                        OfferCleanupHook { sourceSmsIds ->
+                            db.extractedOfferDao().deleteBySourceSmsIdsChunked(sourceSmsIds)
+                        },
                     reminderCleanupHook =
                         ReminderCleanupHook { smsRowIds ->
                             if (smsRowIds.isNotEmpty()) {

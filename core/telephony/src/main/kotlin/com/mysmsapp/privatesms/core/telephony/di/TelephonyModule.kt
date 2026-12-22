@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.telephony.di
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -21,6 +22,7 @@ import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
+import com.mysmsapp.privatesms.core.telephony.OfferCleanupHook
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
 import com.mysmsapp.privatesms.core.telephony.ReminderCleanupHook
@@ -182,6 +184,7 @@ abstract class TelephonyModule {
             providerGateway: TelephonyProviderGateway,
             attachmentCrypto: TinkStreamingAttachmentCrypto,
             offlinePassbookRepository: OfflinePassbookRepository,
+            extractedOfferDao: ExtractedOfferDao,
             scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
             radioDispatcher: Lazy<ScheduledSmsRadioDispatcher>,
         ): VaultTrashStateMachine =
@@ -204,6 +207,10 @@ abstract class TelephonyModule {
                             threadIds = threadIds,
                             normalizedAddresses = normalizedAddresses,
                         )
+                    },
+                offerCleanupHook =
+                    OfferCleanupHook { sourceSmsIds ->
+                        extractedOfferDao.deleteBySourceSmsIdsChunked(sourceSmsIds)
                     },
             )
 

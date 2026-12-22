@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.model.VaultTrashTransition
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.toHexLower
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -66,6 +67,18 @@ fun interface PassbookCleanupHook {
 
     companion object {
         val NO_OP = PassbookCleanupHook { _ -> }
+    }
+}
+
+/**
+ * Callback invoked after messages transition into `VAULT_OWNED`, `TRASH_OWNED`, or `PURGED`
+ * so derived `extracted_offers` rows are deleted independently of [PassbookCleanupHook].
+ */
+fun interface OfferCleanupHook {
+    suspend fun onMessagesHiddenOrPurged(sourceSmsIds: List<String>)
+
+    companion object {
+        val NO_OP = OfferCleanupHook { _ -> }
     }
 }
 
@@ -114,6 +127,7 @@ class VaultTrashStateMachine(
     private val reminderCleanupHook: ReminderCleanupHook = ReminderCleanupHook.NO_OP,
     private val ioDispatcher: CoroutineDispatcher? = null,
     private val scheduledMessageCleanupHook: ScheduledMessageCleanupHook = ScheduledMessageCleanupHook.NO_OP,
+    private val offerCleanupHook: OfferCleanupHook = OfferCleanupHook.NO_OP,
 ) {
     private val transitionMutex = Mutex()
 
@@ -412,24 +426,59 @@ class VaultTrashStateMachine(
         return PrefetchedProviderRecords(smsByProviderId = smsById, mmsByProviderId = mmsById)
     }
 
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun runCleanupHooksIndependently(vararg blocks: suspend () -> Unit) {
+        var firstFailure: Throwable? = null
+        for (block in blocks) {
+            try {
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (firstFailure == null) {
+                    firstFailure = t
+                } else {
+                    firstFailure.addSuppressed(t)
+                }
+            }
+        }
+        if (firstFailure != null) {
+            throw firstFailure
+        }
+    }
+
     private suspend fun flushDeferredCleanupHooks(
         passbookIds: Set<String>,
+        offerSourceSmsIds: Set<String>,
         reminderSmsIds: Set<Long>,
         vaultedThreadIds: Set<Long> = emptySet(),
         vaultedAddresses: Set<String> = emptySet(),
     ) {
-        if (passbookIds.isNotEmpty()) {
-            passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds.toList())
-        }
-        if (reminderSmsIds.isNotEmpty()) {
-            reminderCleanupHook.onMessagesHiddenOrPurged(reminderSmsIds.toList())
-        }
-        if (vaultedThreadIds.isNotEmpty() || vaultedAddresses.isNotEmpty()) {
-            scheduledMessageCleanupHook.onConversationsVaulted(
-                threadIds = vaultedThreadIds.toList(),
-                normalizedAddresses = vaultedAddresses.toList(),
-            )
-        }
+        runCleanupHooksIndependently(
+            {
+                if (passbookIds.isNotEmpty()) {
+                    passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds.toList())
+                }
+            },
+            {
+                if (offerSourceSmsIds.isNotEmpty()) {
+                    offerCleanupHook.onMessagesHiddenOrPurged(offerSourceSmsIds.toList())
+                }
+            },
+            {
+                if (reminderSmsIds.isNotEmpty()) {
+                    reminderCleanupHook.onMessagesHiddenOrPurged(reminderSmsIds.toList())
+                }
+            },
+            {
+                if (vaultedThreadIds.isNotEmpty() || vaultedAddresses.isNotEmpty()) {
+                    scheduledMessageCleanupHook.onConversationsVaulted(
+                        threadIds = vaultedThreadIds.toList(),
+                        normalizedAddresses = vaultedAddresses.toList(),
+                    )
+                }
+            },
+        )
     }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod")
@@ -445,6 +494,7 @@ class VaultTrashStateMachine(
         val hasDuplicates = distinctIds.size != messageMetaIds.size
         val providerPrefetch = prefetchProviderRecords(prefetchedById.values)
         val pendingPassbookIds = LinkedHashSet<String>()
+        val pendingOfferSourceSmsIds = LinkedHashSet<String>()
         val pendingReminderSmsIds = LinkedHashSet<Long>()
         val pendingVaultedThreadIds = LinkedHashSet<Long>()
         val pendingVaultedAddresses = LinkedHashSet<String>()
@@ -470,6 +520,7 @@ class VaultTrashStateMachine(
                             transition = encryptedTransition,
                             targetState = targetState,
                             deferredPassbookIds = pendingPassbookIds,
+                            deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
                             deferredVaultedThreadIds = pendingVaultedThreadIds,
                             deferredVaultedAddresses = pendingVaultedAddresses,
@@ -487,6 +538,7 @@ class VaultTrashStateMachine(
                                 prefetchedSms = current.providerMessageId?.let { providerPrefetch.smsByProviderId[it] },
                                 prefetchedMms = current.providerMessageId?.let { providerPrefetch.mmsByProviderId[it] },
                                 deferredPassbookIds = pendingPassbookIds,
+                                deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
                                 deferredReminderSmsIds = pendingReminderSmsIds,
                                 deferredVaultedThreadIds = pendingVaultedThreadIds,
                                 deferredVaultedAddresses = pendingVaultedAddresses,
@@ -498,6 +550,7 @@ class VaultTrashStateMachine(
                                     transition = encryptedTransition,
                                     targetState = targetState,
                                     deferredPassbookIds = pendingPassbookIds,
+                                    deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
                                     deferredReminderSmsIds = pendingReminderSmsIds,
                                     deferredVaultedThreadIds = pendingVaultedThreadIds,
                                     deferredVaultedAddresses = pendingVaultedAddresses,
@@ -535,6 +588,7 @@ class VaultTrashStateMachine(
                                     null
                                 },
                             deferredPassbookIds = pendingPassbookIds,
+                            deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
                             deferredVaultedThreadIds = pendingVaultedThreadIds,
                             deferredVaultedAddresses = pendingVaultedAddresses,
@@ -545,6 +599,7 @@ class VaultTrashStateMachine(
                             transition = encryptedTransition,
                             targetState = targetState,
                             deferredPassbookIds = pendingPassbookIds,
+                            deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
                             deferredVaultedThreadIds = pendingVaultedThreadIds,
                             deferredVaultedAddresses = pendingVaultedAddresses,
@@ -555,6 +610,7 @@ class VaultTrashStateMachine(
         } finally {
             flushDeferredCleanupHooks(
                 passbookIds = pendingPassbookIds,
+                offerSourceSmsIds = pendingOfferSourceSmsIds,
                 reminderSmsIds = pendingReminderSmsIds,
                 vaultedThreadIds = pendingVaultedThreadIds,
                 vaultedAddresses = pendingVaultedAddresses,
@@ -570,6 +626,7 @@ class VaultTrashStateMachine(
         prefetchedSms: SmsEnvelope? = null,
         prefetchedMms: ProviderMmsRecord? = null,
         deferredPassbookIds: MutableSet<String>? = null,
+        deferredOfferSourceSmsIds: MutableSet<String>? = null,
         deferredReminderSmsIds: MutableSet<Long>? = null,
         deferredVaultedThreadIds: MutableSet<Long>? = null,
         deferredVaultedAddresses: MutableSet<String>? = null,
@@ -793,27 +850,43 @@ class VaultTrashStateMachine(
             )
         }
 
-        // Phase 4: Cascade-delete derived Passbook rows only after provider deletion succeeded.
+        // Phase 4: Cascade-delete derived Passbook, offer, and reminder rows only after provider deletion succeeded.
         val passbookId = formatPassbookSmsId(meta.protocol, providerId)
-        if (deferredPassbookIds != null) {
-            deferredPassbookIds += passbookId
-        } else {
-            passbookCleanupHook.onMessagesHiddenOrPurged(listOf(passbookId))
-        }
-        if (meta.protocol == MessageProtocol.SMS && providerId > 0L) {
-            if (deferredReminderSmsIds != null) {
-                deferredReminderSmsIds += providerId
-            } else {
-                reminderCleanupHook.onMessagesHiddenOrPurged(listOf(providerId))
-            }
-        }
-        if (targetState == MessageStorageState.VAULT_OWNED) {
-            recordOrDispatchScheduledMessageCleanup(
-                metas = listOf(meta),
-                deferredVaultedThreadIds = deferredVaultedThreadIds,
-                deferredVaultedAddresses = deferredVaultedAddresses,
-            )
-        }
+        val reminderId = if (meta.protocol == MessageProtocol.SMS && providerId > 0L) providerId else null
+        runCleanupHooksIndependently(
+            {
+                if (deferredPassbookIds != null) {
+                    deferredPassbookIds += passbookId
+                } else {
+                    passbookCleanupHook.onMessagesHiddenOrPurged(listOf(passbookId))
+                }
+            },
+            {
+                if (deferredOfferSourceSmsIds != null) {
+                    deferredOfferSourceSmsIds += passbookId
+                } else {
+                    offerCleanupHook.onMessagesHiddenOrPurged(listOf(passbookId))
+                }
+            },
+            {
+                if (reminderId != null) {
+                    if (deferredReminderSmsIds != null) {
+                        deferredReminderSmsIds += reminderId
+                    } else {
+                        reminderCleanupHook.onMessagesHiddenOrPurged(listOf(reminderId))
+                    }
+                }
+            },
+            {
+                if (targetState == MessageStorageState.VAULT_OWNED) {
+                    recordOrDispatchScheduledMessageCleanup(
+                        metas = listOf(meta),
+                        deferredVaultedThreadIds = deferredVaultedThreadIds,
+                        deferredVaultedAddresses = deferredVaultedAddresses,
+                    )
+                }
+            },
+        )
 
         return committedMeta.toDomainModel()
     }
@@ -989,6 +1062,7 @@ class VaultTrashStateMachine(
         transition: VaultTrashTransition,
         targetState: MessageStorageState,
         deferredPassbookIds: MutableSet<String>? = null,
+        deferredOfferSourceSmsIds: MutableSet<String>? = null,
         deferredReminderSmsIds: MutableSet<Long>? = null,
         deferredVaultedThreadIds: MutableSet<Long>? = null,
         deferredVaultedAddresses: MutableSet<String>? = null,
@@ -1006,15 +1080,26 @@ class VaultTrashStateMachine(
                 senderAddresses = listOf(meta.address),
             )
         }
-        if (targetState == MessageStorageState.VAULT_OWNED) {
-            recordOrDispatchScheduledMessageCleanup(
-                metas = listOf(meta),
-                deferredVaultedThreadIds = deferredVaultedThreadIds,
-                deferredVaultedAddresses = deferredVaultedAddresses,
-            )
-        }
         val passbookIds = resolvePassbookSmsIds(listOf(meta))
-        recordOrDispatchPassbookCleanup(passbookIds, deferredPassbookIds, deferredReminderSmsIds)
+        runCleanupHooksIndependently(
+            {
+                if (targetState == MessageStorageState.VAULT_OWNED) {
+                    recordOrDispatchScheduledMessageCleanup(
+                        metas = listOf(meta),
+                        deferredVaultedThreadIds = deferredVaultedThreadIds,
+                        deferredVaultedAddresses = deferredVaultedAddresses,
+                    )
+                }
+            },
+            {
+                recordOrDispatchPassbookCleanup(
+                    passbookIds = passbookIds,
+                    deferredPassbookIds = deferredPassbookIds,
+                    deferredOfferSourceSmsIds = deferredOfferSourceSmsIds,
+                    deferredReminderSmsIds = deferredReminderSmsIds,
+                )
+            },
+        )
         return updatedMeta.toDomainModel()
     }
 
@@ -1024,6 +1109,7 @@ class VaultTrashStateMachine(
         transition: VaultTrashTransition,
         targetState: MessageStorageState,
         deferredPassbookIds: MutableSet<String>,
+        deferredOfferSourceSmsIds: MutableSet<String>,
         deferredReminderSmsIds: MutableSet<Long>,
         deferredVaultedThreadIds: MutableSet<Long>,
         deferredVaultedAddresses: MutableSet<String>,
@@ -1056,7 +1142,12 @@ class VaultTrashStateMachine(
             )
         }
         val passbookIds = resolvePassbookSmsIds(metas)
-        recordOrDispatchPassbookCleanup(passbookIds, deferredPassbookIds, deferredReminderSmsIds)
+        recordOrDispatchPassbookCleanup(
+            passbookIds = passbookIds,
+            deferredPassbookIds = deferredPassbookIds,
+            deferredOfferSourceSmsIds = deferredOfferSourceSmsIds,
+            deferredReminderSmsIds = deferredReminderSmsIds,
+        )
         return updatedMetas.map { it.toDomainModel() }
     }
 
@@ -1102,22 +1193,36 @@ class VaultTrashStateMachine(
     private suspend fun recordOrDispatchPassbookCleanup(
         passbookIds: List<String>,
         deferredPassbookIds: MutableSet<String>?,
+        deferredOfferSourceSmsIds: MutableSet<String>?,
         deferredReminderSmsIds: MutableSet<Long>?,
     ) {
         if (passbookIds.isEmpty()) return
         val smsIds = extractSmsRowIds(passbookIds)
-        if (deferredPassbookIds != null) {
-            deferredPassbookIds.addAll(passbookIds)
-        } else {
-            passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds)
-        }
-        if (smsIds.isNotEmpty()) {
-            if (deferredReminderSmsIds != null) {
-                deferredReminderSmsIds.addAll(smsIds)
-            } else {
-                reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)
-            }
-        }
+        runCleanupHooksIndependently(
+            {
+                if (deferredPassbookIds != null) {
+                    deferredPassbookIds.addAll(passbookIds)
+                } else {
+                    passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds)
+                }
+            },
+            {
+                if (deferredOfferSourceSmsIds != null) {
+                    deferredOfferSourceSmsIds.addAll(passbookIds)
+                } else {
+                    offerCleanupHook.onMessagesHiddenOrPurged(passbookIds)
+                }
+            },
+            {
+                if (smsIds.isNotEmpty()) {
+                    if (deferredReminderSmsIds != null) {
+                        deferredReminderSmsIds.addAll(smsIds)
+                    } else {
+                        reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)
+                    }
+                }
+            },
+        )
     }
 
     private suspend fun purgeOwnedMessagesInternal(
@@ -1132,11 +1237,16 @@ class VaultTrashStateMachine(
         metas.forEach { databaseCommitInterceptor.beforeDatabaseCommit(expectedTransition, it.messageMetaId) }
 
         if (passbookIds.isNotEmpty()) {
-            passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds)
             val smsIds = extractSmsRowIds(passbookIds)
-            if (smsIds.isNotEmpty()) {
-                reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)
-            }
+            runCleanupHooksIndependently(
+                { passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
+                { offerCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
+                {
+                    if (smsIds.isNotEmpty()) {
+                        reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)
+                    }
+                },
+            )
         }
 
         // Delete SQLCipher MessageMeta + FTS entries in chunked transaction

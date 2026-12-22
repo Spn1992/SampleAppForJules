@@ -2454,11 +2454,18 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             val db = databaseProvider.get()
             val offerDao = db.extractedOfferDao()
             val passbookDao = db.passbookDao()
+            val suppressedSourceSmsIds = offerDao.getSuppressedSourceSmsIds().toSet()
             val existingById = offerDao.getAllOffersSnapshot().associateBy { it.offerId }
             val parentMetas = mutableListOf<SmsMessageMetaEntity>()
             val entities = mutableListOf<ExtractedOfferEntity>()
             for (record in offers) {
-                val mapped = mapRestorableSavedOffer(record, existingById, resolveSmsProviderId) ?: continue
+                val mapped =
+                    mapRestorableSavedOffer(
+                        record = record,
+                        existingById = existingById,
+                        suppressedSourceSmsIds = suppressedSourceSmsIds,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    ) ?: continue
                 parentMetas += mapped.first
                 entities += mapped.second
             }
@@ -2468,9 +2475,32 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
+    private fun isSuppressedOfferSourceSmsId(
+        resolvedSourceSmsId: String,
+        protocol: String?,
+        suppressedSourceSmsIds: Set<String>,
+    ): Boolean {
+        if (suppressedSourceSmsIds.isEmpty()) return false
+        if (resolvedSourceSmsId in suppressedSourceSmsIds) return true
+        val parsed = CanonicalMessageIdCodec.parse(resolvedSourceSmsId) ?: return false
+        val effectiveProtocol =
+            if (parsed.prefix.isEmpty() && protocol?.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true) == true) {
+                CanonicalMessageIdCodec.PROTOCOL_MMS
+            } else {
+                parsed.protocol
+            }
+        val canonicalKey =
+            when (effectiveProtocol) {
+                CanonicalMessageIdCodec.PROTOCOL_MMS -> "mms:${parsed.providerId}"
+                else -> "sms:${parsed.providerId}"
+            }
+        return canonicalKey in suppressedSourceSmsIds
+    }
+
     private fun mapRestorableSavedOffer(
         record: SavedOfferBookmarkBackupRecord,
         existingById: Map<String, ExtractedOfferEntity>,
+        suppressedSourceSmsIds: Set<String>,
         resolveSmsProviderId: (String) -> Long?,
     ): Pair<SmsMessageMetaEntity, ExtractedOfferEntity>? {
         val originalOfferId = record.offerId.trim()
@@ -2483,6 +2513,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 protocol = record.protocol,
                 resolveSmsProviderId = resolveSmsProviderId,
             ) ?: return null
+        if (isSuppressedOfferSourceSmsId(resolvedSourceSmsId, record.protocol, suppressedSourceSmsIds)) {
+            return null
+        }
         val resolvedOfferId =
             if (resolvedSourceSmsId != originalSourceSmsId) {
                 ExtractedOfferEntity.deterministicOfferId(resolvedSourceSmsId, record.couponCode)
