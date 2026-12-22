@@ -2179,6 +2179,79 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v33 -> v34: Add `scheduled_message_recipients` lookup table storing normalized recipient
+     * keys per `schedule_uuid` with cascading delete to `scheduled_messages`, and backfill all
+     * existing rows across `recipient_address` and safely decoded `group_recipients_json`.
+     */
+    val MIGRATION_33_34: Migration =
+        object : Migration(33, 34) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scheduled_message_recipients` (
+                        `schedule_uuid` TEXT NOT NULL,
+                        `normalized_address_key` TEXT NOT NULL,
+                        PRIMARY KEY(`schedule_uuid`, `normalized_address_key`),
+                        FOREIGN KEY(`schedule_uuid`) REFERENCES `scheduled_messages`(`schedule_uuid`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `idx_sched_recip_addr_uuid`
+                    ON `scheduled_message_recipients` (`normalized_address_key`, `schedule_uuid`)
+                    """.trimIndent(),
+                )
+                val rowsToBackfill = mutableListOf<Triple<String, String, String?>>()
+                db
+                    .query(
+                        """
+                        SELECT `schedule_uuid`, `recipient_address`, `group_recipients_json`
+                        FROM `scheduled_messages`
+                        """.trimIndent(),
+                    ).use { cursor ->
+                        val uuidIndex = cursor.getColumnIndex("schedule_uuid")
+                        val addressIndex = cursor.getColumnIndex("recipient_address")
+                        val groupIndex = cursor.getColumnIndex("group_recipients_json")
+                        while (cursor.moveToNext()) {
+                            val scheduleUuid = if (uuidIndex >= 0 && !cursor.isNull(uuidIndex)) cursor.getString(uuidIndex) else ""
+                            if (scheduleUuid.isEmpty()) continue
+                            val recipientAddress =
+                                if (addressIndex >= 0 && !cursor.isNull(addressIndex)) {
+                                    cursor.getString(addressIndex)
+                                } else {
+                                    ""
+                                }
+                            val groupRecipientsJson =
+                                if (groupIndex >= 0 && !cursor.isNull(groupIndex)) {
+                                    cursor.getString(groupIndex)
+                                } else {
+                                    null
+                                }
+                            rowsToBackfill += Triple(scheduleUuid, recipientAddress, groupRecipientsJson)
+                        }
+                    }
+                for ((scheduleUuid, recipientAddress, groupRecipientsJson) in rowsToBackfill) {
+                    val normalizedKeys =
+                        ScheduledMessageVaultMatcher.extractNormalizedRecipientKeys(
+                            recipientAddress = recipientAddress,
+                            groupRecipientsJson = groupRecipientsJson,
+                        )
+                    for (normalizedKey in normalizedKeys) {
+                        db.execSQL(
+                            """
+                            INSERT OR IGNORE INTO `scheduled_message_recipients` (
+                                `schedule_uuid`, `normalized_address_key`
+                            ) VALUES (?, ?)
+                            """.trimIndent(),
+                            arrayOf<Any>(scheduleUuid, normalizedKey),
+                        )
+                    }
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2213,6 +2286,7 @@ object DatabaseMigrations {
             MIGRATION_30_31,
             MIGRATION_31_32,
             MIGRATION_32_33,
+            MIGRATION_33_34,
         )
 }
 
@@ -2240,6 +2314,7 @@ object DatabaseMigrations {
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
         ScheduledMessageAttachmentEntity::class,
+        ScheduledMessageRecipientEntity::class,
         BlockRuleEntity::class,
         CustomFolderEntity::class,
         RecentSearchQueryEntity::class,
@@ -2254,7 +2329,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 33,
+    version = 34,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

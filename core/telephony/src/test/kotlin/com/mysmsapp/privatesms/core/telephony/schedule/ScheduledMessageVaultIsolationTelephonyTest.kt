@@ -70,7 +70,7 @@ import javax.inject.Provider
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
-@Suppress("LongMethod", "LongParameterList")
+@Suppress("LongMethod", "LongParameterList", "LargeClass")
 class ScheduledMessageVaultIsolationTelephonyTest {
     private lateinit var context: Context
     private lateinit var dbFile: File
@@ -488,6 +488,331 @@ class ScheduledMessageVaultIsolationTelephonyTest {
                 "Pre-existing outcome alert notification must be dismissed on vaulted abort",
                 shadowOf(notificationManager).allNotifications.isEmpty(),
             )
+        }
+
+    @Test
+    fun scheduleAndUpdate_vaultedSmsFormattedAndGroupMms_neverArmDirectBootOrPostLockedBootAlerts() =
+        runTest {
+            val now = System.currentTimeMillis()
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+15550100123",
+                    lockedAtMillis = now,
+                ),
+            )
+
+            // 1. scheduleMessage for vaulted thread
+            val vaultedThreadSms =
+                dispatcher.scheduleMessage(
+                    conversationId = 42L,
+                    recipientAddress = "+15550100123",
+                    recipientDisplayName = "Secret Contact",
+                    bodyText = "Vaulted thread SMS",
+                    scheduledForEpochMillis = now + 10_000L,
+                    nowEpochMillis = now,
+                )
+
+            // 2. scheduleMessage for formatted vaulted number with conversation_id = 0
+            val vaultedFormattedSms =
+                dispatcher.scheduleMessage(
+                    conversationId = 0L,
+                    recipientAddress = "+1 (555) 010-0123",
+                    recipientDisplayName = "Secret Formatted",
+                    bodyText = "Vaulted formatted SMS",
+                    scheduledForEpochMillis = now + 10_000L,
+                    nowEpochMillis = now,
+                )
+
+            // 3. scheduleMmsMessage for Group MMS containing a vaulted member
+            val vaultedGroupMms =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 77L,
+                    recipientAddresses = listOf("+15550199999", "+1 (555) 010-0123"),
+                    recipientDisplayName = "Group With Secret",
+                    bodyText = "Vaulted group MMS",
+                    scheduledForEpochMillis = now + 10_000L,
+                    nowEpochMillis = now,
+                )
+
+            assertTrue(
+                "Vaulted scheduleMessage/scheduleMmsMessage must add zero Direct Boot entries",
+                directBootIndexStore.readEntries().isEmpty(),
+            )
+
+            // 4. Pre-arm a trigger for a schedule that is now vaulted, then call updateScheduledMessage
+            val previouslyPublicUuid = vaultedThreadSms.message.scheduleUuid
+            directBootIndexStore.upsertEntry(
+                entry =
+                    com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry(
+                        scheduleUuid = previouslyPublicUuid,
+                        triggerEpochMillis = now + 10_000L,
+                        itemType = DirectBootItemType.SCHEDULED_SMS,
+                    ),
+                nowEpochMillis = now,
+            )
+            assertEquals(1, directBootIndexStore.readEntries().size)
+
+            dispatcher.updateScheduledMessage(
+                scheduleUuid = previouslyPublicUuid,
+                scheduledForEpochMillis = now + 20_000L,
+                bodyText = "Updated vaulted SMS",
+                nowEpochMillis = now + 1_000L,
+            )
+            dispatcher.updateScheduledMessage(
+                scheduleUuid = vaultedFormattedSms.message.scheduleUuid,
+                scheduledForEpochMillis = now + 20_000L,
+                bodyText = "Updated formatted vaulted SMS",
+                nowEpochMillis = now + 1_000L,
+            )
+            dispatcher.updateScheduledMessage(
+                scheduleUuid = vaultedGroupMms.message.scheduleUuid,
+                scheduledForEpochMillis = now + 20_000L,
+                bodyText = "Updated vaulted group MMS",
+                nowEpochMillis = now + 1_000L,
+            )
+
+            assertTrue(
+                "updateScheduledMessage for vaulted messages must clear prior Direct Boot entries and add zero new ones",
+                directBootIndexStore.readEntries().isEmpty(),
+            )
+
+            // 5. Simulate locked boot past the trigger timestamp -> zero pre-unlock alerts posted
+            val lockedCoordinator =
+                DirectBootScheduleCoordinator(
+                    context = context,
+                    directBootIndexStore = directBootIndexStore,
+                    notificationHelper = ScheduleNotificationHelper(context),
+                    exactAlarmCapability =
+                        object : ExactAlarmCapability {
+                            override fun canScheduleExactAlarms(): Boolean = true
+
+                            override fun createRequestExactAlarmIntent(): Intent = Intent("android.settings.TEST")
+                        },
+                    userUnlockedChecker =
+                        object : UserUnlockedChecker {
+                            override fun isUserUnlocked(): Boolean = false
+                        },
+                    fallbackWorkScheduler = createNoOpFallbackScheduler(),
+                    reminderDaoProvider = Provider { error("SQLCipher must not be opened while locked") },
+                    ledgerDaoProvider = Provider { error("SQLCipher must not be opened while locked") },
+                    radioDispatcherProvider = Provider { dispatcher },
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            lockedCoordinator.reconcileAll(
+                reason = ReconcileReason.LOCKED_BOOT_COMPLETED,
+                nowEpochMillis = now + 60_000L,
+            )
+            assertTrue(
+                "Locked boot must post zero pre-unlock alerts for vaulted schedules",
+                shadowOf(notificationManager).allNotifications.isEmpty(),
+            )
+
+            // 6. Unlocked reconcile must also exclude all vaulted schedules (formatted & group MMS)
+            coordinator.reconcileAll(
+                reason = ReconcileReason.APP_STARTUP,
+                nowEpochMillis = now + 60_000L,
+            )
+            assertEquals("Unlocked reconcile must not dispatch vaulted SMS", 0, smsSentCount.get())
+            assertEquals("Unlocked reconcile must not dispatch vaulted MMS", 0, mmsSentCount.get())
+            assertTrue(
+                "Unlocked reconcile must keep DirectBootTriggerIndexStore empty for vaulted schedules",
+                directBootIndexStore.readEntries().isEmpty(),
+            )
+        }
+
+    @Test
+    fun reconcileInFlightRadioMessages_vaultedSendingSmsAndMms_marksNeedsAttentionSkipsProviderAndSuppressesAlert() =
+        runTest {
+            val now = System.currentTimeMillis()
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+15550100123",
+                    lockedAtMillis = now,
+                ),
+            )
+
+            // Seed a vaulted in-flight SMS (formatted address, conversation_id = 0) with a providerMessageUri
+            val vaultedSmsUuid = "77777777-7777-4777-8777-777777777777"
+            database.scheduledMessageLedgerDao().insertScheduledMessageWithParts(
+                message =
+                    ScheduledMessageEntity(
+                        scheduleUuid = vaultedSmsUuid,
+                        conversationId = 0L,
+                        recipientAddress = "+1 (555) 010-0123",
+                        recipientDisplayName = "Secret Contact",
+                        bodyText = "In-flight vaulted SMS",
+                        scheduledForEpochMillis = now - 60_000L,
+                        exactAlarmGranted = true,
+                        state = ScheduledMessageState.SENDING.name,
+                        attemptCount = 1,
+                        providerMessageUri = "content://sms/9001",
+                        createdAtEpochMillis = now - 120_000L,
+                        updatedAtEpochMillis = now - 60_000L,
+                    ),
+                parts =
+                    listOf(
+                        ScheduledMessagePartEntity(
+                            scheduleUuid = vaultedSmsUuid,
+                            partIndex = 0,
+                            totalParts = 1,
+                            charStartOffset = 0,
+                            charEndOffset = 19,
+                            state = ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
+                            requestCode = vaultedSmsUuid.hashCode(),
+                            attemptCount = 1,
+                            dispatchedAtEpochMillis = now - 60_000L,
+                            createdAtEpochMillis = now - 120_000L,
+                            updatedAtEpochMillis = now - 60_000L,
+                        ),
+                    ),
+            )
+
+            // Seed a vaulted in-flight Group MMS with a providerMmsId
+            val vaultedMmsUuid = "88888888-8888-4888-8888-888888888888"
+            database.scheduledMessageLedgerDao().insertScheduledMessageWithParts(
+                message =
+                    ScheduledMessageEntity(
+                        scheduleUuid = vaultedMmsUuid,
+                        conversationId = 77L,
+                        recipientAddress = "+15550199999",
+                        recipientDisplayName = "Secret Group",
+                        groupRecipientsJson = ScheduledMessageRecipientsCodec.encode(listOf("+15550199999", "+1 (555) 010-0123")),
+                        isMms = true,
+                        bodyText = "In-flight vaulted MMS",
+                        scheduledForEpochMillis = now - 60_000L,
+                        exactAlarmGranted = true,
+                        state = ScheduledMessageState.SENDING.name,
+                        attemptCount = 1,
+                        providerMmsId = 9002L,
+                        createdAtEpochMillis = now - 120_000L,
+                        updatedAtEpochMillis = now - 60_000L,
+                    ),
+                parts =
+                    listOf(
+                        ScheduledMessagePartEntity(
+                            scheduleUuid = vaultedMmsUuid,
+                            partIndex = 0,
+                            totalParts = 1,
+                            charStartOffset = 0,
+                            charEndOffset = 19,
+                            state = ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
+                            requestCode = vaultedMmsUuid.hashCode(),
+                            attemptCount = 1,
+                            dispatchedAtEpochMillis = now - 60_000L,
+                            createdAtEpochMillis = now - 120_000L,
+                            updatedAtEpochMillis = now - 60_000L,
+                        ),
+                    ),
+            )
+
+            // Install a coordinator whose radioDispatcherProvider throws if TelephonyProvider outbox mutation is attempted
+            val providerMutationAttempted = AtomicInteger(0)
+            val guardingCoordinator =
+                DirectBootScheduleCoordinator(
+                    context = context,
+                    directBootIndexStore = directBootIndexStore,
+                    notificationHelper = ScheduleNotificationHelper(context),
+                    exactAlarmCapability =
+                        object : ExactAlarmCapability {
+                            override fun canScheduleExactAlarms(): Boolean = true
+
+                            override fun createRequestExactAlarmIntent(): Intent = Intent("android.settings.TEST")
+                        },
+                    userUnlockedChecker =
+                        object : UserUnlockedChecker {
+                            override fun isUserUnlocked(): Boolean = true
+                        },
+                    fallbackWorkScheduler = createNoOpFallbackScheduler(),
+                    reminderDaoProvider = Provider { database.reminderScheduleDao() },
+                    ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+                    radioDispatcherProvider =
+                        Provider {
+                            providerMutationAttempted.incrementAndGet()
+                            dispatcher
+                        },
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+
+            // Trigger reboot recovery
+            guardingCoordinator.reconcileAll(
+                reason = ReconcileReason.BOOT_COMPLETED,
+                nowEpochMillis = now,
+            )
+
+            assertEquals(
+                ScheduledMessageState.NEEDS_ATTENTION.name,
+                database
+                    .scheduledMessageLedgerDao()
+                    .getWithParts(vaultedSmsUuid)!!
+                    .message.state,
+            )
+            assertEquals(
+                ScheduledMessageState.NEEDS_ATTENTION.name,
+                database
+                    .scheduledMessageLedgerDao()
+                    .getWithParts(vaultedMmsUuid)!!
+                    .message.state,
+            )
+            assertEquals(
+                "Vaulted in-flight recovery must never invoke TelephonyProvider outbox failure mutations",
+                0,
+                providerMutationAttempted.get(),
+            )
+            assertTrue(
+                "Vaulted in-flight recovery must post zero status-bar notifications",
+                shadowOf(notificationManager).allNotifications.isEmpty(),
+            )
+
+            // Also verify timeout recovery path (APP_STARTUP past grace window) for vaulted SENDING SMS
+            val vaultedTimeoutUuid = "99999999-9999-4999-8999-999999999999"
+            database.scheduledMessageLedgerDao().insertScheduledMessageWithParts(
+                message =
+                    ScheduledMessageEntity(
+                        scheduleUuid = vaultedTimeoutUuid,
+                        conversationId = 42L,
+                        recipientAddress = "+15550100123",
+                        recipientDisplayName = "Secret Timeout",
+                        bodyText = "Timed-out vaulted SMS",
+                        scheduledForEpochMillis = now - 600_000L,
+                        exactAlarmGranted = true,
+                        state = ScheduledMessageState.SENDING.name,
+                        attemptCount = 1,
+                        providerMessageUri = "content://sms/9003",
+                        createdAtEpochMillis = now - 600_000L,
+                        updatedAtEpochMillis = now - 600_000L,
+                    ),
+                parts =
+                    listOf(
+                        ScheduledMessagePartEntity(
+                            scheduleUuid = vaultedTimeoutUuid,
+                            partIndex = 0,
+                            totalParts = 1,
+                            charStartOffset = 0,
+                            charEndOffset = 21,
+                            state = ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
+                            requestCode = vaultedTimeoutUuid.hashCode(),
+                            attemptCount = 1,
+                            dispatchedAtEpochMillis = now - 600_000L,
+                            createdAtEpochMillis = now - 600_000L,
+                            updatedAtEpochMillis = now - 600_000L,
+                        ),
+                    ),
+            )
+            guardingCoordinator.reconcileAll(
+                reason = ReconcileReason.APP_STARTUP,
+                nowEpochMillis = now,
+            )
+            assertEquals(
+                ScheduledMessageState.NEEDS_ATTENTION.name,
+                database
+                    .scheduledMessageLedgerDao()
+                    .getWithParts(vaultedTimeoutUuid)!!
+                    .message.state,
+            )
+            assertEquals(0, providerMutationAttempted.get())
+            assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
         }
 
     private suspend fun seedScheduledMessage(
