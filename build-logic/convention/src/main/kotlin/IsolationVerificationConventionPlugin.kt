@@ -2,6 +2,7 @@ import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.mysmsapp.privatesms.convention.VerifyBytecodeNetworkIsolationTask
+import com.mysmsapp.privatesms.convention.VerifyDetektBaselineTask
 import com.mysmsapp.privatesms.convention.VerifyManifestPermissionsTask
 import com.mysmsapp.privatesms.convention.VerifyModuleDependencyGraphTask
 import com.mysmsapp.privatesms.convention.resolveBrandingProperty
@@ -41,6 +42,7 @@ class IsolationVerificationConventionPlugin : Plugin<Project> {
                 root = root,
                 baseAppId = target.resolveBrandingProperty("applicationId"),
             )
+        ensureRootDetektBaselineTask(root)
 
         if (target == root) return
 
@@ -113,6 +115,28 @@ class IsolationVerificationConventionPlugin : Plugin<Project> {
                 )
                 reportFile.set(
                     root.layout.buildDirectory.file("reports/isolation/manifest-permissions-report.txt"),
+                )
+            }
+        }
+
+    private fun ensureRootDetektBaselineTask(root: Project): TaskProvider<VerifyDetektBaselineTask> =
+        if ("verifyDetektBaseline" in root.tasks.names) {
+            root.tasks.named<VerifyDetektBaselineTask>("verifyDetektBaseline")
+        } else {
+            root.tasks.register<VerifyDetektBaselineTask>("verifyDetektBaseline") {
+                group = "verification"
+                description =
+                    "Verifies config/detekt/baseline.xml contains zero duplicate, malformed, or stale/drifted " +
+                    "entries referencing missing Kotlin files or symbols."
+                baselineFile.set(root.layout.projectDirectory.file("config/detekt/baseline.xml"))
+                kotlinSources.from(
+                    root.fileTree(root.layout.projectDirectory) {
+                        include("**/src/*/kotlin/**/*.kt")
+                        exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**")
+                    },
+                )
+                reportFile.set(
+                    root.layout.buildDirectory.file("reports/guardrails/detekt-baseline-report.txt"),
                 )
             }
         }

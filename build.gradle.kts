@@ -1406,6 +1406,7 @@ tasks.named("check") {
         verifyNetworkIsolation,
         verifyOfflineManifestNoInternet,
         verifyArchitectureBoundaries,
+        "verifyDetektBaseline",
         tasks.named("detekt"),
         tasks.named("spotlessCheck"),
         ":app:licensee",
