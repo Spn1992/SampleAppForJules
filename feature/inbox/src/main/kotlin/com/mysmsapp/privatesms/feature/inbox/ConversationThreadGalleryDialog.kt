@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1160,63 +1159,25 @@ private fun ThreadGalleryLinksTab(
             key = { _, keyedItem -> keyedItem.stableKey },
         ) { index, keyedItem ->
             val item = keyedItem.item
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = colors.surfaceContainerLow,
+            SelectableActionCard(
+                isSelected = false,
+                isSelectionMode = false,
+                onToggleSelect = {},
+                onPrimaryClick = { onLinkClick(item) },
+                primaryClickLabel = stringResource(R.string.inbox_gallery_open_link_action, item.displayUrl),
+                showCheckbox = false,
+                containerColor = colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("thread_gallery_link_item_$index"),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = stringResource(R.string.inbox_gallery_open_link_action, item.displayUrl),
-                                onClick = { onLinkClick(item) },
-                            ).padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (item.requiresConfirmation) Icons.Outlined.WarningAmber else Icons.Outlined.Link,
-                            contentDescription = null,
-                            tint = if (item.requiresConfirmation) colors.error else colors.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = item.displayUrl,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = colors.primary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                sectionSpacing = 6.dp,
+                contentVerticalSpacing = 6.dp,
+                contentModifier = Modifier.testTag("thread_gallery_link_item_$index"),
+                actions = {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
-                        Text(
-                            text =
-                                if (item.requiresConfirmation && dateText.isNotEmpty()) {
-                                    stringResource(R.string.inbox_gallery_verify_before_opening_dated, dateText)
-                                } else if (item.requiresConfirmation) {
-                                    stringResource(R.string.inbox_gallery_verify_before_opening)
-                                } else {
-                                    dateText
-                                },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (item.requiresConfirmation) colors.error else colors.onSurfaceVariant,
-                        )
                         TextButton(
                             onClick = { onShowInChat(item.messageId) },
                             modifier =
@@ -1227,7 +1188,40 @@ private fun ThreadGalleryLinksTab(
                             Text(stringResource(R.string.inbox_gallery_show_in_chat))
                         }
                     }
+                },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (item.requiresConfirmation) Icons.Outlined.WarningAmber else Icons.Outlined.Link,
+                        contentDescription = null,
+                        tint = if (item.requiresConfirmation) colors.error else colors.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = item.displayUrl,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = colors.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
+                val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
+                Text(
+                    text =
+                        if (item.requiresConfirmation && dateText.isNotEmpty()) {
+                            stringResource(R.string.inbox_gallery_verify_before_opening_dated, dateText)
+                        } else if (item.requiresConfirmation) {
+                            stringResource(R.string.inbox_gallery_verify_before_opening)
+                        } else {
+                            dateText
+                        },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (item.requiresConfirmation) colors.error else colors.onSurfaceVariant,
+                )
             }
         }
     }
@@ -1395,71 +1389,20 @@ private fun ThreadGalleryStarredTab(
             items = items,
             key = { _, item -> ThreadGalleryItemKeys.starredKey(item) },
         ) { index, item ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = colors.surfaceContainerLow,
+            SelectableActionCard(
+                isSelected = false,
+                isSelectionMode = false,
+                onToggleSelect = {},
+                onPrimaryClick = { onShowInChat(item.messageId) },
+                primaryClickLabel = stringResource(R.string.inbox_gallery_show_in_chat),
+                showCheckbox = false,
+                containerColor = colors.surfaceContainerLow,
                 border = BorderStroke(1.dp, extended.controlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("thread_gallery_starred_item_$index"),
-            ) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = stringResource(R.string.inbox_gallery_show_in_chat),
-                                onClick = { onShowInChat(item.messageId) },
-                            ).padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = null,
-                                tint = extended.starAccent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text =
-                                    if (item.isOutbound) {
-                                        stringResource(R.string.inbox_group_participants_you)
-                                    } else {
-                                        item.senderLabel
-                                    },
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
-                        if (dateText.isNotEmpty()) {
-                            Text(
-                                text = dateText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Text(
-                        text = item.body,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurface,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                sectionSpacing = 6.dp,
+                contentVerticalSpacing = 6.dp,
+                contentModifier = Modifier.testTag("thread_gallery_starred_item_$index"),
+                actions = {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -1490,7 +1433,53 @@ private fun ThreadGalleryStarredTab(
                             Text(stringResource(R.string.inbox_gallery_show_in_chat))
                         }
                     }
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = extended.starAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text =
+                                if (item.isOutbound) {
+                                    stringResource(R.string.inbox_group_participants_you)
+                                } else {
+                                    item.senderLabel
+                                },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
+                    if (dateText.isNotEmpty()) {
+                        Text(
+                            text = dateText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
+                Text(
+                    text = item.body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

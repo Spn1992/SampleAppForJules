@@ -1949,12 +1949,142 @@ object DatabaseMigrations {
         }
 
     /**
-     * v29 -> v30: Extend `financial_accounts` with `totalCreditLimitPaise`, `cycleTotalSpendPaise`,
-     * and `billingCycleDay` columns for schema-backed credit card limits, utilization, and per-card
-     * billing cycles, backfilling `cycleTotalSpendPaise` from existing `cycleUpiSpendPaise`.
+     * Adds nullable `muted_until_epoch_millis` and index to `conversation_notification_preferences`
+     * and migrates legacy `chat_snooze:*` entries from `app_metadata` into the unified column while
+     * preserving existing indefinite mutes (`muted_until_epoch_millis IS NULL`).
      */
     val MIGRATION_29_30: Migration =
         object : Migration(29, 30) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`conversation_notification_preferences`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("muted_until_epoch_millis" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `conversation_notification_preferences` ADD COLUMN `muted_until_epoch_millis` INTEGER",
+                    )
+                }
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_conversation_notification_preferences_muted_until_epoch_millis` " +
+                        "ON `conversation_notification_preferences` (`muted_until_epoch_millis`)",
+                )
+                migrateLegacyChatSnoozeMetadata(db)
+            }
+        }
+
+    private fun migrateLegacyChatSnoozeMetadata(db: SupportSQLiteDatabase) {
+        val (snoozeEntries, migratedMetadataKeys) = readLegacyChatSnoozeRows(db)
+        for ((threadKey, pair) in snoozeEntries) {
+            upsertMigratedTimedMute(db = db, threadKey = threadKey, untilMillis = pair.first, updatedAt = pair.second)
+        }
+        for (metadataKey in migratedMetadataKeys) {
+            db.execSQL("DELETE FROM `app_metadata` WHERE `metadata_key` = ?", arrayOf(metadataKey))
+        }
+    }
+
+    private fun readLegacyChatSnoozeRows(db: SupportSQLiteDatabase): Pair<Map<String, Pair<Long, Long>>, List<String>> {
+        val snoozeEntries = LinkedHashMap<String, Pair<Long, Long>>()
+        val migratedMetadataKeys = mutableListOf<String>()
+        db
+            .query(
+                "SELECT `metadata_key`, `metadata_value`, `updated_at_epoch_millis` FROM `app_metadata` " +
+                    "WHERE `metadata_key` LIKE 'chat_snooze:%'",
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val rawKey = cursor.getString(0) ?: continue
+                    migratedMetadataKeys += rawKey
+                    val untilMillis =
+                        cursor
+                            .getString(1)
+                            ?.trim()
+                            ?.toLongOrNull()
+                            ?.takeIf { it > 0L } ?: continue
+                    val canonicalKey = canonicalizeLegacySnoozeKey(rawKey) ?: continue
+                    val updatedAt = cursor.getLong(2)
+                    val existing = snoozeEntries[canonicalKey]
+                    if (existing == null || untilMillis > existing.first) {
+                        snoozeEntries[canonicalKey] = untilMillis to maxOf(updatedAt, existing?.second ?: 0L)
+                    }
+                }
+            }
+        return snoozeEntries to migratedMetadataKeys
+    }
+
+    private fun canonicalizeLegacySnoozeKey(metadataKey: String): String? {
+        val suffix = metadataKey.removePrefix("chat_snooze:").trim()
+        if (suffix.isEmpty()) return null
+        return when {
+            suffix.startsWith("thread:", ignoreCase = true) -> {
+                val id = suffix.substring("thread:".length).trim().toLongOrNull() ?: return null
+                if (id > 0L) "thread:$id" else null
+            }
+            suffix.startsWith("thread_", ignoreCase = true) -> {
+                val id = suffix.substring("thread_".length).trim().toLongOrNull() ?: return null
+                if (id > 0L) "thread:$id" else null
+            }
+            suffix.startsWith("sender:", ignoreCase = true) -> {
+                val sender = suffix.substring("sender:".length).trim().lowercase(java.util.Locale.ROOT)
+                if (sender.isNotEmpty()) "sender:$sender" else null
+            }
+            else -> "sender:${suffix.lowercase(java.util.Locale.ROOT)}"
+        }
+    }
+
+    private fun upsertMigratedTimedMute(
+        db: SupportSQLiteDatabase,
+        threadKey: String,
+        untilMillis: Long,
+        updatedAt: Long,
+    ) {
+        var rowExists = false
+        db
+            .query(
+                "SELECT 1 FROM `conversation_notification_preferences` WHERE `thread_key` = ? LIMIT 1",
+                arrayOf(threadKey),
+            ).use { cursor ->
+                rowExists = cursor.moveToFirst()
+            }
+        if (rowExists) {
+            db.execSQL(
+                """
+                UPDATE `conversation_notification_preferences`
+                SET `is_muted` = 1,
+                    `alert_level` = 'MUTED',
+                    `muted_until_epoch_millis` = CASE
+                        WHEN `muted_until_epoch_millis` IS NULL OR `muted_until_epoch_millis` < ? THEN ?
+                        ELSE `muted_until_epoch_millis`
+                    END,
+                    `updated_at_epoch_millis` = MAX(`updated_at_epoch_millis`, ?)
+                WHERE `thread_key` = ?
+                """.trimIndent(),
+                arrayOf<Any>(untilMillis, untilMillis, updatedAt, threadKey),
+            )
+        } else {
+            db.execSQL(
+                """
+                INSERT INTO `conversation_notification_preferences` (
+                    `thread_key`, `alert_level`, `is_muted`, `sound_uri`, `vibration_enabled`,
+                    `bypass_dnd`, `custom_channel_id`, `updated_at_epoch_millis`, `muted_until_epoch_millis`
+                ) VALUES (?, 'MUTED', 1, NULL, NULL, 0, NULL, ?, ?)
+                """.trimIndent(),
+                arrayOf<Any>(threadKey, updatedAt, untilMillis),
+            )
+        }
+    }
+
+    /**
+     * v30 -> v31: Extend `financial_accounts` with `totalCreditLimitPaise`, `cycleTotalSpendPaise`,
+     * and `billingCycleDay` columns for schema-backed credit card limits, utilization, and per-card
+     * billing cycles, backfilling `cycleTotalSpendPaise` from existing `cycleUpiSpendPaise`.
+     */
+    val MIGRATION_30_31: Migration =
+        object : Migration(30, 31) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 val existingColumns = mutableSetOf<String>()
                 db.query("PRAGMA table_info(`financial_accounts`)").use { cursor ->
@@ -1989,7 +2119,6 @@ object DatabaseMigrations {
                 )
             }
         }
-
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2021,6 +2150,7 @@ object DatabaseMigrations {
             MIGRATION_27_28,
             MIGRATION_28_29,
             MIGRATION_29_30,
+            MIGRATION_30_31,
         )
 }
 
@@ -2061,7 +2191,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 30,
+    version = 31,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

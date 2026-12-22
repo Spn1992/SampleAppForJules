@@ -21,8 +21,8 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
-class CreditCardLimitsMigration29To30Test {
-    private val dbName = "credit_card_migration_29_30_test.db"
+class CreditCardLimitsMigration30To31Test {
+    private val dbName = "credit_card_migration_30_31_test.db"
 
     @After
     fun tearDown() {
@@ -32,13 +32,13 @@ class CreditCardLimitsMigration29To30Test {
 
     @Test
     @Suppress("LongMethod")
-    fun `MIGRATION_29_30 backfills cycleTotalSpendPaise, is idempotent, and round-trips CREDIT_CARD config`() =
+    fun `MIGRATION_30_31 backfills cycleTotalSpendPaise, is idempotent, and round-trips CREDIT_CARD config`() =
         runTest {
             assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
             val context = ApplicationProvider.getApplicationContext<Context>()
             context.deleteDatabase(dbName)
 
-            seedVersion29Database(context)
+            seedVersion30Database(context)
 
             val migratedDb =
                 Room
@@ -59,8 +59,8 @@ class CreditCardLimitsMigration29To30Test {
                 assertNull(legacyRuPay.totalCreditLimitPaise)
                 assertNull(legacyRuPay.billingCycleDay)
 
-                // Verify idempotency: running MIGRATION_29_30 a second time must not fail
-                DatabaseMigrations.MIGRATION_29_30.migrate(migratedDb.openHelper.writableDatabase)
+                // Verify idempotency: running MIGRATION_30_31 a second time must not fail
+                DatabaseMigrations.MIGRATION_30_31.migrate(migratedDb.openHelper.writableDatabase)
 
                 val now = 1_800_000_000_000L
                 val standardCard =
@@ -114,14 +114,14 @@ class CreditCardLimitsMigration29To30Test {
             }
         }
 
-    private fun seedVersion29Database(context: Context) {
-        val pre30Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 29 }
-        val v29Config =
+    private fun seedVersion30Database(context: Context) {
+        val pre31Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 30 }
+        val v30Config =
             SupportSQLiteOpenHelper.Configuration
                 .builder(context)
                 .name(dbName)
                 .callback(
-                    object : SupportSQLiteOpenHelper.Callback(29) {
+                    object : SupportSQLiteOpenHelper.Callback(30) {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             db.execSQL(
                                 """
@@ -137,7 +137,7 @@ class CreditCardLimitsMigration29To30Test {
                             db.execSQL(
                                 "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` ON `app_metadata` (`updated_at_epoch_millis`)",
                             )
-                            pre30Migrations.forEach { it.migrate(db) }
+                            pre31Migrations.forEach { it.migrate(db) }
                             db.execSQL(
                                 """
                                 INSERT INTO `financial_accounts` (
@@ -159,7 +159,7 @@ class CreditCardLimitsMigration29To30Test {
                         ) = Unit
                     },
                 ).build()
-        FrameworkSQLiteOpenHelperFactory().create(v29Config).use { helper ->
+        FrameworkSQLiteOpenHelperFactory().create(v30Config).use { helper ->
             helper.writableDatabase.version
         }
     }
