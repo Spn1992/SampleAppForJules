@@ -781,6 +781,14 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
                 offlineReleaseJob.contains("name: sha256sums-offline-release-ci-ephemeral"),
             "build-offline-release-apk must gate on non-PR events and upload offline release APK and checksum artifact",
         )
+        assertTrue(
+            buildAndVerifyJob.contains("if: \${{ !cancelled() }}"),
+            "build-and-verify must skip on cancelled CI runs via if: \${{ !cancelled() }}",
+        )
+        assertFalse(
+            buildAndVerifyJob.contains("if: always()"),
+            "build-and-verify must not use if: always() which fails cancelled PR runs",
+        )
         val buildAndVerifyNeeds = buildAndVerifyJob.substringAfter("needs:").substringBefore("runs-on:")
         listOf(
             "quick-checks",
