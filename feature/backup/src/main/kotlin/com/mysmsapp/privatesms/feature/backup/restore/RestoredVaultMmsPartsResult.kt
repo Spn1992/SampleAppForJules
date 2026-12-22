@@ -418,6 +418,9 @@ internal suspend fun streamSidecarBlobToTinkAttachment(
     attachmentCrypto: TinkStreamingAttachmentCrypto,
     associatedData: String,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    attachmentFileStem: String? = null,
+    subdirectory: String = TinkStreamingAttachmentCrypto.VAULT_ATTACHMENTS_DIR_NAME,
+    restoreContextLabel: String = "Vault/Trash restore",
 ): EncryptedAttachmentMetadata {
     val originUuid = UUID.fromString(blobRef.originBackupId)
     val bridgeDispatcher = resolvePipeBridgeDispatcher(ioDispatcher)
@@ -454,10 +457,20 @@ internal suspend fun streamSidecarBlobToTinkAttachment(
                 withContext(bridgeDispatcher) {
                     try {
                         metadata =
-                            attachmentCrypto.encryptAndVerifyAttachment(
-                                plaintextSource = pipedIn,
-                                associatedData = associatedData,
-                            )
+                            if (attachmentFileStem != null) {
+                                attachmentCrypto.encryptAndVerifyAttachment(
+                                    plaintextSource = pipedIn,
+                                    associatedData = associatedData,
+                                    attachmentFileStem = attachmentFileStem,
+                                    subdirectory = subdirectory,
+                                )
+                            } else {
+                                attachmentCrypto.encryptAndVerifyAttachment(
+                                    plaintextSource = pipedIn,
+                                    associatedData = associatedData,
+                                    subdirectory = subdirectory,
+                                )
+                            }
                     } finally {
                         runCatching { pipedIn.close() }
                     }
@@ -473,7 +486,7 @@ internal suspend fun streamSidecarBlobToTinkAttachment(
                 val upstream = upstreamBeforeClose ?: producerError.get()
                 if (upstream != null) {
                     upstream.addSuppressed(t)
-                    throw IOException("Failed to decrypt sidecar blob during Vault/Trash restore", upstream)
+                    throw IOException("Failed to decrypt sidecar blob during $restoreContextLabel", upstream)
                 }
                 throw t
             }
@@ -482,7 +495,7 @@ internal suspend fun streamSidecarBlobToTinkAttachment(
             val upstream = producerError.get()
             if (upstream != null) {
                 metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
-                throw IOException("Sidecar blob integrity verification failed during Vault/Trash restore", upstream)
+                throw IOException("Sidecar blob integrity verification failed during $restoreContextLabel", upstream)
             }
             requireNotNull(metadata)
         } catch (e: CancellationException) {

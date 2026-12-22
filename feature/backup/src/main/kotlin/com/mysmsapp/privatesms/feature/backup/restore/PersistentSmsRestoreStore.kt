@@ -42,7 +42,6 @@ import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
-import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -68,7 +67,6 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
-import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -109,27 +107,11 @@ import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.io.InputStream
-import java.io.PipedInputStream
-import java.io.PipedOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -999,14 +981,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val aad = "$SCHEDULED_MMS_AAD_PREFIX$canonicalScheduleUuid:$attachmentUuid"
         val encrypted =
             try {
-                streamSidecarBlobToScheduledMmsAttachment(
+                streamSidecarBlobToTinkAttachment(
                     blobSource = blobSource,
                     blobRef = blobRef,
                     blobSha256 = sha,
                     attachmentCrypto = crypto,
                     associatedData = aad,
-                    attachmentFileStem = "$SCHEDULED_MMS_FILE_STEM_PREFIX$attachmentUuid",
                     ioDispatcher = dispatcherProvider.io,
+                    attachmentFileStem = "$SCHEDULED_MMS_FILE_STEM_PREFIX$attachmentUuid",
+                    subdirectory = TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME,
+                    restoreContextLabel = "scheduled MMS restore",
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -3100,157 +3084,3 @@ private data class ScheduledMmsAttachmentsRestoreOutcome(
     val entities: List<ScheduledMessageAttachmentEntity> = emptyList(),
     val missingCount: Int = 0,
 )
-
-private const val SCHEDULED_PIPE_BUFFER_BYTES = 64 * 1024
-private const val SCHEDULED_PIPE_BRIDGE_PARALLELISM = 2
-
-@OptIn(ExperimentalCoroutinesApi::class)
-private fun resolveScheduledPipeBridgeDispatcher(ioDispatcher: CoroutineDispatcher): CoroutineDispatcher {
-    val base =
-        if (ioDispatcher.javaClass.name.startsWith("kotlinx.coroutines.test.")) {
-            Dispatchers.IO
-        } else {
-            ioDispatcher
-        }
-    return base.limitedParallelism(SCHEDULED_PIPE_BRIDGE_PARALLELISM)
-}
-
-@Suppress("TooGenericExceptionCaught", "LongParameterList")
-private fun kotlinx.coroutines.CoroutineScope.launchScheduledSidecarDecryptProducer(
-    bridgeDispatcher: CoroutineDispatcher,
-    blobSource: SidecarBlobSource,
-    blobRef: SidecarBlobReference,
-    blobSha256: String,
-    originUuid: UUID,
-    pipedOut: PipedOutputStream,
-    activeEncryptedIn: AtomicReference<InputStream?>,
-    producerError: AtomicReference<Throwable?>,
-) = launch(bridgeDispatcher) {
-    try {
-        blobSource.openBlobInputStreamSuspend(blobSha256).use { encryptedIn ->
-            activeEncryptedIn.set(encryptedIn)
-            if (!isActive) {
-                runCatching { activeEncryptedIn.getAndSet(null)?.close() }
-                throw CancellationException("Scheduled MMS sidecar decrypt producer cancelled")
-            }
-            try {
-                SidecarBlobCipher.decryptBlob(
-                    ciphertextInput = encryptedIn,
-                    plaintextOutput = pipedOut,
-                    keyBase64 = blobRef.keyBase64,
-                    expectedSha256Hex = blobSha256,
-                    originBackupId = originUuid,
-                )
-            } finally {
-                activeEncryptedIn.compareAndSet(encryptedIn, null)
-            }
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (t: Throwable) {
-        producerError.set(t)
-    } finally {
-        runCatching { pipedOut.close() }
-    }
-}
-
-@Suppress("TooGenericExceptionCaught", "LongParameterList", "LongMethod")
-private suspend fun streamSidecarBlobToScheduledMmsAttachment(
-    blobSource: SidecarBlobSource,
-    blobRef: SidecarBlobReference,
-    blobSha256: String,
-    attachmentCrypto: TinkStreamingAttachmentCrypto,
-    associatedData: String,
-    attachmentFileStem: String,
-    ioDispatcher: CoroutineDispatcher,
-): EncryptedAttachmentMetadata {
-    val originUuid = UUID.fromString(blobRef.originBackupId)
-    val bridgeDispatcher = resolveScheduledPipeBridgeDispatcher(ioDispatcher)
-    val pipedOut = PipedOutputStream()
-    val pipedIn = PipedInputStream(pipedOut, SCHEDULED_PIPE_BUFFER_BYTES)
-    val producerError = AtomicReference<Throwable?>(null)
-    val activeEncryptedIn = AtomicReference<InputStream?>(null)
-    var metadata: EncryptedAttachmentMetadata? = null
-
-    return coroutineScope {
-        val cancelWatcher =
-            launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    awaitCancellation()
-                } finally {
-                    runCatching { activeEncryptedIn.getAndSet(null)?.close() }
-                    runCatching { pipedIn.close() }
-                    runCatching { pipedOut.close() }
-                }
-            }
-        val producerJob =
-            launchScheduledSidecarDecryptProducer(
-                bridgeDispatcher = bridgeDispatcher,
-                blobSource = blobSource,
-                blobRef = blobRef,
-                blobSha256 = blobSha256,
-                originUuid = originUuid,
-                pipedOut = pipedOut,
-                activeEncryptedIn = activeEncryptedIn,
-                producerError = producerError,
-            )
-        try {
-            try {
-                withContext(bridgeDispatcher) {
-                    try {
-                        metadata =
-                            attachmentCrypto.encryptAndVerifyAttachment(
-                                plaintextSource = pipedIn,
-                                associatedData = associatedData,
-                                attachmentFileStem = attachmentFileStem,
-                                subdirectory = TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME,
-                            )
-                    } finally {
-                        runCatching { pipedIn.close() }
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                val upstreamBeforeClose = producerError.get()
-                runCatching { activeEncryptedIn.getAndSet(null)?.close() }
-                runCatching { pipedIn.close() }
-                runCatching { pipedOut.close() }
-                producerJob.cancel()
-                withContext(NonCancellable) {
-                    producerJob.join()
-                    metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
-                }
-                if (!coroutineContext.isActive) {
-                    coroutineContext.ensureActive()
-                }
-                val upstream = upstreamBeforeClose ?: producerError.get()
-                if (upstream != null) {
-                    upstream.addSuppressed(t)
-                    throw IOException("Failed to decrypt sidecar blob during scheduled MMS restore", upstream)
-                }
-                throw t
-            }
-            currentCoroutineContext().ensureActive()
-            producerJob.join()
-            val upstream = producerError.get()
-            if (upstream != null) {
-                metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
-                throw IOException("Sidecar blob integrity verification failed during scheduled MMS restore", upstream)
-            }
-            requireNotNull(metadata)
-        } catch (e: CancellationException) {
-            runCatching { activeEncryptedIn.getAndSet(null)?.close() }
-            runCatching { pipedIn.close() }
-            runCatching { pipedOut.close() }
-            producerJob.cancel()
-            withContext(NonCancellable) {
-                producerJob.join()
-                metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
-            }
-            throw e
-        } finally {
-            cancelWatcher.cancel()
-        }
-    }
-}
