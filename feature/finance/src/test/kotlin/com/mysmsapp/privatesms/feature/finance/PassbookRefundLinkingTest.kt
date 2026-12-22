@@ -456,9 +456,11 @@ class PassbookRefundLinkingTest {
         composeRule.onNodeWithTag("txn_row_sms-g34-refund").performClick()
         composeRule.waitForIdle()
 
-        // Top suggestion for Swiggy debit is shown with >= 48.dp touch target
+        // Top suggestion for Swiggy debit is shown with >= 48.dp touch target once More details is expanded
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         val linkSuggestionTag = PassbookRefundLinkingTestTags.suggestionLinkButton(debit.id)
-        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.SECTION).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.SECTION).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(linkSuggestionTag).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(linkSuggestionTag).assertHeightIsAtLeast(48.dp)
 

@@ -166,6 +166,9 @@ class WaveAt3FinanceA11yAndCleanupTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         assertRadioChipSelectedWithCheckmark("state_chip_${FinancialTransactionState.POSTED_EXPENSE.name}")
         assertRadioChipSelectedWithCheckmark("category_chip_AUTO")
 

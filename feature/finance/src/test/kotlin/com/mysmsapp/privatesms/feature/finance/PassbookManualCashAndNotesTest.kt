@@ -567,8 +567,10 @@ class PassbookManualCashAndNotesTest {
         composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
 
         composeRule.onNodeWithTag("detail_note_input").performScrollTo().performTextInput("Birthday pizza")
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_tags_input").performScrollTo().performTextInput("celebration, family")
-        composeRule.onNodeWithTag("save_override_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_override_button").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             ShadowLooper.idleMainLooper()
             vm.uiState.value.selectedTransactionId == null &&

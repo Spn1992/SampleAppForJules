@@ -165,20 +165,26 @@ class PassbookPrivacySheetsTest {
         )
 
         // Source SMS collapsed to privacy placeholder while Open in All Messages remains available
-        composeRule.onNodeWithTag("detail_sms_privacy_placeholder").assertIsDisplayed()
-        composeRule.onNodeWithTag("detail_sms_reveal_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_sms_privacy_placeholder").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_sms_reveal_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_sms_body_text").assertDoesNotExist()
-        composeRule.onNodeWithTag("open_source_sms_button").assertIsDisplayed().performClick()
+        composeRule
+            .onNodeWithTag("open_source_sms_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         assertEquals(txn.sourceSmsId, openedSmsId)
 
         // Tap Show SMS preview -> reveals locally without mutating global hideBalances
-        composeRule.onNodeWithTag("detail_sms_reveal_button").performClick()
+        composeRule.onNodeWithTag("detail_sms_reveal_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule
             .onNodeWithTag("detail_header_subtitle")
             .assertTextContains("845", substring = true)
-        composeRule.onNodeWithTag("detail_sms_body_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_sms_body_text").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_sms_privacy_placeholder").assertDoesNotExist()
         val revealedToggleNode = composeRule.onNodeWithTag("detail_privacy_toggle_button")
         revealedToggleNode.assertTextContains("Hide")
@@ -211,7 +217,9 @@ class PassbookPrivacySheetsTest {
         composeRule
             .onNodeWithTag("detail_header_subtitle")
             .assertTextContains("₹•••••", substring = true)
-        composeRule.onNodeWithTag("detail_sms_privacy_placeholder").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_sms_privacy_placeholder").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_sms_body_text").assertDoesNotExist()
     }
 
@@ -248,8 +256,10 @@ class PassbookPrivacySheetsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("detail_privacy_toggle_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_sms_privacy_placeholder").assertDoesNotExist()
-        composeRule.onNodeWithTag("detail_sms_body_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_sms_body_text").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("detail_header_subtitle").assertTextContains("845", substring = true)
     }
 
@@ -355,6 +365,8 @@ class PassbookPrivacySheetsTest {
         composeRule.waitForIdle()
 
         // Placeholder masks debit total and saved split is not pre-filled in plain text
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         val shareInput = composeRule.onNodeWithTag("detail_personal_share_input")
         shareInput.performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -388,7 +400,6 @@ class PassbookPrivacySheetsTest {
             .performTextReplacement("Updated team lunch")
         composeRule
             .onNodeWithTag("save_override_button")
-            .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
 
@@ -400,6 +411,8 @@ class PassbookPrivacySheetsTest {
         composeRule.runOnIdle { vm.selectTransaction(txn.id) }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("detail_personal_share_reveal_button")
             .performScrollTo()
@@ -412,7 +425,6 @@ class PassbookPrivacySheetsTest {
         assertTrue("Global hideBalances must remain true after local field reveal", vm.uiState.value.hideBalances)
         composeRule
             .onNodeWithTag("detail_header_subtitle")
-            .performScrollTo()
             .assertTextContains("₹•••••", substring = true)
         composeRule
             .onNodeWithTag("detail_sms_privacy_placeholder")
@@ -465,6 +477,8 @@ class PassbookPrivacySheetsTest {
         composeRule.waitForIdle()
 
         // Entering an amount greater than the debit total must mask the total in the exceeds error
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         val shareInput = composeRule.onNodeWithTag("detail_personal_share_input")
         shareInput.performScrollTo().performTextInput("5000")
         composeRule.waitForIdle()
@@ -477,7 +491,6 @@ class PassbookPrivacySheetsTest {
         // Toggle sheet-level Show -> unsaved edit "5000" is preserved and exceeds error shows unmasked total
         composeRule
             .onNodeWithTag("detail_privacy_toggle_button")
-            .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
 
@@ -489,7 +502,6 @@ class PassbookPrivacySheetsTest {
         // Toggle sheet-level Hide -> unsaved edit "5000" is still preserved and exceeds error masks total again
         composeRule
             .onNodeWithTag("detail_privacy_toggle_button")
-            .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
 
@@ -511,7 +523,6 @@ class PassbookPrivacySheetsTest {
 
         composeRule
             .onNodeWithTag("save_override_button")
-            .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
 

@@ -39,6 +39,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
@@ -59,6 +61,7 @@ import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +102,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
@@ -3097,6 +3101,32 @@ private fun TransactionDetailOverlay(
         }
     }
 
+    val hasActiveRefundLink =
+        refundLinks.any {
+            it.refundTransactionId == transaction.id || it.debitTransactionId == transaction.id
+        }
+    val hasPairedTransferRoute =
+        transaction.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+            transaction.counterpartyLast4 != null
+    var isMoreDetailsExpanded by remember(transaction.id) {
+        mutableStateOf(hasActiveRefundLink || hasPairedTransferRoute)
+    }
+    LaunchedEffect(hasActiveRefundLink, hasPairedTransferRoute, personalShareError) {
+        if (hasActiveRefundLink || hasPairedTransferRoute || personalShareError != null) {
+            isMoreDetailsExpanded = true
+        }
+    }
+    val moreDetailsSummary =
+        buildMoreDetailsSummary(
+            excludedFromSpend = excludedFromSpendInput,
+            personalSharePaise = parsedPersonalSharePaise,
+            currencyCode = transaction.currencyCode,
+            isEffectivelyMasked = isEffectivelyMasked,
+            hasActiveRefundLink = hasActiveRefundLink,
+            hasPairedTransferRoute = hasPairedTransferRoute,
+            tagCount = parsedTags.size,
+        )
+
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
         allowScrimDismiss = true,
@@ -3108,468 +3138,127 @@ private fun TransactionDetailOverlay(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .imePadding(),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            TransactionDetailStickyHeader(
+                transaction = transaction,
+                transactionAmountDisplay = transactionAmountDisplay,
+                hideBalances = hideBalances,
+                isSheetRevealed = isSheetRevealed,
+                isEffectivelyMasked = isEffectivelyMasked,
+                onToggleReveal = { isSheetRevealed = !isSheetRevealed },
+                onDismiss = requestDismiss,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    SectionHeader(
-                        title = stringResource(R.string.passbook_detail_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    val headerPrefix =
-                        if (isManualCashTransaction(transaction)) {
-                            stringResource(
-                                R.string.passbook_subtitle_manual_cash,
-                                PassbookDateFormatters.formatDayMonth(transaction.occurredAtEpochMillis),
-                            )
-                        } else if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
-                            transaction.institution
-                        } else {
-                            "${transaction.institution} ··${transaction.last4}"
-                        }
-                    PassbookMaskedText(
-                        visualText = "$headerPrefix · ${transactionAmountDisplay.visualText}",
-                        spokenText = "$headerPrefix · ${transactionAmountDisplay.spokenText}",
-                        isMasked = isEffectivelyMasked,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("detail_header_subtitle"),
+                if (manualCashExpense != null) {
+                    TransactionDetailManualCashCard(
+                        requestEditManualCash = requestEditManualCash,
+                        onDeleteManualCash = onDeleteManualCash,
                     )
                 }
-                if (hideBalances) {
-                    val toggleActionLabel =
-                        stringResource(
-                            if (isSheetRevealed) {
-                                R.string.passbook_detail_privacy_hide_cd
-                            } else {
-                                R.string.passbook_detail_privacy_show_cd
-                            },
-                        )
-                    val toggleStateDesc =
-                        stringResource(
-                            if (isSheetRevealed) {
-                                R.string.passbook_detail_privacy_state_visible
-                            } else {
-                                R.string.passbook_detail_privacy_state_hidden
-                            },
-                        )
-                    OutlinedButton(
-                        onClick = { isSheetRevealed = !isSheetRevealed },
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    stateDescription = toggleStateDesc
-                                    onClick(label = toggleActionLabel, action = null)
-                                }.testTag("detail_privacy_toggle_button"),
-                    ) {
-                        Icon(
-                            imageVector =
-                                if (isSheetRevealed) {
-                                    Icons.Outlined.VisibilityOff
-                                } else {
-                                    Icons.Outlined.Visibility
-                                },
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text =
-                                stringResource(
-                                    if (isSheetRevealed) {
-                                        R.string.passbook_detail_privacy_hide
-                                    } else {
-                                        R.string.passbook_detail_privacy_show
-                                    },
-                                ),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-                IconButton(
-                    onClick = requestDismiss,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("detail_close_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.passbook_detail_close_cd),
-                    )
-                }
-            }
 
-            if (
-                transaction.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-                transaction.counterpartyLast4 != null
-            ) {
-                val validatedCounterpartyLast4 = AccountMaskValidator.requireMaskedLast4(transaction.counterpartyLast4!!)
-                val routeText =
-                    if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
-                        "${transaction.institution} to ··$validatedCounterpartyLast4"
-                    } else {
-                        val validatedSourceLast4 = AccountMaskValidator.requireMaskedLast4(transaction.last4)
-                        stringResource(
-                            R.string.passbook_subtitle_transfer_to,
-                            transaction.institution,
-                            validatedSourceLast4,
-                            validatedCounterpartyLast4,
-                        )
-                    }
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                // Merchant or payee override
+                PrivateSmsLabeledTextField(
+                    value = merchantInput,
+                    onValueChange = { merchantInput = it },
+                    label = stringResource(R.string.passbook_detail_merchant_label),
+                    singleLine = true,
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .testTag("detail_paired_transfer_route"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.passbook_badge_internal_transfer),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = routeText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-
-            if (manualCashExpense != null) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    FlowRow(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.passbook_detail_cash_entry_header),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
-                        if (requestEditManualCash != null || onDeleteManualCash != null) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (requestEditManualCash != null) {
-                                    TextButton(
-                                        onClick = requestEditManualCash,
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("detail_edit_cash_button"),
-                                    ) {
-                                        Text(stringResource(R.string.passbook_detail_edit_cash_button))
-                                    }
-                                }
-                                if (onDeleteManualCash != null) {
-                                    TextButton(
-                                        onClick = onDeleteManualCash,
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("detail_delete_cash_button"),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.passbook_detail_delete_cash_button),
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Source SMS preview & link
-            if (sourceSms != null) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SectionHeader(
-                            title = stringResource(R.string.passbook_detail_source_sms_header, sourceSms.senderAddress),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (isEffectivelyMasked) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.testTag("detail_sms_privacy_placeholder"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.VisibilityOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.passbook_detail_sms_hidden_placeholder),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { isSheetRevealed = true },
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("detail_sms_reveal_button"),
-                            ) {
-                                Text(stringResource(R.string.passbook_detail_sms_show_preview))
-                            }
-                        } else {
-                            Text(
-                                text = AccountMaskValidator.redactAccountRuns(sourceSms.body),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("detail_sms_body_text"),
-                            )
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedButton(
-                                onClick = requestOpenSourceSms,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("open_source_sms_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Sms,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.passbook_detail_open_all_messages))
-                            }
-                            if (hideBalances && isSheetRevealed) {
-                                TextButton(
-                                    onClick = { isSheetRevealed = false },
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("detail_sms_hide_button"),
-                                ) {
-                                    Text(stringResource(R.string.passbook_detail_sms_hide_preview))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            val showRefundSectionAtTop =
-                PassbookRefundMatchRanker.isEligibleRefundCredit(transaction) ||
-                    refundLinks.any {
-                        it.refundTransactionId == transaction.id || it.debitTransactionId == transaction.id
-                    }
-            if (showRefundSectionAtTop) {
-                PassbookRefundLinkingSection(
-                    transaction = transaction,
-                    allTransactions = allTransactions,
-                    refundLinks = refundLinks,
-                    annotation = annotation,
-                    isEffectivelyMasked = isEffectivelyMasked,
-                    onLinkRefund = onLinkRefund,
-                    onUnlinkRefund = onUnlinkRefund,
-                    onOpenPairedTransaction = onOpenPairedTransaction,
+                            .testTag("merchant_override_input"),
                 )
-            }
 
-            // Merchant link override
-            PrivateSmsLabeledTextField(
-                value = merchantInput,
-                onValueChange = { merchantInput = it },
-                label = stringResource(R.string.passbook_detail_merchant_label),
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("merchant_override_input"),
-            )
+                CategoryOverrideSelector(
+                    transaction = transaction,
+                    currentCategoryKeyOverride = selectedCategoryKeyOverride,
+                    customCategories = customCategories,
+                    merchantRuleKey = effectiveMerchantRuleKey,
+                    merchantDisplayName = effectiveMerchantDisplay,
+                    activeMerchantRuleKey = activeMerchantRuleKey,
+                    applyToMerchant = applyToMerchant,
+                    onToggleApplyToMerchant = { applyToMerchant = it },
+                    onSelectCategoryKeyOverride = { key ->
+                        selectedCategoryKeyOverride = key
+                        if (key == null) {
+                            applyToMerchant = false
+                        }
+                    },
+                    onClearMerchantRule = {
+                        if (effectiveMerchantRuleKey.isNotEmpty()) {
+                            onSetMerchantCategoryRule(effectiveMerchantRuleKey, null)
+                        }
+                    },
+                    onAddCustomCategory = onAddCustomCategory,
+                    onDeleteCustomCategory = { categoryId ->
+                        if (selectedCategoryKeyOverride == PassbookCategoryKey.custom(categoryId)) {
+                            selectedCategoryKeyOverride = null
+                            applyToMerchant = false
+                        }
+                        onDeleteCustomCategory(categoryId)
+                    },
+                )
 
-            SectionHeader(
-                title = stringResource(R.string.passbook_detail_reclassify_header),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                PrivateSmsLabeledTextField(
+                    value = noteInput,
+                    onValueChange = { noteInput = it },
+                    label = stringResource(R.string.passbook_detail_note_label),
+                    placeholder = stringResource(R.string.passbook_detail_note_placeholder),
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_note_input"),
+                )
 
-            FlowRow(
-                modifier = Modifier.selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FinancialTransactionState.entries.forEach { option ->
-                    val isSelected = option == selectedState
-                    PrivateSmsFilterChip(
-                        selected = isSelected,
-                        onClick = { selectedState = option },
-                        label = {
-                            Text(
-                                text = localizedTransactionStateLabel(option),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        },
-                        role = Role.RadioButton,
-                        shape = CircleShape,
-                        colors =
-                            FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                        modifier =
-                            Modifier
-                                .semantics {
-                                    selected = isSelected
-                                }.testTag("state_chip_${option.name}"),
-                    )
-                }
-            }
-
-            CategoryOverrideSelector(
-                transaction = transaction,
-                currentCategoryKeyOverride = selectedCategoryKeyOverride,
-                customCategories = customCategories,
-                merchantRuleKey = effectiveMerchantRuleKey,
-                merchantDisplayName = effectiveMerchantDisplay,
-                activeMerchantRuleKey = activeMerchantRuleKey,
-                applyToMerchant = applyToMerchant,
-                onToggleApplyToMerchant = { applyToMerchant = it },
-                onSelectCategoryKeyOverride = { key ->
-                    selectedCategoryKeyOverride = key
-                    if (key == null) {
-                        applyToMerchant = false
-                    }
-                },
-                onClearMerchantRule = {
-                    if (effectiveMerchantRuleKey.isNotEmpty()) {
-                        onSetMerchantCategoryRule(effectiveMerchantRuleKey, null)
-                    }
-                },
-                onAddCustomCategory = onAddCustomCategory,
-                onDeleteCustomCategory = { categoryId ->
-                    if (selectedCategoryKeyOverride == PassbookCategoryKey.custom(categoryId)) {
-                        selectedCategoryKeyOverride = null
-                        applyToMerchant = false
-                    }
-                    onDeleteCustomCategory(categoryId)
-                },
-            )
-
-            PrivateSmsLabeledTextField(
-                value = noteInput,
-                onValueChange = { noteInput = it },
-                label = stringResource(R.string.passbook_detail_note_label),
-                placeholder = stringResource(R.string.passbook_detail_note_placeholder),
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_note_input"),
-            )
-
-            PrivateSmsLabeledTextField(
-                value = tagsInput,
-                onValueChange = { tagsInput = it },
-                label = stringResource(R.string.passbook_detail_tags_label),
-                placeholder = stringResource(R.string.passbook_detail_tags_placeholder),
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("detail_tags_input"),
-            )
-
-            if (isDebitTransaction) {
-                DebitSpendAdjustmentControls(
-                    transactionAmountPaise = transaction.amountPaise,
-                    currencyCode = transaction.currencyCode,
+                TransactionDetailMoreDetailsSection(
+                    expanded = isMoreDetailsExpanded,
+                    summary = moreDetailsSummary,
+                    onToggleExpanded = { isMoreDetailsExpanded = !isMoreDetailsExpanded },
+                    transaction = transaction,
+                    sourceSms = sourceSms,
+                    selectedState = selectedState,
+                    onSelectState = { selectedState = it },
+                    tagsInput = tagsInput,
+                    onTagsInputChange = { tagsInput = it },
+                    isDebitTransaction = isDebitTransaction,
+                    hideBalances = hideBalances,
+                    isSheetRevealed = isSheetRevealed,
                     isEffectivelyMasked = isEffectivelyMasked,
                     excludedFromSpend = excludedFromSpendInput,
-                    personalShareState = personalShareState,
-                    personalShareError = personalShareError,
-                    personalShareSpokenError = personalShareSpokenError,
                     onExcludedFromSpendChange = { excluded ->
                         excludedFromSpendInput = excluded
                         if (excluded) {
                             personalShareState.onValueChange("")
                         }
                     },
-                )
-            }
-
-            if (!showRefundSectionAtTop) {
-                PassbookRefundLinkingSection(
-                    transaction = transaction,
+                    personalShareState = personalShareState,
+                    personalShareError = personalShareError,
+                    personalShareSpokenError = personalShareSpokenError,
                     allTransactions = allTransactions,
                     refundLinks = refundLinks,
                     annotation = annotation,
-                    isEffectivelyMasked = isEffectivelyMasked,
                     onLinkRefund = onLinkRefund,
                     onUnlinkRefund = onUnlinkRefund,
                     onOpenPairedTransaction = onOpenPairedTransaction,
+                    onSetSheetRevealed = { isSheetRevealed = it },
+                    onRequestOpenSourceSms = requestOpenSourceSms,
                 )
             }
-
-            Button(
-                onClick = { commitBufferedChanges(true) },
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            TransactionDetailStickyFooter(
                 enabled = personalShareError == null,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("save_override_button"),
-            ) {
-                Text(stringResource(R.string.passbook_save_override_button))
-            }
+                onSave = { commitBufferedChanges(true) },
+            )
         }
     }
 
@@ -3620,6 +3309,611 @@ private fun TransactionDetailOverlay(
                 }
             },
         )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun buildMoreDetailsSummary(
+    excludedFromSpend: Boolean,
+    personalSharePaise: Long?,
+    currencyCode: String,
+    isEffectivelyMasked: Boolean,
+    hasActiveRefundLink: Boolean,
+    hasPairedTransferRoute: Boolean,
+    tagCount: Int,
+): String {
+    val parts =
+        buildList {
+            if (excludedFromSpend) {
+                add(stringResource(R.string.passbook_detail_more_summary_excluded))
+            } else if (personalSharePaise != null) {
+                if (isEffectivelyMasked) {
+                    add(stringResource(R.string.passbook_detail_more_summary_share_hidden))
+                } else {
+                    add(
+                        stringResource(
+                            R.string.passbook_detail_more_summary_share,
+                            InrCurrencyFormatter.formatAmount(personalSharePaise, currencyCode),
+                        ),
+                    )
+                }
+            }
+            if (hasActiveRefundLink) {
+                add(stringResource(R.string.passbook_detail_more_summary_refund_linked))
+            }
+            if (hasPairedTransferRoute) {
+                add(stringResource(R.string.passbook_detail_more_summary_transfer_route))
+            }
+            if (tagCount > 0) {
+                add(pluralStringResource(R.plurals.passbook_detail_more_summary_tags, tagCount, tagCount))
+            }
+        }
+    return if (parts.isEmpty()) {
+        stringResource(R.string.passbook_detail_more_details_default_summary)
+    } else {
+        parts.joinToString(" · ")
+    }
+}
+
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun TransactionDetailStickyHeader(
+    transaction: FinancialTransaction,
+    transactionAmountDisplay: MaskedAmountDisplay,
+    hideBalances: Boolean,
+    isSheetRevealed: Boolean,
+    isEffectivelyMasked: Boolean,
+    onToggleReveal: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_detail_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            val headerPrefix =
+                if (isManualCashTransaction(transaction)) {
+                    stringResource(
+                        R.string.passbook_subtitle_manual_cash,
+                        PassbookDateFormatters.formatDayMonth(transaction.occurredAtEpochMillis),
+                    )
+                } else if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                    transaction.institution
+                } else {
+                    "${transaction.institution} ··${transaction.last4}"
+                }
+            PassbookMaskedText(
+                visualText = "$headerPrefix · ${transactionAmountDisplay.visualText}",
+                spokenText = "$headerPrefix · ${transactionAmountDisplay.spokenText}",
+                isMasked = isEffectivelyMasked,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("detail_header_subtitle"),
+            )
+        }
+        if (hideBalances) {
+            val toggleActionLabel =
+                stringResource(
+                    if (isSheetRevealed) {
+                        R.string.passbook_detail_privacy_hide_cd
+                    } else {
+                        R.string.passbook_detail_privacy_show_cd
+                    },
+                )
+            val toggleStateDesc =
+                stringResource(
+                    if (isSheetRevealed) {
+                        R.string.passbook_detail_privacy_state_visible
+                    } else {
+                        R.string.passbook_detail_privacy_state_hidden
+                    },
+                )
+            OutlinedButton(
+                onClick = onToggleReveal,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            stateDescription = toggleStateDesc
+                            onClick(label = toggleActionLabel, action = null)
+                        }.testTag("detail_privacy_toggle_button"),
+            ) {
+                Icon(
+                    imageVector =
+                        if (isSheetRevealed) {
+                            Icons.Outlined.VisibilityOff
+                        } else {
+                            Icons.Outlined.Visibility
+                        },
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text =
+                        stringResource(
+                            if (isSheetRevealed) {
+                                R.string.passbook_detail_privacy_hide
+                            } else {
+                                R.string.passbook_detail_privacy_show
+                            },
+                        ),
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        IconButton(
+            onClick = onDismiss,
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag("detail_close_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = stringResource(R.string.passbook_detail_close_cd),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransactionDetailManualCashCard(
+    requestEditManualCash: (() -> Unit)?,
+    onDeleteManualCash: (() -> Unit)?,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_detail_cash_entry_header),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(end = 8.dp),
+            )
+            if (requestEditManualCash != null || onDeleteManualCash != null) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (requestEditManualCash != null) {
+                        TextButton(
+                            onClick = requestEditManualCash,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("detail_edit_cash_button"),
+                        ) {
+                            Text(stringResource(R.string.passbook_detail_edit_cash_button))
+                        }
+                    }
+                    if (onDeleteManualCash != null) {
+                        TextButton(
+                            onClick = onDeleteManualCash,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("detail_delete_cash_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.passbook_detail_delete_cash_button),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun TransactionDetailMoreDetailsSection(
+    expanded: Boolean,
+    summary: String,
+    onToggleExpanded: () -> Unit,
+    transaction: FinancialTransaction,
+    sourceSms: PassbookSmsRecord?,
+    selectedState: FinancialTransactionState,
+    onSelectState: (FinancialTransactionState) -> Unit,
+    tagsInput: String,
+    onTagsInputChange: (String) -> Unit,
+    isDebitTransaction: Boolean,
+    hideBalances: Boolean,
+    isSheetRevealed: Boolean,
+    isEffectivelyMasked: Boolean,
+    excludedFromSpend: Boolean,
+    onExcludedFromSpendChange: (Boolean) -> Unit,
+    personalShareState: PassbookPrivacyAmountState,
+    personalShareError: String?,
+    personalShareSpokenError: String?,
+    allTransactions: List<FinancialTransaction>,
+    refundLinks: List<RefundLink>,
+    annotation: TransactionAnnotation?,
+    onLinkRefund: (String, String, Long) -> Unit,
+    onUnlinkRefund: (String, String) -> Unit,
+    onOpenPairedTransaction: (String) -> Unit,
+    onSetSheetRevealed: (Boolean) -> Unit,
+    onRequestOpenSourceSms: () -> Unit,
+) {
+    val toggleActionLabel =
+        stringResource(
+            if (expanded) {
+                R.string.passbook_detail_more_details_collapse_cd
+            } else {
+                R.string.passbook_detail_more_details_expand_cd
+            },
+        )
+    val toggleStateDesc =
+        stringResource(
+            if (expanded) {
+                R.string.passbook_detail_more_details_state_expanded
+            } else {
+                R.string.passbook_detail_more_details_state_collapsed
+            },
+        )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large)
+                    .heightIn(min = 48.dp)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = toggleActionLabel,
+                        onClick = onToggleExpanded,
+                    ).semantics {
+                        stateDescription = toggleStateDesc
+                    }.testTag("detail_more_details_toggle"),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_detail_more_details_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("detail_more_details_summary"),
+                    )
+                }
+                Icon(
+                    imageVector =
+                        if (expanded) {
+                            Icons.Filled.ExpandLess
+                        } else {
+                            Icons.Filled.ExpandMore
+                        },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (expanded) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_more_details_content"),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SectionHeader(
+                    title = stringResource(R.string.passbook_detail_reclassify_header),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FinancialTransactionState.entries.forEach { option ->
+                        val isSelected = option == selectedState
+                        PrivateSmsFilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectState(option) },
+                            label = {
+                                Text(
+                                    text = localizedTransactionStateLabel(option),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                            role = Role.RadioButton,
+                            shape = CircleShape,
+                            colors =
+                                FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            modifier =
+                                Modifier
+                                    .semantics {
+                                        selected = isSelected
+                                    }.testTag("state_chip_${option.name}"),
+                        )
+                    }
+                }
+
+                PrivateSmsLabeledTextField(
+                    value = tagsInput,
+                    onValueChange = onTagsInputChange,
+                    label = stringResource(R.string.passbook_detail_tags_label),
+                    placeholder = stringResource(R.string.passbook_detail_tags_placeholder),
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_tags_input"),
+                )
+
+                if (isDebitTransaction) {
+                    DebitSpendAdjustmentControls(
+                        transactionAmountPaise = transaction.amountPaise,
+                        currencyCode = transaction.currencyCode,
+                        isEffectivelyMasked = isEffectivelyMasked,
+                        excludedFromSpend = excludedFromSpend,
+                        personalShareState = personalShareState,
+                        personalShareError = personalShareError,
+                        personalShareSpokenError = personalShareSpokenError,
+                        onExcludedFromSpendChange = onExcludedFromSpendChange,
+                    )
+                }
+
+                PassbookRefundLinkingSection(
+                    transaction = transaction,
+                    allTransactions = allTransactions,
+                    refundLinks = refundLinks,
+                    annotation = annotation,
+                    isEffectivelyMasked = isEffectivelyMasked,
+                    onLinkRefund = onLinkRefund,
+                    onUnlinkRefund = onUnlinkRefund,
+                    onOpenPairedTransaction = onOpenPairedTransaction,
+                )
+
+                if (
+                    transaction.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                    transaction.counterpartyLast4 != null
+                ) {
+                    TransactionDetailPairedTransferCard(transaction = transaction)
+                }
+
+                if (sourceSms != null) {
+                    TransactionDetailSourceSmsCard(
+                        sourceSms = sourceSms,
+                        hideBalances = hideBalances,
+                        isSheetRevealed = isSheetRevealed,
+                        isEffectivelyMasked = isEffectivelyMasked,
+                        onSetSheetRevealed = onSetSheetRevealed,
+                        onRequestOpenSourceSms = onRequestOpenSourceSms,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransactionDetailPairedTransferCard(transaction: FinancialTransaction) {
+    val counterpartyLast4 = transaction.counterpartyLast4 ?: return
+    val validatedCounterpartyLast4 = AccountMaskValidator.requireMaskedLast4(counterpartyLast4)
+    val routeText =
+        if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+            "${transaction.institution} to ··$validatedCounterpartyLast4"
+        } else {
+            val validatedSourceLast4 = AccountMaskValidator.requireMaskedLast4(transaction.last4)
+            stringResource(
+                R.string.passbook_subtitle_transfer_to,
+                transaction.institution,
+                validatedSourceLast4,
+                validatedCounterpartyLast4,
+            )
+        }
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("detail_paired_transfer_route"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_badge_internal_transfer),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = routeText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun TransactionDetailSourceSmsCard(
+    sourceSms: PassbookSmsRecord,
+    hideBalances: Boolean,
+    isSheetRevealed: Boolean,
+    isEffectivelyMasked: Boolean,
+    onSetSheetRevealed: (Boolean) -> Unit,
+    onRequestOpenSourceSms: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_detail_source_sms_header, sourceSms.senderAddress),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (isEffectivelyMasked) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("detail_sms_privacy_placeholder"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.VisibilityOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_detail_sms_hidden_placeholder),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                FilledTonalButton(
+                    onClick = { onSetSheetRevealed(true) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("detail_sms_reveal_button"),
+                ) {
+                    Text(stringResource(R.string.passbook_detail_sms_show_preview))
+                }
+            } else {
+                Text(
+                    text = AccountMaskValidator.redactAccountRuns(sourceSms.body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("detail_sms_body_text"),
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = onRequestOpenSourceSms,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_source_sms_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Sms,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.passbook_detail_open_all_messages))
+                }
+                if (hideBalances && isSheetRevealed) {
+                    TextButton(
+                        onClick = { onSetSheetRevealed(false) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("detail_sms_hide_button"),
+                    ) {
+                        Text(stringResource(R.string.passbook_detail_sms_hide_preview))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransactionDetailStickyFooter(
+    enabled: Boolean,
+    onSave: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Button(
+                onClick = onSave,
+                enabled = enabled,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("save_override_button"),
+            ) {
+                Text(stringResource(R.string.passbook_save_override_button))
+            }
+        }
     }
 }
 

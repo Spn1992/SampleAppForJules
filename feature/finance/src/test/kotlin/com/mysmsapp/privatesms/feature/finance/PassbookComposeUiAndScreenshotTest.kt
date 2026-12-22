@@ -188,6 +188,10 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
 
+        // Expand More details and adjustments to verify state chips and capture reclassification screenshot
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         // Verify 48.dp touch bounds, selected/role semantics, and zero overlap on all state_chip_* FilterChips
         assertStateChipsAccessibleAndNonOverlapping()
 
@@ -195,14 +199,14 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.saveScreenshot("src/test/screenshots/passbook_detail_reclassify.png")
 
         // Verify "Open in All Messages" preserves link to source SMS
-        composeRule.onNodeWithTag("open_source_sms_button").performClick()
+        composeRule.onNodeWithTag("open_source_sms_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("SMS-11", navigatedSmsId)
 
         // Re-open SMS-11 and reclassify from INTERNAL_TRANSFER to POSTED_EXPENSE -> Net Spend immediately updates to ₹13,499
         composeRule.onNodeWithTag("txn_row_SMS-11").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").performClick()
+        composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").performScrollTo().performClick()
         composeRule.onNodeWithTag("save_override_button").performClick()
         composeRule.waitForIdle()
 
@@ -725,7 +729,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
 
         composeRule
-            .onNodeWithText("Transaction & Ledger State")
+            .onNodeWithText("Transaction details")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
@@ -774,6 +778,8 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         assertStateChipsAccessibleAt200PercentFontScale()
 
         composeRule.saveScreenshot("src/test/screenshots/passbook_detail_reclassify_font200.png")

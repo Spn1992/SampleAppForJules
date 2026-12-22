@@ -207,6 +207,8 @@ class PassbookSemanticsTest {
         // Open detail overlay and verify ledger state chips expose Role.RadioButton + Selected inside SelectableGroup
         txnRow.performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
 
         val groups =
             composeRule
@@ -224,7 +226,7 @@ class PassbookSemanticsTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .assertIsNotSelected()
 
-        composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER").performClick()
+        composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("state_chip_INTERNAL_TRANSFER").assertIsSelected()
         composeRule.onNodeWithTag("state_chip_POSTED_EXPENSE").assertIsNotSelected()

@@ -224,7 +224,7 @@ class PassbookCategoryOverrideTest {
         assertNull(sharedStore.overrides.value[localTxnId])
 
         // Tapping Save commits the buffered category override and dismisses the sheet
-        composeRule.onNodeWithTag("save_override_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_override_button").performClick()
         composeRule.waitForIdle()
         assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, sharedStore.overrides.value[localTxnId])
         composeRule
@@ -239,7 +239,7 @@ class PassbookCategoryOverrideTest {
         composeRule.onNodeWithTag("category_chip_AUTO").assertIsSelected()
         assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, sharedStore.overrides.value[localTxnId])
 
-        composeRule.onNodeWithTag("save_override_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_override_button").performClick()
         composeRule.waitForIdle()
         assertNull(sharedStore.overrides.value[localTxnId])
         composeRule

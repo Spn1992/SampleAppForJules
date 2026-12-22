@@ -223,7 +223,9 @@ class FinancePassbookSectionLockTest {
         composeRule.waitForIdle()
         assertTrue(financeAuth.isFinanceUnlocked.value)
 
-        composeRule.onNodeWithTag("open_source_sms_button").performClick()
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("open_source_sms_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertEquals("sms-hdfc-99", openedSmsId)

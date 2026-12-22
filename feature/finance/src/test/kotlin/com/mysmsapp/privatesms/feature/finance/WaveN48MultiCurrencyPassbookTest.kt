@@ -269,6 +269,8 @@ class WaveN48MultiCurrencyPassbookTest {
         composeRule.waitForIdle()
 
         // USD: symbol label, currency placeholder, and currency-formatted invalid & exceeds errors
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         val shareInput = composeRule.onNodeWithTag("detail_personal_share_input")
         shareInput.performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -296,6 +298,8 @@ class WaveN48MultiCurrencyPassbookTest {
         composeRule.runOnIdle { selectedTxnId = aedTxn.id }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         shareInput.performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Your share (AED)", useUnmergedTree = true).assertIsDisplayed()
@@ -340,6 +344,8 @@ class WaveN48MultiCurrencyPassbookTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         val shareInput = composeRule.onNodeWithTag("detail_personal_share_input")
         shareInput.performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
