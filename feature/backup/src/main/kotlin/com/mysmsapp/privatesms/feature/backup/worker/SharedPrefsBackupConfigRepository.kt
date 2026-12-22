@@ -28,7 +28,7 @@ import kotlinx.serialization.json.Json
 @Suppress("LongParameterList")
 class SharedPrefsBackupConfigRepository(
     private val context: Context,
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+    prefs: SharedPreferences? = null,
     private val credentialStore: BackupCredentialStore = KeystoreBackupCredentialStore(context),
     private val payloadProvider: BackupPayloadProvider =
         BackupPayloadProvider { now ->
@@ -38,6 +38,9 @@ class SharedPrefsBackupConfigRepository(
     private val directBootTriggerIndexStore: DirectBootTriggerIndexStore? = null,
     registerErasureHook: Boolean = true,
 ) : BackupConfigRepository {
+    private val resolvedPrefs: SharedPreferences by lazy {
+        prefs ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -67,7 +70,7 @@ class SharedPrefsBackupConfigRepository(
                 contentResolver = context.contentResolver,
                 configuredTreeUri = configuredTreeUri,
             )
-            prefs.edit(commit = true) { clear() }
+            resolvedPrefs.edit(commit = true) { clear() }
             credentialStore.clearAll()
             DriveOAuthRedirectBridge.clearPendingRedirect(context)
             BackupDataErasureCleanup.cancelScheduledBackupWork(context)
@@ -75,12 +78,12 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun getSafFolderConfig(): SafFolderConfig? {
-        val raw = prefs.getString(KEY_SAF_CONFIG, null) ?: return null
+        val raw = resolvedPrefs.getString(KEY_SAF_CONFIG, null) ?: return null
         return runCatching { json.decodeFromString<SafFolderConfig>(raw) }.getOrNull()
     }
 
     override fun updateSafFolderConfig(config: SafFolderConfig?) {
-        prefs.edit {
+        resolvedPrefs.edit {
             if (config == null) {
                 remove(KEY_SAF_CONFIG)
             } else {
@@ -90,36 +93,36 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun getDriveSyncStatus(): DriveSyncStatus {
-        val raw = prefs.getString(KEY_DRIVE_STATUS, null) ?: return DriveSyncStatus()
+        val raw = resolvedPrefs.getString(KEY_DRIVE_STATUS, null) ?: return DriveSyncStatus()
         return runCatching { json.decodeFromString<DriveSyncStatus>(raw) }.getOrDefault(DriveSyncStatus())
     }
 
     override fun updateDriveSyncStatus(status: DriveSyncStatus) {
-        prefs.edit { putString(KEY_DRIVE_STATUS, json.encodeToString(status)) }
+        resolvedPrefs.edit { putString(KEY_DRIVE_STATUS, json.encodeToString(status)) }
     }
 
     override fun getScheduleConfig(): BackupScheduleConfig {
-        val raw = prefs.getString(KEY_SCHEDULE_CONFIG, null) ?: return BackupScheduleConfig()
+        val raw = resolvedPrefs.getString(KEY_SCHEDULE_CONFIG, null) ?: return BackupScheduleConfig()
         return runCatching { json.decodeFromString<BackupScheduleConfig>(raw) }.getOrDefault(BackupScheduleConfig())
     }
 
     override fun updateScheduleConfig(config: BackupScheduleConfig) {
-        prefs.edit { putString(KEY_SCHEDULE_CONFIG, json.encodeToString(config)) }
+        resolvedPrefs.edit { putString(KEY_SCHEDULE_CONFIG, json.encodeToString(config)) }
     }
 
     override fun getContentSelection(): BackupContentSelection {
-        val raw = prefs.getString(KEY_CONTENT_SELECTION, null) ?: return BackupContentSelection()
+        val raw = resolvedPrefs.getString(KEY_CONTENT_SELECTION, null) ?: return BackupContentSelection()
         return runCatching { json.decodeFromString<BackupContentSelection>(raw) }
             .getOrDefault(BackupContentSelection())
     }
 
     override fun updateContentSelection(selection: BackupContentSelection) {
-        prefs.edit { putString(KEY_CONTENT_SELECTION, json.encodeToString(selection)) }
+        resolvedPrefs.edit { putString(KEY_CONTENT_SELECTION, json.encodeToString(selection)) }
     }
 
     override fun getBackupRunHistory(): List<BackupRunHistoryEntry> =
         synchronized(historyLock) {
-            val raw = prefs.getString(KEY_BACKUP_RUN_HISTORY, null) ?: return emptyList()
+            val raw = resolvedPrefs.getString(KEY_BACKUP_RUN_HISTORY, null) ?: return emptyList()
             runCatching { json.decodeFromString<List<BackupRunHistoryEntry>>(raw) }
                 .getOrDefault(emptyList())
                 .take(MAX_BACKUP_RUN_HISTORY_ENTRIES)
@@ -143,7 +146,7 @@ class SharedPrefsBackupConfigRepository(
                 (listOf(sanitizedEntry) + existing)
                     .sortedByDescending { it.timestampEpochMs }
                     .take(MAX_BACKUP_RUN_HISTORY_ENTRIES)
-            prefs.edit { putString(KEY_BACKUP_RUN_HISTORY, json.encodeToString(updated)) }
+            resolvedPrefs.edit { putString(KEY_BACKUP_RUN_HISTORY, json.encodeToString(updated)) }
         }
     }
 
@@ -250,21 +253,21 @@ class SharedPrefsBackupConfigRepository(
         }
 
     private fun migrateLegacySecretsIfNeeded() {
-        val hasLegacyPassphrase = prefs.contains(KEY_DEFAULT_PASSPHRASE)
-        val hasLegacyRecoveryKey = prefs.contains(KEY_RECOVERY_KEY)
-        val hasLegacyOAuthToken = prefs.contains(KEY_OAUTH_ACCESS_TOKEN)
+        val hasLegacyPassphrase = resolvedPrefs.contains(KEY_DEFAULT_PASSPHRASE)
+        val hasLegacyRecoveryKey = resolvedPrefs.contains(KEY_RECOVERY_KEY)
+        val hasLegacyOAuthToken = resolvedPrefs.contains(KEY_OAUTH_ACCESS_TOKEN)
         if (!hasLegacyPassphrase && !hasLegacyRecoveryKey && !hasLegacyOAuthToken) {
             return
         }
 
         val snapshot =
             BackupCredentialsSnapshot(
-                passphrase = prefs.getString(KEY_DEFAULT_PASSPHRASE, null),
-                printableRecoveryKey = prefs.getString(KEY_RECOVERY_KEY, null),
-                driveAccessToken = prefs.getString(KEY_OAUTH_ACCESS_TOKEN, null),
+                passphrase = resolvedPrefs.getString(KEY_DEFAULT_PASSPHRASE, null),
+                printableRecoveryKey = resolvedPrefs.getString(KEY_RECOVERY_KEY, null),
+                driveAccessToken = resolvedPrefs.getString(KEY_OAUTH_ACCESS_TOKEN, null),
             )
         credentialStore.migrateIfAbsent(snapshot)
-        prefs.edit(commit = true) {
+        resolvedPrefs.edit(commit = true) {
             remove(KEY_DEFAULT_PASSPHRASE)
             remove(KEY_RECOVERY_KEY)
             remove(KEY_OAUTH_ACCESS_TOKEN)
