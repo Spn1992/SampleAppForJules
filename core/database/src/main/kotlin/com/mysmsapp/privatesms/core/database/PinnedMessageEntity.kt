@@ -48,8 +48,17 @@ interface PinnedMessageDao {
     @Query("SELECT * FROM pinned_messages WHERE thread_id = :threadId LIMIT 1")
     suspend fun getPinnedMessage(threadId: Long): PinnedMessageEntity?
 
+    @Query("SELECT message_id FROM pinned_messages")
+    suspend fun getPinnedMessageIds(): List<String>
+
+    @Query("SELECT * FROM pinned_messages ORDER BY pinned_at_epoch_millis DESC")
+    suspend fun getAllPinnedMessages(): List<PinnedMessageEntity>
+
     @Upsert
     suspend fun pinMessage(entity: PinnedMessageEntity)
+
+    @Upsert
+    suspend fun pinMessages(entities: List<PinnedMessageEntity>)
 
     @Query("DELETE FROM pinned_messages WHERE thread_id = :threadId")
     suspend fun unpinThread(threadId: Long)

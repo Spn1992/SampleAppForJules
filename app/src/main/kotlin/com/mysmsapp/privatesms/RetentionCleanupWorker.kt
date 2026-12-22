@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
@@ -62,6 +63,7 @@ data class RetentionCleanupReport(
     val scannedCount: Int = 0,
     val movedToTrashCount: Int = 0,
     val skippedStarredCount: Int = 0,
+    val skippedPinnedCount: Int = 0,
     val skippedUnreadCount: Int = 0,
     val skippedNoRole: Boolean = false,
     val skippedAllDisabled: Boolean = false,
@@ -97,9 +99,11 @@ class RetentionCleanupCoordinator(
     private val scopedMoveRuleDao: ScopedMoveRuleDao? = null,
     private val keywordSortingRuleDao: KeywordSortingRuleDao? = null,
     private val telephonyProviderGateway: TelephonyProviderGateway? = null,
+    private val pinnedMessageDao: PinnedMessageDao? = null,
 ) {
     private data class CleanupRuleSnapshot(
         val starredIds: Set<String>,
+        val pinnedIds: Set<String>,
         val blockRuleSnapshot: CompiledBlockRuleSnapshot,
         val fallbackTrustedSenders: List<TrustedSenderEntity>,
         val scopedRulesBySender: Map<String, List<ScopedMoveRule>>,
@@ -136,6 +140,7 @@ class RetentionCleanupCoordinator(
         var afterMetaId = 0L
         var scannedCount = 0
         var skippedStarredCount = 0
+        var skippedPinnedCount = 0
         var skippedUnreadCount = 0
         val expiredCandidates = ArrayList<ExpiredCandidate>()
 
@@ -180,6 +185,10 @@ class RetentionCleanupCoordinator(
                 val canonicalId = canonicalIdByMetaId[entity.messageMetaId]
                 if (canonicalId != null && canonicalId in rules.starredIds) {
                     skippedStarredCount++
+                    continue
+                }
+                if (canonicalId != null && canonicalId in rules.pinnedIds) {
+                    skippedPinnedCount++
                     continue
                 }
 
@@ -271,12 +280,14 @@ class RetentionCleanupCoordinator(
             scannedCount = scannedCount,
             movedToTrashCount = movedToTrashCount,
             skippedStarredCount = skippedStarredCount,
+            skippedPinnedCount = skippedPinnedCount,
             skippedUnreadCount = skippedUnreadCount,
         )
     }
 
     private suspend fun loadRuleSnapshot(): CleanupRuleSnapshot {
         val starredIds = starredMessageDao.getStarredMessageIds().toHashSet()
+        val pinnedIds = pinnedMessageDao?.getPinnedMessageIds().orEmpty().toHashSet()
         val blockRuleSnapshot = blockRuleMatcher.loadCompiledSnapshot()
         val fallbackTrustedSenders =
             if (!blockRuleSnapshot.hasTrustedSenders && trustedSenderDao != null) {
@@ -299,6 +310,7 @@ class RetentionCleanupCoordinator(
             )
         return CleanupRuleSnapshot(
             starredIds = starredIds,
+            pinnedIds = pinnedIds,
             blockRuleSnapshot = blockRuleSnapshot,
             fallbackTrustedSenders = fallbackTrustedSenders,
             scopedRulesBySender = scopedRulesBySender,
@@ -581,6 +593,7 @@ class RetentionCleanupWorkerFactory
         private val scopedMoveRuleDao: Lazy<ScopedMoveRuleDao>,
         private val keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
         private val telephonyProviderGateway: Lazy<TelephonyProviderGateway>,
+        private val pinnedMessageDao: Lazy<PinnedMessageDao>,
     ) : WorkerFactory() {
         override fun createWorker(
             appContext: Context,
@@ -605,6 +618,7 @@ class RetentionCleanupWorkerFactory
                     scopedMoveRuleDao = scopedMoveRuleDao.get(),
                     keywordSortingRuleDao = keywordSortingRuleDao.get(),
                     telephonyProviderGateway = telephonyProviderGateway.get(),
+                    pinnedMessageDao = pinnedMessageDao.get(),
                 )
             return RetentionCleanupWorker(
                 appContext = appContext,

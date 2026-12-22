@@ -790,7 +790,8 @@ fun ConversationMoveRuleScreen(
         }
     val effectivePinnedMessage =
         rawEffectivePinnedMessage?.takeIf { pin ->
-            state.hasMoreOlderMessages || state.messages.any { it.sms.messageId == pin.messageId }
+            state.messages.any { it.sms.messageId == pin.messageId } ||
+                (state.hasMoreOlderMessages && state.messages.isNotEmpty() && pin.isVerifiedProviderBacked)
         }
     val effectiveDateJumpStatusMessage = state.dateJumpStatusMessage ?: localDateJumpStatusMessage
     val effectiveHighlightJumpNonce = highlightJumpNonce + state.highlightJumpNonce

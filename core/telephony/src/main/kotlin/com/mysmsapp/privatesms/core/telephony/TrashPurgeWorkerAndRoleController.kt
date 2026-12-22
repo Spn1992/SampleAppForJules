@@ -156,6 +156,10 @@ class TrashPurgeWorkerFactory
                         OfferCleanupHook { sourceSmsIds ->
                             db.extractedOfferDao().deleteBySourceSmsIdsChunked(sourceSmsIds)
                         },
+                    pinnedMessageCleanupHook =
+                        PinnedMessageCleanupHook { messageIds ->
+                            db.pinnedMessageDao().unpinByMessageIds(messageIds)
+                        },
                     reminderCleanupHook =
                         ReminderCleanupHook { smsRowIds ->
                             if (smsRowIds.isNotEmpty()) {
