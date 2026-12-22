@@ -229,6 +229,7 @@ class PassbookDerivedCache {
         val recurringBillsSummary: PassbookRecurringBillsSummary,
         val cashflowTrendSummary: PassbookCashflowTrendSummary = PassbookCashflowTrendSummary(),
         val excludedIncomeSmsIds: Set<String> = emptySet(),
+        val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
     )
 
     private class ExcludedIncomeSmsIdsEntry(
@@ -857,8 +858,11 @@ class PassbookDerivedCache {
                 financialMonthStartDay = normalizedStartDay,
             )
         cachedAnalytics
-            ?.takeIf { it.key == key && it.excludedIncomeSmsIds == excludedIncomeSmsIds }
-            ?.let { return it }
+            ?.takeIf {
+                it.key == key &&
+                    it.excludedIncomeSmsIds == excludedIncomeSmsIds &&
+                    it.recurringCommitmentOverrides == state.recurringCommitmentOverrides
+            }?.let { return it }
         val meta = monthMetadata(state.summary, state.persistedAvailableYearMonths, normalizedStartDay)
         val periodBounds = activePeriodBounds(state)
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
@@ -952,12 +956,15 @@ class PassbookDerivedCache {
                         periodBounds = periodBounds,
                         selectedAccountId = state.selectedAccountId,
                         categorizer = resolvedCategorizer,
+                        maxItems = Int.MAX_VALUE,
                         annotations = state.transactionAnnotations,
                         refundTotalsByDebitId = refundTotalsByDebitId,
                         financialMonthStartDay = recurringStartDay,
+                        commitmentOverrides = state.recurringCommitmentOverrides,
                     ),
                 cashflowTrendSummary = cashflowTrend,
                 excludedIncomeSmsIds = excludedIncomeSmsIds,
+                recurringCommitmentOverrides = state.recurringCommitmentOverrides,
             )
         cachedAnalytics = computed
         return computed
@@ -1198,6 +1205,7 @@ data class PassbookUiState(
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
     val budgetAlertNotificationsEnabled: Boolean = true,
+    val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
     val manualCashExpenses: List<ManualCashExpense> = emptyList(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     val refundLinks: List<RefundLink> = emptyList(),
@@ -1457,6 +1465,7 @@ class PassbookViewModel(
     private val customCategoryStore: PassbookCustomCategoryStore = InMemoryPassbookCustomCategoryStore(),
     private val reminderScheduleDao: ReminderScheduleDao? = null,
     private val ledgerDebounceMillis: Long = DEFAULT_LEDGER_DEBOUNCE_MILLIS,
+    private val recurringCommitmentStore: PassbookRecurringCommitmentStore = InMemoryPassbookRecurringCommitmentStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -1468,6 +1477,7 @@ class PassbookViewModel(
         localMetadataStore: PassbookLocalMetadataStore,
         customCategoryStore: PassbookCustomCategoryStore,
         reminderScheduleDao: ReminderScheduleDao,
+        recurringCommitmentStore: PassbookRecurringCommitmentStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -1481,6 +1491,7 @@ class PassbookViewModel(
         customCategoryStore = customCategoryStore,
         reminderScheduleDao = reminderScheduleDao,
         ledgerDebounceMillis = DEFAULT_LEDGER_DEBOUNCE_MILLIS,
+        recurringCommitmentStore = recurringCommitmentStore,
     )
 
     private data class LedgerTimeConfig(
@@ -1603,6 +1614,7 @@ class PassbookViewModel(
                     merchantCategoryRules = customCategoryStore.merchantRules.value,
                     budgetConfigs = budgetStore.budgets.value,
                     budgetAlertNotificationsEnabled = budgetStore.budgetAlertNotificationsEnabled.value,
+                    recurringCommitmentOverrides = recurringCommitmentStore.overrides.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
                     refundLinks = localMetadataStore.refundLinks.value,
@@ -1729,6 +1741,17 @@ class PassbookViewModel(
             budgetStore.budgets.collect { budgets ->
                 _uiState.update { current ->
                     if (current.budgetConfigs == budgets) current else current.copy(budgetConfigs = budgets)
+                }
+            }
+        }
+        viewModelScope.launch {
+            recurringCommitmentStore.overrides.collect { overrides ->
+                _uiState.update { current ->
+                    if (current.recurringCommitmentOverrides == overrides) {
+                        current
+                    } else {
+                        current.copy(recurringCommitmentOverrides = overrides)
+                    }
                 }
             }
         }
@@ -2303,6 +2326,48 @@ class PassbookViewModel(
 
     fun clearMerchantCategoryRule(merchantNormalized: String) {
         setMerchantCategoryRule(merchantNormalized, null)
+    }
+
+    fun setRecurringCommitmentLifecycleState(
+        merchantKey: String,
+        lifecycleState: PassbookCommitmentLifecycleState,
+    ) {
+        recurringCommitmentStore.setLifecycleState(merchantKey, lifecycleState)
+        val latest = recurringCommitmentStore.overrides.value
+        _uiState.update { current ->
+            if (current.recurringCommitmentOverrides == latest) {
+                current
+            } else {
+                current.copy(recurringCommitmentOverrides = latest)
+            }
+        }
+    }
+
+    fun setRecurringCommitmentRemainingInstallments(
+        merchantKey: String,
+        remainingInstallments: Int?,
+    ) {
+        recurringCommitmentStore.setRemainingInstallments(merchantKey, remainingInstallments)
+        val latest = recurringCommitmentStore.overrides.value
+        _uiState.update { current ->
+            if (current.recurringCommitmentOverrides == latest) {
+                current
+            } else {
+                current.copy(recurringCommitmentOverrides = latest)
+            }
+        }
+    }
+
+    fun clearRecurringCommitmentOverride(merchantKey: String) {
+        recurringCommitmentStore.clearOverride(merchantKey)
+        val latest = recurringCommitmentStore.overrides.value
+        _uiState.update { current ->
+            if (current.recurringCommitmentOverrides == latest) {
+                current
+            } else {
+                current.copy(recurringCommitmentOverrides = latest)
+            }
+        }
     }
 
     fun addCustomCategory(label: String): PassbookCustomCategoryCreateResult {

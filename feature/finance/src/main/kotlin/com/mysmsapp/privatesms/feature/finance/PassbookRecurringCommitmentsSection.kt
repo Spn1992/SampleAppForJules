@@ -1,0 +1,545 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import kotlin.math.abs
+
+object PassbookRecurringCommitmentsTestTags {
+    fun recurringGroupHeader(kind: PassbookCommitmentKind): String = "passbook_recurring_group_${kind.name}"
+
+    fun recurringGroupFilterChip(kind: PassbookCommitmentKind?): String = "passbook_recurring_filter_${kind?.name ?: "ALL"}"
+
+    fun recurringBillManageButton(merchantKey: String): String = "passbook_recurring_manage_$merchantKey"
+
+    fun recurringBillPriceChangeBadge(merchantKey: String): String = "passbook_recurring_price_change_$merchantKey"
+
+    fun recurringBillEmiBadge(merchantKey: String): String = "passbook_recurring_emi_remaining_$merchantKey"
+}
+
+@Composable
+internal fun PassbookRecurringBillsCard(
+    summary: PassbookRecurringBillsSummary,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier,
+    selectedRecurringMerchantKey: String? = null,
+    onSelectRecurringBill: ((PassbookRecurringBillItem) -> Unit)? = null,
+    onManageRecurringCommitment: ((PassbookRecurringBillItem) -> Unit)? = null,
+    initiallyExpanded: Boolean = false,
+) {
+    var selectedKindFilter by remember { mutableStateOf<PassbookCommitmentKind?>(null) }
+    var isExpanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+
+    val allGroups =
+        remember(summary) {
+            summary.groupedSections.ifEmpty { PassbookRecurringCommitmentsEngine.groupItems(summary.items) }
+        }
+    val filteredItems =
+        remember(summary.items, selectedKindFilter) {
+            val targetKind = selectedKindFilter
+            if (targetKind == null) summary.items else summary.items.filter { it.commitmentKind == targetKind }
+        }
+    val previewLimit = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS
+    val canExpand = filteredItems.size > previewLimit
+    val visibleItems =
+        if (isExpanded || !canExpand) {
+            filteredItems
+        } else {
+            filteredItems.take(previewLimit)
+        }
+    val visibleGroups =
+        remember(visibleItems) {
+            PassbookRecurringCommitmentsEngine.groupItems(visibleItems)
+        }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_insights_recurring_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (summary.isEmpty) {
+                Text(
+                    text = stringResource(R.string.passbook_insights_recurring_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_EMPTY),
+                )
+            } else {
+                RecurringOutflowHeader(summary = summary, hideBalances = hideBalances)
+                if (allGroups.size > 1) {
+                    RecurringGroupFilterRow(
+                        groups = allGroups,
+                        selectedKind = selectedKindFilter,
+                        onSelectKind = { selectedKindFilter = it },
+                    )
+                }
+                RecurringGroupedList(
+                    groups = visibleGroups,
+                    hideBalances = hideBalances,
+                    selectedRecurringMerchantKey = selectedRecurringMerchantKey,
+                    onSelectRecurringBill = onSelectRecurringBill,
+                    onManageRecurringCommitment = onManageRecurringCommitment,
+                )
+                if (canExpand) {
+                    TextButton(
+                        onClick = { isExpanded = !isExpanded },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_EXPAND_TOGGLE),
+                    ) {
+                        Text(
+                            text =
+                                if (isExpanded) {
+                                    stringResource(R.string.passbook_recurring_collapse)
+                                } else {
+                                    stringResource(R.string.passbook_recurring_expand_all, filteredItems.size)
+                                },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecurringOutflowHeader(
+    summary: PassbookRecurringBillsSummary,
+    hideBalances: Boolean,
+) {
+    val monthlyAmount = InrCurrencyFormatter.formatMaskedOrValue(summary.totalMonthlyPaise, hideBalances)
+    val annualAmount = InrCurrencyFormatter.formatMaskedOrValue(summary.totalAnnualizedPaise, hideBalances)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        R.string.passbook_insights_recurring_total_summary,
+                        monthlyAmount,
+                        summary.activeCount,
+                    ),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_TOTAL),
+            )
+            Text(
+                text = stringResource(R.string.passbook_insights_recurring_annual_summary, annualAmount),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_ANNUAL_TOTAL),
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        R.string.passbook_insights_recurring_counts_breakdown,
+                        summary.upcomingCount,
+                        summary.paidCount,
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (summary.pausedCount > 0 || summary.cancelledCount > 0) {
+                Text(
+                    text =
+                        stringResource(
+                            R.string.passbook_insights_recurring_inactive_breakdown,
+                            summary.pausedCount,
+                            summary.cancelledCount,
+                        ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecurringGroupFilterRow(
+    groups: List<PassbookRecurringCommitmentGroup>,
+    selectedKind: PassbookCommitmentKind?,
+    onSelectKind: (PassbookCommitmentKind?) -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val allLabel = stringResource(R.string.passbook_recurring_group_all)
+        PrivateSmsFilterChip(
+            selected = selectedKind == null,
+            onClick = { onSelectKind(null) },
+            label = { Text(text = allLabel) },
+            modifier = Modifier.testTag(PassbookRecurringCommitmentsTestTags.recurringGroupFilterChip(null)),
+        )
+        groups.forEach { group ->
+            val groupLabel = "${stringResource(group.kind.labelResId)} (${group.items.size})"
+            PrivateSmsFilterChip(
+                selected = selectedKind == group.kind,
+                onClick = { onSelectKind(if (selectedKind == group.kind) null else group.kind) },
+                label = { Text(text = groupLabel) },
+                modifier = Modifier.testTag(PassbookRecurringCommitmentsTestTags.recurringGroupFilterChip(group.kind)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecurringGroupedList(
+    groups: List<PassbookRecurringCommitmentGroup>,
+    hideBalances: Boolean,
+    selectedRecurringMerchantKey: String?,
+    onSelectRecurringBill: ((PassbookRecurringBillItem) -> Unit)?,
+    onManageRecurringCommitment: ((PassbookRecurringBillItem) -> Unit)?,
+) {
+    var runningIndex = 0
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        groups.forEachIndexed { groupIdx, group ->
+            if (groupIdx > 0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            val groupMonthly = InrCurrencyFormatter.formatMaskedOrValue(group.activeMonthlyPaise, hideBalances)
+            Text(
+                text =
+                    stringResource(
+                        R.string.passbook_recurring_group_header,
+                        stringResource(group.kind.labelResId),
+                        group.items.size,
+                        groupMonthly,
+                    ),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(PassbookRecurringCommitmentsTestTags.recurringGroupHeader(group.kind)),
+            )
+            group.items.forEach { item ->
+                val rowIndex = runningIndex++
+                RecurringCommitmentRow(
+                    index = rowIndex,
+                    item = item,
+                    hideBalances = hideBalances,
+                    isSelected = selectedRecurringMerchantKey == item.merchantKey,
+                    onClick = onSelectRecurringBill?.let { callback -> { callback(item) } },
+                    onManage = onManageRecurringCommitment?.let { callback -> { callback(item) } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecurringCommitmentRow(
+    index: Int,
+    item: PassbookRecurringBillItem,
+    hideBalances: Boolean,
+    isSelected: Boolean,
+    onClick: (() -> Unit)?,
+    onManage: (() -> Unit)?,
+) {
+    val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
+    val statusLabel = resolveStatusBadgeText(item)
+    val detailText = buildCommitmentDetailText(item)
+    val merchantName =
+        item.merchantDisplayName.ifBlank {
+            stringResource(R.string.passbook_unknown_merchant)
+        }
+    val rowCd =
+        stringResource(
+            R.string.passbook_insights_recurring_row_cd,
+            merchantName,
+            amountText,
+            statusLabel,
+            detailText,
+        )
+    val rowContainerColor =
+        if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    val rowModifier =
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(rowContainerColor)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ).semantics(mergeDescendants = false) {
+                contentDescription = rowCd
+                selected = isSelected
+            }.testTag(PassbookAnalyticsTestTags.recurringBillRow(index))
+            .padding(horizontal = if (isSelected) 8.dp else 4.dp, vertical = 6.dp)
+    Column(
+        modifier = rowModifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = merchantName,
+                style =
+                    MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                color =
+                    if (isSelected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+            )
+            Text(
+                text = amountText,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color =
+                    if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+            )
+        }
+        RecurringCommitmentBadgesRow(
+            item = item,
+            statusLabel = statusLabel,
+            hideBalances = hideBalances,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = detailText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (onManage != null) {
+                val manageCd = stringResource(R.string.passbook_recurring_manage_cd, merchantName)
+                TextButton(
+                    onClick = onManage,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookRecurringCommitmentsTestTags.recurringBillManageButton(item.merchantKey))
+                            .semantics { contentDescription = manageCd },
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_recurring_manage_action),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecurringCommitmentBadgesRow(
+    item: PassbookRecurringBillItem,
+    statusLabel: String,
+    hideBalances: Boolean,
+) {
+    val isInactive = item.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE
+    val isUpcoming = item.status == PassbookRecurringBillStatus.UPCOMING && !isInactive
+    val statusBg =
+        when {
+            isInactive -> MaterialTheme.colorScheme.surfaceVariant
+            isUpcoming -> MaterialTheme.colorScheme.tertiaryContainer
+            else -> MaterialTheme.colorScheme.secondaryContainer
+        }
+    val statusFg =
+        when {
+            isInactive -> MaterialTheme.colorScheme.onSurfaceVariant
+            isUpcoming -> MaterialTheme.colorScheme.onTertiaryContainer
+            else -> MaterialTheme.colorScheme.onSecondaryContainer
+        }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        StateBadgePill(
+            text = statusLabel,
+            backgroundColor = statusBg,
+            textColor = statusFg,
+        )
+        StateBadgePill(
+            text = stringResource(item.cadence.labelResId),
+            backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        item.priceChange?.let { change ->
+            RecurringPriceChangePill(
+                merchantKey = item.merchantKey,
+                priceChange = change,
+                hideBalances = hideBalances,
+            )
+        }
+        item.remainingInstallments?.let { remaining ->
+            val emiText =
+                if (remaining <= 0) {
+                    stringResource(R.string.passbook_recurring_emi_completed)
+                } else {
+                    pluralStringResource(R.plurals.passbook_recurring_emi_remaining, remaining, remaining)
+                }
+            StateBadgePill(
+                text = emiText,
+                backgroundColor = MaterialTheme.colorScheme.primaryContainer,
+                textColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier =
+                    Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag(PassbookRecurringCommitmentsTestTags.recurringBillEmiBadge(item.merchantKey)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecurringPriceChangePill(
+    merchantKey: String,
+    priceChange: PassbookRecurringPriceChange,
+    hideBalances: Boolean,
+) {
+    val label =
+        if (hideBalances) {
+            if (priceChange.isIncrease) {
+                stringResource(R.string.passbook_recurring_price_up_masked)
+            } else {
+                stringResource(R.string.passbook_recurring_price_down_masked)
+            }
+        } else {
+            val formattedDelta = InrCurrencyFormatter.formatMaskedOrValue(abs(priceChange.deltaPaise), hideBalances = false)
+            val pct = abs(priceChange.deltaPercent)
+            if (priceChange.isIncrease) {
+                stringResource(R.string.passbook_recurring_price_up, formattedDelta, pct)
+            } else {
+                stringResource(R.string.passbook_recurring_price_down, formattedDelta, pct)
+            }
+        }
+    val bg =
+        if (priceChange.isIncrease) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        }
+    val fg =
+        if (priceChange.isIncrease) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        }
+    StateBadgePill(
+        text = label,
+        backgroundColor = bg,
+        textColor = fg,
+        modifier =
+            Modifier
+                .semantics(mergeDescendants = true) {}
+                .testTag(PassbookRecurringCommitmentsTestTags.recurringBillPriceChangeBadge(merchantKey)),
+    )
+}
+
+@Composable
+private fun resolveStatusBadgeText(item: PassbookRecurringBillItem): String =
+    when (item.lifecycleState) {
+        PassbookCommitmentLifecycleState.PAUSED -> stringResource(R.string.passbook_recurring_lifecycle_paused)
+        PassbookCommitmentLifecycleState.CANCELLED -> stringResource(R.string.passbook_recurring_lifecycle_cancelled)
+        PassbookCommitmentLifecycleState.ACTIVE ->
+            stringResource(
+                if (item.status == PassbookRecurringBillStatus.UPCOMING) {
+                    R.string.passbook_insights_recurring_status_upcoming
+                } else {
+                    R.string.passbook_insights_recurring_status_paid
+                },
+            )
+    }
+
+@Composable
+private fun buildCommitmentDetailText(item: PassbookRecurringBillItem): String {
+    val dateLabel = PassbookDateFormatters.formatDayMonth(item.dateEpochMillis)
+    val categoryLabel = item.categoryKey.builtInOrNull?.let { stringResource(it.labelResId) } ?: item.categoryLabel
+    val projectedMillis = item.projectedNextDebitEpochMillis
+    return when {
+        item.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ->
+            stringResource(R.string.passbook_insights_recurring_paid_detail, dateLabel, categoryLabel)
+        item.status == PassbookRecurringBillStatus.UPCOMING ->
+            stringResource(R.string.passbook_insights_recurring_due_detail, dateLabel, item.accountLast4)
+        projectedMillis != null ->
+            stringResource(
+                R.string.passbook_insights_recurring_next_detail,
+                PassbookDateFormatters.formatDayMonth(projectedMillis),
+                categoryLabel,
+            )
+        else ->
+            stringResource(R.string.passbook_insights_recurring_paid_detail, dateLabel, categoryLabel)
+    }
+}

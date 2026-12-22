@@ -23,6 +23,8 @@ enum class PassbookExpenseCategory(
     SHOPPING("Shopping", R.string.passbook_category_shopping),
     TRAVEL("Travel", R.string.passbook_category_travel),
     SUBSCRIPTIONS("Subscriptions", R.string.passbook_category_subscriptions),
+    EMI_AND_LOANS("EMI & Loans", R.string.passbook_category_emi_and_loans),
+    SIP_AND_INVESTMENTS("SIP & Investments", R.string.passbook_category_sip_and_investments),
     TRANSFERS("Transfers", R.string.passbook_category_transfers),
     OTHER("Other", R.string.passbook_category_other),
     ;
@@ -157,6 +159,92 @@ object PassbookExpenseCategorizer {
             "subscription",
         )
 
+    private val EMI_WORD_TOKENS =
+        listOf(
+            "emi",
+            "loan",
+            "nbfc",
+            "mortgage",
+        )
+
+    private val EMI_PHRASE_TOKENS =
+        listOf(
+            "bajaj finserv",
+            "bajaj finance",
+            "hdfc ltd",
+            "home loan",
+            "car loan",
+            "personal loan",
+            "auto loan",
+            "education loan",
+            "tata capital",
+            "l&t finance",
+            "mahindra finance",
+            "muthoot",
+            "manappuram",
+            "shriram finance",
+            "cholamandalam",
+            "fullerton",
+            "smfg india",
+            "icici home finance",
+            "sbi home loan",
+            "lic housing",
+            "pnb housing",
+            "axis finance",
+            "hdb financial",
+            "nach emi",
+            "ecs emi",
+            "loan repayment",
+            "installment",
+        )
+
+    private val SIP_WORD_TOKENS =
+        listOf(
+            "sip",
+            "amc",
+            "cams",
+            "nps",
+            "ppf",
+            "iccl",
+            "mf",
+        )
+
+    private val SIP_PHRASE_TOKENS =
+        listOf(
+            "mutual fund",
+            "zerodha",
+            "coin by zerodha",
+            "groww",
+            "kuvera",
+            "paytm money",
+            "etmoney",
+            "et money",
+            "kfintech",
+            "hdfc mf",
+            "sbi mf",
+            "icici prudential",
+            "nippon india",
+            "axis mf",
+            "kotak mf",
+            "mirae asset",
+            "parag parikh",
+            "ppfas",
+            "quant mf",
+            "uti mf",
+            "tata mf",
+            "aditya birla sun life",
+            "bse star",
+            "nse mf",
+            "indian clearing corp",
+            "smallcase",
+            "upstox",
+            "angel one",
+            "angelone",
+            "dhan",
+            "indmoney",
+            "sovereign gold",
+        )
+
     private val TRANSFER_TOKENS =
         listOf(
             "neft",
@@ -184,6 +272,8 @@ object PassbookExpenseCategorizer {
                 .lowercase(Locale.ROOT)
 
         return when {
+            isEmiOrLoan(haystack) -> PassbookExpenseCategory.EMI_AND_LOANS
+            isSipOrInvestment(haystack) -> PassbookExpenseCategory.SIP_AND_INVESTMENTS
             FOOD_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.FOOD_AND_DINING
             BILLS_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.BILLS_AND_UTILITIES
             SHOPPING_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.SHOPPING
@@ -195,6 +285,31 @@ object PassbookExpenseCategorizer {
             TRANSFER_TOKENS.any { haystack.contains(it) } -> PassbookExpenseCategory.TRANSFERS
             else -> PassbookExpenseCategory.OTHER
         }
+    }
+
+    private fun isEmiOrLoan(haystack: String): Boolean =
+        EMI_PHRASE_TOKENS.any { haystack.contains(it) } ||
+            EMI_WORD_TOKENS.any { containsWordToken(haystack, it) }
+
+    private fun isSipOrInvestment(haystack: String): Boolean =
+        SIP_PHRASE_TOKENS.any { haystack.contains(it) } ||
+            SIP_WORD_TOKENS.any { containsWordToken(haystack, it) }
+
+    private fun containsWordToken(
+        haystack: String,
+        token: String,
+    ): Boolean {
+        var searchIndex = 0
+        while (searchIndex <= haystack.length - token.length) {
+            val matchIndex = haystack.indexOf(token, startIndex = searchIndex)
+            if (matchIndex < 0) return false
+            val beforeOk = matchIndex == 0 || !haystack[matchIndex - 1].isLetterOrDigit()
+            val afterIndex = matchIndex + token.length
+            val afterOk = afterIndex == haystack.length || !haystack[afterIndex].isLetterOrDigit()
+            if (beforeOk && afterOk) return true
+            searchIndex = matchIndex + 1
+        }
+        return false
     }
 
     /**

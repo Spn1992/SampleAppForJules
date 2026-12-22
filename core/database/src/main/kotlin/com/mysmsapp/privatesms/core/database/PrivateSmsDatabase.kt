@@ -2142,6 +2142,43 @@ object DatabaseMigrations {
                 )
             }
         }
+
+    /**
+     * v32 -> v33: Add `passbook_recurring_commitments` table to persist user lifecycle state
+     * (`ACTIVE`, `PAUSED`, `CANCELLED`), optional EMI remaining installment counts, and user
+     * recurring cadence/kind overrides inside SQLCipher.
+     */
+    val MIGRATION_32_33: Migration =
+        object : Migration(32, 33) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_recurring_commitments` (
+                        `merchant_key` TEXT NOT NULL,
+                        `lifecycle_state` TEXT NOT NULL,
+                        `remaining_installments` INTEGER,
+                        `cadence_override` TEXT,
+                        `commitment_kind_override` TEXT,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`merchant_key`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_passbook_recurring_commitments_lifecycle_state`
+                    ON `passbook_recurring_commitments` (`lifecycle_state`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_passbook_recurring_commitments_updated_at_epoch_millis`
+                    ON `passbook_recurring_commitments` (`updated_at_epoch_millis`)
+                    """.trimIndent(),
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2175,6 +2212,7 @@ object DatabaseMigrations {
             MIGRATION_29_30,
             MIGRATION_30_31,
             MIGRATION_31_32,
+            MIGRATION_32_33,
         )
 }
 
@@ -2211,11 +2249,12 @@ object DatabaseMigrations {
         ExtractedOfferEntity::class,
         PassbookCategoryOverrideEntity::class,
         PassbookMonthlyBudgetEntity::class,
+        PassbookRecurringCommitmentEntity::class,
         KeywordSortingRuleEntity::class,
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 32,
+    version = 33,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -2270,6 +2309,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun passbookCategoryOverrideDao(): PassbookCategoryOverrideDao
 
     abstract fun passbookMonthlyBudgetDao(): PassbookMonthlyBudgetDao
+
+    abstract fun passbookRecurringCommitmentDao(): PassbookRecurringCommitmentDao
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
@@ -2515,6 +2556,10 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookMonthlyBudgetDao(database: PrivateSmsDatabase): PassbookMonthlyBudgetDao = database.passbookMonthlyBudgetDao()
+
+    @Provides
+    fun providePassbookRecurringCommitmentDao(database: PrivateSmsDatabase): PassbookRecurringCommitmentDao =
+        database.passbookRecurringCommitmentDao()
 
     @Provides
     fun provideKeywordSortingRuleDao(database: PrivateSmsDatabase): KeywordSortingRuleDao = database.keywordSortingRuleDao()
