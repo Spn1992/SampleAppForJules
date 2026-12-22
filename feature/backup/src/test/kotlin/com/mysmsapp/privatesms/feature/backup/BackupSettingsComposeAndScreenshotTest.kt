@@ -37,7 +37,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
 import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
-import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsTestFixtures
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
@@ -72,7 +72,7 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.setContent {
             MySmsTheme {
                 BackupSettingsScreen(
-                    state = BackupSettingsUiState.previewMockupState(),
+                    state = BackupSettingsTestFixtures.previewMockupState(),
                 )
             }
         }
@@ -391,7 +391,7 @@ class BackupSettingsComposeAndScreenshotTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState().copy(
+                        BackupSettingsTestFixtures.previewMockupState().copy(
                             showPassphraseDialog = true,
                         ),
                     onSavePassphrase = { chars ->
@@ -417,7 +417,7 @@ class BackupSettingsComposeAndScreenshotTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState(
+                        BackupSettingsTestFixtures.previewMockupState(
                             driveBannerAlert =
                                 com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert(
                                     healthState = com.mysmsapp.privatesms.core.model.DriveTokenHealthState.AUTH_ERROR,
@@ -455,7 +455,7 @@ class BackupSettingsComposeAndScreenshotTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState(
+                        BackupSettingsTestFixtures.previewMockupState(
                             credentialRecoveryNotice = BackupSettingsViewModel.CREDENTIAL_RECOVERY_NOTICE_TEXT,
                         ),
                 )
@@ -476,7 +476,7 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.setContent {
             MySmsTheme {
                 BackupSettingsScreen(
-                    state = BackupSettingsUiState.previewMockupState(),
+                    state = BackupSettingsTestFixtures.previewMockupState(),
                 )
             }
         }
@@ -529,7 +529,7 @@ class BackupSettingsComposeAndScreenshotTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState().copy(
+                        BackupSettingsTestFixtures.previewMockupState().copy(
                             statusMessage = "Encrypted backup completed cleanly.",
                         ),
                 )

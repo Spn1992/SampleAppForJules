@@ -43,7 +43,7 @@ class SchedulerScreenComposeAndScreenshotTest {
         composeRule.setContent {
             MySmsTheme {
                 SchedulerScreen(
-                    state = SchedulerUiState.previewStitchMockupState(),
+                    state = SchedulerTestFixtures.previewStitchMockupState(),
                     onScheduleSmsClick = { newSmsClicked++ },
                     onSaveScheduledSmsEdit = { uuid, body, epoch ->
                         savedEditTriple = Triple(uuid, body, epoch)
@@ -188,7 +188,7 @@ class SchedulerScreenComposeAndScreenshotTest {
         composeRule.setContent {
             MySmsTheme {
                 SchedulerScreen(
-                    state = SchedulerUiState.previewStitchMockupState(),
+                    state = SchedulerTestFixtures.previewStitchMockupState(),
                     initialSelectedScheduleUuid = "11111111-2222-4333-8444-555555555555",
                 )
             }

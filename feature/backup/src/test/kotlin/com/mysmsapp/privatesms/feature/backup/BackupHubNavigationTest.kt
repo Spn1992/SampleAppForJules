@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsTestFixtures
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupWaveU2TestTags
 import org.junit.Assert.assertEquals
@@ -44,7 +45,7 @@ class BackupHubNavigationTest {
     fun hubDisplaysPrimaryBackupRestoreAndFourCategoryCardsWithoutInlineSecondaryWorkflows() {
         composeRule.setContent {
             MySmsTheme {
-                BackupSettingsScreen(state = BackupSettingsUiState.previewMockupState())
+                BackupSettingsScreen(state = BackupSettingsTestFixtures.previewMockupState())
             }
         }
         composeRule.waitForIdle()
@@ -106,7 +107,7 @@ class BackupHubNavigationTest {
             CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides dispatcherOwner) {
                 MySmsTheme {
                     BackupSettingsScreen(
-                        state = BackupSettingsUiState.previewMockupState(),
+                        state = BackupSettingsTestFixtures.previewMockupState(),
                         onNavigateBack = { exitCount++ },
                     )
                 }
@@ -217,7 +218,7 @@ class BackupHubNavigationTest {
         composeRule.setContent {
             MySmsTheme {
                 BackupSettingsScreen(
-                    state = BackupSettingsUiState.previewMockupState(),
+                    state = BackupSettingsTestFixtures.previewMockupState(),
                     onClickRestoreFile = { fileClicks++ },
                     onClickRestoreFolder = { folderClicks++ },
                     onClickRestoreDrive = { driveClicks++ },

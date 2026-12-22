@@ -39,7 +39,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
-import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsTestFixtures
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
 import com.mysmsapp.privatesms.feature.backup.ui.formatBackupScheduleSummary
@@ -98,7 +98,7 @@ class BackupDriveRestoreUiAndViewModelTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState().copy(
+                        BackupSettingsTestFixtures.previewMockupState().copy(
                             showDriveRestorePickerSheet = true,
                             driveRemoteArchives = sampleArchives,
                         ),
@@ -249,7 +249,7 @@ class BackupDriveRestoreUiAndViewModelTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState().copy(
+                        BackupSettingsTestFixtures.previewMockupState().copy(
                             lastRestoreSummary =
                                 RestoreSummary(
                                     totalInArchive = 24,
