@@ -214,7 +214,7 @@ data class ThreadMessagePage(
 )
 
 /**
- * Lightweight match returned by filtered Telephony SMS search without hydrating MMS attachments.
+ * Lightweight match returned by filtered Telephony SMS/MMS text search without loading binary attachments.
  */
 data class ThreadSearchMatchRecord(
     val stableMessageId: String,
@@ -223,7 +223,7 @@ data class ThreadSearchMatchRecord(
 )
 
 /**
- * A bounded page of filtered Telephony SMS search matches for a single conversation thread.
+ * A bounded page of filtered Telephony SMS/MMS text search matches for a single conversation thread.
  */
 data class ThreadSearchMatchPage(
     val matches: List<ThreadSearchMatchRecord>,
@@ -305,8 +305,10 @@ interface TelephonyThreadRepository {
             )
         val matches =
             page.records
-                .filter { it.body.lowercase(Locale.ROOT).contains(lowerQuery) }
-                .map { record ->
+                .filter { record ->
+                    record.body.lowercase(Locale.ROOT).contains(lowerQuery) ||
+                        record.mmsSubject?.lowercase(Locale.ROOT)?.contains(lowerQuery) == true
+                }.map { record ->
                     ThreadSearchMatchRecord(
                         stableMessageId = record.stableMessageId,
                         timestampEpochMs = record.timestampEpochMs,
@@ -534,7 +536,7 @@ class AndroidTelephonyThreadRepository(
             val effectiveThreadId =
                 if (threadId > 0L) threadId else resolveThreadIdByExactQuery(normalizedFallback) ?: -1L
 
-            val candidates =
+            val smsCandidates =
                 if (effectiveThreadId > 0L) {
                     queryFilteredSmsMatchesForThreadId(
                         threadId = effectiveThreadId,
@@ -553,20 +555,188 @@ class AndroidTelephonyThreadRepository(
                     )
                 }
 
-            val hasMoreOlder = candidates.size > effectiveLimit
-            val pageMatches = if (hasMoreOlder) candidates.take(effectiveLimit) else candidates
-            val nextCursor =
-                if (hasMoreOlder) {
-                    pageMatches.lastOrNull()?.cursor?.takeIf { it != beforeCursor }
-                } else {
-                    null
+            val mmsScan =
+                queryFilteredMmsTextMatches(
+                    effectiveThreadId = effectiveThreadId,
+                    normalizedFallback = normalizedFallback,
+                    trimmedQuery = trimmedQuery,
+                    beforeCursor = beforeCursor,
+                    effectiveLimit = effectiveLimit,
+                )
+
+            mergeSmsAndMmsSearchPage(
+                smsMatches = smsCandidates,
+                mmsScan = mmsScan,
+                beforeCursor = beforeCursor,
+                effectiveLimit = effectiveLimit,
+            )
+        }
+
+    private data class MmsTextSearchScan(
+        val matches: List<ThreadSearchMatchRecord>,
+        val hasMoreHeaders: Boolean,
+        val scanFloorCursor: ThreadMessageCursor?,
+    )
+
+    private fun queryFilteredMmsTextMatches(
+        effectiveThreadId: Long,
+        normalizedFallback: String,
+        trimmedQuery: String,
+        beforeCursor: ThreadMessageCursor?,
+        effectiveLimit: Int,
+    ): MmsTextSearchScan {
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return EMPTY_MMS_SEARCH_SCAN
+        }
+        val rawHeaders =
+            mmsBatcher
+                .queryMmsHeaders(
+                    threadId = effectiveThreadId,
+                    beforeCursor = beforeCursor,
+                    limit = effectiveLimit + 1,
+                    descending = true,
+                    excludeDrafts = true,
+                ).sortedWith(MMS_HEADER_DESC_COMPARATOR)
+        val hasMoreHeaders = rawHeaders.size > effectiveLimit
+        val scannedHeaders = if (hasMoreHeaders) rawHeaders.take(effectiveLimit) else rawHeaders
+        val scanFloorCursor = if (hasMoreHeaders) scannedHeaders.lastOrNull()?.toSearchCursor() else null
+        val scopedHeaders =
+            resolveScopedMmsHeadersForSearch(
+                effectiveThreadId = effectiveThreadId,
+                normalizedFallback = normalizedFallback,
+                scannedHeaders = scannedHeaders,
+            )
+        val matches =
+            if (scopedHeaders.isEmpty()) {
+                emptyList()
+            } else {
+                matchMmsHeadersBySubjectOrCaption(scopedHeaders, trimmedQuery)
+            }
+        return MmsTextSearchScan(
+            matches = matches,
+            hasMoreHeaders = scannedHeaders.isNotEmpty() && hasMoreHeaders,
+            scanFloorCursor = if (scannedHeaders.isNotEmpty()) scanFloorCursor else null,
+        )
+    }
+
+    private fun resolveScopedMmsHeadersForSearch(
+        effectiveThreadId: Long,
+        normalizedFallback: String,
+        scannedHeaders: List<RawThreadMmsHeader>,
+    ): List<RawThreadMmsHeader> {
+        if (scannedHeaders.isEmpty() || effectiveThreadId > 0L) {
+            return scannedHeaders
+        }
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return emptyList()
+        }
+        val preferRecipientById = scannedHeaders.associate { it.mmsId to it.isOutboundBox }
+        val addressesById = mmsBatcher.queryMmsAddressesBatch(preferRecipientById)
+        return filterMmsHeadersByFallbackAddress(
+            headers = scannedHeaders,
+            addressesById = addressesById.mapValues { it.value.primaryAddress },
+            normalizedFallback = normalizedFallback,
+            normalizeAddress = ::normalizeAddressForMatch,
+        )
+    }
+
+    private fun matchMmsHeadersBySubjectOrCaption(
+        scopedHeaders: List<RawThreadMmsHeader>,
+        trimmedQuery: String,
+    ): List<ThreadSearchMatchRecord> {
+        val matchedIds = HashSet<Long>()
+        val headersNeedingPartCheck = ArrayList<RawThreadMmsHeader>(scopedHeaders.size)
+        for (header in scopedHeaders) {
+            if (header.subject?.contains(trimmedQuery, ignoreCase = true) == true) {
+                matchedIds += header.mmsId
+            } else {
+                headersNeedingPartCheck += header
+            }
+        }
+        if (headersNeedingPartCheck.isNotEmpty() && accessGuard.canReadHistoricalTelephony()) {
+            val captionsById = mmsBatcher.queryMmsTextCaptionsBatch(headersNeedingPartCheck.map { it.mmsId })
+            for (header in headersNeedingPartCheck) {
+                if (captionsById[header.mmsId]?.contains(trimmedQuery, ignoreCase = true) == true) {
+                    matchedIds += header.mmsId
                 }
-            ThreadSearchMatchPage(
+            }
+        }
+        return scopedHeaders
+            .filter { it.mmsId in matchedIds }
+            .map { header ->
+                ThreadSearchMatchRecord(
+                    stableMessageId = "mms:${header.mmsId}",
+                    timestampEpochMs = header.effectiveDate,
+                    cursor = header.toSearchCursor(),
+                )
+            }
+    }
+
+    private fun mergeSmsAndMmsSearchPage(
+        smsMatches: List<ThreadSearchMatchRecord>,
+        mmsScan: MmsTextSearchScan,
+        beforeCursor: ThreadMessageCursor?,
+        effectiveLimit: Int,
+    ): ThreadSearchMatchPage {
+        val scanFloor = mmsScan.scanFloorCursor
+        val eligibleSms =
+            if (mmsScan.hasMoreHeaders && scanFloor != null) {
+                smsMatches.filter { !scanFloor.isStrictlyAfter(it.cursor.timestampEpochMs, it.cursor.providerId, it.cursor.isMms) }
+            } else {
+                smsMatches
+            }
+        val combined =
+            (eligibleSms + mmsScan.matches)
+                .distinctBy { it.stableMessageId }
+                .sortedWith(SEARCH_MATCH_DESC_COMPARATOR)
+
+        if (combined.size > effectiveLimit) {
+            val pageMatches = combined.take(effectiveLimit)
+            val nextCursor =
+                pageMatches
+                    .lastOrNull()
+                    ?.cursor
+                    ?.takeIf { isCursorAdvancing(beforeCursor, it) }
+            return ThreadSearchMatchPage(
                 matches = pageMatches,
                 hasMoreOlder = nextCursor != null,
                 nextCursor = nextCursor,
             )
         }
+
+        val nextCursor =
+            if (mmsScan.hasMoreHeaders) {
+                scanFloor?.takeIf { isCursorAdvancing(beforeCursor, it) }
+            } else {
+                null
+            }
+        return ThreadSearchMatchPage(
+            matches = combined,
+            hasMoreOlder = nextCursor != null,
+            nextCursor = nextCursor,
+        )
+    }
+
+    private fun isCursorAdvancing(
+        beforeCursor: ThreadMessageCursor?,
+        nextCursor: ThreadMessageCursor,
+    ): Boolean =
+        beforeCursor == null ||
+            (
+                nextCursor != beforeCursor &&
+                    beforeCursor.isStrictlyAfter(
+                        timestampEpochMs = nextCursor.timestampEpochMs,
+                        providerId = nextCursor.providerId,
+                        isMms = nextCursor.isMms,
+                    )
+            )
+
+    private fun RawThreadMmsHeader.toSearchCursor(): ThreadMessageCursor =
+        ThreadMessageCursor(
+            timestampEpochMs = effectiveDate,
+            providerId = mmsId,
+            isMms = true,
+        )
 
     private fun queryFilteredSmsMatchesForThreadId(
         threadId: Long,
@@ -2302,6 +2472,22 @@ class AndroidTelephonyThreadRepository(
             compareByDescending<PageCandidate> { it.timestampEpochMs }
                 .thenByDescending { it.providerId }
                 .thenByDescending { if (it.isMms) 1 else 0 }
+
+        private val MMS_HEADER_DESC_COMPARATOR =
+            compareByDescending<RawThreadMmsHeader> { it.effectiveDate }
+                .thenByDescending { it.mmsId }
+
+        private val SEARCH_MATCH_DESC_COMPARATOR =
+            compareByDescending<ThreadSearchMatchRecord> { it.cursor.timestampEpochMs }
+                .thenByDescending { it.cursor.providerId }
+                .thenByDescending { if (it.cursor.isMms) 1 else 0 }
+
+        private val EMPTY_MMS_SEARCH_SCAN =
+            MmsTextSearchScan(
+                matches = emptyList(),
+                hasMoreHeaders = false,
+                scanFloorCursor = null,
+            )
 
         private val SMS_PROJECTION =
             arrayOf(

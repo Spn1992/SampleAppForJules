@@ -155,15 +155,19 @@ interface TelephonySyncWatermarkStore {
 
     fun reset()
 
-    fun hasCompletedBaselineHydration(): Boolean = getLastSmsId() > 0L || getLastMmsId() > 0L
+    fun hasCompletedBaselineHydration(): Boolean
+
+    fun markBaselineHydrationCompleted()
 }
 
 class InMemoryTelephonySyncWatermarkStore(
     initialSmsId: Long = 0L,
     initialMmsId: Long = 0L,
+    initialBaselineHydrationCompleted: Boolean = false,
 ) : TelephonySyncWatermarkStore {
     private val lastSmsId = AtomicLong(initialSmsId.coerceAtLeast(0L))
     private val lastMmsId = AtomicLong(initialMmsId.coerceAtLeast(0L))
+    private val baselineHydrationCompleted = AtomicBoolean(initialBaselineHydrationCompleted)
 
     override fun getLastSmsId(): Long = lastSmsId.get()
 
@@ -181,9 +185,16 @@ class InMemoryTelephonySyncWatermarkStore(
         }
     }
 
+    override fun hasCompletedBaselineHydration(): Boolean = baselineHydrationCompleted.get()
+
+    override fun markBaselineHydrationCompleted() {
+        baselineHydrationCompleted.set(true)
+    }
+
     override fun reset() {
         lastSmsId.set(0L)
         lastMmsId.set(0L)
+        baselineHydrationCompleted.set(false)
     }
 }
 
@@ -220,6 +231,12 @@ class SharedPreferencesTelephonySyncWatermarkStore
             }
         }
 
+        override fun hasCompletedBaselineHydration(): Boolean = prefs.getBoolean(KEY_BASELINE_HYDRATION_COMPLETED, false)
+
+        override fun markBaselineHydrationCompleted() {
+            prefs.edit { putBoolean(KEY_BASELINE_HYDRATION_COMPLETED, true) }
+        }
+
         override fun reset() {
             runCatching {
                 prefs.edit(commit = true) { clear() }
@@ -230,6 +247,7 @@ class SharedPreferencesTelephonySyncWatermarkStore
             internal const val PREFS_NAME = "mysms_telephony_sync_watermarks"
             private const val KEY_LAST_SMS_ID = "last_sms_id"
             private const val KEY_LAST_MMS_ID = "last_mms_id"
+            private const val KEY_BASELINE_HYDRATION_COMPLETED = "baseline_hydration_completed"
         }
     }
 
@@ -736,6 +754,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             if (!mmsCompleted || !accessGuard.canReadHistoricalTelephony()) {
                 return@withContext emptyList()
             }
+            watermarkStore.markBaselineHydrationCompleted()
 
             val mmsRefreshOutcome =
                 refreshPendingMmsStatusTransitions(
@@ -2193,6 +2212,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 return false
             }
             val pageResult = querySmsPageSafely(lastSeenId = lastSeenId, pageSize = pageSize)
+            if (pageResult.failed) {
+                return false
+            }
             if (pageResult.chunks.isEmpty()) {
                 return true
             }
@@ -2225,6 +2247,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 return false
             }
             val pageResult = queryMmsPageSafely(lastSeenId = lastSeenId, pageSize = pageSize)
+            if (pageResult.failed) {
+                return false
+            }
             if (pageResult.chunks.isEmpty()) {
                 return true
             }
@@ -2250,6 +2275,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val chunks: List<List<RawProviderMessage>>,
         val hasMorePages: Boolean,
         val observedTotal: Int,
+        val failed: Boolean = false,
     )
 
     private fun querySmsPageSafely(
@@ -2323,10 +2349,11 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             }
         } catch (_: SecurityException) {
             // Role revoked concurrently; return safe empty page.
+            return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
         } catch (_: IllegalArgumentException) {
             // Provider column mismatch on custom test stub; fall back safely.
+            return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
         }
-        return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
     }
 
     private data class RawMmsHeader(
@@ -2414,10 +2441,11 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             }
         } catch (_: SecurityException) {
             // Role revoked concurrently.
+            return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
         } catch (_: IllegalArgumentException) {
             // Provider column mismatch on custom test stub.
+            return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0, failed = true)
         }
-        return CursorPageResult(emptyList(), hasMorePages = false, observedTotal = 0)
     }
 
     private data class CachedMmsLookup(

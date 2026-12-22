@@ -241,12 +241,11 @@ internal fun readBatchPartRowsInto(
     cursor: Cursor,
     idSet: Set<Long>,
     textById: MutableMap<Long, MutableList<String>>,
-    attachmentsById: MutableMap<Long, MutableList<ThreadMmsPart>>,
+    attachmentsById: MutableMap<Long, MutableList<ThreadMmsPart>>? = null,
 ) {
     while (cursor.moveToNext()) {
         val mmsId = cursor.getLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
         if (mmsId !in idSet) continue
-        val partId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
         val contentType =
             cursor.getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE).trim().lowercase(Locale.ROOT)
         if (contentType.isEmpty() || contentType == MMS_MIME_SMIL) continue
@@ -256,15 +255,18 @@ internal fun readBatchPartRowsInto(
             if (txt.isNotEmpty()) {
                 textById.getOrPut(mmsId) { ArrayList() } += txt
             }
-        } else if (partId > 0L) {
-            attachmentsById.getOrPut(mmsId) { ArrayList() } +=
-                ThreadMmsPart(
-                    partId = partId,
-                    partUri = MmsUris.singlePartUri(partId),
-                    contentType = contentType,
-                    filename = readMmsPartFilename(cursor),
-                    text = null,
-                )
+        } else if (attachmentsById != null) {
+            val partId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
+            if (partId > 0L) {
+                attachmentsById.getOrPut(mmsId) { ArrayList() } +=
+                    ThreadMmsPart(
+                        partId = partId,
+                        partUri = MmsUris.singlePartUri(partId),
+                        contentType = contentType,
+                        filename = readMmsPartFilename(cursor),
+                        text = null,
+                    )
+            }
         }
     }
 }

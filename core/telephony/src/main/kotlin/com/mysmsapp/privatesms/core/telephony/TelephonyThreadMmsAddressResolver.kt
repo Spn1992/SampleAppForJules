@@ -10,12 +10,17 @@ internal fun buildMmsHeaderSelection(
     beforeTimestampEpochMs: Long?,
     beforeCursor: ThreadMessageCursor? = null,
     pendingOnly: Boolean,
+    excludeDrafts: Boolean = false,
 ): Pair<String?, Array<String>?> {
-    val clauses = ArrayList<String>(4)
-    val args = ArrayList<String>(8)
+    val clauses = ArrayList<String>(5)
+    val args = ArrayList<String>(9)
     if (threadId > 0L) {
         clauses += "${Telephony.Mms.THREAD_ID} = ?"
         args += threadId.toString()
+    }
+    if (excludeDrafts) {
+        clauses += "${Telephony.Mms.MESSAGE_BOX} != ?"
+        args += Telephony.Mms.MESSAGE_BOX_DRAFTS.toString()
     }
     if (pendingOnly) {
         clauses +=
