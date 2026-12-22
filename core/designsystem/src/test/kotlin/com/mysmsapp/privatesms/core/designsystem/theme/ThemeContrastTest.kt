@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.core.designsystem.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBubbleActionChipDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -886,6 +888,44 @@ class QuoteAndInteractiveChipGuardrailTest {
     }
 
     @Test
+    fun `clickable Surface outlineVariant border detector catches onClick and clickable controls while allowing dividers`() {
+        assertTrue(
+            findInteractiveOutlineVariantBorders(
+                """
+                Surface(
+                    onClick = {},
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                )
+                """.trimIndent(),
+            ).isNotEmpty(),
+            "Expected detector to catch clickable Surface(onClick = ...) with outlineVariant border",
+        )
+        assertTrue(
+            findInteractiveOutlineVariantBorders(
+                """
+                Surface(
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    modifier = Modifier.clickable(onClick = {}),
+                )
+                """.trimIndent(),
+            ).isNotEmpty(),
+            "Expected detector to catch .clickable() Surface with outlineVariant border",
+        )
+        assertTrue(
+            findInteractiveOutlineVariantBorders(
+                """
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                )
+                """.trimIndent(),
+            ).isEmpty(),
+            "Expected detector to allow decorative dividers and non-interactive card borders",
+        )
+    }
+
+    @Test
     fun `ui sources outside core designsystem do not call raw FilterChip`() {
         val root = repoRoot()
         val violations = mutableListOf<String>()
@@ -952,7 +992,8 @@ class QuoteAndInteractiveChipGuardrailTest {
     private fun findInteractiveOutlineVariantBorders(source: String): List<String> {
         val findings = mutableListOf<String>()
         val borderOutlineVariantRegex = Regex("""\bborder\s*=\s*BorderStroke\([^)]*\boutlineVariant\b""")
-        val interactiveControlRegex = Regex("""(\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
+        val interactiveControlRegex =
+            Regex("""(\bonClick\s*=|\.clickable\s*\(|\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\(""")).forEach { args ->
             if (borderOutlineVariantRegex.containsMatchIn(args) && interactiveControlRegex.containsMatchIn(args)) {
                 findings += "Surface(..., border = BorderStroke(..., outlineVariant))"
@@ -1007,6 +1048,206 @@ class QuoteAndInteractiveChipGuardrailTest {
         val l1 = luminance(foreground)
         val l2 = luminance(background)
         return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    private fun luminance(color: Color): Double =
+        0.2126 * linearize(color.red.toDouble()) +
+            0.7152 * linearize(color.green.toDouble()) +
+            0.0722 * linearize(color.blue.toDouble())
+
+    private fun linearize(channel: Double): Double = if (channel <= 0.04045) channel / 12.92 else ((channel + 0.055) / 1.055).pow(2.4)
+}
+
+class NonTextContrastGuardrailTest {
+    private val matrices =
+        listOf(
+            Triple("Light", LightColors, LightExtendedColors),
+            Triple("Dark", DarkColors, DarkExtendedColors),
+            Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+        )
+
+    @Test
+    fun `bubble action chip, interactive row, progress track, and destructive outlined button tokens meet WCAG 2_2 AA`() {
+        matrices.forEach { (name, scheme, extended) ->
+            val outboundChip = PrivateSmsBubbleActionChipDefaults.resolveColors(true, scheme, extended)
+            assertContrast("$name: outbound bubble chip text on fill", outboundChip.contentColor, outboundChip.containerColor, 4.5)
+            assertContrast("$name: outbound bubble chip border on primaryContainer", outboundChip.borderColor, scheme.primaryContainer, 3.0)
+            assertContrast("$name: outbound bubble chip border on chip fill", outboundChip.borderColor, outboundChip.containerColor, 3.0)
+
+            val inboundChip = PrivateSmsBubbleActionChipDefaults.resolveColors(false, scheme, extended)
+            assertContrast("$name: inbound bubble chip text on fill", inboundChip.contentColor, inboundChip.containerColor, 4.5)
+            assertContrast(
+                "$name: inbound bubble chip border on surfaceContainerHigh",
+                inboundChip.borderColor,
+                scheme.surfaceContainerHigh,
+                3.0,
+            )
+            assertContrast(
+                "$name: inbound bubble chip border on highlighted secondaryContainer",
+                inboundChip.borderColor,
+                scheme.secondaryContainer,
+                3.0,
+            )
+
+            val rowBorder = PrivateSmsInteractiveSurfaceDefaults.resolveBorderColor(extended)
+            assertContrast("$name: interactive row border on surfaceContainerLowest", rowBorder, scheme.surfaceContainerLowest, 3.0)
+            assertContrast("$name: interactive row border on surfaceContainerLow", rowBorder, scheme.surfaceContainerLow, 3.0)
+
+            val selectedCardBg = scheme.secondaryContainer.copy(alpha = 0.35f).compositeOver(scheme.surface)
+            assertContrast("$name: progress track border on unselected card", extended.controlBorder, scheme.surfaceContainerLowest, 3.0)
+            assertContrast("$name: progress track border on selected card", extended.controlBorder, selectedCardBg, 3.0)
+            assertContrast("$name: destructive outlined button border on surfaceLowest", scheme.error, extended.surfaceLowest, 3.0)
+        }
+    }
+
+    @Test
+    fun `raw LinearProgressIndicator and alpha OutlinedButton border detectors catch violations and allow compliant code`() {
+        assertTrue(
+            findRawLinearProgressIndicatorCalls("LinearProgressIndicator(progress = { 0.5f })").isNotEmpty(),
+            "Expected detector to catch raw LinearProgressIndicator(",
+        )
+        assertTrue(
+            findRawLinearProgressIndicatorCalls("AccessibleProgressIndicator(contentDescription = \"50%\")").isEmpty(),
+            "Expected detector to allow AccessibleProgressIndicator(",
+        )
+        assertTrue(
+            findAlphaOutlinedButtonBorders(
+                """
+                OutlinedButton(
+                    onClick = {},
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                )
+                """.trimIndent(),
+            ).isNotEmpty(),
+            "Expected detector to catch alpha-modified OutlinedButton border",
+        )
+        assertTrue(
+            findAlphaOutlinedButtonBorders(
+                """
+                PrivateSmsOutlinedButton(
+                    onClick = {},
+                    isError = true,
+                    shape = MaterialTheme.shapes.medium,
+                )
+                """.trimIndent(),
+            ).isEmpty(),
+            "Expected detector to allow PrivateSmsOutlinedButton with opaque border",
+        )
+    }
+
+    @Test
+    fun `ui sources outside core designsystem do not call raw LinearProgressIndicator`() {
+        val root = repoRoot()
+        val violations = mutableListOf<String>()
+        mainUiKotlinFiles(root).forEach { file ->
+            val relativePath = file.relativeTo(root).path.replace(File.separatorChar, '/')
+            if (!relativePath.startsWith("core/designsystem/")) {
+                findRawLinearProgressIndicatorCalls(file.readText()).forEach { match ->
+                    violations += "$relativePath: $match"
+                }
+            }
+        }
+        assertTrue(
+            violations.isEmpty(),
+            "Raw LinearProgressIndicator() calls outside :core:designsystem are forbidden; " +
+                "use AccessibleProgressIndicator:\n" +
+                violations.joinToString("\n"),
+        )
+    }
+
+    @Test
+    fun `ui sources do not use alpha-modified borders on OutlinedButton`() {
+        val root = repoRoot()
+        val violations = mutableListOf<String>()
+        mainUiKotlinFiles(root).forEach { file ->
+            val relativePath = file.relativeTo(root).path.replace(File.separatorChar, '/')
+            findAlphaOutlinedButtonBorders(file.readText()).forEach { match ->
+                violations += "$relativePath: $match"
+            }
+        }
+        assertTrue(
+            violations.isEmpty(),
+            "Alpha-modified borders on OutlinedButton are forbidden; " +
+                "use PrivateSmsOutlinedButton with opaque borders:\n" +
+                violations.joinToString("\n"),
+        )
+    }
+
+    private fun mainUiKotlinFiles(root: File): List<File> =
+        listOf(File(root, "app/src/main"), File(root, "core"), File(root, "feature"))
+            .filter(File::exists)
+            .flatMap { baseDir ->
+                baseDir
+                    .walkTopDown()
+                    .filter { file ->
+                        file.isFile &&
+                            file.extension == "kt" &&
+                            file.path.contains("${File.separator}src${File.separator}main${File.separator}")
+                    }.toList()
+            }
+
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null && !File(dir, "settings.gradle.kts").exists()) {
+            dir = dir.parentFile
+        }
+        return requireNotNull(dir) { "Could not locate repository root" }
+    }
+
+    private fun findRawLinearProgressIndicatorCalls(source: String): List<String> =
+        Regex("""(?<![A-Za-z0-9_])LinearProgressIndicator\s*\(""")
+            .findAll(source)
+            .map { it.value.trim() }
+            .toList()
+
+    private fun findAlphaOutlinedButtonBorders(source: String): List<String> {
+        val findings = mutableListOf<String>()
+        val buttonCallRegex = Regex("""(?<![A-Za-z0-9_])(?:PrivateSms)?OutlinedButton\s*\(""")
+        val borderCallRegex = Regex("""\bBorderStroke\s*\(""")
+        val alphaCopyRegex = Regex("""\.copy\s*\([^)]*(?:alpha\s*=|[0-9]+(?:\.[0-9]+)?f)""")
+        extractCallBlocks(source, buttonCallRegex).forEach { args ->
+            extractCallBlocks(args, borderCallRegex).forEach { borderArgs ->
+                if (alphaCopyRegex.containsMatchIn(borderArgs)) {
+                    findings += "OutlinedButton(..., border = BorderStroke(..., .copy(alpha = ...)))"
+                }
+            }
+        }
+        return findings
+    }
+
+    private fun extractCallBlocks(
+        source: String,
+        callRegex: Regex,
+    ): List<String> =
+        callRegex
+            .findAll(source)
+            .map { match ->
+                val openParenIndex = match.range.last
+                var depth = 1
+                var index = openParenIndex + 1
+                while (index < source.length && depth > 0) {
+                    when (source[index]) {
+                        '(' -> depth++
+                        ')' -> depth--
+                    }
+                    index++
+                }
+                source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
+            }.toList()
+
+    private fun assertContrast(
+        label: String,
+        foreground: Color,
+        background: Color,
+        minimumRatio: Double,
+    ) {
+        val l1 = luminance(foreground)
+        val l2 = luminance(background)
+        val ratio = (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+        assertTrue(
+            ratio >= minimumRatio,
+            "Contrast failure for $label: got ${"%.2f".format(ratio)}:1, expected >= $minimumRatio:1",
+        )
     }
 
     private fun luminance(color: Color): Double =

@@ -62,6 +62,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.telephony.ContactLabelGroup
 
@@ -424,15 +425,11 @@ private fun ContactLabelRow(
             group.memberCount,
             group.memberCount,
         )
-    Surface(
+    PrivateSmsInteractiveRowSurface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
                 .testTag(ComposeRecipientGroupsTestTags.contactLabelRow(group.groupId)),
     ) {
         Row(
@@ -532,15 +529,11 @@ private fun SavedRecipientListRow(
     val overwriteCd = stringResource(R.string.compose_saved_list_overwrite_cd, savedList.name)
     val deleteCd = stringResource(R.string.compose_saved_list_delete_cd, savedList.name)
 
-    Surface(
+    PrivateSmsInteractiveRowSurface(
         onClick = onSelect,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 56.dp)
                 .testTag(ComposeRecipientGroupsTestTags.savedListRow(savedList.id)),
     ) {
         Row(

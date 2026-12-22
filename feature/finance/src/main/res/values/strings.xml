@@ -52,6 +52,7 @@
     <string name="passbook_account_avl_limit">Avl Limit %1$s</string>
     <string name="passbook_account_total_limit">Total Limit %1$s</string>
     <string name="passbook_account_utilization_pct">%1$d%% used</string>
+    <string name="passbook_account_utilization_progress_cd">%1$s credit utilization: %2$d%% used</string>
     <string name="passbook_account_utilization_masked">Utilization hidden</string>
     <string name="passbook_account_billing_cycle">Cycle %1$s – %2$s</string>
     <string name="passbook_account_bal_short">Bal %1$s</string>
