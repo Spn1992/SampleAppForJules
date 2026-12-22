@@ -712,11 +712,16 @@ class DefaultMmsTransportCoordinator(
         if (!accessGuard.canReadHistoricalTelephony()) {
             return MmsSubmissionResult.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
         }
+        val subIdResolution = OutboundSimResolver.resolve(subscriptionId, activeSimProvider)
+        if (subIdResolution !is OutboundSimResolution.Active) {
+            return rejectRetry(notificationMmsId, subscriptionId, MmsErrorMapper.simSubscriptionInactive())
+        }
+        val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
         return startDownloadInternal(
             notificationMmsId = notificationMmsId,
             contentLocation = contentLocation,
             transactionId = transactionId,
-            subscriptionId = subscriptionId,
+            subscriptionId = effectiveSubId,
             sendAckOnDownload = true,
         )
     }

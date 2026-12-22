@@ -27,6 +27,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
@@ -101,6 +103,7 @@ import java.nio.charset.StandardCharsets
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class MmsTransportAndProviderRobolectricTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -721,6 +724,151 @@ class MmsTransportAndProviderRobolectricTest {
         // Missing row rejects retry cleanly
         val missing = coordinator.retryFailedOutboundMms(mmsId = 999_999L)
         assertEquals(MmsErrorCode.MESSAGE_EXPIRED_OR_NOT_FOUND, (missing as MmsSubmissionResult.Rejected).error.code)
+    }
+
+    @Test
+    fun `retryDownloadNotification rejects inactive SIM before staging slot or calling gateway`() {
+        val sim1 = ActiveSimSlot(subscriptionId = 11, simSlotIndex = 0, carrierName = "Airtel", displayName = "SIM 1", isDefaultSms = true)
+        val sim2 = ActiveSimSlot(subscriptionId = 22, simSlotIndex = 1, carrierName = "Jio", displayName = "SIM 2", isDefaultSms = false)
+        val simAwareCoordinator =
+            createCoordinatorWithSimProvider(
+                FakeActiveSimProvider(hasPermission = true, sims = listOf(sim1, sim2), defaultSmsSubId = 11),
+            )
+        stagingStore.clearAllStagedAndExportedFiles()
+
+        val result =
+            simAwareCoordinator.retryDownloadNotification(
+                notificationMmsId = 501L,
+                contentLocation = "http://10.40.1.9/mms/dl/inactive-sim",
+                transactionId = "tx-inactive-sim",
+                subscriptionId = 99,
+            )
+
+        assertTrue("Expected Rejected result: $result", result is MmsSubmissionResult.Rejected)
+        val rejected = result as MmsSubmissionResult.Rejected
+        assertEquals(MmsErrorMapper.simSubscriptionInactive(), rejected.error)
+        assertEquals(MmsErrorCode.SIM_SUBSCRIPTION_INACTIVE, rejected.error.code)
+        assertEquals(MmsRecoveryAction.SELECT_ACTIVE_SIM, rejected.error.recommendedAction)
+        assertTrue("Expected zero download gateway calls", smsGateway.downloadCalls.isEmpty())
+        assertEquals(0, pruneScheduler.scheduleCalls)
+        assertTrue(
+            "Expected zero staged download slots",
+            stagingStore
+                .stagingDirectory()
+                .listFiles()
+                .orEmpty()
+                .isEmpty(),
+        )
+        val failedStates =
+            simAwareCoordinator.transferStates.value.values
+                .filterIsInstance<MmsTransferState.Failed>()
+        assertEquals(1, failedStates.size)
+        assertEquals(501L, failedStates.single().mmsId)
+        assertEquals(99, failedStates.single().subscriptionId)
+        assertEquals(MmsErrorMapper.simSubscriptionInactive(), failedStates.single().error)
+    }
+
+    @Test
+    fun `retryDownloadNotification passes through active SIM subscription ID to download gateway`() {
+        val sim1 = ActiveSimSlot(subscriptionId = 11, simSlotIndex = 0, carrierName = "Airtel", displayName = "SIM 1", isDefaultSms = true)
+        val sim2 = ActiveSimSlot(subscriptionId = 22, simSlotIndex = 1, carrierName = "Jio", displayName = "SIM 2", isDefaultSms = false)
+        val simAwareCoordinator =
+            createCoordinatorWithSimProvider(
+                FakeActiveSimProvider(hasPermission = true, sims = listOf(sim1, sim2), defaultSmsSubId = 11),
+            )
+
+        val result =
+            simAwareCoordinator.retryDownloadNotification(
+                notificationMmsId = 502L,
+                contentLocation = "http://10.40.1.9/mms/dl/active-sim",
+                transactionId = "tx-active-sim",
+                subscriptionId = 22,
+            )
+
+        assertTrue("Expected InFlight result: $result", result is MmsSubmissionResult.InFlight)
+        assertEquals(1, smsGateway.downloadCalls.size)
+        assertEquals(22, smsGateway.downloadCalls.single().subscriptionId)
+        assertEquals("http://10.40.1.9/mms/dl/active-sim", smsGateway.downloadCalls.single().locationUrl)
+    }
+
+    @Test
+    fun `retryDownloadNotification falls back to sole active default SMS SIM and passes through default or invalid sub IDs`() {
+        val sim1 = ActiveSimSlot(subscriptionId = 11, simSlotIndex = 0, carrierName = "Airtel", displayName = "SIM 1", isDefaultSms = true)
+        val singleSimCoordinator =
+            createCoordinatorWithSimProvider(
+                FakeActiveSimProvider(hasPermission = true, sims = listOf(sim1), defaultSmsSubId = 11),
+            )
+
+        val fallbackResult =
+            singleSimCoordinator.retryDownloadNotification(
+                notificationMmsId = 503L,
+                contentLocation = "http://10.40.1.9/mms/dl/fallback-sim",
+                transactionId = "tx-fallback-sim",
+                subscriptionId = 99,
+            )
+
+        assertTrue("Expected InFlight fallback result: $fallbackResult", fallbackResult is MmsSubmissionResult.InFlight)
+        assertEquals(1, smsGateway.downloadCalls.size)
+        assertEquals(11, smsGateway.downloadCalls.single().subscriptionId)
+
+        val noSimCoordinator =
+            createCoordinatorWithSimProvider(
+                FakeActiveSimProvider(
+                    hasPermission = true,
+                    sims = emptyList(),
+                    defaultSmsSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+                ),
+            )
+
+        val defaultSubResult =
+            noSimCoordinator.retryDownloadNotification(
+                notificationMmsId = 504L,
+                contentLocation = "http://10.40.1.9/mms/dl/default-sub",
+                transactionId = "tx-default-sub",
+                subscriptionId = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
+            )
+        assertTrue("Expected InFlight default subId result: $defaultSubResult", defaultSubResult is MmsSubmissionResult.InFlight)
+
+        val invalidSubResult =
+            noSimCoordinator.retryDownloadNotification(
+                notificationMmsId = 505L,
+                contentLocation = "http://10.40.1.9/mms/dl/invalid-sub",
+                transactionId = "tx-invalid-sub",
+                subscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+            )
+        assertTrue("Expected InFlight invalid subId result: $invalidSubResult", invalidSubResult is MmsSubmissionResult.InFlight)
+
+        assertEquals(
+            listOf(11, SubscriptionManager.DEFAULT_SUBSCRIPTION_ID, SubscriptionManager.INVALID_SUBSCRIPTION_ID),
+            smsGateway.downloadCalls.map { it.subscriptionId },
+        )
+    }
+
+    private fun createCoordinatorWithSimProvider(activeSimProvider: ActiveSimProvider): DefaultMmsTransportCoordinator =
+        DefaultMmsTransportCoordinator(
+            context = context,
+            accessGuard = accessGuard,
+            carrierConfigResolver = AndroidMmsCarrierConfigResolver(smsGateway),
+            attachmentPreparer = MmsAttachmentPreparer(),
+            stagingStore = stagingStore,
+            pruneScheduler = pruneScheduler,
+            persistenceAdapter = persistenceAdapter,
+            smsManagerGateway = smsGateway,
+            logger = capturingLogger,
+            clockEpochMs = { 1_796_800_123_456L },
+            activeSimProvider = activeSimProvider,
+        )
+
+    private class FakeActiveSimProvider(
+        private val hasPermission: Boolean,
+        private val sims: List<ActiveSimSlot>,
+        private val defaultSmsSubId: Int,
+    ) : ActiveSimProvider {
+        override fun hasReadPhoneStatePermission(): Boolean = hasPermission
+
+        override fun getActiveSims(): List<ActiveSimSlot> = sims
+
+        override fun getDefaultSmsSubscriptionId(): Int = defaultSmsSubId
     }
 
     private fun assertHistoricalReadsAndSendsBlocked(
