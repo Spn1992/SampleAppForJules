@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -352,39 +353,39 @@ private fun AwayModePresetSection(
                     .fillMaxWidth()
                     .testTag(AwayModeTestTags.MESSAGE_INPUT),
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Button(
-                onClick = onSaveMessage,
-                enabled = messageDraft.trim() != persistedMessage.trim() && messageDraft.trim().isNotEmpty(),
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag(AwayModeTestTags.MESSAGE_SAVE_BUTTON),
-                shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-            ) {
-                Text(stringResource(R.string.settings_auto_reply_message_save_cta))
-            }
-            OutlinedButton(
-                onClick = onResetDefault,
-                enabled = persistedMessage != activePreset.defaultReplyText || messageDraft != activePreset.defaultReplyText,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(AwayModeTestTags.MESSAGE_RESET_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(stringResource(R.string.settings_auto_reply_message_reset_cta))
-            }
-        }
+        AdaptiveActionRow(
+            primaryAction = { actionModifier ->
+                Button(
+                    onClick = onSaveMessage,
+                    enabled = messageDraft.trim() != persistedMessage.trim() && messageDraft.trim().isNotEmpty(),
+                    modifier =
+                        actionModifier
+                            .heightIn(min = 48.dp)
+                            .testTag(AwayModeTestTags.MESSAGE_SAVE_BUTTON),
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                ) {
+                    Text(stringResource(R.string.settings_auto_reply_message_save_cta))
+                }
+            },
+            secondaryAction = { actionModifier ->
+                OutlinedButton(
+                    onClick = onResetDefault,
+                    enabled = persistedMessage != activePreset.defaultReplyText || messageDraft != activePreset.defaultReplyText,
+                    modifier =
+                        actionModifier
+                            .heightIn(min = 48.dp)
+                            .testTag(AwayModeTestTags.MESSAGE_RESET_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(R.string.settings_auto_reply_message_reset_cta))
+                }
+            },
+        )
     }
 }
 
