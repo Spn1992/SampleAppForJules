@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
@@ -425,6 +426,7 @@ internal fun BackupConversationPickerSheet(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .weight(1f, fill = false)
                                 .heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -484,30 +486,31 @@ internal fun BackupConversationPickerSheet(
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = { onApplySelection(emptySet()) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(BackupScopeTestTags.CONVERSATION_ALL_BTN),
-                ) {
-                    Text(stringResource(R.string.backup_scope_conversation_all_btn))
-                }
-                PrivateSmsPrimaryButton(
-                    onClick = { onApplySelection(draftSelected) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(BackupScopeTestTags.CONVERSATION_APPLY_BTN),
-                ) {
-                    Text(stringResource(R.string.backup_scope_conversation_apply_btn))
-                }
-            }
+            AdaptiveActionRow(
+                modifier = Modifier.padding(bottom = 12.dp),
+                leadingContent = {
+                    TextButton(
+                        onClick = { onApplySelection(emptySet()) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(BackupScopeTestTags.CONVERSATION_ALL_BTN),
+                    ) {
+                        Text(stringResource(R.string.backup_scope_conversation_all_btn))
+                    }
+                },
+                trailingContent = {
+                    PrivateSmsPrimaryButton(
+                        onClick = { onApplySelection(draftSelected) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(BackupScopeTestTags.CONVERSATION_APPLY_BTN),
+                    ) {
+                        Text(stringResource(R.string.backup_scope_conversation_apply_btn))
+                    }
+                },
+            )
         }
     }
 }
@@ -578,24 +581,20 @@ internal fun BackupCustomDateRangeDialog(
         shape = MaterialTheme.shapes.extraLarge,
         colors = pickerColors,
         confirmButton = {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = { onSelectAllTime?.invoke() ?: onApply(null, null) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(BackupScopeTestTags.CUSTOM_DATE_ALL_TIME_BTN),
-                ) {
-                    Text(stringResource(R.string.backup_scope_date_all_time))
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            AdaptiveActionRow(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                leadingContent = {
+                    TextButton(
+                        onClick = { onSelectAllTime?.invoke() ?: onApply(null, null) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(BackupScopeTestTags.CUSTOM_DATE_ALL_TIME_BTN),
+                    ) {
+                        Text(stringResource(R.string.backup_scope_date_all_time))
+                    }
+                },
+                trailingContent = {
                     TextButton(
                         onClick = onDismiss,
                         modifier =
@@ -625,8 +624,8 @@ internal fun BackupCustomDateRangeDialog(
                     ) {
                         Text(stringResource(R.string.backup_scope_custom_date_apply))
                     }
-                }
-            }
+                },
+            )
         },
         dismissButton = null,
     ) {
