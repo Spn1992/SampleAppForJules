@@ -749,9 +749,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
-        // Hub card must not leak Vault sender names in recycleBinLeadItemTitle
+        // Hub card must not leak Vault sender names or locked vault-originated trash counts
         assertEquals(0, composeRule.onAllNodesWithText("Private Attorney", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("Dr. Rao Oncology", substring = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("2 messages · Auto-purges in 30 days").assertIsDisplayed()
 
         // Open Recycle Bin while locked
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
@@ -763,29 +764,31 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window),
         )
 
-        // Locked summary card is shown; Vault titles/previews are hidden; standard Inbox trash is visible
-        composeRule.onNodeWithTag("recycle_bin_locked_vault_card").assertIsDisplayed()
-        composeRule.onNodeWithText("2 locked Private Vault items").assertIsDisplayed()
-        composeRule.onNodeWithText("Unlock Vault").assertIsDisplayed()
+        // Locked vault counts/cards are suppressed for plausible deniability; only standard Inbox trash is visible
+        composeRule.onNodeWithTag("recycle_bin_locked_vault_card").assertDoesNotExist()
+        composeRule.onNodeWithText("2 locked Private Vault items").assertDoesNotExist()
         composeRule.onNodeWithText("Standard Recycle Bin (2 messages)").assertIsDisplayed()
         composeRule.onNodeWithText("Parcel Express").assertIsDisplayed()
         composeRule.onNodeWithText("City Gym").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Private Attorney").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("Dr. Rao Oncology").fetchSemanticsNodes().size)
 
-        // Capture verification screenshot matching Stitch mockup 28a9a9a62b844cd19e8e3637d507f017
+        // Capture verification screenshot showing locked Recycle Bin without disclosing vault-originated trash counts
         composeRule.onNodeWithTag("recycle_bin_review_screen").captureRoboImage(
             file = File("src/test/screenshots/recycle_bin_locked_vault_screen.png"),
         )
 
-        // Navigate back to Hub and tap Empty Bin while locked -> opens confirmation dialog first!
+        // Navigate back to Hub and tap Empty Bin while locked -> opens confirmation dialog with standard count only!
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
         composeRule.onNodeWithText("Empty Recycle Bin?").assertIsDisplayed()
-        composeRule.onNodeWithText("2 standard trashed messages", substring = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Permanently delete 2 trashed messages? This action cannot be undone.")
+            .assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("locked Private Vault", substring = true).fetchSemanticsNodes().size)
 
         // Dismissing keeps all 4 trashed messages intact
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
@@ -817,13 +820,17 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
         assertEquals(2, remainingAfterLockedEmpty.size)
         assertTrue(remainingAfterLockedEmpty.all { it.originBeforeTrash == MessageStorageState.VAULT_OWNED })
 
-        // Re-open Recycle Bin and unlock Vault -> Vault-originated trashed items unmask
-        composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
+        // Unlock Private Vault and open Recycle Bin -> Vault-originated trashed items unmask
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
         fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
-        composeRule.onNodeWithTag("recycle_bin_unlock_vault_btn").performClick()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(authSession.isUnlocked.value)
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Private Attorney").assertIsDisplayed()
         composeRule.onNodeWithText("Dr. Rao Oncology").assertIsDisplayed()
     }

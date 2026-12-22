@@ -177,6 +177,7 @@ class WaveI1SettingsAndVaultTest {
             }
         }
 
+        composeRule.onNodeWithTag("recycle_bin_locked_vault_card").assertDoesNotExist()
         composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
         composeRule
             .onNodeWithTag("vault_pin_submit_btn")

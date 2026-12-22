@@ -256,7 +256,19 @@ interface VaultTrashDao {
             COALESCE(
                 SUM(CASE WHEN storage_state = 'TRASH_OWNED' AND origin_before_trash = 'VAULT_OWNED' THEN 1 ELSE 0 END),
                 0
-            ) AS vault_originated_trash_count
+            ) AS vault_originated_trash_count,
+            COALESCE(
+                SUM(
+                    CASE
+                        WHEN storage_state = 'TRASH_OWNED'
+                             AND origin_before_trash = 'VAULT_OWNED'
+                             AND protocol = 'MMS'
+                        THEN 1
+                        ELSE 0
+                    END
+                ),
+                0
+            ) AS vault_originated_trash_mms_count
         FROM message_meta
         WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
         """,
@@ -1269,6 +1281,8 @@ data class VaultTrashInventoryMetrics(
     val recycleBinMmsCount: Int,
     @ColumnInfo(name = "vault_originated_trash_count")
     val vaultOriginatedTrashCount: Int,
+    @ColumnInfo(name = "vault_originated_trash_mms_count")
+    val vaultOriginatedTrashMmsCount: Int = 0,
 ) {
     val totalHiddenCount: Int
         get() = vaultMessageCount + recycleBinMessageCount

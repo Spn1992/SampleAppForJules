@@ -260,9 +260,6 @@ fun VaultAndRecycleBinStatefulRoute(
             authCoordinator.requestEmptyRecycleBin(
                 source = source,
                 observedData = observedData,
-                destination = destination,
-                authUi = authUi,
-                canBootstrapInitialPin = canBootstrapInitialPin,
             )
         },
         onLaunchBiometric = launchBiometric,
@@ -343,7 +340,6 @@ fun VaultAndRecycleBinStatefulRoute(
         isVaultUnlocked = isVaultUnlocked,
         totalTrashCount = observedData.totalTrashCount,
         nonVaultTrashCount = observedData.nonVaultTrashCount,
-        lockedVaultTrashCount = observedData.lockedVaultTrashCount,
         dao = dao,
         stateMachine = stateMachine,
         authSessionManager = authSessionManager,
@@ -516,18 +512,21 @@ private fun assembleVaultObservedData(
     destination: VaultSettingsDestination,
     isVaultUnlocked: Boolean,
 ): VaultObservedData {
-    val lockedVaultTrashCount = if (isVaultUnlocked) 0 else metrics?.vaultOriginatedTrashCount ?: 0
-    val totalTrashCount =
-        maxOf(
-            metrics?.recycleBinMessageCount ?: 0,
-            if (destination == VaultSettingsDestination.RECYCLE_BIN) trashEntities.size else 0,
-        )
+    val rawLockedVaultTrashCount = if (isVaultUnlocked) 0 else metrics?.vaultOriginatedTrashCount ?: 0
+    val rawMetricsTrashCount = metrics?.recycleBinMessageCount ?: 0
     val nonVaultTrashCount =
         if (isVaultUnlocked) {
-            totalTrashCount
+            maxOf(
+                rawMetricsTrashCount,
+                if (destination == VaultSettingsDestination.RECYCLE_BIN) trashEntities.size else 0,
+            )
         } else {
-            (totalTrashCount - lockedVaultTrashCount).coerceAtLeast(0)
+            maxOf(
+                (rawMetricsTrashCount - rawLockedVaultTrashCount).coerceAtLeast(0),
+                if (destination == VaultSettingsDestination.RECYCLE_BIN) trashEntities.size else 0,
+            )
         }
+    val totalTrashCount = nonVaultTrashCount
     return VaultObservedData(
         metrics = metrics,
         isMetricsLoading = isMetricsLoading,
@@ -540,7 +539,7 @@ private fun assembleVaultObservedData(
         isTrashEntitiesLoading = isTrashEntitiesLoading,
         totalTrashCount = totalTrashCount,
         nonVaultTrashCount = nonVaultTrashCount,
-        lockedVaultTrashCount = lockedVaultTrashCount,
+        lockedVaultTrashCount = 0,
     )
 }
 
@@ -1205,7 +1204,6 @@ private fun EmptyRecycleBinConfirmDialogHost(
     isVaultUnlocked: Boolean,
     totalTrashCount: Int,
     nonVaultTrashCount: Int,
-    lockedVaultTrashCount: Int,
     dao: VaultTrashDao,
     stateMachine: VaultTrashStateMachine,
     authSessionManager: VaultAuthSessionManager,
@@ -1228,31 +1226,11 @@ private fun EmptyRecycleBinConfirmDialogHost(
         return
     }
     val impactSummary =
-        if (!isVaultUnlocked && lockedVaultTrashCount > 0 && nonVaultTrashCount > 0) {
-            val standardLabel =
-                pluralStringResource(
-                    R.plurals.recycle_bin_standard_trashed_messages_count,
-                    nonVaultTrashCount,
-                    nonVaultTrashCount,
-                )
-            val lockedLabel =
-                pluralStringResource(
-                    R.plurals.recycle_bin_locked_private_items_count,
-                    lockedVaultTrashCount,
-                    lockedVaultTrashCount,
-                )
-            stringResource(
-                R.string.recycle_bin_empty_confirm_body_locked_partial_format,
-                standardLabel,
-                lockedLabel,
-            )
-        } else {
-            pluralStringResource(
-                R.plurals.recycle_bin_empty_confirm_body,
-                eligibleDeleteCount,
-                eligibleDeleteCount,
-            )
-        }
+        pluralStringResource(
+            R.plurals.recycle_bin_empty_confirm_body,
+            eligibleDeleteCount,
+            eligibleDeleteCount,
+        )
     DestructiveActionConfirmDialog(
         title = stringResource(R.string.recycle_bin_empty_confirm_title),
         impactSummary = impactSummary,

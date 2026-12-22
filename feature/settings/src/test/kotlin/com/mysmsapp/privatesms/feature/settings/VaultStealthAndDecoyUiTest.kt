@@ -3,8 +3,10 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,6 +20,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -264,10 +268,154 @@ class VaultStealthAndDecoyUiTest {
         composeRule.onNodeWithText("Secret Contact").assertIsDisplayed()
     }
 
-    private fun createDecoyVaultFixture(includeStandardTrash: Boolean = false): DecoyVaultFixture {
+    @Test
+    fun buildHubInventory_andLockedPurgeMessage_maskVaultOriginatedTrashWhenLocked() {
+        val lockedOnlyVaultTrash =
+            VaultTrashInventoryMetrics(
+                vaultConversationCount = 1,
+                vaultMessageCount = 2,
+                vaultMmsPhotoCount = 1,
+                recycleBinMessageCount = 3,
+                recycleBinMmsCount = 1,
+                vaultOriginatedTrashCount = 3,
+                vaultOriginatedTrashMmsCount = 1,
+            )
+        val invLockedOnly = buildHubInventory(lockedOnlyVaultTrash, leadItem = null, isBiometricLocked = true)
+        assertEquals(0, invLockedOnly.vaultConversationCount)
+        assertEquals(0, invLockedOnly.vaultMessageCount)
+        assertEquals(0, invLockedOnly.vaultMmsPhotoCount)
+        assertEquals(0, invLockedOnly.recycleBinMessageCount)
+        assertEquals(0, invLockedOnly.recycleBinMmsCount)
+
+        val mixedTrash =
+            VaultTrashInventoryMetrics(
+                vaultConversationCount = 1,
+                vaultMessageCount = 2,
+                vaultMmsPhotoCount = 1,
+                recycleBinMessageCount = 4,
+                recycleBinMmsCount = 2,
+                vaultOriginatedTrashCount = 3,
+                vaultOriginatedTrashMmsCount = 1,
+            )
+        val invMixedLocked = buildHubInventory(mixedTrash, leadItem = null, isBiometricLocked = true)
+        assertEquals(1, invMixedLocked.recycleBinMessageCount)
+        assertEquals(1, invMixedLocked.recycleBinMmsCount)
+
+        val invMixedUnlocked = buildHubInventory(mixedTrash, leadItem = null, isBiometricLocked = false)
+        assertEquals(4, invMixedUnlocked.recycleBinMessageCount)
+        assertEquals(2, invMixedUnlocked.recycleBinMmsCount)
+
+        val outOfOrderMetrics =
+            VaultTrashInventoryMetrics(
+                vaultConversationCount = 0,
+                vaultMessageCount = 0,
+                vaultMmsPhotoCount = 0,
+                recycleBinMessageCount = 1,
+                recycleBinMmsCount = 0,
+                vaultOriginatedTrashCount = 3,
+                vaultOriginatedTrashMmsCount = 2,
+            )
+        val invClamped = buildHubInventory(outOfOrderMetrics, leadItem = null, isBiometricLocked = true)
+        assertEquals(0, invClamped.recycleBinMessageCount)
+        assertEquals(0, invClamped.recycleBinMmsCount)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val purgeMessage = formatLockedPurgeResultMessage(context, purged = 2, preservedVaultCount = 3)
+        assertEquals("Permanently deleted 2 Recycle Bin items.", purgeMessage)
+        assertFalse(purgeMessage.contains("Private Vault", ignoreCase = true))
+        assertFalse(purgeMessage.contains("3"))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun recycleBin_lockedAndDecoyPin_maskVaultOriginatedTrashCountsAndRevealOnRealUnlock() {
+        val fixture = createDecoyVaultFixture(includeStandardTrash = true, includeVaultTrash = true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                VaultAndRecycleBinStatefulRoute(
+                    stateMachine = fixture.stateMachine,
+                    dao = fixture.recordingDao,
+                    authSessionManager = fixture.authSession,
+                    roleController = DefaultSmsRoleController(fixture.context),
+                    biometricAuthenticator = fixture.fakeBiometric,
+                    onNavigateUpFromHub = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
+                    onRequestEncryptedSafBackup = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Locked Hub shows only the 1 standard trash message, never the vault-originated trashed item.
+        composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithText("2 messages · Auto-purges in 30 days").assertDoesNotExist()
+
+        // Unlock with Decoy PIN ("9999") -> Recycle Bin still masks vault-originated trash completely.
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        submitVaultPin("9999")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_DECOY
+        }
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_locked_vault_card").assertDoesNotExist()
+        composeRule.onNodeWithText("Standard Trash Contact").assertIsDisplayed()
+        composeRule.onNodeWithText("Vault Trash Contact").assertDoesNotExist()
+
+        // Emptying Recycle Bin in Decoy mode shows only 1 message, purges only standard trash, and leaves vault trash intact.
+        composeRule.onNodeWithTag("bin_review_empty_all_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText("Permanently delete 1 trashed message? This action cannot be undone.")
+            .assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Private Vault", substring = true).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runBlocking { db.vaultTrashDao().getMessagesByState(MessageStorageState.TRASH_OWNED).size == 1 }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("0 messages · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithTag("empty_recycle_bin_button").assertIsNotEnabled()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Unlock Private Vault to delete", substring = true).fetchSemanticsNodes().size,
+        )
+
+        // Real PIN ("1234") unlocks UNLOCKED_REAL and reveals the preserved vault-originated trash item.
+        fixture.authSession.lockVaultSession()
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        submitVaultPin("1234")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL
+        }
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Vault Trash Contact").assertIsDisplayed()
+    }
+
+    private fun createDecoyVaultFixture(
+        includeStandardTrash: Boolean = false,
+        includeVaultTrash: Boolean = false,
+    ): DecoyVaultFixture {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val provider = UiTestTelephonyProvider()
         val vaultSms = provider.seedSms("Secret Contact", "Confidential real vault message")
+        val vaultTrashSms =
+            if (includeVaultTrash) {
+                provider.seedSms("Vault Trash Contact", "Confidential deleted vault message")
+            } else {
+                null
+            }
         val trashSms =
             if (includeStandardTrash) {
                 provider.seedSms("Standard Trash Contact", "Standard deleted message")
@@ -289,6 +437,11 @@ class VaultStealthAndDecoyUiTest {
             reconciler.reconcileWithProvider()
             val v1 = baseDao.findByProviderMessage(MessageProtocol.SMS, vaultSms)!!.messageMetaId
             setupStateMachine.lockToVault(listOf(v1))
+            if (vaultTrashSms != null) {
+                val vt1 = baseDao.findByProviderMessage(MessageProtocol.SMS, vaultTrashSms)!!.messageMetaId
+                setupStateMachine.lockToVault(listOf(vt1))
+                setupStateMachine.moveToTrash(listOf(vt1))
+            }
             if (trashSms != null) {
                 val t1 = baseDao.findByProviderMessage(MessageProtocol.SMS, trashSms)!!.messageMetaId
                 setupStateMachine.moveToTrash(listOf(t1))

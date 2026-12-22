@@ -300,20 +300,74 @@ class WaveG13DatabaseFixesTest {
             assertEquals(2, vaultDao.getDistinctVaultOwnedThreadIds().size)
         }
 
+    @Test
+    fun observeVaultTrashInventoryMetrics_separatesVaultOriginatedTrashAndMmsCounts() =
+        runTest {
+            insertMeta(
+                threadId = 10L,
+                address = "+15550000010",
+                providerId = 1L,
+                state = MessageStorageState.TRASH_OWNED,
+                protocol = MessageProtocol.SMS,
+                originBeforeTrash = MessageStorageState.VAULT_OWNED,
+            )
+            insertMeta(
+                threadId = 10L,
+                address = "+15550000010",
+                providerId = 2L,
+                state = MessageStorageState.TRASH_OWNED,
+                protocol = MessageProtocol.MMS,
+                originBeforeTrash = MessageStorageState.VAULT_OWNED,
+            )
+
+            val vaultOnlyMetrics = vaultDao.observeVaultTrashInventoryMetrics().first()
+            assertEquals(2, vaultOnlyMetrics.recycleBinMessageCount)
+            assertEquals(1, vaultOnlyMetrics.recycleBinMmsCount)
+            assertEquals(2, vaultOnlyMetrics.vaultOriginatedTrashCount)
+            assertEquals(1, vaultOnlyMetrics.vaultOriginatedTrashMmsCount)
+
+            insertMeta(
+                threadId = 20L,
+                address = "+15550000020",
+                providerId = 3L,
+                state = MessageStorageState.TRASH_OWNED,
+                protocol = MessageProtocol.SMS,
+                originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
+            )
+            insertMeta(
+                threadId = 21L,
+                address = "+15550000021",
+                providerId = 4L,
+                state = MessageStorageState.TRASH_OWNED,
+                protocol = MessageProtocol.MMS,
+                originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
+            )
+
+            val mixedMetrics = vaultDao.observeVaultTrashInventoryMetrics().first()
+            assertEquals(4, mixedMetrics.recycleBinMessageCount)
+            assertEquals(2, mixedMetrics.recycleBinMmsCount)
+            assertEquals(2, mixedMetrics.vaultOriginatedTrashCount)
+            assertEquals(1, mixedMetrics.vaultOriginatedTrashMmsCount)
+        }
+
+    @Suppress("LongParameterList")
     private suspend fun insertMeta(
         threadId: Long,
         address: String,
         providerId: Long?,
         state: MessageStorageState,
         timestampMillis: Long = 1_750_000_000_000L,
+        protocol: MessageProtocol = MessageProtocol.SMS,
+        originBeforeTrash: MessageStorageState? = null,
     ): Long =
         vaultDao.insertMessageMeta(
             MessageMetaEntity(
                 threadId = threadId,
                 address = address,
-                protocol = MessageProtocol.SMS,
+                protocol = protocol,
                 providerMessageId = providerId,
                 storageState = state,
+                originBeforeTrash = originBeforeTrash,
                 timestampMillis = timestampMillis,
                 isRead = true,
                 displayTitle = address,

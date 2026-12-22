@@ -155,14 +155,14 @@ class VaultPinBootstrapHardeningUiTest {
         assertFalse(authSession.isPinConfigured.value)
         composeRule.onNodeWithTag("vault_auth_feedback_banner").assertIsDisplayed()
 
-        // 2. Tapping "Unlock Vault" on Recycle Bin while biometrics unavailable and no PIN -> visible feedback
+        // 2. Recycle Bin hides vault-originated trash while locked (plausible deniability: empty state, no unlock card)
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("recycle_bin_unlock_vault_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("recycle_bin_auth_feedback").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_empty_state").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("recycle_bin_locked_vault_card").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("recycle_bin_unlock_vault_btn").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_sheet").fetchSemanticsNodes().size)
 
         // 3. Tapping "Unlock with biometrics" on Offboarding while biometrics unavailable and no PIN -> visible feedback
@@ -206,12 +206,19 @@ class VaultPinBootstrapHardeningUiTest {
         composeRule.onNodeWithTag("close_vault_pin_sheet_btn").performClick()
         composeRule.waitForIdle()
 
-        // 2. On Recycle Bin, tapping Unlock Vault with unavailable biometrics opens Enter Vault PIN sheet and unlocks
+        // 2. On Recycle Bin while locked, vault-originated trash is masked; unlocking via Offboarding PIN reveals it
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("recycle_bin_unlock_vault_btn").performClick()
+        composeRule.onNodeWithTag("recycle_bin_empty_state").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("recycle_bin_locked_vault_card").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
 

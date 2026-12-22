@@ -420,25 +420,15 @@ internal class VaultRouteAuthCoordinator(
     fun requestEmptyRecycleBin(
         source: VaultSettingsDestination,
         observedData: VaultObservedData,
-        destination: VaultSettingsDestination,
-        authUi: VaultAuthUiSnapshot,
-        canBootstrapInitialPin: Boolean,
     ) {
         authSessionManager.onVaultUserInteraction()
-        if (!authSessionManager.isUnlocked.value &&
-            observedData.nonVaultTrashCount == 0 &&
-            observedData.lockedVaultTrashCount > 0
-        ) {
-            promptUnlockForLockedOnlyTrash(
-                source = source,
-                destination = destination,
-                authUi = authUi,
-                canBootstrapInitialPin = canBootstrapInitialPin,
-            )
-        } else {
+        if (!authSessionManager.isUnlocked.value && observedData.nonVaultTrashCount == 0) {
             pendingEmptyBinAfterUnlockSource = null
-            pendingEmptyBinSource = source
+            pendingEmptyBinSource = null
+            return
         }
+        pendingEmptyBinAfterUnlockSource = null
+        pendingEmptyBinSource = source
     }
 
     fun promptUnlockForLockedOnlyTrash(
@@ -713,13 +703,25 @@ internal fun buildHubInventory(
                 lead.displayTitle
             }
         }
+    val recycleBinMessageCount =
+        if (isBiometricLocked) {
+            (metrics.recycleBinMessageCount - metrics.vaultOriginatedTrashCount).coerceAtLeast(0)
+        } else {
+            metrics.recycleBinMessageCount
+        }
+    val recycleBinMmsCount =
+        if (isBiometricLocked) {
+            (metrics.recycleBinMmsCount - metrics.vaultOriginatedTrashMmsCount).coerceAtLeast(0)
+        } else {
+            metrics.recycleBinMmsCount
+        }
     return VaultTrashInventory(
         vaultConversationCount = if (isBiometricLocked) 0 else metrics.vaultConversationCount,
         vaultMessageCount = if (isBiometricLocked) 0 else metrics.vaultMessageCount,
         vaultMmsPhotoCount = if (isBiometricLocked) 0 else metrics.vaultMmsPhotoCount,
         isVaultBiometricLocked = isBiometricLocked,
-        recycleBinMessageCount = metrics.recycleBinMessageCount,
-        recycleBinMmsCount = metrics.recycleBinMmsCount,
+        recycleBinMessageCount = recycleBinMessageCount,
+        recycleBinMmsCount = recycleBinMmsCount,
         recycleBinLeadItemTitle = leadTitle,
         hiddenThreads = emptyList(),
     )
@@ -755,36 +757,17 @@ private tailrec fun Context.findHostActivity(): Activity? =
         else -> null
     }
 
+@Suppress("UNUSED_PARAMETER")
 internal fun formatLockedPurgeResultMessage(
     context: Context,
     purged: Int,
-    preservedVaultCount: Int,
-): String {
-    if (preservedVaultCount <= 0) {
-        return context.resources.getQuantityString(
-            R.plurals.bin_status_purged_items,
-            purged,
-            purged,
-        )
-    }
-    val standardPurgedLabel =
-        context.resources.getQuantityString(
-            R.plurals.bin_status_purged_standard_items,
-            purged,
-            purged,
-        )
-    val remainingPrivateLabel =
-        context.resources.getQuantityString(
-            R.plurals.bin_status_remaining_private_items,
-            preservedVaultCount,
-            preservedVaultCount,
-        )
-    return context.resources.getString(
-        R.string.bin_status_purged_partial_format,
-        standardPurgedLabel,
-        remainingPrivateLabel,
+    preservedVaultCount: Int = 0,
+): String =
+    context.resources.getQuantityString(
+        R.plurals.bin_status_purged_items,
+        purged,
+        purged,
     )
-}
 
 @Suppress("LongParameterList", "LongMethod")
 internal suspend fun executeEmptyRecycleBinConfirm(
@@ -852,28 +835,18 @@ internal suspend fun executeEmptyRecycleBinConfirm(
 
     runVaultGuarded {
         val nonVaultIds = dao.getNonVaultTrashedMessageIds()
-        val preservedVaultCount = dao.getHiddenMessageSummaryCounts().vaultOriginatedTrashCount
-        val purged =
-            if (nonVaultIds.isNotEmpty()) {
-                stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
-            } else {
-                null
-            }
-        purged to preservedVaultCount
-    }.onSuccess { (purged, preservedVaultCount) ->
+        if (nonVaultIds.isNotEmpty()) {
+            stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
+        } else {
+            null
+        }
+    }.onSuccess { purged ->
         if (purged != null) {
-            val message = formatLockedPurgeResultMessage(context, purged, preservedVaultCount)
-            if (confirmSource == VaultSettingsDestination.RECYCLE_BIN && preservedVaultCount == 0) {
+            val message = formatLockedPurgeResultMessage(context, purged)
+            if (confirmSource == VaultSettingsDestination.RECYCLE_BIN) {
                 onNavigateToHub()
-                feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
-            } else if (confirmSource == VaultSettingsDestination.RECYCLE_BIN) {
-                feedback.showTransientFeedback(message)
-            } else {
-                feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
             }
-        } else if (preservedVaultCount > 0) {
-            feedback.showAuthFeedback(lockedPurgeRequiresUnlockMsg)
-            onPromptUnlockForLockedOnlyTrash(confirmSource)
+            feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
         }
     }.onFailure {
         showFailureFeedback()
