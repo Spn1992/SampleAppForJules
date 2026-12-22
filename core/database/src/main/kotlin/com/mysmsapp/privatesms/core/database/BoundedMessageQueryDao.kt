@@ -39,8 +39,7 @@ interface BoundedMessageQueryDao {
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedSubstringForAddressPage(
         likePattern: String,
-        rawAddress: String? = null,
-        normalizedAddress: String? = null,
+        normalizedAddress: String,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -54,8 +53,7 @@ interface BoundedMessageQueryDao {
 
     @Query(HAS_PROVIDER_BACKED_OLDER_THAN_FOR_ADDRESS_SQL)
     suspend fun hasProviderBackedMessageOlderThanForAddress(
-        rawAddress: String?,
-        normalizedAddress: String?,
+        normalizedAddress: String,
         beforeTimestampMillis: Long,
     ): Boolean
 
@@ -420,17 +418,9 @@ interface BoundedMessageQueryDao {
         SELECT EXISTS(
             SELECT 1 FROM message_meta
             WHERE storage_state = 'PROVIDER_BACKED'
+              AND normalized_address = :normalizedAddress
+              AND :normalizedAddress != ''
               AND timestamp_millis < :beforeTimestampMillis
-              AND (
-                  (:rawAddress IS NOT NULL AND address = :rawAddress COLLATE NOCASE)
-                  OR (
-                      :normalizedAddress IS NOT NULL
-                      AND (
-                          address = :normalizedAddress COLLATE NOCASE
-                          OR REPLACE(REPLACE(REPLACE(REPLACE(TRIM(address), ' ', ''), '-', ''), '(', ''), ')', '') = :normalizedAddress COLLATE NOCASE
-                      )
-                  )
-              )
         )
         """
 
@@ -457,23 +447,15 @@ interface BoundedMessageQueryDao {
         FROM message_meta AS m
         LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND (
-              (:rawAddress IS NOT NULL AND m.address = :rawAddress COLLATE NOCASE)
-              OR (
-                  :normalizedAddress IS NOT NULL
-                  AND (
-                      m.address = :normalizedAddress COLLATE NOCASE
-                      OR REPLACE(REPLACE(REPLACE(REPLACE(TRIM(m.address), ' ', ''), '-', ''), '(', ''), ')', '') = :normalizedAddress COLLATE NOCASE
-                  )
-              )
-          )
+          AND m.normalized_address = :normalizedAddress
+          AND :normalizedAddress != ''
           AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
           AND (
               :cursorTimestampMillis IS NULL
               OR m.timestamp_millis < :cursorTimestampMillis
               OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
           )
-        ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
+        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
         LIMIT :limit
         """
 
