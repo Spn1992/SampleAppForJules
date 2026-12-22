@@ -807,12 +807,6 @@ private fun bottomSegmentBorderPath(
     }
 
 @Composable
-internal fun formatActivityTransactionSubtitle(
-    txn: FinancialTransaction,
-    hideBalances: Boolean,
-): String = formatActivityTransactionSubtitleDisplay(txn = txn, hideBalances = hideBalances).visualText
-
-@Composable
 internal fun formatActivityTransactionSubtitleDisplay(
     txn: FinancialTransaction,
     hideBalances: Boolean,

@@ -305,26 +305,6 @@ internal object OffersUiStateMapper : OffersStateMapper {
         return ChronoUnit.DAYS.between(nowDate, expiryDate) <= 0L
     }
 
-    internal fun formatExpiryLabel(
-        expiryEpochMillis: Long?,
-        nowMillis: Long,
-        locale: Locale = Locale.getDefault(),
-        zoneId: ZoneId = ZoneId.systemDefault(),
-        resources: Resources? = null,
-    ): String {
-        val expiryDisplay =
-            when {
-                expiryEpochMillis == null -> OfferExpiryDisplay.NoExpiry
-                expiryEpochMillis <= nowMillis -> OfferExpiryDisplay.Expired
-                else -> {
-                    val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
-                    val expiryDate = Instant.ofEpochMilli(expiryEpochMillis).atZone(zoneId).toLocalDate()
-                    buildFutureExpiryDisplay(nowDate = nowDate, expiryDate = expiryDate, locale = locale)
-                }
-            }
-        return resolveExpiryLabel(expiryDisplay = expiryDisplay, resources = resources, locale = locale)
-    }
-
     internal fun resolveExpiryLabel(
         expiryDisplay: OfferExpiryDisplay,
         resources: Resources? = null,

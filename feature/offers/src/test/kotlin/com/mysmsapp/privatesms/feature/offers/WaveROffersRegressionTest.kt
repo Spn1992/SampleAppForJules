@@ -6,15 +6,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.time.Instant
-import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -81,17 +78,5 @@ class WaveROffersRegressionTest {
 
         assertEquals(listOf("offer-1"), selectedOffers)
         assertEquals(listOf("SAVE50"), copiedCodes)
-    }
-
-    @Test
-    fun formatExpiryLabel_respectsExplicitLocale() {
-        val nowMillis = Instant.parse("2026-03-01T10:00:00Z").toEpochMilli()
-        val expiryMillis = Instant.parse("2026-03-25T10:00:00Z").toEpochMilli()
-
-        val us = OffersUiStateMapper.formatExpiryLabel(expiryMillis, nowMillis, Locale.US)
-        val de = OffersUiStateMapper.formatExpiryLabel(expiryMillis, nowMillis, Locale.GERMANY)
-
-        assertEquals("Expires 25 Mar", us)
-        assertNotEquals(us, de)
     }
 }
