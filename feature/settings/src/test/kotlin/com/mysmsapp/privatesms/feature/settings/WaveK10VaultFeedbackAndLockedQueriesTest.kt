@@ -436,8 +436,9 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
             fakeBiometric = fakeBiometric,
         )
 
-        // Hub displays aggregate counts without loading full VAULT_OWNED, TRASH_OWNED, or all hidden rows.
-        composeRule.onNodeWithText("1 conversation · 0 MMS photos").assertIsDisplayed()
+        // Hub masks exact Vault counts while locked and avoids loading full VAULT_OWNED, TRASH_OWNED, or all hidden rows.
+        composeRule.onNodeWithText("Protected · Authenticate to view items").assertIsDisplayed()
+        composeRule.onNodeWithText("1 conversation · 0 MMS photos").assertDoesNotExist()
         composeRule.onNodeWithText("2 messages · Auto-purges in 30 days").assertIsDisplayed()
         assertEquals(0, recordingDao.observeVaultCalls.get())
         assertEquals(0, recordingDao.observeTrashCalls.get())

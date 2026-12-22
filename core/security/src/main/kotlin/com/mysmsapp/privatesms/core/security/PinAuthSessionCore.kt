@@ -9,6 +9,25 @@ import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
+internal enum class DualPinMatchOutcome {
+    PRIMARY,
+    SECONDARY,
+    NO_MATCH,
+}
+
+internal class SecondaryPinCredential(
+    val salt: ByteArray,
+    val hash: ByteArray,
+    val iterations: Int,
+) {
+    fun copy(): SecondaryPinCredential =
+        SecondaryPinCredential(
+            salt = salt.copyOf(),
+            hash = hash.copyOf(),
+            iterations = iterations,
+        )
+}
+
 internal data class PinCredentialSnapshot(
     val saltBase64: String?,
     val pinHashBase64: String?,
@@ -255,60 +274,197 @@ internal class PinAuthSessionCore<R : Any>(
         pin: CharArray,
         surface: PinIntrusionSurface = PinIntrusionSurface.VAULT,
         onResultLocked: (matched: Boolean, nowMillis: Long) -> Unit,
-    ): Boolean {
+    ): Boolean =
+        verifyPinWithSecondary(
+            pin = pin,
+            surface = surface,
+            secondaryCredentialProviderLocked = { null },
+            onResultLocked = { outcome, postNow ->
+                onResultLocked(outcome == DualPinMatchOutcome.PRIMARY, postNow)
+            },
+        ) == DualPinMatchOutcome.PRIMARY
+
+    fun verifyPinWithSecondary(
+        pin: CharArray,
+        surface: PinIntrusionSurface = PinIntrusionSurface.VAULT,
+        evaluateSecondaryWhenAbsent: Boolean = false,
+        secondaryCredentialProviderLocked: () -> SecondaryPinCredential?,
+        onResultLocked: (outcome: DualPinMatchOutcome, nowMillis: Long) -> Unit,
+    ): DualPinMatchOutcome {
         try {
             val now = clockMillis()
-            val saltCopy: ByteArray
-            val expectedCopy: ByteArray
-            val iterations: Int
+            val primarySaltCopy: ByteArray
+            val primaryExpectedCopy: ByteArray
+            val primaryIterations: Int
+            val secondaryCopy: SecondaryPinCredential?
             synchronized(lock) {
-                if (persistedReadError || now < throttledUntilMs) return false
-                val salt = storedSalt ?: return false
-                val expected = storedPinHash ?: return false
-                saltCopy = salt.copyOf()
-                expectedCopy = expected.copyOf()
-                iterations = storedIterations
+                if (persistedReadError || now < throttledUntilMs) return DualPinMatchOutcome.NO_MATCH
+                val salt = storedSalt ?: return DualPinMatchOutcome.NO_MATCH
+                val expected = storedPinHash ?: return DualPinMatchOutcome.NO_MATCH
+                primarySaltCopy = salt.copyOf()
+                primaryExpectedCopy = expected.copyOf()
+                primaryIterations = storedIterations
+                secondaryCopy = secondaryCredentialProviderLocked()?.copy()
             }
-            val candidate = derivePinHash(pin, saltCopy, iterations)
-            val matched =
-                try {
-                    SecretMemory.constantTimeEquals(expectedCopy, candidate)
-                } finally {
-                    SecretMemory.zeroize(candidate)
-                    SecretMemory.zeroize(saltCopy)
-                    SecretMemory.zeroize(expectedCopy)
-                }
+            val outcome =
+                evaluateDualPinHashes(
+                    pin = pin,
+                    primaryCopy =
+                        SecondaryPinCredential(
+                            salt = primarySaltCopy,
+                            hash = primaryExpectedCopy,
+                            iterations = primaryIterations,
+                        ),
+                    secondaryCopy = secondaryCopy,
+                    evaluateSecondaryWhenAbsent = evaluateSecondaryWhenAbsent,
+                )
+            val matchedAny = outcome != DualPinMatchOutcome.NO_MATCH
             val postNow = clockMillis()
             val shouldPersist =
                 synchronized(lock) {
-                    if (!hydratedOnce) {
-                        throttleMutatedBeforeHydration = true
-                        if (!matched) {
-                            auditMutatedBeforeHydration = true
-                        }
-                    }
-                    if (matched) {
-                        failedAttemptsCount = 0
-                        throttledUntilMs = 0L
-                    } else {
-                        failedAttemptsCount += 1
-                        val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(MAX_BACKOFF_SHIFT))
-                        throttledUntilMs = postNow + backoffSeconds * MILLIS_PER_SECOND
-                        unacknowledgedFailedAttemptsCount += 1
-                        intrusionAuditLog =
-                            (intrusionAuditLog + PinIntrusionAuditEntry(timestampMillis = postNow, surface = surface))
-                                .takeLast(MAX_INTRUSION_AUDIT_ENTRIES)
-                    }
-                    publishStateLocked()
-                    onResultLocked(matched, postNow)
-                    queueWriteIfWritableLocked()
+                    applyPinVerificationOutcomeLocked(
+                        matchedAny = matchedAny,
+                        outcome = outcome,
+                        surface = surface,
+                        postNow = postNow,
+                        onResultLocked = onResultLocked,
+                    )
                 }
             if (shouldPersist) {
                 persistenceActor.enqueueWrite()
             }
-            return matched
+            return outcome
         } finally {
             SecretMemory.zeroize(pin)
+        }
+    }
+
+    private fun applyPinVerificationOutcomeLocked(
+        matchedAny: Boolean,
+        outcome: DualPinMatchOutcome,
+        surface: PinIntrusionSurface,
+        postNow: Long,
+        onResultLocked: (DualPinMatchOutcome, Long) -> Unit,
+    ): Boolean {
+        if (!hydratedOnce) {
+            throttleMutatedBeforeHydration = true
+            if (!matchedAny) {
+                auditMutatedBeforeHydration = true
+            }
+        }
+        if (matchedAny) {
+            failedAttemptsCount = 0
+            throttledUntilMs = 0L
+        } else {
+            failedAttemptsCount += 1
+            val backoffSeconds = (1L shl failedAttemptsCount.coerceAtMost(MAX_BACKOFF_SHIFT))
+            throttledUntilMs = postNow + backoffSeconds * MILLIS_PER_SECOND
+            unacknowledgedFailedAttemptsCount += 1
+            intrusionAuditLog =
+                (intrusionAuditLog + PinIntrusionAuditEntry(timestampMillis = postNow, surface = surface))
+                    .takeLast(MAX_INTRUSION_AUDIT_ENTRIES)
+        }
+        publishStateLocked()
+        onResultLocked(outcome, postNow)
+        return queueWriteIfWritableLocked()
+    }
+
+    private fun evaluateDualPinHashes(
+        pin: CharArray,
+        primaryCopy: SecondaryPinCredential,
+        secondaryCopy: SecondaryPinCredential?,
+        evaluateSecondaryWhenAbsent: Boolean,
+    ): DualPinMatchOutcome {
+        val primaryCandidate = derivePinHash(pin, primaryCopy.salt, primaryCopy.iterations)
+        return try {
+            val primaryMatched = SecretMemory.constantTimeEquals(primaryCopy.hash, primaryCandidate)
+            val secondaryMatched =
+                evaluateSecondaryPinHash(
+                    pin = pin,
+                    secondaryCopy = secondaryCopy,
+                    fallbackIterations = primaryCopy.iterations,
+                    evaluateWhenAbsent = evaluateSecondaryWhenAbsent,
+                )
+            when {
+                primaryMatched -> DualPinMatchOutcome.PRIMARY
+                secondaryMatched -> DualPinMatchOutcome.SECONDARY
+                else -> DualPinMatchOutcome.NO_MATCH
+            }
+        } finally {
+            SecretMemory.zeroize(primaryCandidate)
+            SecretMemory.zeroize(primaryCopy.salt)
+            SecretMemory.zeroize(primaryCopy.hash)
+        }
+    }
+
+    private fun evaluateSecondaryPinHash(
+        pin: CharArray,
+        secondaryCopy: SecondaryPinCredential?,
+        fallbackIterations: Int,
+        evaluateWhenAbsent: Boolean,
+    ): Boolean {
+        if (secondaryCopy == null && !evaluateWhenAbsent) {
+            return false
+        }
+        val saltCopy = secondaryCopy?.salt ?: dummySecondarySalt.copyOf()
+        val iterations = secondaryCopy?.iterations ?: fallbackIterations
+        val candidate = derivePinHash(pin, saltCopy, iterations)
+        return try {
+            val expected = secondaryCopy?.hash
+            if (expected != null) SecretMemory.constantTimeEquals(expected, candidate) else false
+        } finally {
+            SecretMemory.zeroize(candidate)
+            SecretMemory.zeroize(saltCopy)
+            secondaryCopy?.hash?.let { SecretMemory.zeroize(it) }
+        }
+    }
+
+    fun matchesPrimaryPinWithoutZeroizingInput(pin: CharArray): Boolean {
+        val saltCopy: ByteArray
+        val expectedCopy: ByteArray
+        val iterations: Int
+        synchronized(lock) {
+            val salt = storedSalt ?: return false
+            val expected = storedPinHash ?: return false
+            saltCopy = salt.copyOf()
+            expectedCopy = expected.copyOf()
+            iterations = storedIterations
+        }
+        val candidate = derivePinHash(pin, saltCopy, iterations)
+        return try {
+            SecretMemory.constantTimeEquals(expectedCopy, candidate)
+        } finally {
+            SecretMemory.zeroize(candidate)
+            SecretMemory.zeroize(saltCopy)
+            SecretMemory.zeroize(expectedCopy)
+        }
+    }
+
+    fun generateSalt(): ByteArray = saltGenerator()
+
+    fun commitDomainStateAtomically(
+        buildCandidateLocked: () -> R,
+        onCommittedLocked: () -> Unit,
+    ) {
+        var shouldEnqueueFollowUpWrite = false
+        persistenceActor.withSerializedWriteLock {
+            val (preWriteGeneration, candidateRecord) =
+                synchronized(lock) {
+                    requestedWriteGeneration to buildCandidateLocked()
+                }
+            adapter.writeRecord(candidateRecord)
+            synchronized(lock) {
+                onCommittedLocked()
+                publishStateLocked()
+                if (requestedWriteGeneration > preWriteGeneration) {
+                    shouldEnqueueFollowUpWrite = true
+                } else {
+                    persistenceActor.markPersistedUpTo(preWriteGeneration)
+                }
+            }
+        }
+        if (shouldEnqueueFollowUpWrite) {
+            persistenceActor.enqueueWrite()
         }
     }
 
@@ -476,6 +632,10 @@ internal class PinAuthSessionCore<R : Any>(
         return true
     }
 
+    fun buildCurrentRecordLocked(): R = buildRecordLocked()
+
+    fun buildRecordWithSnapshotLocked(snapshot: PinCredentialSnapshot): R = adapter.buildRecord(snapshot)
+
     private fun buildRecordLocked(): R {
         val encoder = Base64.getEncoder()
         return adapter.buildRecord(
@@ -535,6 +695,8 @@ internal class PinAuthSessionCore<R : Any>(
         private val defaultSaltGenerator: () -> ByteArray = {
             ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
         }
+        private val dummySecondarySalt: ByteArray =
+            ByteArray(SALT_BYTES) { index -> (index * 17 + 31).toByte() }
 
         fun validatePinFormat(
             pin: CharArray,

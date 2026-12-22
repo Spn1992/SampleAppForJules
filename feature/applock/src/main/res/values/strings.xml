@@ -70,4 +70,13 @@
     <string name="applock_pin_sheet_update_submit">Update Vault PIN</string>
     <string name="applock_feedback_dismiss_cd">Dismiss message</string>
     <string name="applock_feedback_error_cd">Error</string>
+    <string name="applock_recover_hidden_vault_title">Recover Hidden Vault Access</string>
+    <string name="applock_recover_hidden_vault_description">Stealth Entry is currently hiding Private Vault shortcuts from Inbox and Settings. Verify your identity to restore visible Vault access without modifying vaulted messages.</string>
+    <string name="applock_recover_hidden_vault_cta">Recover Hidden Vault Access</string>
+    <string name="applock_biometric_recover_vault_title">Recover Hidden Vault Access</string>
+    <string name="applock_biometric_recover_vault_subtitle">Verify your identity to restore visible Private Vault shortcuts</string>
+    <string name="applock_recover_vault_restored_feedback">Visible Private Vault entry points restored in Inbox and Settings.</string>
+    <string name="applock_recover_vault_verification_unavailable">Biometric or device credential verification is unavailable. Enable a device screen lock to recover hidden Vault access.</string>
+    <string name="applock_recover_vault_verification_cancelled">Verification cancelled. Hidden Vault entry remains active.</string>
+    <string name="applock_recover_vault_verification_failed">Verification failed. Hidden Vault entry remains active.</string>
 </resources>

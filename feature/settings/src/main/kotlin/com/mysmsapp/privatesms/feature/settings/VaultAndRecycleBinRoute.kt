@@ -38,6 +38,7 @@ import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
@@ -117,17 +118,21 @@ fun VaultAndRecycleBinStatefulRoute(
 
     var destination by rememberSaveable { mutableStateOf(VaultSettingsDestination.HUB) }
 
-    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+    val vaultSessionMode by authSessionManager.vaultSessionMode.collectAsStateWithLifecycle()
+    val isVaultUnlocked = vaultSessionMode == VaultSessionMode.UNLOCKED_REAL
+    val isDecoyUnlocked = vaultSessionMode == VaultSessionMode.UNLOCKED_DECOY
     val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+    val isDecoyPinConfigured by authSessionManager.isDecoyPinConfigured.collectAsStateWithLifecycle()
+    val isHideVaultEntryPointsEnabled by authSessionManager.isHideVaultEntryPointsEnabled.collectAsStateWithLifecycle()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
     val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
 
     VaultSessionLifecycleEffects(
         authSessionManager = authSessionManager,
-        isVaultUnlocked = isVaultUnlocked,
+        vaultSessionMode = vaultSessionMode,
         inactivityTimeoutMillis = inactivityTimeoutMillis,
         throttledUntilMillis = throttledUntilMillis,
         clockMillis = clockMillis,
@@ -140,7 +145,7 @@ fun VaultAndRecycleBinStatefulRoute(
             stateMachine = stateMachine,
             authSessionManager = authSessionManager,
             destination = destination,
-            isVaultUnlocked = isVaultUnlocked,
+            vaultSessionMode = vaultSessionMode,
         )
 
     val isBiometricAvailable =
@@ -160,12 +165,16 @@ fun VaultAndRecycleBinStatefulRoute(
     val authUi =
         VaultAuthUiSnapshot(
             isVaultUnlocked = isVaultUnlocked,
+            isDecoyUnlocked = isDecoyUnlocked,
             isAuthStateHydrated = isAuthStateHydrated,
             isAppLockEnabled = isAppLockEnabled,
             isPinConfigured = isPinConfigured,
+            isDecoyPinConfigured = isDecoyPinConfigured,
+            isHideVaultEntryPointsEnabled = isHideVaultEntryPointsEnabled,
             hasPinStorageReadError = hasPinStorageReadError,
             isBiometricAvailable = isBiometricAvailable,
             showPinSheet = authCoordinator.showPinSheet,
+            showDecoyPinSheet = authCoordinator.showDecoyPinSheet,
             remainingThrottleSeconds = authCoordinator.remainingThrottleSeconds,
             isVerifyingPin = authCoordinator.isVerifyingPin,
         )
@@ -234,6 +243,7 @@ fun VaultAndRecycleBinStatefulRoute(
         onNavigateTo = { next ->
             authSessionManager.onVaultUserInteraction()
             authCoordinator.setPinSheetVisible(false)
+            authCoordinator.setDecoyPinSheetVisible(false)
             feedback.dismissAuthFeedback()
             feedback.dismissTransientFeedback()
             feedback.dismissStatusBanner()
@@ -261,6 +271,11 @@ fun VaultAndRecycleBinStatefulRoute(
         onConfigureNewPin = { pin ->
             authCoordinator.configureNewPin(pin, hasExistingProtectedVaultItems)
         },
+        onToggleHideVaultEntryPoints = authCoordinator::toggleHideVaultEntryPoints,
+        onOpenDecoyPinSheet = { authCoordinator.setDecoyPinSheetVisible(true) },
+        onCloseDecoyPinSheet = { authCoordinator.setDecoyPinSheetVisible(false) },
+        onConfigureDecoyPin = authCoordinator::configureDecoyPin,
+        onRemoveDecoyPin = authCoordinator::removeDecoyPin,
         onLaunchSystemDefaultSmsPicker = onLaunchSystemDefaultSmsPicker,
         onRequestEncryptedSafBackup = onRequestEncryptedSafBackup,
         discreetPreferences = discreetPreferences,
@@ -341,7 +356,7 @@ fun VaultAndRecycleBinStatefulRoute(
 @Composable
 private fun VaultSessionLifecycleEffects(
     authSessionManager: VaultAuthSessionManager,
-    isVaultUnlocked: Boolean,
+    vaultSessionMode: VaultSessionMode,
     inactivityTimeoutMillis: Long,
     throttledUntilMillis: Long,
     clockMillis: () -> Long,
@@ -364,11 +379,12 @@ private fun VaultSessionLifecycleEffects(
         }
     }
 
-    LaunchedEffect(isVaultUnlocked, inactivityTimeoutMillis, authSessionManager) {
-        if (!isVaultUnlocked) return@LaunchedEffect
+    val isVaultSessionActive = vaultSessionMode != VaultSessionMode.LOCKED
+    LaunchedEffect(isVaultSessionActive, inactivityTimeoutMillis, authSessionManager) {
+        if (!isVaultSessionActive) return@LaunchedEffect
         awaitAutoLockDeadline(
             nextDelayMillis = {
-                if (authSessionManager.isUnlocked.value) {
+                if (authSessionManager.vaultSessionMode.value != VaultSessionMode.LOCKED) {
                     authSessionManager.nextAutoLockDelayMillis()
                 } else {
                     null
@@ -395,8 +411,10 @@ private fun rememberVaultObservedData(
     stateMachine: VaultTrashStateMachine,
     authSessionManager: VaultAuthSessionManager,
     destination: VaultSettingsDestination,
-    isVaultUnlocked: Boolean,
+    vaultSessionMode: VaultSessionMode,
 ): VaultObservedData {
+    val isVaultUnlocked = vaultSessionMode == VaultSessionMode.UNLOCKED_REAL
+    val isDecoyUnlocked = vaultSessionMode == VaultSessionMode.UNLOCKED_DECOY
     val metricsFlow = remember(dao) { dao.observeVaultTrashInventoryMetrics().asLoadStateFlow() }
     val metricsLoadState by metricsFlow.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
     val metrics = (metricsLoadState as? VaultLoadState.Ready)?.data
@@ -431,11 +449,12 @@ private fun rememberVaultObservedData(
     val offboardingLoadState by offboardingFlow.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
 
     val vaultEntitiesFlow =
-        remember(dao, destination, isVaultUnlocked) {
-            if (destination == VaultSettingsDestination.PRIVATE_VAULT && isVaultUnlocked) {
-                dao.observeMessagesByState(MessageStorageState.VAULT_OWNED).asLoadStateFlow()
-            } else {
-                flowOf(VaultLoadState.Loading)
+        remember(dao, destination, isVaultUnlocked, isDecoyUnlocked) {
+            when {
+                destination != VaultSettingsDestination.PRIVATE_VAULT -> flowOf(VaultLoadState.Loading)
+                isVaultUnlocked -> dao.observeMessagesByState(MessageStorageState.VAULT_OWNED).asLoadStateFlow()
+                isDecoyUnlocked -> flowOf(VaultLoadState.Ready(emptyList()))
+                else -> flowOf(VaultLoadState.Loading)
             }
         }
     val vaultLoadState by vaultEntitiesFlow.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
@@ -537,6 +556,11 @@ private fun VaultDestinationContent(
     onClosePinSheet: () -> Unit,
     onSubmitPinForUnlock: (CharArray) -> Unit,
     onConfigureNewPin: (CharArray) -> Unit,
+    onToggleHideVaultEntryPoints: (Boolean) -> Unit = {},
+    onOpenDecoyPinSheet: () -> Unit = {},
+    onCloseDecoyPinSheet: () -> Unit = {},
+    onConfigureDecoyPin: (CharArray) -> Unit = {},
+    onRemoveDecoyPin: () -> Unit = {},
     onLaunchSystemDefaultSmsPicker: () -> Boolean,
     onRequestEncryptedSafBackup: () -> Unit,
     discreetPreferences: DiscreetVaultNotificationPreferences = DiscreetVaultNotificationPreferences(),
@@ -636,6 +660,7 @@ private fun VaultDestinationContent(
         VaultSettingsDestination.PRIVATE_VAULT -> {
             PrivateVaultManagementScreen(
                 isUnlocked = authUi.isVaultUnlocked,
+                isDecoyMode = authUi.isDecoyUnlocked,
                 vaultMessages = vaultMessages,
                 isLoading = observedData.isVaultEntitiesLoading,
                 onNavigateBack = { onNavigateTo(VaultSettingsDestination.HUB) },
@@ -744,10 +769,13 @@ private fun VaultDestinationContent(
                 },
                 onUserInteraction = { authSessionManager.onVaultUserInteraction() },
                 isPinConfigured = authUi.isPinConfigured,
+                isDecoyPinConfigured = authUi.isDecoyPinConfigured,
+                hideVaultEntryPoints = authUi.isHideVaultEntryPointsEnabled,
                 hasPinStorageReadError = authUi.hasPinStorageReadError,
                 canBootstrapInitialPin = canBootstrapInitialPin,
                 isBiometricAvailable = authUi.isBiometricAvailable,
                 showPinSheet = authUi.showPinSheet,
+                showDecoyPinSheet = authUi.showDecoyPinSheet,
                 remainingThrottleSeconds = authUi.remainingThrottleSeconds,
                 authFeedbackMessage = feedback.authFeedbackMessage,
                 isVerifyingPin = authUi.isVerifyingPin,
@@ -756,6 +784,11 @@ private fun VaultDestinationContent(
                 onRequestDeviceLockRecovery = onLaunchBiometric,
                 onSubmitPinForUnlock = onSubmitPinForUnlock,
                 onConfigureNewPin = onConfigureNewPin,
+                onToggleHideVaultEntryPoints = onToggleHideVaultEntryPoints,
+                onOpenDecoyPinSheet = onOpenDecoyPinSheet,
+                onCloseDecoyPinSheet = onCloseDecoyPinSheet,
+                onConfigureDecoyPin = onConfigureDecoyPin,
+                onRemoveDecoyPin = onRemoveDecoyPin,
                 snackbarHostState = feedback.snackbarHostState,
                 modifier = modifier,
             )

@@ -291,11 +291,15 @@ fun PrivateVaultManagementScreen(
     onRequestBiometricUnlock: () -> Unit,
     onUnvaultMessageToInbox: (Long) -> Unit,
     onMoveVaultMessageToTrash: (Long) -> Unit,
+    isDecoyMode: Boolean = false,
     isPinConfigured: Boolean = false,
+    isDecoyPinConfigured: Boolean = false,
+    hideVaultEntryPoints: Boolean = false,
     hasPinStorageReadError: Boolean = false,
     canBootstrapInitialPin: Boolean = false,
     isBiometricAvailable: Boolean = true,
     showPinSheet: Boolean = false,
+    showDecoyPinSheet: Boolean = false,
     remainingThrottleSeconds: Long = 0L,
     authFeedbackMessage: String? = null,
     isVerifyingPin: Boolean = false,
@@ -304,6 +308,11 @@ fun PrivateVaultManagementScreen(
     onRequestDeviceLockRecovery: () -> Unit = onRequestBiometricUnlock,
     onSubmitPinForUnlock: (CharArray) -> Unit = {},
     onConfigureNewPin: (CharArray) -> Unit = {},
+    onToggleHideVaultEntryPoints: (Boolean) -> Unit = {},
+    onOpenDecoyPinSheet: () -> Unit = {},
+    onCloseDecoyPinSheet: () -> Unit = {},
+    onConfigureDecoyPin: (CharArray) -> Unit = {},
+    onRemoveDecoyPin: () -> Unit = {},
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
     snackbarHostState: SnackbarHostState? = null,
@@ -376,15 +385,19 @@ fun PrivateVaultManagementScreen(
         }
     }
 
+    val isRealUnlocked = isUnlocked && !isDecoyMode
+    val isAnyVaultViewOpen = isRealUnlocked || isDecoyMode
+    val visibleVaultMessages = if (isRealUnlocked) vaultMessages else emptyList()
     val filteredMessages =
-        remember(vaultMessages, archivedSearchableTextById, effectiveSearchQuery) {
+        remember(visibleVaultMessages, archivedSearchableTextById, effectiveSearchQuery) {
             filterPrivateVaultMessages(
-                messages = vaultMessages,
+                messages = visibleVaultMessages,
                 archivedSearchableTextById = archivedSearchableTextById,
                 query = effectiveSearchQuery,
             )
         }
-    val canShowSelectAction = isUnlocked && !showPinSheet && !isLoading && vaultMessages.isNotEmpty() && !isSelectionMode
+    val canShowSelectAction =
+        isRealUnlocked && !showPinSheet && !showDecoyPinSheet && !isLoading && visibleVaultMessages.isNotEmpty() && !isSelectionMode
 
     BackHandler(enabled = isSelectionMode) {
         onUserInteraction()
@@ -432,7 +445,7 @@ fun PrivateVaultManagementScreen(
             )
         },
     ) { innerPadding ->
-        if (!isUnlocked) {
+        if (!isAnyVaultViewOpen) {
             LockedPrivateVaultContent(
                 isPinConfigured = isPinConfigured,
                 hasPinStorageReadError = hasPinStorageReadError,
@@ -453,7 +466,23 @@ fun PrivateVaultManagementScreen(
                         .fillMaxSize()
                         .padding(innerPadding),
             )
-        } else if (showPinSheet) {
+        } else if (isRealUnlocked && showDecoyPinSheet) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                verticalArrangement = Arrangement.Bottom,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                VaultDecoyPinSheet(
+                    errorMessage = authFeedbackMessage,
+                    isBusy = isVerifyingPin,
+                    onClose = onCloseDecoyPinSheet,
+                    onConfigureDecoyPin = onConfigureDecoyPin,
+                )
+            }
+        } else if (isRealUnlocked && showPinSheet) {
             Column(
                 modifier =
                     Modifier
@@ -475,7 +504,7 @@ fun PrivateVaultManagementScreen(
                     onConfigureNewPin = onConfigureNewPin,
                 )
             }
-        } else if (isLoading) {
+        } else if (isLoading && !isDecoyMode) {
             AccessibleStatePlaceholder(
                 kind = AccessibleStatePlaceholderKind.Loading,
                 title = stringResource(R.string.vault_detail_loading_title),
@@ -495,7 +524,7 @@ fun PrivateVaultManagementScreen(
                         .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (!isPinConfigured || hasPinStorageReadError) {
+                if (isRealUnlocked && (!isPinConfigured || hasPinStorageReadError)) {
                     item(key = "unlocked_pin_setup_header") {
                         OutlinedButton(
                             onClick = onOpenPinSheet,
@@ -514,7 +543,7 @@ fun PrivateVaultManagementScreen(
                         }
                     }
                 }
-                if (vaultMessages.isNotEmpty() || effectiveSearchQuery.isNotEmpty()) {
+                if (visibleVaultMessages.isNotEmpty() || effectiveSearchQuery.isNotEmpty()) {
                     item(key = "private_vault_search_bar") {
                         PrivateVaultSearchBar(
                             searchQuery = effectiveSearchQuery,
@@ -559,7 +588,7 @@ fun PrivateVaultManagementScreen(
                         )
                     }
                 }
-                if (vaultMessages.isEmpty()) {
+                if (visibleVaultMessages.isEmpty()) {
                     item(key = "vault_empty_state") {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
@@ -697,6 +726,18 @@ fun PrivateVaultManagementScreen(
                                 ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (isRealUnlocked && !isSelectionMode) {
+                    item(key = "vault_stealth_and_decoy_controls") {
+                        VaultStealthAndDecoyControlsCard(
+                            hideVaultEntryPoints = hideVaultEntryPoints,
+                            isPinConfigured = isPinConfigured && !hasPinStorageReadError,
+                            isDecoyPinConfigured = isDecoyPinConfigured,
+                            onToggleHideVaultEntryPoints = onToggleHideVaultEntryPoints,
+                            onConfigureDecoyPinClick = onOpenDecoyPinSheet,
+                            onRemoveDecoyPinClick = onRemoveDecoyPin,
                         )
                     }
                 }
