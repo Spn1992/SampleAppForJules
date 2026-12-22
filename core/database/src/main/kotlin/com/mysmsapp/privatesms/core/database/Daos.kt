@@ -305,13 +305,7 @@ interface PassbookDao {
     )
     suspend fun getFinancialEligibleMessagesByIds(smsIds: List<String>): List<SmsMessageMetaEntity>
 
-    @Query(
-        """
-        SELECT * FROM financial_transactions
-        WHERE rrn IN (:rrns)
-        ORDER BY occurredAtEpochMillis ASC
-        """,
-    )
+    @Query("SELECT * FROM financial_transactions WHERE rrn IN (:rrns)")
     suspend fun getTransactionsByRrns(rrns: List<String>): List<FinancialTransactionEntity>
 
     @Query(
@@ -371,8 +365,12 @@ interface PassbookDao {
         """
         SELECT * FROM financial_transactions
         WHERE state = 'UPCOMING_MANDATE'
-          AND mandateStatus IN ('OPEN', 'EXPIRED')
-          AND (mandateStatus = 'OPEN' OR supersededByTransactionId IS NULL)
+          AND mandateStatus = 'OPEN'
+        UNION ALL
+        SELECT * FROM financial_transactions
+        WHERE state = 'UPCOMING_MANDATE'
+          AND mandateStatus = 'EXPIRED'
+          AND supersededByTransactionId IS NULL
         ORDER BY occurredAtEpochMillis ASC
         """,
     )
@@ -393,13 +391,7 @@ interface PassbookDao {
     @Query("SELECT DISTINCT accountId FROM financial_transactions WHERE sourceSmsId IN (:smsIds)")
     suspend fun getAccountIdsByPrimarySourceSmsIds(smsIds: List<String>): List<String>
 
-    @Query(
-        """
-        SELECT * FROM financial_transactions
-        WHERE accountId IN (:accountIds)
-        ORDER BY occurredAtEpochMillis ASC
-        """,
-    )
+    @Query("SELECT * FROM financial_transactions WHERE accountId IN (:accountIds)")
     suspend fun getTransactionsByAccountIds(accountIds: List<String>): List<FinancialTransactionEntity>
 
     @Query("SELECT * FROM financial_transactions WHERE id IN (:transactionIds)")

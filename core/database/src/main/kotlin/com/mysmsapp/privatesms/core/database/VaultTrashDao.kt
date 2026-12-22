@@ -402,23 +402,13 @@ interface VaultTrashDao {
 
     @Query(
         """
-        SELECT * FROM (
-            SELECT * FROM (
-                SELECT * FROM message_meta
-                WHERE storage_state = 'VAULT_OWNED'
-                  AND message_meta_id > :afterMessageMetaId
-                ORDER BY message_meta_id ASC
-                LIMIT :limit
-            )
-            UNION ALL
-            SELECT * FROM (
-                SELECT * FROM message_meta
-                WHERE storage_state = 'TRASH_OWNED'
-                  AND message_meta_id > :afterMessageMetaId
-                ORDER BY message_meta_id ASC
-                LIMIT :limit
-            )
-        )
+        SELECT * FROM message_meta
+        WHERE storage_state = 'VAULT_OWNED'
+          AND message_meta_id > :afterMessageMetaId
+        UNION ALL
+        SELECT * FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+          AND message_meta_id > :afterMessageMetaId
         ORDER BY message_meta_id ASC
         LIMIT :limit
         """,

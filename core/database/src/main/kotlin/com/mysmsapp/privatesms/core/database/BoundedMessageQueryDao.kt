@@ -267,20 +267,44 @@ interface BoundedMessageQueryDao {
     @Query(
         """
         SELECT * FROM inbox_thread_summaries
-        WHERE (
-            :cursorTimestampEpochMs IS NULL
-            OR timestamp_epoch_ms < :cursorTimestampEpochMs
-            OR (timestamp_epoch_ms = :cursorTimestampEpochMs AND thread_key > :cursorThreadKey)
-        )
         ORDER BY timestamp_epoch_ms DESC, thread_key ASC
         LIMIT :limit
         """,
     )
+    suspend fun getInboxThreadSummariesFirstPage(limit: Int = DEFAULT_PAGE_LIMIT): List<InboxThreadSummaryEntity>
+
+    @Query(
+        """
+        SELECT * FROM inbox_thread_summaries
+        WHERE timestamp_epoch_ms <= :cursorTimestampEpochMs
+          AND (
+              timestamp_epoch_ms < :cursorTimestampEpochMs
+              OR thread_key > :cursorThreadKey
+          )
+        ORDER BY timestamp_epoch_ms DESC, thread_key ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getInboxThreadSummariesPageAfterCursor(
+        cursorTimestampEpochMs: Long,
+        cursorThreadKey: String,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<InboxThreadSummaryEntity>
+
     suspend fun getInboxThreadSummariesPage(
         cursorTimestampEpochMs: Long? = null,
         cursorThreadKey: String = "",
         limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<InboxThreadSummaryEntity>
+    ): List<InboxThreadSummaryEntity> =
+        if (cursorTimestampEpochMs == null) {
+            getInboxThreadSummariesFirstPage(limit = limit)
+        } else {
+            getInboxThreadSummariesPageAfterCursor(
+                cursorTimestampEpochMs = cursorTimestampEpochMs,
+                cursorThreadKey = cursorThreadKey,
+                limit = limit,
+            )
+        }
 
     companion object {
         const val DEFAULT_PAGE_LIMIT = 200

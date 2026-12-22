@@ -1978,6 +1978,29 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v30 -> v31 migration adding aligned composite indexes for
+     * `inbox_thread_summaries(timestamp_epoch_ms DESC, thread_key ASC)` and
+     * `financial_transactions(state, mandateStatus, occurredAtEpochMillis)` to eliminate
+     * SQLite temporary B-tree sorts on secondary DAO queries.
+     */
+    val MIGRATION_30_31: Migration =
+        object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_timestamp_epoch_ms_thread_key` " +
+                        "ON `inbox_thread_summaries` (`timestamp_epoch_ms` DESC, `thread_key` ASC)",
+                )
+                db.execSQL(
+                    "DROP INDEX IF EXISTS `index_financial_transactions_state_mandateStatus`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_mandateStatus_occurredAtEpochMillis` " +
+                        "ON `financial_transactions` (`state`, `mandateStatus`, `occurredAtEpochMillis`)",
+                )
+            }
+        }
+
     private fun migrateLegacyChatSnoozeMetadata(db: SupportSQLiteDatabase) {
         val (snoozeEntries, migratedMetadataKeys) = readLegacyChatSnoozeRows(db)
         for ((threadKey, pair) in snoozeEntries) {
@@ -2109,6 +2132,7 @@ object DatabaseMigrations {
             MIGRATION_27_28,
             MIGRATION_28_29,
             MIGRATION_29_30,
+            MIGRATION_30_31,
         )
 }
 
@@ -2149,7 +2173,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 30,
+    version = 31,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
