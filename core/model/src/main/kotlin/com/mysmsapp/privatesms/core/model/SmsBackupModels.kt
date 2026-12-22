@@ -74,6 +74,16 @@ data class FinanceTransactionRecord(
     val protocol: String? = null,
     val totalCreditLimitPaise: Long? = null,
     val billingCycleDay: Int? = null,
+    val pairedSourceSmsId: String? = null,
+    val pairedSourceMessageFingerprint: String? = null,
+    val pairedSourceProtocol: String? = null,
+    val counterpartyAccountId: String? = null,
+    val supersededByTransactionId: String? = null,
+    val supersededByMessageFingerprint: String? = null,
+    val supersededByProtocol: String? = null,
+    val matchedMandateId: String? = null,
+    val matchedMandateMessageFingerprint: String? = null,
+    val matchedMandateProtocol: String? = null,
 )
 
 @Serializable

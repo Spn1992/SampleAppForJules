@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
@@ -89,6 +90,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupReco
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
@@ -2180,6 +2182,37 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
+    override suspend fun restorePassbookRecurringCommitmentsBatch(commitments: List<PassbookRecurringCommitmentBackupRecord>): Int {
+        if (commitments.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookRecurringCommitmentDao()
+            val existingByKey = dao.getAllSnapshot().associateByTo(mutableMapOf()) { it.merchantKey }
+            var restored = 0
+            for (record in commitments) {
+                val merchantKey = record.merchantKey.trim()
+                val lifecycleState = record.lifecycleState.trim()
+                if (merchantKey.isEmpty() || lifecycleState.isEmpty()) continue
+                val existing = existingByKey[merchantKey]
+                if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+                    continue
+                }
+                val entity =
+                    PassbookRecurringCommitmentEntity(
+                        merchantKey = merchantKey,
+                        lifecycleState = lifecycleState,
+                        remainingInstallments = record.remainingInstallments?.takeIf { it >= 0 },
+                        cadenceOverride = record.cadenceOverride?.trim()?.ifEmpty { null },
+                        commitmentKindOverride = record.commitmentKindOverride?.trim()?.ifEmpty { null },
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    )
+                dao.upsert(entity)
+                existingByKey[merchantKey] = entity
+                restored++
+            }
+            restored
+        }
+    }
+
     override suspend fun restorePassbookManualCashExpensesBatch(expenses: List<PassbookManualCashExpenseBackupRecord>): Int {
         if (expenses.isEmpty()) return 0
         return withRestoreIoContext {
@@ -2585,6 +2618,80 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         return remappedTxId to remappedSourceSmsId
     }
 
+    private fun resolveOptionalRelinkedMessageId(
+        rawMessageId: String?,
+        fingerprint: String?,
+        protocol: String?,
+        resolveSmsProviderId: (String) -> Long?,
+    ): String? {
+        val trimmedId = rawMessageId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val parsed = CanonicalMessageIdCodec.parse(trimmedId)
+        val isTelephonyBacked = parsed != null || !protocol.isNullOrBlank()
+        val fp = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
+        if (isTelephonyBacked && fp == null) return null
+        return resolveRelinkedMessageId(
+            originalMessageId = trimmedId,
+            fingerprint = fp,
+            protocol = protocol,
+            resolveSmsProviderId = resolveSmsProviderId,
+        )
+    }
+
+    private fun resolveOptionalRelinkedTransactionId(
+        rawTransactionId: String?,
+        fingerprint: String?,
+        protocol: String?,
+        resolveSmsProviderId: (String) -> Long?,
+    ): String? {
+        val trimmedId = rawTransactionId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val parsed = CanonicalMessageIdCodec.parseTransactionId(trimmedId)
+        val isTelephonyBacked = parsed != null || !protocol.isNullOrBlank()
+        val fp = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
+        if (isTelephonyBacked && fp == null) return null
+        return resolveRelinkedTransactionId(
+            originalTransactionId = trimmedId,
+            fingerprint = fp,
+            protocol = protocol,
+            resolveSmsProviderId = resolveSmsProviderId,
+        )
+    }
+
+    private data class RestoredFinancePointerLinks(
+        val pairedSourceSmsId: String?,
+        val counterpartyAccountId: String?,
+        val supersededByTransactionId: String?,
+        val matchedMandateId: String?,
+    )
+
+    private fun resolveRestoredFinancePointerLinks(
+        tx: FinanceTransactionRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): RestoredFinancePointerLinks =
+        RestoredFinancePointerLinks(
+            pairedSourceSmsId =
+                resolveOptionalRelinkedMessageId(
+                    rawMessageId = tx.pairedSourceSmsId,
+                    fingerprint = tx.pairedSourceMessageFingerprint,
+                    protocol = tx.pairedSourceProtocol,
+                    resolveSmsProviderId = resolveSmsProviderId,
+                ),
+            counterpartyAccountId = tx.counterpartyAccountId?.trim()?.ifBlank { null },
+            supersededByTransactionId =
+                resolveOptionalRelinkedTransactionId(
+                    rawTransactionId = tx.supersededByTransactionId,
+                    fingerprint = tx.supersededByMessageFingerprint,
+                    protocol = tx.supersededByProtocol,
+                    resolveSmsProviderId = resolveSmsProviderId,
+                ),
+            matchedMandateId =
+                resolveOptionalRelinkedTransactionId(
+                    rawTransactionId = tx.matchedMandateId,
+                    fingerprint = tx.matchedMandateMessageFingerprint,
+                    protocol = tx.matchedMandateProtocol,
+                    resolveSmsProviderId = resolveSmsProviderId,
+                ),
+        )
+
     private fun mapRestoredFinanceTransaction(
         tx: FinanceTransactionRecord,
         existingAccountsByKey: Map<Triple<String, String, AccountKind>, FinancialAccountEntity>,
@@ -2608,22 +2715,23 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val resolvedAccountId =
             existingAccountsByKey[accountKey]?.accountId
                 ?: "${resolvedAccountKind.name.lowercase(Locale.ROOT)}_${normalizedInst.lowercase(Locale.ROOT)}_$safeLast4"
+        val links = resolveRestoredFinancePointerLinks(tx, resolveSmsProviderId)
         val meta = buildRestoredParentSmsMeta(sourceId, normalizedInst, tx.timestampEpochMs)
         val entity =
             FinancialTransactionEntity(
                 id = resolvedTxId,
                 sourceSmsId = sourceId,
-                pairedSourceSmsId = null,
+                pairedSourceSmsId = links.pairedSourceSmsId,
                 accountId = resolvedAccountId,
-                counterpartyAccountId = null,
+                counterpartyAccountId = links.counterpartyAccountId,
                 institution = normalizedInst,
                 accountKind = resolvedAccountKind,
                 last4 = safeLast4,
                 counterpartyLast4 = safeCounterpartyLast4,
                 state = resolvedState,
                 mandateStatus = parseMandateLifecycleStatus(tx.mandateStatus),
-                supersededByTransactionId = null,
-                matchedMandateId = null,
+                supersededByTransactionId = links.supersededByTransactionId,
+                matchedMandateId = links.matchedMandateId,
                 umnOrMandateRef = resolvedUmn,
                 rrn = resolvedRrn,
                 merchantRaw = resolvedMerchant,
