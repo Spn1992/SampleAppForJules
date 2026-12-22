@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.UserManager
 import android.provider.BaseColumns
 import android.provider.Telephony
+import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
@@ -1209,10 +1210,10 @@ class AndroidTelephonyThreadRepository(
                 }
 
             val smsValues =
-                ContentValues().apply {
-                    put(Telephony.Sms.READ, 1)
-                    put(Telephony.Sms.SEEN, 1)
-                }
+                contentValuesOf(
+                    Telephony.Sms.READ to 1,
+                    Telephony.Sms.SEEN to 1,
+                )
 
             val updatedSms =
                 runCatching {
@@ -1254,15 +1255,15 @@ class AndroidTelephonyThreadRepository(
             if (partitioned.validTargets.isEmpty()) return@withContext 0
 
             val smsValues =
-                ContentValues().apply {
-                    put(Telephony.Sms.READ, 1)
-                    put(Telephony.Sms.SEEN, 1)
-                }
+                contentValuesOf(
+                    Telephony.Sms.READ to 1,
+                    Telephony.Sms.SEEN to 1,
+                )
             val mmsValues =
-                ContentValues().apply {
-                    put(Telephony.Mms.READ, 1)
-                    put(Telephony.Mms.SEEN, 1)
-                }
+                contentValuesOf(
+                    Telephony.Mms.READ to 1,
+                    Telephony.Mms.SEEN to 1,
+                )
 
             var totalUpdated = 0
             for (chunk in partitioned.positiveThreadIds.chunked(BULK_PROVIDER_IN_CHUNK_SIZE)) {
@@ -1436,8 +1437,8 @@ class AndroidTelephonyThreadRepository(
 
     private fun markThreadIdsAsUnread(positiveThreadIds: List<Long>): UnreadProviderUpdateResult {
         if (positiveThreadIds.isEmpty()) return UnreadProviderUpdateResult(updatedCount = 0)
-        val smsValues = ContentValues().apply { put(Telephony.Sms.READ, 0) }
-        val mmsValues = ContentValues().apply { put(Telephony.Mms.READ, 0) }
+        val smsValues = contentValuesOf(Telephony.Sms.READ to 0)
+        val mmsValues = contentValuesOf(Telephony.Mms.READ to 0)
         var totalUpdated = 0
         val updatedSmsIds = ArrayList<Long>()
         val updatedMmsIds = ArrayList<Long>()
@@ -1475,10 +1476,7 @@ class AndroidTelephonyThreadRepository(
         val latestInboundSmsId = queryLatestInboundSmsId(threadId, normalizedFallback)
         var updated = 0
         if (latestInboundSmsId != null) {
-            val smsValues =
-                ContentValues().apply {
-                    put(Telephony.Sms.READ, 0)
-                }
+            val smsValues = contentValuesOf(Telephony.Sms.READ to 0)
             updated =
                 runCatching {
                     context.contentResolver.update(
@@ -1497,10 +1495,7 @@ class AndroidTelephonyThreadRepository(
         }
         val latestInboundMmsId = queryLatestInboundMmsId(threadId, normalizedFallback)
         if (latestInboundMmsId != null) {
-            val mmsValues =
-                ContentValues().apply {
-                    put(Telephony.Mms.READ, 0)
-                }
+            val mmsValues = contentValuesOf(Telephony.Mms.READ to 0)
             updated =
                 runCatching {
                     context.contentResolver.update(
@@ -2368,10 +2363,10 @@ class AndroidTelephonyThreadRepository(
         normalizedFallback: String,
     ): Int {
         val mmsValues =
-            ContentValues().apply {
-                put(Telephony.Mms.READ, 1)
-                put(Telephony.Mms.SEEN, 1)
-            }
+            contentValuesOf(
+                Telephony.Mms.READ to 1,
+                Telephony.Mms.SEEN to 1,
+            )
         if (threadId > 0L) {
             val selection = "${Telephony.Mms.THREAD_ID} = ? AND ${Telephony.Mms.MESSAGE_BOX} = ? AND ${Telephony.Mms.READ} = 0"
             val selectionArgs =
