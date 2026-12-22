@@ -1,0 +1,538 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.content.Context
+import android.os.Build
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneOffset
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class PassbookRecurringCommitmentsTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun epochOf(
+        year: Int,
+        month: Int,
+        day: Int,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .atStartOfDay(ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli()
+
+    @Suppress("LongParameterList")
+    private fun sampleDebit(
+        id: String,
+        merchant: String,
+        amountPaise: Long,
+        occurredAtEpochMillis: Long,
+        isAutoPayMatched: Boolean = false,
+        state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
+        accountId: String = "acct-hdfc-4321",
+    ): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = "sms-$id",
+            accountId = accountId,
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4321",
+            state = state,
+            direction = TransactionDirection.DEBIT,
+            amountPaise = amountPaise,
+            merchantRaw = merchant,
+            merchantNormalized = merchant.lowercase(),
+            merchantDisplayName = merchant,
+            occurredAtEpochMillis = occurredAtEpochMillis,
+            paymentRail = if (isAutoPayMatched) PaymentRail.UPI_AUTOPAY else PaymentRail.UPI,
+            pairedSourceSmsId = if (isAutoPayMatched) "notice-$id" else null,
+        )
+
+    private fun sampleSummary(
+        monthLabel: String,
+        settled: List<FinancialTransaction>,
+        openMandates: List<FinancialTransaction> = emptyList(),
+        netSpendPaise: Long = 0L,
+    ): MonthlyPassbookSummary =
+        MonthlyPassbookSummary(
+            monthLabel = monthLabel,
+            netSpendPaise = netSpendPaise,
+            settledExpenseCount = settled.size,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = emptyList(),
+            openUpcomingMandates = openMandates,
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = settled,
+            allTransactions = settled + openMandates,
+            syncedReminders = emptyList(),
+            spendChartBuckets = emptyList(),
+        )
+
+    private val defaultCategorizer: (FinancialTransaction) -> PassbookResolvedCategory = { txn ->
+        val cat = PassbookExpenseCategorizer.categorize(txn)
+        PassbookResolvedCategory(
+            key = PassbookCategoryKey.of(cat),
+            label = cat.label,
+            builtIn = cat,
+        )
+    }
+
+    @Test
+    fun categorizer_classifiesIndianEmiAndSipMerchantsAndPreservesOverridesAndRules() {
+        val bajajEmi = sampleDebit("emi-1", "Bajaj Finserv EMI", 450_000L, epochOf(2026, 10, 5), isAutoPayMatched = true)
+        val licHousing = sampleDebit("emi-2", "LIC Housing Finance", 2_500_000L, epochOf(2026, 10, 5))
+        val growwSip = sampleDebit("sip-1", "Groww Mutual Fund SIP", 500_000L, epochOf(2026, 10, 10), isAutoPayMatched = true)
+        val zerodhaCoin = sampleDebit("sip-2", "Coin by Zerodha", 1_000_000L, epochOf(2026, 10, 10))
+        val insurancePremium = sampleDebit("bill-1", "HDFC Ergo Insurance Premium", 300_000L, epochOf(2026, 10, 12))
+
+        assertEquals(PassbookExpenseCategory.EMI_AND_LOANS, PassbookExpenseCategorizer.categorize(bajajEmi))
+        assertEquals(PassbookExpenseCategory.EMI_AND_LOANS, PassbookExpenseCategorizer.categorize(licHousing))
+        assertEquals(PassbookExpenseCategory.SIP_AND_INVESTMENTS, PassbookExpenseCategorizer.categorize(growwSip))
+        assertEquals(PassbookExpenseCategory.SIP_AND_INVESTMENTS, PassbookExpenseCategorizer.categorize(zerodhaCoin))
+        // Word-boundary check: "premium" must NOT falsely match "emi"
+        assertEquals(PassbookExpenseCategory.BILLS_AND_UTILITIES, PassbookExpenseCategorizer.categorize(insurancePremium))
+
+        // Manual override and merchant rule precedence are strictly preserved
+        val customRuleMap =
+            mapOf(
+                PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(growwSip) to
+                    PassbookCategoryKey.of(PassbookExpenseCategory.OTHER),
+            )
+        assertEquals(
+            PassbookCategoryKey.of(PassbookExpenseCategory.OTHER),
+            PassbookExpenseCategorizer.categorizeKey(growwSip, merchantRules = customRuleMap),
+        )
+        assertEquals(
+            PassbookCategoryKey.of(PassbookExpenseCategory.SUBSCRIPTIONS),
+            PassbookExpenseCategorizer.categorizeKey(
+                growwSip,
+                categoryOverrideKey = PassbookCategoryKey.of(PassbookExpenseCategory.SUBSCRIPTIONS),
+                merchantRules = customRuleMap,
+            ),
+        )
+    }
+
+    @Test
+    fun cadenceEngine_infersMonthlyQuarterlyAnnualAndIrregularCadences() {
+        assertEquals(
+            PassbookRecurringCadence.MONTHLY,
+            PassbookRecurringCommitmentsEngine.inferCadence(
+                listOf(epochOf(2026, 8, 5), epochOf(2026, 9, 5), epochOf(2026, 10, 5)),
+            ),
+        )
+        assertEquals(
+            PassbookRecurringCadence.QUARTERLY,
+            PassbookRecurringCommitmentsEngine.inferCadence(
+                listOf(epochOf(2026, 1, 15), epochOf(2026, 4, 15), epochOf(2026, 7, 15)),
+            ),
+        )
+        assertEquals(
+            PassbookRecurringCadence.ANNUAL,
+            PassbookRecurringCommitmentsEngine.inferCadence(
+                listOf(epochOf(2025, 6, 1), epochOf(2026, 6, 1)),
+            ),
+        )
+        assertEquals(
+            PassbookRecurringCadence.IRREGULAR,
+            PassbookRecurringCommitmentsEngine.inferCadence(
+                listOf(epochOf(2026, 1, 1), epochOf(2026, 1, 12), epochOf(2026, 3, 25)),
+            ),
+        )
+    }
+
+    @Test
+    fun cadenceEngine_projectsNextDebitFromOpenMandateFirstAndCycleOtherwise() {
+        val lastDebit = epochOf(2026, 10, 5)
+        val openMandateDue = epochOf(2026, 11, 7)
+
+        // Open 24h RBI mandate takes precedence over inferred cycle
+        assertEquals(
+            openMandateDue,
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = lastDebit,
+                cadence = PassbookRecurringCadence.MONTHLY,
+                openMandateEpochMillis = openMandateDue,
+            ),
+        )
+
+        // Without an open mandate, projects by +1 month / +3 months / +1 year
+        assertEquals(
+            epochOf(2026, 11, 5),
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = lastDebit,
+                cadence = PassbookRecurringCadence.MONTHLY,
+            ),
+        )
+        assertEquals(
+            epochOf(2027, 1, 5),
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = lastDebit,
+                cadence = PassbookRecurringCadence.QUARTERLY,
+            ),
+        )
+        assertEquals(
+            epochOf(2027, 10, 5),
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = lastDebit,
+                cadence = PassbookRecurringCadence.ANNUAL,
+            ),
+        )
+
+        // Paused, cancelled, or completed (0 remaining installments) commitments project no next debit
+        assertNull(
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = lastDebit,
+                cadence = PassbookRecurringCadence.MONTHLY,
+                lifecycleState = PassbookCommitmentLifecycleState.PAUSED,
+            ),
+        )
+        assertNull(
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = lastDebit,
+                cadence = PassbookRecurringCadence.MONTHLY,
+                remainingInstallments = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun cadenceEngine_detectsPriceIncreaseDecreaseAndComputesGroupedOutflows() {
+        val settled =
+            listOf(
+                sampleDebit("n-1", "Netflix", 64_900L, epochOf(2026, 10, 10), isAutoPayMatched = true),
+                sampleDebit("n-2", "Netflix", 74_900L, epochOf(2026, 11, 10), isAutoPayMatched = true),
+                sampleDebit("s-1", "Groww SIP", 500_000L, epochOf(2026, 10, 15)),
+                sampleDebit("s-2", "Groww SIP", 450_000L, epochOf(2026, 11, 15)),
+                sampleDebit("e-1", "Bajaj Finserv EMI", 1_200_000L, epochOf(2026, 10, 5)),
+                sampleDebit("e-2", "Bajaj Finserv EMI", 1_200_000L, epochOf(2026, 11, 5)),
+            )
+        val summary = sampleSummary(monthLabel = "Nov 2026", settled = settled)
+        val novBounds = SmsDateFormatter.monthEpochBounds(YearMonth.of(2026, 11))
+        val result =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
+                summary = summary,
+                periodBounds = novBounds,
+                selectedAccountId = null,
+                categorizer = defaultCategorizer,
+            )
+
+        val netflix = result.items.first { it.merchantKey == "netflix" }
+        assertEquals(PassbookCommitmentKind.SUBSCRIPTION, netflix.commitmentKind)
+        assertEquals(PassbookRecurringCadence.MONTHLY, netflix.cadence)
+        assertNotNull(netflix.priceChange)
+        assertTrue(netflix.priceChange!!.isIncrease)
+        assertEquals(10_000L, netflix.priceChange!!.deltaPaise)
+        assertEquals(15, netflix.priceChange!!.deltaPercent)
+        assertEquals(epochOf(2026, 12, 10), netflix.projectedNextDebitEpochMillis)
+
+        val groww = result.items.first { it.merchantKey == "groww sip" }
+        assertEquals(PassbookCommitmentKind.SIP, groww.commitmentKind)
+        assertNotNull(groww.priceChange)
+        assertTrue(groww.priceChange!!.isDecrease)
+        assertEquals(-50_000L, groww.priceChange!!.deltaPaise)
+        assertEquals(-10, groww.priceChange!!.deltaPercent)
+
+        val bajaj = result.items.first { it.merchantKey == "bajaj finserv emi" }
+        assertEquals(PassbookCommitmentKind.EMI, bajaj.commitmentKind)
+        assertNull(bajaj.priceChange)
+
+        assertEquals(74_900L + 450_000L + 1_200_000L, result.totalMonthlyPaise)
+        assertEquals((74_900L + 450_000L + 1_200_000L) * 12L, result.totalAnnualizedPaise)
+        assertEquals(
+            listOf(PassbookCommitmentKind.SUBSCRIPTION, PassbookCommitmentKind.EMI, PassbookCommitmentKind.SIP),
+            result.groupedSections.map { it.kind },
+        )
+    }
+
+    @Test
+    fun roomStore_persistsAcrossRestartsAndClearsOnDatabaseErasure() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val store =
+                    RoomPassbookRecurringCommitmentStore(
+                        dao = db.passbookRecurringCommitmentDao(),
+                        ioDispatcher = dispatcher,
+                        clockMillis = { 1_800_000_000_000L },
+                    )
+                advanceUntilIdle()
+
+                store.setLifecycleState("netflix", PassbookCommitmentLifecycleState.CANCELLED)
+                store.setRemainingInstallments("bajaj finserv emi", 18)
+                advanceUntilIdle()
+
+                // Simulate app restart with a fresh store instance reading from the same Room DB
+                val restartedStore =
+                    RoomPassbookRecurringCommitmentStore(
+                        dao = db.passbookRecurringCommitmentDao(),
+                        ioDispatcher = dispatcher,
+                    )
+                advanceUntilIdle()
+
+                assertEquals(
+                    PassbookCommitmentLifecycleState.CANCELLED,
+                    restartedStore.overrides.value["netflix"]?.lifecycleState,
+                )
+                assertEquals(
+                    18,
+                    restartedStore.overrides.value["bajaj finserv emi"]?.remainingInstallments,
+                )
+
+                // Simulate full database erasure
+                db.clearAllTables()
+                DatabaseDataErasureNotifier.notifyAllAppDataErased()
+                advanceUntilIdle()
+
+                assertTrue(store.overrides.value.isEmpty())
+                assertTrue(restartedStore.overrides.value.isEmpty())
+                assertTrue(db.passbookRecurringCommitmentDao().getAllSnapshot().isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun viewModel_updatesOutflowsWhenCommitmentPausedCancelledAndSetsEmiCountdown() =
+        runTest {
+            val store = InMemoryPassbookRecurringCommitmentStore()
+            val vm =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = epochOf(2026, 11, 20),
+                    recurringCommitmentStore = store,
+                )
+            val settled =
+                listOf(
+                    sampleDebit("n-1", "Netflix", 64_900L, epochOf(2026, 10, 10), isAutoPayMatched = true),
+                    sampleDebit("n-2", "Netflix", 64_900L, epochOf(2026, 11, 10), isAutoPayMatched = true),
+                    sampleDebit("e-1", "Bajaj Finserv EMI", 1_000_000L, epochOf(2026, 10, 5)),
+                    sampleDebit("e-2", "Bajaj Finserv EMI", 1_000_000L, epochOf(2026, 11, 5)),
+                )
+            val stateWithSummary =
+                vm.uiState.value.copy(
+                    summary = sampleSummary(monthLabel = "Nov 2026", settled = settled, netSpendPaise = 1_064_900L),
+                )
+            val initialSummary = stateWithSummary.recurringBillsSummary
+            assertEquals(1_064_900L, initialSummary.totalMonthlyPaise)
+            assertEquals(2, initialSummary.activeCount)
+
+            vm.setRecurringCommitmentLifecycleState("netflix", PassbookCommitmentLifecycleState.CANCELLED)
+            vm.setRecurringCommitmentRemainingInstallments("bajaj finserv emi", 9)
+
+            val updatedState =
+                stateWithSummary.copy(
+                    recurringCommitmentOverrides = vm.uiState.value.recurringCommitmentOverrides,
+                )
+            val updatedSummary = updatedState.recurringBillsSummary
+            assertEquals(1_000_000L, updatedSummary.totalMonthlyPaise)
+            assertEquals(12_000_000L, updatedSummary.totalAnnualizedPaise)
+            assertEquals(1, updatedSummary.activeCount)
+            assertEquals(1, updatedSummary.cancelledCount)
+            assertEquals(9, updatedSummary.items.first { it.merchantKey == "bajaj finserv emi" }.remainingInstallments)
+        }
+
+    @Test
+    fun recurringBillsCard_showsGroupedSectionsExpandsBeyondEightAndMasksBalances() {
+        val summary = sampleGroupedRecurringSummary()
+        var managedItem: PassbookRecurringBillItem? = null
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookRecurringBillsCard(
+                        summary = summary,
+                        hideBalances = true,
+                        onManageRecurringCommitment = { managedItem = it },
+                    )
+                }
+            }
+        }
+
+        PassbookCommitmentKind.entries.forEach { kind ->
+            composeRule
+                .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringGroupHeader(kind))
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.RECURRING_BILLS_TOTAL)
+            .performScrollTo()
+            .assertTextContains("••••", substring = true)
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.RECURRING_BILLS_ANNUAL_TOTAL)
+            .performScrollTo()
+            .assertTextContains("••••", substring = true)
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringBillPriceChangeBadge("merchant-1"))
+            .performScrollTo()
+            .assertTextContains("Price up")
+
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.RECURRING_BILLS_EXPAND_TOGGLE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.onNodeWithText("Merchant 10").performScrollTo().assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringGroupFilterChip(PassbookCommitmentKind.EMI))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringBillManageButton("merchant-1"))
+            .performScrollTo()
+            .performClick()
+        assertEquals("merchant-1", managedItem?.merchantKey)
+        assertFalse(Instant.ofEpochMilli(epochOf(2026, 12, 1)).toEpochMilli() == 0L)
+    }
+
+    private fun sampleGroupedRecurringSummary(): PassbookRecurringBillsSummary {
+        val items =
+            (1..10).map { idx ->
+                val kind =
+                    when (idx % 4) {
+                        0 -> PassbookCommitmentKind.SUBSCRIPTION
+                        1 -> PassbookCommitmentKind.EMI
+                        2 -> PassbookCommitmentKind.SIP
+                        else -> PassbookCommitmentKind.BILL
+                    }
+                val category =
+                    when (kind) {
+                        PassbookCommitmentKind.SUBSCRIPTION -> PassbookExpenseCategory.SUBSCRIPTIONS
+                        PassbookCommitmentKind.EMI -> PassbookExpenseCategory.EMI_AND_LOANS
+                        PassbookCommitmentKind.SIP -> PassbookExpenseCategory.SIP_AND_INVESTMENTS
+                        PassbookCommitmentKind.BILL -> PassbookExpenseCategory.BILLS_AND_UTILITIES
+                    }
+                PassbookRecurringBillItem(
+                    merchantKey = "merchant-$idx",
+                    merchantDisplayName = "Merchant $idx",
+                    amountPaise = 100_000L * idx,
+                    category = category,
+                    status = PassbookRecurringBillStatus.PAID_THIS_MONTH,
+                    dateEpochMillis = epochOf(2026, 11, idx),
+                    accountLast4 = "4321",
+                    cadence = PassbookRecurringCadence.MONTHLY,
+                    commitmentKind = kind,
+                    projectedNextDebitEpochMillis = epochOf(2026, 12, idx),
+                    priceChange =
+                        if (idx == 1) {
+                            PassbookRecurringPriceChange(
+                                previousAmountPaise = 80_000L,
+                                latestAmountPaise = 100_000L,
+                                deltaPaise = 20_000L,
+                                deltaPercent = 25,
+                            )
+                        } else {
+                            null
+                        },
+                    remainingInstallments = if (kind == PassbookCommitmentKind.EMI) 12 else null,
+                )
+            }
+        return PassbookRecurringBillsSummary(
+            items = items,
+            totalMonthlyPaise = items.sumOf { it.monthlyEquivalentPaise },
+            totalAnnualizedPaise = items.sumOf { it.annualizedPaise },
+            upcomingCount = 0,
+            paidCount = items.size,
+            activeCount = items.size,
+            groupedSections = PassbookRecurringCommitmentsEngine.groupItems(items),
+        )
+    }
+
+    @Test
+    fun recurringCommitmentSheet_updatesLifecycleAndRemainingInstallments() {
+        val emiItem =
+            PassbookRecurringBillItem(
+                merchantKey = "hdfc home loan",
+                merchantDisplayName = "HDFC Home Loan",
+                amountPaise = 2_500_000L,
+                category = PassbookExpenseCategory.EMI_AND_LOANS,
+                status = PassbookRecurringBillStatus.PAID_THIS_MONTH,
+                dateEpochMillis = epochOf(2026, 12, 5),
+                accountLast4 = "4321",
+                cadence = PassbookRecurringCadence.MONTHLY,
+                commitmentKind = PassbookCommitmentKind.EMI,
+                lifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
+                remainingInstallments = 18,
+            )
+        var savedState: PassbookCommitmentLifecycleState? = null
+        var savedRemaining: Int? = -1
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookRecurringCommitmentSheet(
+                    item = emiItem,
+                    hideBalances = false,
+                    onSave = { state, remaining ->
+                        savedState = state
+                        savedRemaining = remaining
+                    },
+                    onReset = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookRecurringSheetTestTags.lifecycleChip(PassbookCommitmentLifecycleState.PAUSED))
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookRecurringSheetTestTags.EMI_INPUT)
+            .performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookRecurringSheetTestTags.EMI_INPUT)
+            .performTextInput("12")
+        composeRule
+            .onNodeWithTag(PassbookRecurringSheetTestTags.SAVE_BUTTON)
+            .performClick()
+
+        assertEquals(PassbookCommitmentLifecycleState.PAUSED, savedState)
+        assertEquals(12, savedRemaining)
+    }
+}

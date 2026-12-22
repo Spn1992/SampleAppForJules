@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
-import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import java.time.YearMonth
 import java.util.Locale
@@ -112,8 +111,8 @@ enum class PassbookRecurringBillStatus {
 }
 
 /**
- * A single recurring monthly commitment (AutoPay mandate, subscription, utility bill, or
- * multi-month repeating merchant) surfaced in the Passbook analytics section.
+ * A single recurring commitment (AutoPay mandate, subscription, loan EMI, mutual fund SIP,
+ * utility bill, or multi-month repeating merchant) surfaced in the Passbook analytics section.
  */
 data class PassbookRecurringBillItem(
     val merchantKey: String,
@@ -126,16 +125,30 @@ data class PassbookRecurringBillItem(
     val occurrenceCount: Int = 1,
     val categoryKey: PassbookCategoryKey = PassbookCategoryKey.of(category),
     val categoryLabel: String = category.label,
+    val cadence: PassbookRecurringCadence = PassbookRecurringCadence.MONTHLY,
+    val commitmentKind: PassbookCommitmentKind = PassbookCommitmentKind.fromCategory(category),
+    val lifecycleState: PassbookCommitmentLifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
+    val projectedNextDebitEpochMillis: Long? = null,
+    val isMandateBackedDueDate: Boolean = false,
+    val priceChange: PassbookRecurringPriceChange? = null,
+    val remainingInstallments: Int? = null,
+    val monthlyEquivalentPaise: Long = cadence.monthlyEquivalentPaise(amountPaise),
+    val annualizedPaise: Long = cadence.annualizedPaise(amountPaise),
 )
 
 /**
- * Aggregated monthly recurring bills summary derived purely from local Passbook ledger rows.
+ * Aggregated recurring commitments summary derived purely from local Passbook ledger rows.
  */
 data class PassbookRecurringBillsSummary(
     val items: List<PassbookRecurringBillItem> = emptyList(),
     val totalMonthlyPaise: Long = 0L,
     val upcomingCount: Int = 0,
     val paidCount: Int = 0,
+    val totalAnnualizedPaise: Long = totalMonthlyPaise * 12L,
+    val activeCount: Int = items.count { it.lifecycleState == PassbookCommitmentLifecycleState.ACTIVE },
+    val pausedCount: Int = items.count { it.lifecycleState == PassbookCommitmentLifecycleState.PAUSED },
+    val cancelledCount: Int = items.count { it.lifecycleState == PassbookCommitmentLifecycleState.CANCELLED },
+    val groupedSections: List<PassbookRecurringCommitmentGroup> = PassbookRecurringCommitmentsEngine.groupItems(items),
 ) {
     val isEmpty: Boolean
         get() = items.isEmpty()
@@ -430,190 +443,23 @@ object PassbookAnalyticsCalculator {
         periodBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
-        maxItems: Int = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS,
+        maxItems: Int = Int.MAX_VALUE,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
-    ): PassbookRecurringBillsSummary {
-        val monthsByMerchant =
-            collectMerchantMonthSpread(
-                settledActivity = summary.settledActivity,
-                selectedAccountId = selectedAccountId,
-                annotations = annotations,
-                refundTotalsByDebitId = refundTotalsByDebitId,
-                financialMonthStartDay = financialMonthStartDay,
-            )
-        val itemsByMerchant = LinkedHashMap<String, PassbookRecurringBillItem>()
-
-        collectPaidRecurringBills(
-            settledActivity = summary.settledActivity,
+        commitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+    ): PassbookRecurringBillsSummary =
+        PassbookRecurringCommitmentsEngine.computeSummary(
+            summary = summary,
             periodBounds = periodBounds,
             selectedAccountId = selectedAccountId,
-            monthsByMerchant = monthsByMerchant,
             categorizer = categorizer,
+            maxItems = maxItems,
             annotations = annotations,
             refundTotalsByDebitId = refundTotalsByDebitId,
-            sink = itemsByMerchant,
+            financialMonthStartDay = financialMonthStartDay,
+            commitmentOverrides = commitmentOverrides,
         )
-        collectUpcomingRecurringMandates(
-            openUpcomingMandates = summary.openUpcomingMandates,
-            periodBounds = periodBounds,
-            selectedAccountId = selectedAccountId,
-            categorizer = categorizer,
-            sink = itemsByMerchant,
-        )
-
-        if (itemsByMerchant.isEmpty()) return PassbookRecurringBillsSummary()
-
-        val sorted =
-            itemsByMerchant.values
-                .sortedWith(
-                    compareBy<PassbookRecurringBillItem> {
-                        if (it.status == PassbookRecurringBillStatus.UPCOMING) 0 else 1
-                    }.thenByDescending { it.amountPaise }
-                        .thenBy { it.merchantDisplayName },
-                ).take(maxItems.coerceAtLeast(1))
-
-        val totalMonthly = itemsByMerchant.values.sumOf { it.amountPaise }
-        val upcomingCount = itemsByMerchant.values.count { it.status == PassbookRecurringBillStatus.UPCOMING }
-        val paidCount = itemsByMerchant.values.count { it.status == PassbookRecurringBillStatus.PAID_THIS_MONTH }
-        return PassbookRecurringBillsSummary(
-            items = sorted,
-            totalMonthlyPaise = totalMonthly,
-            upcomingCount = upcomingCount,
-            paidCount = paidCount,
-        )
-    }
-
-    private fun collectMerchantMonthSpread(
-        settledActivity: List<FinancialTransaction>,
-        selectedAccountId: String?,
-        annotations: Map<String, TransactionAnnotation>,
-        refundTotalsByDebitId: Map<String, Long>,
-        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
-    ): Map<String, Set<YearMonth>> {
-        val spread = LinkedHashMap<String, MutableSet<YearMonth>>()
-        settledActivity.forEach { txn ->
-            val spend =
-                resolveEffectivePeriodSpend(
-                    txn = txn,
-                    periodBounds = null,
-                    selectedAccountId = selectedAccountId,
-                    annotations = annotations,
-                    refundTotalsByDebitId = refundTotalsByDebitId,
-                )
-            if (spend <= 0L) {
-                return@forEach
-            }
-            val key = resolveMerchantKey(txn)
-            spread
-                .getOrPut(key) { LinkedHashSet() }
-                .add(SmsDateFormatter.financialCycleYearMonthOf(txn.occurredAtEpochMillis, financialMonthStartDay))
-        }
-        return spread
-    }
-
-    @Suppress("LongParameterList")
-    private fun collectPaidRecurringBills(
-        settledActivity: List<FinancialTransaction>,
-        periodBounds: Pair<Long, Long>?,
-        selectedAccountId: String?,
-        monthsByMerchant: Map<String, Set<YearMonth>>,
-        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
-        annotations: Map<String, TransactionAnnotation>,
-        refundTotalsByDebitId: Map<String, Long>,
-        sink: MutableMap<String, PassbookRecurringBillItem>,
-    ) {
-        settledActivity.forEach { txn ->
-            val effectiveSpend =
-                resolveEffectivePeriodSpend(
-                    txn = txn,
-                    periodBounds = periodBounds,
-                    selectedAccountId = selectedAccountId,
-                    annotations = annotations,
-                    refundTotalsByDebitId = refundTotalsByDebitId,
-                )
-            if (effectiveSpend <= 0L) return@forEach
-            val resolved = categorizer(txn)
-            val category = resolved.builtIn ?: PassbookExpenseCategory.OTHER
-            val merchantKey = resolveMerchantKey(txn)
-            val distinctMonths = monthsByMerchant[merchantKey]?.size ?: 1
-            val isRecurring =
-                txn.isAutoPayMatched ||
-                    category == PassbookExpenseCategory.BILLS_AND_UTILITIES ||
-                    category == PassbookExpenseCategory.SUBSCRIPTIONS ||
-                    distinctMonths >= 2
-            if (!isRecurring) return@forEach
-
-            val existing = sink[merchantKey]
-            val display = resolveMerchantDisplay(txn)
-            sink[merchantKey] =
-                if (existing == null) {
-                    PassbookRecurringBillItem(
-                        merchantKey = merchantKey,
-                        merchantDisplayName = display,
-                        amountPaise = effectiveSpend,
-                        category = category,
-                        status = PassbookRecurringBillStatus.PAID_THIS_MONTH,
-                        dateEpochMillis = txn.occurredAtEpochMillis,
-                        accountLast4 = txn.last4,
-                        occurrenceCount = 1,
-                        categoryKey = resolved.key,
-                        categoryLabel = resolved.label,
-                    )
-                } else {
-                    existing.copy(
-                        amountPaise = existing.amountPaise + effectiveSpend,
-                        dateEpochMillis = maxOf(existing.dateEpochMillis, txn.occurredAtEpochMillis),
-                        occurrenceCount = existing.occurrenceCount + 1,
-                    )
-                }
-        }
-    }
-
-    private fun collectUpcomingRecurringMandates(
-        openUpcomingMandates: List<FinancialTransaction>,
-        periodBounds: Pair<Long, Long>?,
-        selectedAccountId: String?,
-        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
-        sink: MutableMap<String, PassbookRecurringBillItem>,
-    ) {
-        openUpcomingMandates.forEach { mandate ->
-            if (!mandate.isInr) return@forEach
-            if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
-            val mandateTimestamp = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis
-            if (periodBounds != null && mandateTimestamp !in periodBounds.first until periodBounds.second) {
-                return@forEach
-            }
-            if (selectedAccountId != null && mandate.accountId != selectedAccountId) return@forEach
-            val merchantKey = resolveMerchantKey(mandate)
-            if (sink.containsKey(merchantKey)) return@forEach
-            val display = resolveMerchantDisplay(mandate)
-            val resolved = categorizer(mandate)
-            val category = resolved.builtIn ?: PassbookExpenseCategory.OTHER
-            sink[merchantKey] =
-                PassbookRecurringBillItem(
-                    merchantKey = merchantKey,
-                    merchantDisplayName = display,
-                    amountPaise = mandate.amountPaise,
-                    category = category,
-                    status = PassbookRecurringBillStatus.UPCOMING,
-                    dateEpochMillis = mandateTimestamp,
-                    accountLast4 = mandate.last4,
-                    occurrenceCount = 1,
-                    categoryKey = resolved.key,
-                    categoryLabel = resolved.label,
-                )
-        }
-    }
-
-    private fun resolveMerchantDisplay(txn: FinancialTransaction): String =
-        txn.merchantDisplayName
-            .trim()
-            .ifEmpty { txn.merchantRaw.trim() }
-
-    private fun resolveMerchantKey(txn: FinancialTransaction): String =
-        txn.merchantNormalized.trim().ifEmpty { resolveMerchantDisplay(txn).lowercase(Locale.ROOT) }
 
     @Suppress("LongParameterList")
     private fun aggregateMonthlySpend(

@@ -202,6 +202,9 @@ fun PassbookScreen(
     onToggleCurrencyFilter: ((String) -> Unit)? = null,
     onSetBudgetAlertNotificationsEnabled: ((Boolean) -> Unit)? = null,
     onSetFinancialMonthStartDay: ((Int) -> Unit)? = null,
+    onSetRecurringCommitmentLifecycleState: ((String, PassbookCommitmentLifecycleState) -> Unit)? = null,
+    onSetRecurringCommitmentRemainingInstallments: ((String, Int?) -> Unit)? = null,
+    onClearRecurringCommitmentOverride: ((String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -278,6 +281,24 @@ fun PassbookScreen(
     val effectiveOnSetBudgetAlertNotificationsEnabled: (Boolean) -> Unit =
         onSetBudgetAlertNotificationsEnabled ?: { enabled ->
             PassbookBudgetStoreRegistry.getOrCreate(context).setBudgetAlertNotificationsEnabled(enabled)
+        }
+    val effectiveOnSetRecurringLifecycleState: (String, PassbookCommitmentLifecycleState) -> Unit =
+        onSetRecurringCommitmentLifecycleState ?: { merchantKey, lifecycleState ->
+            PassbookRecurringCommitmentStoreRegistry
+                .getOrCreate(context)
+                .setLifecycleState(merchantKey, lifecycleState)
+        }
+    val effectiveOnSetRecurringRemainingInstallments: (String, Int?) -> Unit =
+        onSetRecurringCommitmentRemainingInstallments ?: { merchantKey, remaining ->
+            PassbookRecurringCommitmentStoreRegistry
+                .getOrCreate(context)
+                .setRemainingInstallments(merchantKey, remaining)
+        }
+    val effectiveOnClearRecurringOverride: (String) -> Unit =
+        onClearRecurringCommitmentOverride ?: { merchantKey ->
+            PassbookRecurringCommitmentStoreRegistry
+                .getOrCreate(context)
+                .clearOverride(merchantKey)
         }
     val effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit =
         onSaveManualCashExpense ?: { expense ->
@@ -384,6 +405,7 @@ fun PassbookScreen(
     var showAmountFilterDialog by remember { mutableStateOf(false) }
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
     var showFinancialMonthStartDayDialog by remember { mutableStateOf(false) }
+    var managingRecurringCommitment by remember { mutableStateOf<PassbookRecurringBillItem?>(null) }
     val effectiveFinancialMonthStartDay =
         SmsDateFormatter.normalizeFinancialMonthStartDay(
             if (onSetFinancialMonthStartDay != null) {
@@ -1276,6 +1298,9 @@ fun PassbookScreen(
                             effectiveOnToggleRecurringBillFilter(item.merchantKey, item.merchantDisplayName)
                             scrollToSettledActivity()
                         },
+                        onManageRecurringCommitment = { item ->
+                            managingRecurringCommitment = item
+                        },
                         modifier =
                             Modifier
                                 .padding(horizontal = 16.dp)
@@ -1294,6 +1319,22 @@ fun PassbookScreen(
                     )
                 }
             }
+        }
+
+        val recurringTarget = managingRecurringCommitment
+        if (recurringTarget != null && !state.isFinanceLocked) {
+            PassbookRecurringCommitmentSheet(
+                item = recurringTarget,
+                hideBalances = hideBalances,
+                onDismiss = { managingRecurringCommitment = null },
+                onSave = { lifecycleState, remainingInstallments ->
+                    effectiveOnSetRecurringLifecycleState(recurringTarget.merchantKey, lifecycleState)
+                    effectiveOnSetRecurringRemainingInstallments(recurringTarget.merchantKey, remainingInstallments)
+                },
+                onReset = {
+                    effectiveOnClearRecurringOverride(recurringTarget.merchantKey)
+                },
+            )
         }
 
         if (showFinancialMonthStartDayDialog && !state.isFinanceLocked) {
