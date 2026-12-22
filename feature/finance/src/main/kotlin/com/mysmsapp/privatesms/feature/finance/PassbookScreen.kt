@@ -431,17 +431,6 @@ fun PassbookScreen(
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
-    var localCustomCategoryFilter by remember { mutableStateOf<PassbookCategoryKey?>(null) }
-    var localSelectedCurrencyCode by remember { mutableStateOf<String?>(null) }
-    var localSelectedMerchantKey by remember { mutableStateOf<String?>(null) }
-    var localSelectedMerchantLabel by remember { mutableStateOf<String?>(null) }
-    var localSelectedTrendYearMonth by remember { mutableStateOf<YearMonth?>(null) }
-    var localSelectedRecurringMerchantKey by remember { mutableStateOf<String?>(null) }
-    var localSelectedRecurringMerchantLabel by remember { mutableStateOf<String?>(null) }
-    var localPeriodScope by remember { mutableStateOf<PassbookPeriodScope?>(null) }
-    var localMinAmountPaise by remember { mutableStateOf<Long?>(null) }
-    var localMaxAmountPaise by remember { mutableStateOf<Long?>(null) }
-    var hasLocalAmountFilter by remember { mutableStateOf(false) }
     var showCustomRangeDialog by remember { mutableStateOf(false) }
     var showAmountFilterDialog by remember { mutableStateOf(false) }
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
@@ -464,87 +453,16 @@ fun PassbookScreen(
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).setFinancialMonthStartDay(normalized)
         }
     }
-    val effectivePeriodScope =
-        if (onSelectPeriodScope != null) state.periodScope else (localPeriodScope ?: state.periodScope)
-    val effectiveMinAmountPaise =
-        when {
-            onSetAmountRangeFilter != null -> state.minAmountPaise
-            hasLocalAmountFilter -> localMinAmountPaise
-            else -> state.minAmountPaise
-        }
-    val effectiveMaxAmountPaise =
-        when {
-            onSetAmountRangeFilter != null -> state.maxAmountPaise
-            hasLocalAmountFilter -> localMaxAmountPaise
-            else -> state.maxAmountPaise
-        }
-    val effectiveSelectedCurrencyCode =
-        if (onToggleCurrencyFilter != null) {
-            state.selectedCurrencyCode
-        } else {
-            localSelectedCurrencyCode ?: state.selectedCurrencyCode
-        }
-    val effectiveSelectedMerchantKey =
-        if (onToggleMerchantFilter != null) state.selectedMerchantKey else (localSelectedMerchantKey ?: state.selectedMerchantKey)
-    val effectiveSelectedMerchantLabel =
-        if (onToggleMerchantFilter != null) {
-            state.selectedMerchantLabel
-        } else {
-            localSelectedMerchantLabel ?: state.selectedMerchantLabel
-        }
-    val effectiveSelectedTrendYearMonth =
-        if (onToggleTrendMonthFilter != null) {
-            state.selectedTrendYearMonth
-        } else {
-            localSelectedTrendYearMonth ?: state.selectedTrendYearMonth
-        }
-    val effectiveSelectedRecurringMerchantKey =
-        if (onToggleRecurringBillFilter != null) {
-            state.selectedRecurringMerchantKey
-        } else {
-            localSelectedRecurringMerchantKey ?: state.selectedRecurringMerchantKey
-        }
-    val effectiveSelectedRecurringMerchantLabel =
-        if (onToggleRecurringBillFilter != null) {
-            state.selectedRecurringMerchantLabel
-        } else {
-            localSelectedRecurringMerchantLabel ?: state.selectedRecurringMerchantLabel
-        }
     val effectiveState =
-        remember(
-            state,
-            effectivePeriodScope,
-            effectiveFinancialMonthStartDay,
-            effectiveMinAmountPaise,
-            effectiveMaxAmountPaise,
-            effectiveSelectedCurrencyCode,
-            effectiveSelectedMerchantKey,
-            effectiveSelectedMerchantLabel,
-            effectiveSelectedTrendYearMonth,
-            effectiveSelectedRecurringMerchantKey,
-            effectiveSelectedRecurringMerchantLabel,
-        ) {
-            val merged =
-                state.copy(
-                    periodScope = effectivePeriodScope,
-                    financialMonthStartDay = effectiveFinancialMonthStartDay,
-                    minAmountPaise = effectiveMinAmountPaise,
-                    maxAmountPaise = effectiveMaxAmountPaise,
-                    selectedCurrencyCode = effectiveSelectedCurrencyCode,
-                    selectedMerchantKey = effectiveSelectedMerchantKey,
-                    selectedMerchantLabel = effectiveSelectedMerchantLabel,
-                    selectedTrendYearMonth = effectiveSelectedTrendYearMonth,
-                    selectedRecurringMerchantKey = effectiveSelectedRecurringMerchantKey,
-                    selectedRecurringMerchantLabel = effectiveSelectedRecurringMerchantLabel,
-                )
-            if (merged == state) state else merged
+        remember(state, effectiveFinancialMonthStartDay) {
+            if (effectiveFinancialMonthStartDay == state.financialMonthStartDay) {
+                state
+            } else {
+                state.copy(financialMonthStartDay = effectiveFinancialMonthStartDay)
+            }
         }
     val effectiveOnSelectPeriodScope: (PassbookPeriodScope) -> Unit = { scope ->
-        if (onSelectPeriodScope != null) {
-            onSelectPeriodScope(scope)
-        } else {
-            localPeriodScope = scope
-        }
+        onSelectPeriodScope?.invoke(scope)
     }
     val effectiveOnSelectPeriodScopeKind: (PassbookPeriodScopeKind) -> Unit = { kind ->
         val anchorYm =
@@ -612,148 +530,43 @@ fun PassbookScreen(
         }
     }
     val effectiveOnSetAmountRangeFilter: (Long?, Long?) -> Unit = { minPaise, maxPaise ->
-        if (onSetAmountRangeFilter != null) {
-            onSetAmountRangeFilter(minPaise, maxPaise)
-        } else {
-            hasLocalAmountFilter = true
-            localMinAmountPaise = minPaise
-            localMaxAmountPaise = maxPaise
-        }
+        onSetAmountRangeFilter?.invoke(minPaise, maxPaise)
     }
-    val effectiveSelectedCategoryKey =
-        state.effectiveSelectedCategoryKey
-            ?: localCustomCategoryFilter?.takeIf { key ->
-                state.customCategories.any { it.key == key }
-            }
     val effectiveOnToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit = { key ->
         val builtIn = key.builtInOrNull
         if (onToggleCategoryKeyFilter != null) {
             onToggleCategoryKeyFilter(key)
         } else if (builtIn != null) {
-            localCustomCategoryFilter = null
             onToggleCategoryFilter(builtIn)
-        } else {
-            localCustomCategoryFilter = if (localCustomCategoryFilter == key) null else key
         }
     }
     val effectiveOnToggleCurrencyFilter: (String) -> Unit = { code ->
         val normalized = code.trim().uppercase()
         if (normalized.isNotEmpty()) {
-            if (onToggleCurrencyFilter != null) {
-                onToggleCurrencyFilter(normalized)
-            } else {
-                localSelectedCurrencyCode =
-                    if (localSelectedCurrencyCode.equals(normalized, ignoreCase = true)) null else normalized
-            }
+            onToggleCurrencyFilter?.invoke(normalized)
         }
     }
     val effectiveOnToggleMerchantFilter: (String, String?) -> Unit = { merchantKey, merchantLabel ->
-        if (onToggleMerchantFilter != null) {
-            onToggleMerchantFilter(merchantKey, merchantLabel)
-        } else if (localSelectedMerchantKey == merchantKey) {
-            localSelectedMerchantKey = null
-            localSelectedMerchantLabel = null
-        } else {
-            localSelectedMerchantKey = merchantKey
-            localSelectedMerchantLabel = merchantLabel?.takeIf { it.isNotBlank() } ?: merchantKey
-        }
+        onToggleMerchantFilter?.invoke(merchantKey, merchantLabel)
     }
     val effectiveOnToggleTrendMonthFilter: (YearMonth) -> Unit = { yearMonth ->
-        if (onToggleTrendMonthFilter != null) {
-            onToggleTrendMonthFilter(yearMonth)
-        } else {
-            localSelectedTrendYearMonth = if (localSelectedTrendYearMonth == yearMonth) null else yearMonth
-        }
+        onToggleTrendMonthFilter?.invoke(yearMonth)
     }
     val effectiveOnToggleRecurringBillFilter: (String, String?) -> Unit = { merchantKey, merchantLabel ->
-        if (onToggleRecurringBillFilter != null) {
-            onToggleRecurringBillFilter(merchantKey, merchantLabel)
-        } else if (localSelectedRecurringMerchantKey == merchantKey) {
-            localSelectedRecurringMerchantKey = null
-            localSelectedRecurringMerchantLabel = null
-        } else {
-            localSelectedRecurringMerchantKey = merchantKey
-            localSelectedRecurringMerchantLabel = merchantLabel?.takeIf { it.isNotBlank() } ?: merchantKey
-        }
-    }
-    val clearAllActivityFilters: () -> Unit = {
-        localCustomCategoryFilter = null
-        localSelectedCurrencyCode = null
-        localSelectedMerchantKey = null
-        localSelectedMerchantLabel = null
-        localSelectedTrendYearMonth = null
-        localSelectedRecurringMerchantKey = null
-        localSelectedRecurringMerchantLabel = null
-        if (localPeriodScope is PassbookPeriodScope.CustomRange) {
-            localPeriodScope = PassbookPeriodScope.Month
-        }
-        hasLocalAmountFilter = false
-        localMinAmountPaise = null
-        localMaxAmountPaise = null
-        onSetAmountRangeFilter?.invoke(null, null)
-        onClearAllFilters()
+        onToggleRecurringBillFilter?.invoke(merchantKey, merchantLabel)
     }
 
     SearchFilterBackHandler(
         hasActiveQuery = effectiveState.searchQuery.isNotBlank(),
-        hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
+        hasActiveFilters = effectiveState.hasActiveActivityFilters,
         onClearQuery = { onSearchQueryChange("") },
-        onClearFilters = clearAllActivityFilters,
+        onClearFilters = onClearAllFilters,
     )
 
     val summary = effectiveState.summary
     val hideBalances = effectiveState.hideBalances
     val selectedAccount = remember(summary, effectiveState.selectedAccountId) { effectiveState.selectedAccount }
-    val baseFilteredSettledActivity =
-        remember(
-            summary,
-            effectiveState.periodScope,
-            effectiveState.minAmountPaise,
-            effectiveState.maxAmountPaise,
-            effectiveState.selectedAccountId,
-            effectiveState.searchQuery,
-            effectiveState.directionFilter,
-            effectiveState.selectedCurrencyCode,
-            effectiveState.selectedCategory,
-            effectiveState.selectedCategoryKey,
-            effectiveState.selectedMerchantKey,
-            effectiveState.selectedTrendYearMonth,
-            effectiveState.selectedRecurringMerchantKey,
-            effectiveState.categoryOverrides,
-            effectiveState.categoryKeyOverrides,
-            effectiveState.merchantCategoryRules,
-            effectiveState.customCategories,
-            effectiveState.manualCashExpenses,
-            effectiveState.transactionAnnotations,
-        ) { effectiveState.filteredSettledActivity }
-    val filteredSettledActivity =
-        remember(
-            baseFilteredSettledActivity,
-            localCustomCategoryFilter,
-            state.effectiveCategoryKeyOverrides,
-            state.manualCashCategories,
-            state.merchantCategoryRules,
-            state.customCategories,
-        ) {
-            val localKey = localCustomCategoryFilter
-            if (localKey == null || state.effectiveSelectedCategoryKey != null) {
-                baseFilteredSettledActivity
-            } else {
-                val validCustomCategoryIds =
-                    state.customCategories.mapTo(HashSet(state.customCategories.size)) { it.id }
-                baseFilteredSettledActivity.filter { txn ->
-                    val overrideKey =
-                        state.effectiveCategoryKeyOverrides[txn.id]
-                            ?: state.manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
-                    PassbookExpenseCategorizer.categorizeKey(
-                        txn = txn,
-                        categoryOverrideKey = overrideKey,
-                        merchantRules = state.merchantCategoryRules,
-                        validCustomCategoryIds = validCustomCategoryIds,
-                    ) == localKey
-                }
-            }
-        }
+    val filteredSettledActivity = state.filteredSettledActivity
     val createCsvDocumentLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("text/csv"),
@@ -1220,7 +1033,7 @@ fun PassbookScreen(
                     availableCurrencyCodes = effectiveState.availableCurrencyCodes,
                     selectedCurrencyCode = effectiveState.selectedCurrencyCode,
                     selectedCategory = state.selectedCategory,
-                    selectedCategoryKey = effectiveSelectedCategoryKey,
+                    selectedCategoryKey = state.effectiveSelectedCategoryKey,
                     selectedMerchantKey = effectiveState.selectedMerchantKey,
                     selectedMerchantLabel = effectiveState.selectedMerchantLabel,
                     selectedTrendYearMonth = effectiveState.selectedTrendYearMonth,
@@ -1235,7 +1048,7 @@ fun PassbookScreen(
                     refundDisplayInfoByTxnId = effectiveState.refundDisplayInfoByTxnId,
                     minAmountPaise = effectiveState.minAmountPaise,
                     maxAmountPaise = effectiveState.maxAmountPaise,
-                    hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
+                    hasActiveFilters = effectiveState.hasActiveActivityFilters,
                     onSearchQueryChange = onSearchQueryChange,
                     onSelectDirectionFilter = onSelectDirectionFilter,
                     onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,
@@ -1263,7 +1076,7 @@ fun PassbookScreen(
                     onClearAccountFilter = {
                         effectiveState.selectedAccountId?.let(onToggleAccountFilter)
                     },
-                    onClearAllFilters = clearAllActivityFilters,
+                    onClearAllFilters = onClearAllFilters,
                     onAddManualCashClick = {
                         editingManualCashExpense = null
                         showManualCashEditor = true
@@ -1285,7 +1098,7 @@ fun PassbookScreen(
                     PassbookCategorySpendBreakdownCard(
                         items = activePrecomputedAnalytics?.categorySpendBreakdown ?: effectiveState.categorySpendBreakdown,
                         hideBalances = hideBalances,
-                        selectedCategoryKey = effectiveSelectedCategoryKey,
+                        selectedCategoryKey = state.effectiveSelectedCategoryKey,
                         onSelectCategory = { category ->
                             onToggleCategoryFilter(category)
                             scrollToSettledActivity()

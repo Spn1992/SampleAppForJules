@@ -217,7 +217,7 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
     }
 
     @Test
-    fun analyticsCards_localFallbackStateWorksWhenOptionalCallbacksOmitted() {
+    fun analyticsCards_omittedOptionalCallbacksDoNotCreateEphemeralLocalState() {
         val vm = createRichAnalyticsViewModel()
 
         composeRule.setContent {
@@ -244,12 +244,8 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
         composeRule.onNodeWithTag(merchantTag).performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.MERCHANT_CHIP).assertIsDisplayed()
-        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.CLEAR_ALL_BUTTON).assertIsDisplayed()
-
-        // Dismiss via chip
-        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.MERCHANT_CHIP).performClick()
-        composeRule.waitForIdle()
+        assertNull(vm.uiState.value.selectedMerchantKey)
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.MERCHANT_CHIP).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.ACTIVE_FILTERS_ROW).assertDoesNotExist()
     }
 
