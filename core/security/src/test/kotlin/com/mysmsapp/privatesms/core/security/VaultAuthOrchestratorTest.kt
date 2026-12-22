@@ -3,10 +3,28 @@ package com.mysmsapp.privatesms.core.security
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.runtime.AbstractApplier
+import androidx.compose.runtime.Composition
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -17,6 +35,9 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -27,11 +48,17 @@ class VaultAuthOrchestratorTest {
     ) : VaultBiometricAuthenticator {
         var lastActivity: Activity? = null
         var lastRequest: VaultBiometricPromptRequest? = null
+        val checkAvailabilityCount = AtomicInteger(0)
+        val checkAvailabilityThreads = CopyOnWriteArrayList<String>()
 
         override fun checkAvailability(
             context: Context,
             allowDeviceCredentialFallback: Boolean,
-        ): VaultBiometricAvailability = availability
+        ): VaultBiometricAvailability {
+            checkAvailabilityCount.incrementAndGet()
+            checkAvailabilityThreads.add(Thread.currentThread().name)
+            return availability
+        }
 
         override fun authenticate(
             activity: Activity,
@@ -234,6 +261,255 @@ class VaultAuthOrchestratorTest {
             firstCompleted.await()
             assertTrue("First PIN must be zeroized in finally", firstPin.all { it == '\u0000' })
             assertFalse(orchestrator.isBusy)
+        }
+    }
+
+    @Test
+    fun refreshBiometricAvailability_runsOnIoDispatcher_andCachesAcrossRepeatedReads() {
+        val session = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        val biometric = FakeBiometricAuthenticator(availability = VaultBiometricAvailability.AVAILABLE)
+        val workerName = "vault-biometric-io-test"
+
+        withNamedIoDispatcher(workerName) { ioDispatcher ->
+            runBlocking {
+                val callerThread = Thread.currentThread().name
+                val orchestrator =
+                    VaultAuthOrchestrator(
+                        context = activity,
+                        scope = this,
+                        authSessionManager = session,
+                        biometricAuthenticator = biometric,
+                        mainDispatcher = Dispatchers.Unconfined,
+                        computationDispatcher = Dispatchers.Unconfined,
+                        ioDispatcher = ioDispatcher,
+                    )
+
+                assertNull(orchestrator.biometricAvailability)
+                assertFalse(orchestrator.isCachedBiometricAvailable)
+                assertEquals(0, biometric.checkAvailabilityCount.get())
+
+                val resolved = orchestrator.refreshBiometricAvailability()
+                assertEquals(VaultBiometricAvailability.AVAILABLE, resolved)
+                assertEquals(VaultBiometricAvailability.AVAILABLE, orchestrator.biometricAvailability)
+                assertTrue(orchestrator.isCachedBiometricAvailable)
+
+                // Repeated cached reads must not trigger additional IPC calls.
+                repeat(10) {
+                    assertTrue(orchestrator.isCachedBiometricAvailable)
+                    assertEquals(VaultBiometricAvailability.AVAILABLE, orchestrator.biometricAvailability)
+                }
+                assertEquals(1, biometric.checkAvailabilityCount.get())
+                assertTrue(biometric.checkAvailabilityThreads.all { it.startsWith(workerName) })
+                assertTrue(biometric.checkAvailabilityThreads.none { it == callerThread })
+            }
+        }
+    }
+
+    @Test
+    fun rememberBiometricAvailability_cachesAcrossRecompositions_runsOffMain_andRefreshesOnResume() {
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        val biometric = FakeBiometricAuthenticator(availability = VaultBiometricAvailability.NONE_ENROLLED)
+        val workerName = "remember-biometric-io-worker"
+        val lifecycleOwner = TestLifecycleOwner(Lifecycle.State.RESUMED)
+
+        withNamedIoDispatcher(workerName) { ioDispatcher ->
+            runComposeTest(activity, lifecycleOwner) { triggerRecompose ->
+                var observedAvailability: VaultBiometricAvailability? = null
+                setContent {
+                    val availability by rememberBiometricAvailability(
+                        biometricAuthenticator = biometric,
+                        allowDeviceCredentialFallback = true,
+                        ioDispatcher = ioDispatcher,
+                    )
+                    observedAvailability = availability
+                }
+
+                awaitCondition { observedAvailability == VaultBiometricAvailability.NONE_ENROLLED }
+                assertEquals(1, biometric.checkAvailabilityCount.get())
+                assertTrue(biometric.checkAvailabilityThreads.all { it.startsWith(workerName) })
+
+                triggerRecompose(5)
+                assertEquals(1, biometric.checkAvailabilityCount.get())
+                assertEquals(VaultBiometricAvailability.NONE_ENROLLED, observedAvailability)
+
+                biometric.availability = VaultBiometricAvailability.AVAILABLE
+                lifecycleOwner.handleEvent(Lifecycle.Event.ON_PAUSE)
+                lifecycleOwner.handleEvent(Lifecycle.Event.ON_RESUME)
+                Snapshot.sendApplyNotifications()
+
+                awaitCondition { observedAvailability == VaultBiometricAvailability.AVAILABLE }
+                assertEquals(2, biometric.checkAvailabilityCount.get())
+                assertTrue(biometric.checkAvailabilityThreads.all { it.startsWith(workerName) })
+            }
+        }
+    }
+
+    @Test
+    fun rememberVaultAuthOrchestrator_cachesAcrossRecompositions_andRefreshesOnResume() {
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        val session = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val biometric = FakeBiometricAuthenticator(availability = VaultBiometricAvailability.AVAILABLE)
+        val workerName = "orchestrator-biometric-io-worker"
+        val lifecycleOwner = TestLifecycleOwner(Lifecycle.State.RESUMED)
+
+        withNamedIoDispatcher(workerName) { ioDispatcher ->
+            runComposeTest(activity, lifecycleOwner) { triggerRecompose ->
+                var observedOrchestrator: VaultAuthOrchestrator? = null
+                setContent {
+                    observedOrchestrator =
+                        rememberVaultAuthOrchestrator(
+                            authSessionManager = session,
+                            biometricAuthenticator = biometric,
+                            mainDispatcher = Dispatchers.Unconfined,
+                            ioDispatcher = ioDispatcher,
+                        )
+                }
+
+                awaitCondition { observedOrchestrator?.biometricAvailability == VaultBiometricAvailability.AVAILABLE }
+                assertEquals(1, biometric.checkAvailabilityCount.get())
+                assertTrue(observedOrchestrator?.isCachedBiometricAvailable == true)
+                assertTrue(biometric.checkAvailabilityThreads.all { it.startsWith(workerName) })
+
+                triggerRecompose(4)
+                assertEquals(1, biometric.checkAvailabilityCount.get())
+
+                biometric.availability = VaultBiometricAvailability.NONE_ENROLLED
+                lifecycleOwner.handleEvent(Lifecycle.Event.ON_PAUSE)
+                lifecycleOwner.handleEvent(Lifecycle.Event.ON_RESUME)
+                Snapshot.sendApplyNotifications()
+
+                awaitCondition { observedOrchestrator?.biometricAvailability == VaultBiometricAvailability.NONE_ENROLLED }
+                assertFalse(observedOrchestrator?.isCachedBiometricAvailable == true)
+                assertEquals(2, biometric.checkAvailabilityCount.get())
+                assertTrue(biometric.checkAvailabilityThreads.all { it.startsWith(workerName) })
+            }
+        }
+    }
+
+    private fun withNamedIoDispatcher(
+        workerName: String,
+        block: (kotlinx.coroutines.CoroutineDispatcher) -> Unit,
+    ) {
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, workerName) }
+        val dispatcher = executor.asCoroutineDispatcher()
+        try {
+            block(dispatcher)
+        } finally {
+            dispatcher.close()
+            executor.shutdownNow()
+        }
+    }
+
+    private fun runComposeTest(
+        activity: Activity,
+        lifecycleOwner: LifecycleOwner,
+        block: suspend ComposeTestScope.(triggerRecompose: suspend (Int) -> Unit) -> Unit,
+    ) {
+        runBlocking {
+            val frameClock = ImmediateFrameClock()
+            val recomposer = Recomposer(coroutineContext + frameClock)
+            val recomposerJob = launch(frameClock) { recomposer.runRecomposeAndApplyChanges() }
+            val composition = Composition(NoOpApplier(), recomposer)
+            var recomposeCounter by mutableIntStateOf(0)
+            var compositionPasses = 0
+            val scope =
+                ComposeTestScope { content ->
+                    composition.setContent {
+                        CompositionLocalProvider(
+                            LocalContext provides activity,
+                            LocalLifecycleOwner provides lifecycleOwner,
+                        ) {
+                            val tick = recomposeCounter
+                            compositionPasses += 1
+                            content()
+                            check(tick >= 0)
+                        }
+                    }
+                }
+            try {
+                scope.block { times ->
+                    val passesBefore = compositionPasses
+                    repeat(times) {
+                        recomposeCounter += 1
+                        Snapshot.sendApplyNotifications()
+                        yield()
+                    }
+                    awaitCondition { compositionPasses > passesBefore }
+                }
+            } finally {
+                composition.dispose()
+                recomposer.cancel()
+                recomposerJob.join()
+            }
+        }
+    }
+
+    private class ComposeTestScope(
+        private val setContentImpl: (@androidx.compose.runtime.Composable () -> Unit) -> Unit,
+    ) {
+        fun setContent(content: @androidx.compose.runtime.Composable () -> Unit) {
+            setContentImpl(content)
+        }
+    }
+
+    private suspend fun awaitCondition(condition: () -> Boolean) {
+        withTimeout(5_000L) {
+            while (!condition()) {
+                Snapshot.sendApplyNotifications()
+                yield()
+            }
+        }
+    }
+
+    private class TestLifecycleOwner(
+        initialState: Lifecycle.State,
+    ) : LifecycleOwner {
+        private val registry =
+            LifecycleRegistry.createUnsafe(this).apply {
+                currentState = initialState
+            }
+
+        override val lifecycle: Lifecycle
+            get() = registry
+
+        fun handleEvent(event: Lifecycle.Event) {
+            registry.handleLifecycleEvent(event)
+        }
+    }
+
+    private class NoOpApplier : AbstractApplier<Unit>(Unit) {
+        override fun insertTopDown(
+            index: Int,
+            instance: Unit,
+        ) = Unit
+
+        override fun insertBottomUp(
+            index: Int,
+            instance: Unit,
+        ) = Unit
+
+        override fun remove(
+            index: Int,
+            count: Int,
+        ) = Unit
+
+        override fun move(
+            from: Int,
+            to: Int,
+            count: Int,
+        ) = Unit
+
+        override fun onClear() = Unit
+    }
+
+    private class ImmediateFrameClock : MonotonicFrameClock {
+        private var frameNanos = 0L
+
+        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+            yield()
+            frameNanos += 16_000_000L
+            return onFrame(frameNanos)
         }
     }
 }

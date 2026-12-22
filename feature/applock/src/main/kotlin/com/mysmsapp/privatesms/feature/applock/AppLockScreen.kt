@@ -86,6 +86,7 @@ import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 
@@ -145,7 +146,7 @@ private class AppLockRouteController(
         get() = orchestrator.remainingThrottleSeconds
 
     val isBiometricAvailable: Boolean
-        get() = orchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
+        get() = orchestrator.isCachedBiometricAvailable
 
     fun updateFeedback(
         message: String?,
@@ -1206,8 +1207,9 @@ fun AppLockGateOverlay(
             mainDispatcher = kotlin.coroutines.EmptyCoroutineContext,
         )
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
-    val isBiometricAvailable = orchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
-    val isPinOnlyDevice = !isBiometricAvailable && isPinConfigured
+    val biometricAvailability = orchestrator.biometricAvailability
+    val isBiometricAvailable = biometricAvailability == VaultBiometricAvailability.AVAILABLE
+    val isPinOnlyDevice = biometricAvailability != null && !isBiometricAvailable && isPinConfigured
 
     var showPinSheet by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
@@ -1273,8 +1275,8 @@ fun AppLockGateOverlay(
         )
     }
 
-    LaunchedEffect(isBiometricAvailable, isPinConfigured) {
-        if (!hasAttemptedAutoPrompt) {
+    LaunchedEffect(biometricAvailability, isPinConfigured) {
+        if (biometricAvailability != null && !hasAttemptedAutoPrompt) {
             hasAttemptedAutoPrompt = true
             if (isPinOnlyDevice) {
                 showPinSheet = true

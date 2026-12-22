@@ -204,6 +204,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
@@ -2748,11 +2749,12 @@ class MainActivity : FragmentActivity() {
 
                             val activePendingLock = pendingVaultLockAction
                             if (activePendingLock != null) {
+                                val preLockBiometricAvailability by rememberBiometricAvailability(
+                                    biometricAuthenticator = vaultBiometricAuthenticator,
+                                    allowDeviceCredentialFallback = true,
+                                )
                                 val isBiometricAvailableForPreLock =
-                                    vaultBiometricAuthenticator.checkAvailability(
-                                        context = this@MainActivity,
-                                        allowDeviceCredentialFallback = true,
-                                    ) == VaultBiometricAvailability.AVAILABLE
+                                    preLockBiometricAvailability == VaultBiometricAvailability.AVAILABLE
                                 PreLockVaultPinGateOverlay(
                                     errorMessage = preLockPinError,
                                     isBusy = isConfiguringPreLockPin,

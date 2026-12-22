@@ -42,6 +42,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
+import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
@@ -151,11 +152,11 @@ fun VaultAndRecycleBinStatefulRoute(
     val discreetPreferences = discreetControls.preferences
     val clearDiscreetNotificationAction = discreetControls.clearNotificationAction
 
-    val isBiometricAvailable =
-        biometricAuthenticator.checkAvailability(
-            context = context,
-            allowDeviceCredentialFallback = true,
-        ) == VaultBiometricAvailability.AVAILABLE
+    val biometricAvailability by rememberBiometricAvailability(
+        biometricAuthenticator = biometricAuthenticator,
+        allowDeviceCredentialFallback = true,
+    )
+    val isBiometricAvailable = biometricAvailability == VaultBiometricAvailability.AVAILABLE
 
     val hasExistingProtectedVaultItems = observedData.metrics?.hasProtectedVaultItems ?: true
     val canBootstrapInitialPin =
