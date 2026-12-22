@@ -11,11 +11,13 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS
+import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SEND_DELAY_EXTEND_SECONDS
+import com.mysmsapp.privatesms.core.common.SendDelayCountdownCallbacks
+import com.mysmsapp.privatesms.core.common.SendDelayCountdownCoordinator
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
-import com.mysmsapp.privatesms.core.common.extendSmsSendDelaySeconds
 import com.mysmsapp.privatesms.core.common.resolveAccessibleSmsSendDelaySeconds
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
@@ -107,10 +109,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -123,7 +123,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -135,7 +134,6 @@ import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 /**
@@ -280,9 +278,44 @@ class LiveConversationViewModel(
     private val galleryPartSizeCache = LruCache<String, Long>(MAX_GALLERY_PART_SIZE_CACHE_ENTRIES)
     private var threadSearchJob: Job? = null
     private var searchJumpJob: Job? = null
+
+    private data class PendingDelayedReplyPayload(
+        val recipient: String,
+        val draft: String,
+        val bodyToSend: String,
+        val subscriptionId: Int,
+        val threadId: Long,
+    )
+
     private var nextThreadSearchScanCursor: ThreadMessageCursor? = null
-    private var pendingSendCountdownJob: Job? = null
-    private val pendingDelayedSendRef = AtomicReference<PendingDelayedSmsSend?>(null)
+    private val sendDelayCoordinator =
+        SendDelayCountdownCoordinator(
+            scope = viewModelScope,
+            ioDispatcher = ioDispatcher,
+            callbacks =
+                SendDelayCountdownCallbacks<PendingDelayedReplyPayload>(
+                    onEntryChanged = ::onDelayedSmsEntryChanged,
+                    onCountdownExpired = { payload ->
+                        sendSmsReply(
+                            recipient = payload.recipient,
+                            draft = payload.draft,
+                            bodyToSend = payload.bodyToSend,
+                            subId = payload.subscriptionId,
+                        )
+                    },
+                    onSendNow = { payload ->
+                        sendSmsReply(
+                            recipient = payload.recipient,
+                            draft = payload.draft,
+                            bodyToSend = payload.bodyToSend,
+                            subId = payload.subscriptionId,
+                        )
+                    },
+                    onFlushSendOnExit = ::flushUnpausedDelayedSendPayloadOnExit,
+                    onPreservePausedDraftOnExit = ::preservePausedDelayedSendDraftOnExit,
+                ),
+            tickMillisProvider = { sendDelayTickMs },
+        )
     private var accessibilityRecommendedSendDelayMillis: Long? = null
     private var manualSelectedSubscriptionId: Int? = null
     private var persistedThreadSubscriptionId: Int? = null
@@ -3482,6 +3515,25 @@ class LiveConversationViewModel(
         }.getOrNull()
     }
 
+    private fun onDelayedSmsEntryChanged(entry: PendingSendDelayEntry<PendingDelayedReplyPayload>?) {
+        val projection =
+            entry?.let { active ->
+                PendingDelayedSmsSend(
+                    recipient = active.payload.recipient,
+                    draft = active.payload.draft,
+                    bodyToSend = active.payload.bodyToSend,
+                    subscriptionId = active.payload.subscriptionId,
+                    totalSeconds = active.state.totalSeconds,
+                    remainingSeconds = active.state.remainingSeconds,
+                    threadId = active.payload.threadId,
+                    isPaused = active.state.isPaused,
+                    onTogglePause = ::togglePausePendingDelayedSend,
+                    onExtend = ::extendPendingDelayedSend,
+                )
+            }
+        _uiState.update { it.copy(pendingDelayedSend = projection) }
+    }
+
     private fun startDelayedSmsSend(
         recipient: String,
         draft: String,
@@ -3489,27 +3541,20 @@ class LiveConversationViewModel(
         subId: Int,
         delaySeconds: Int,
     ) {
-        pendingSendCountdownJob?.cancel()
         val effectiveDelaySeconds =
             resolveAccessibleSmsSendDelaySeconds(
                 baseDelaySeconds = delaySeconds,
                 recommendedTimeoutMillis = resolveRecommendedSendDelayMillis(delaySeconds),
             ).coerceAtLeast(1)
         val originThreadId = boundThreadId
-        val initialPending =
-            PendingDelayedSmsSend(
+        val payload =
+            PendingDelayedReplyPayload(
                 recipient = recipient,
                 draft = draft,
                 bodyToSend = bodyToSend,
                 subscriptionId = subId,
-                totalSeconds = effectiveDelaySeconds,
-                remainingSeconds = effectiveDelaySeconds,
                 threadId = originThreadId,
-                isPaused = false,
-                onTogglePause = ::togglePausePendingDelayedSend,
-                onExtend = ::extendPendingDelayedSend,
             )
-        pendingDelayedSendRef.set(initialPending)
         if (draft.isNotBlank()) {
             draftSaveJob?.cancel()
             draftSaveJob =
@@ -3526,165 +3571,93 @@ class LiveConversationViewModel(
                 isDraftSaved = false,
                 mmsStatusMessage = null,
                 canRetryReplySend = false,
-                pendingDelayedSend = initialPending,
             )
         }
-        pendingSendCountdownJob =
-            viewModelScope.launch {
-                runDelayedSmsCountdownLoop(token = initialPending, initialRemainingSeconds = effectiveDelaySeconds)
-            }
-    }
-
-    private suspend fun runDelayedSmsCountdownLoop(
-        token: PendingDelayedSmsSend,
-        initialRemainingSeconds: Int,
-    ) {
-        var remaining = initialRemainingSeconds.coerceAtLeast(1)
-        while (remaining > 0) {
-            if (pendingDelayedSendRef.get() !== token) return
-            delay(sendDelayTickMs)
-            if (pendingDelayedSendRef.get() !== token) return
-            val updated =
-                _uiState.updateAndGet { current ->
-                    val active = current.pendingDelayedSend
-                    if (active == null || active.isPaused) {
-                        current
-                    } else {
-                        current.copy(
-                            pendingDelayedSend =
-                                active.copy(remainingSeconds = (active.remainingSeconds - 1).coerceAtLeast(0)),
-                        )
-                    }
-                }
-            val activeAfterTick = updated.pendingDelayedSend
-            if (activeAfterTick == null || activeAfterTick.isPaused) return
-            remaining = activeAfterTick.remainingSeconds
-        }
-        if (!pendingDelayedSendRef.compareAndSet(token, null)) return
-        _uiState.update { it.copy(pendingDelayedSend = null) }
-        pendingSendCountdownJob = null
-        sendSmsReply(
-            recipient = token.recipient,
-            draft = token.draft,
-            bodyToSend = token.bodyToSend,
-            subId = token.subscriptionId,
-        )
+        sendDelayCoordinator.start(payload = payload, delaySeconds = effectiveDelaySeconds)
     }
 
     fun togglePausePendingDelayedSend() {
-        val token = pendingDelayedSendRef.get() ?: return
-        val active = _uiState.value.pendingDelayedSend ?: return
-        val remaining = active.remainingSeconds.takeIf { it > 0 } ?: return
-        if (active.isPaused) {
-            _uiState.update { current ->
-                val currentActive = current.pendingDelayedSend ?: return@update current
-                current.copy(pendingDelayedSend = currentActive.copy(isPaused = false))
-            }
-            pendingSendCountdownJob?.cancel()
-            pendingSendCountdownJob =
-                viewModelScope.launch {
-                    runDelayedSmsCountdownLoop(token = token, initialRemainingSeconds = remaining)
-                }
-        } else {
-            pendingSendCountdownJob?.cancel()
-            pendingSendCountdownJob = null
-            _uiState.update { current ->
-                val currentActive = current.pendingDelayedSend ?: return@update current
-                current.copy(pendingDelayedSend = currentActive.copy(isPaused = true))
-            }
-        }
+        sendDelayCoordinator.togglePause()
     }
 
     fun extendPendingDelayedSend(extraSeconds: Int = SEND_DELAY_EXTEND_SECONDS) {
-        if (extraSeconds <= 0 || pendingDelayedSendRef.get() == null) return
-        _uiState.update { current ->
-            val active = current.pendingDelayedSend ?: return@update current
-            val extended = extendSmsSendDelaySeconds(active.remainingSeconds, extraSeconds)
-            current.copy(
-                pendingDelayedSend =
-                    active.copy(
-                        remainingSeconds = extended,
-                        totalSeconds = maxOf(active.totalSeconds, extended),
-                    ),
-            )
-        }
+        sendDelayCoordinator.extend(extraSeconds)
     }
 
     fun cancelPendingDelayedSend() {
-        val pending = pendingDelayedSendRef.getAndSet(null) ?: _uiState.value.pendingDelayedSend ?: return
-        pendingSendCountdownJob?.cancel()
-        pendingSendCountdownJob = null
+        val cancelledDraft = sendDelayCoordinator.cancel()?.draft ?: _uiState.value.pendingDelayedSend?.draft ?: return
         val cancelledText = resolveText(R.string.inbox_send_delay_cancelled_feedback, "Send cancelled")
         _replyDraftState.update { current ->
-            if (current.draft.isEmpty()) current.copy(draft = pending.draft) else current
+            if (current.draft.isEmpty()) current.copy(draft = cancelledDraft) else current
         }
         _uiState.update { current ->
             current.copy(
                 pendingDelayedSend = null,
-                replyDraft = if (current.replyDraft.isEmpty()) pending.draft else current.replyDraft,
+                replyDraft = if (current.replyDraft.isEmpty()) cancelledDraft else current.replyDraft,
                 actionFeedbackMessage = cancelledText,
             )
         }
-        if (pending.draft.isNotEmpty()) {
+        if (cancelledDraft.isNotEmpty()) {
             val address = boundSenderAddress?.trim().orEmpty()
             val threadId = boundThreadId
             draftSaveJob?.cancel()
             draftSaveJob =
                 viewModelScope.launch {
-                    persistReplyDraft(threadId = threadId, address = address, draft = pending.draft)
+                    persistReplyDraft(threadId = threadId, address = address, draft = cancelledDraft)
                 }
         }
     }
 
     fun sendPendingDelayedSendNow() {
-        val pending = pendingDelayedSendRef.getAndSet(null) ?: return
-        pendingSendCountdownJob?.cancel()
-        pendingSendCountdownJob = null
-        _uiState.update { it.copy(pendingDelayedSend = null) }
-        sendSmsReply(
-            recipient = pending.recipient,
-            draft = pending.draft,
-            bodyToSend = pending.bodyToSend,
-            subId = pending.subscriptionId,
-        )
+        sendDelayCoordinator.sendNow()
     }
 
     /**
-     * Flushes any active delayed SMS send immediately when navigating away, rebinding threads, or
-     * clearing the ViewModel so the user's message is never silently dropped. Atomic claiming
-     * guarantees the message cannot be dispatched twice.
+     * Flushes any active unpaused delayed SMS send immediately when navigating away, rebinding
+     * threads, or clearing the ViewModel so the user's message is never silently dropped. If the
+     * countdown is paused, transmission is skipped and the reply draft is preserved instead.
+     * Atomic claiming guarantees the message cannot be dispatched twice.
      */
     fun flushPendingDelayedSendOnExit() {
-        val pending = pendingDelayedSendRef.getAndSet(null) ?: return
-        pendingSendCountdownJob?.cancel()
-        pendingSendCountdownJob = null
-        _uiState.update { it.copy(pendingDelayedSend = null) }
-        val targetThreadId = pending.threadId
-        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
-            val result =
-                runCatching {
-                    outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
-                        recipients = listOf(pending.recipient),
-                        body = pending.bodyToSend,
-                        subId = pending.subscriptionId,
-                    )
-                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-            if (result is OutboundSmsResult.Sent) {
-                runCatching {
-                    val resolvedTid =
-                        if (targetThreadId > 0L) {
-                            targetThreadId
-                        } else {
-                            resolveBoundOrLookupThreadId(pending.recipient)
-                        }
-                    clearPersistedDraft(
-                        threadId = resolvedTid,
-                        address = pending.recipient,
-                        cancelActiveDraftJobs = false,
-                    )
-                }
+        sendDelayCoordinator.flushOnExit()
+    }
+
+    private suspend fun flushUnpausedDelayedSendPayloadOnExit(payload: PendingDelayedReplyPayload) {
+        val targetThreadId = payload.threadId
+        val result =
+            runCatching {
+                outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
+                    recipients = listOf(payload.recipient),
+                    body = payload.bodyToSend,
+                    subId = payload.subscriptionId,
+                )
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        if (result is OutboundSmsResult.Sent) {
+            runCatching {
+                val resolvedTid =
+                    if (targetThreadId > 0L) {
+                        targetThreadId
+                    } else {
+                        resolveBoundOrLookupThreadId(payload.recipient)
+                    }
+                clearPersistedDraft(
+                    threadId = resolvedTid,
+                    address = payload.recipient,
+                    cancelActiveDraftJobs = false,
+                )
             }
         }
+    }
+
+    private suspend fun preservePausedDelayedSendDraftOnExit(payload: PendingDelayedReplyPayload) {
+        if (payload.draft.isBlank()) return
+        runCatching {
+            persistReplyDraft(
+                threadId = payload.threadId,
+                address = payload.recipient,
+                draft = payload.draft,
+            )
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     private fun resolveOutboundReplyBody(
