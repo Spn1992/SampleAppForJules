@@ -49,11 +49,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Backup
-import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Schedule
@@ -83,6 +80,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -983,18 +981,36 @@ fun BackupSettingsScreen(
     onDismissStatusMessage: () -> Unit = {},
     onRetryFailedOperation: (() -> Unit)? = null,
 ) {
+    var currentSubScreen by rememberSaveable { mutableStateOf(BackupSubScreen.HUB) }
     val scrollState = rememberScrollState()
+    LaunchedEffect(currentSubScreen) {
+        scrollState.scrollTo(0)
+    }
     LaunchedEffect(state.statusMessage, state.statusKind, state.failedOperation, recoveryAuthError) {
         if (shouldAutoScrollBackupStatusToTop(recoveryAuthError, state)) {
             scrollState.animateScrollTo(0)
         }
     }
 
+    BackHandler(enabled = currentSubScreen != BackupSubScreen.HUB) {
+        currentSubScreen = BackupSubScreen.HUB
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                BackupTopBar(onNavigateBack = onNavigateBack)
+                BackupTopBar(
+                    title = currentSubScreen.titleText(),
+                    showEncryptedSubtitle = currentSubScreen == BackupSubScreen.HUB,
+                    onNavigateBack = {
+                        if (currentSubScreen != BackupSubScreen.HUB) {
+                            currentSubScreen = BackupSubScreen.HUB
+                        } else {
+                            onNavigateBack()
+                        }
+                    },
+                )
             },
         ) { innerPadding ->
             Column(
@@ -1091,95 +1107,119 @@ fun BackupSettingsScreen(
                     )
                 }
 
-                PrimarySafBackupCard(
-                    state = state,
-                    onBackUpNow = onBackUpNow,
-                    onVerifyLatestBackup = onVerifyLatestBackup,
-                    onChangeSafFolder = onChangeSafFolder,
-                )
+                when (currentSubScreen) {
+                    BackupSubScreen.HUB -> {
+                        PrimarySafBackupCard(
+                            state = state,
+                            onBackUpNow = onBackUpNow,
+                            onVerifyLatestBackup = onVerifyLatestBackup,
+                            onChangeSafFolder = onChangeSafFolder,
+                        )
 
-                if (state.recentBackupRuns.isNotEmpty()) {
-                    RecentBackupHistoryCard(
-                        runs = state.recentBackupRuns,
-                    )
-                }
+                        if (state.recentBackupRuns.isNotEmpty()) {
+                            RecentBackupHistoryCard(
+                                runs = state.recentBackupRuns,
+                            )
+                        }
 
-                if (state.isDriveSupportedInFlavor) {
-                    OptionalDriveSyncCard(
-                        state = state,
-                        onToggleDriveSync = onToggleDriveSync,
-                        onSelectDriveScope = onSelectDriveScope,
-                        onReconnectDriveOAuth = onReconnectDriveOAuth,
-                    )
-                }
+                        BackupRestoreCard(
+                            state = state,
+                            onClickRestoreFile = onClickRestoreFile,
+                            onClickRestoreFolder = onClickRestoreFolder,
+                            onClickRestoreDrive = onClickRestoreDrive,
+                        )
 
-                ScheduleAndEncryptionSection(
-                    state = state,
-                    onClickSchedule = onClickSchedule,
-                    onClickRetention = onClickRetention,
-                    onClickSetPassphrase = onClickSetPassphrase,
-                    onClickRecoveryKey = onClickRecoveryKey,
-                    onClickRestoreFile = onClickRestoreFile,
-                    onClickRestoreFolder = onClickRestoreFolder,
-                    onClickRestoreDrive = onClickRestoreDrive,
-                )
+                        val restoreSummary = state.lastRestoreSummary
+                        if (restoreSummary != null) {
+                            RestoreSummaryCard(
+                                summary = restoreSummary,
+                                organizationCounts = state.lastRestoreOrganizationCounts,
+                                simRemappingReport = state.lastRestoreSimRemappingReport,
+                                onDismiss = onDismissRestoreSummary,
+                            )
+                        }
 
-                BackupContentSelectionCard(
-                    selection = state.contentSelection,
-                    onUpdateSelection = onUpdateContentSelection,
-                    preBackupEstimate = state.preBackupEstimate,
-                    isCalculatingEstimate = state.isCalculatingEstimate,
-                    preBackupEstimateError = state.preBackupEstimateError,
-                    onSelectDateRangePreset = onSelectDateRangePreset,
-                    onOpenConversationPicker = onOpenConversationPicker,
-                )
-
-                BackupImportAndPlaintextExportCard(
-                    isImportingXml = state.isImportingXml,
-                    xmlImportProgressLabel = state.xmlImportProgressLabel,
-                    isExportingPlaintext = state.isExportingPlaintext,
-                    plaintextExportProgressLabel = state.plaintextExportProgressLabel,
-                    onClickImportXml = onClickImportXml,
-                    onClickExportPlaintext = onClickExportPlaintext,
-                    onCancelPlaintextExport = onCancelPlaintextExport,
-                )
-
-                if (state.isDriveSupportedInFlavor && state.driveStatus.enabled) {
-                    OutlinedButton(
-                        onClick = onRequestDeleteAllDriveBackups,
-                        enabled = !state.isDeletingDriveBackups && !state.isBackingUp,
-                        shape = MaterialTheme.shapes.medium,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                        colors =
-                            ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error,
-                            ),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN),
-                    ) {
-                        Text(
-                            text =
-                                if (state.isDeletingDriveBackups) {
-                                    stringResource(R.string.backup_deleting_all_cloud_btn)
-                                } else {
-                                    stringResource(R.string.backup_delete_all_cloud_btn)
-                                },
-                            style = MaterialTheme.typography.labelLarge,
+                        BackupHubNavigationSection(
+                            state = state,
+                            onNavigateToSubScreen = { target -> currentSubScreen = target },
                         )
                     }
-                }
 
-                val restoreSummary = state.lastRestoreSummary
-                if (restoreSummary != null) {
-                    RestoreSummaryCard(
-                        summary = restoreSummary,
-                        organizationCounts = state.lastRestoreOrganizationCounts,
-                        simRemappingReport = state.lastRestoreSimRemappingReport,
-                        onDismiss = onDismissRestoreSummary,
-                    )
+                    BackupSubScreen.CLOUD_SYNC_SCHEDULE -> {
+                        if (state.isDriveSupportedInFlavor) {
+                            OptionalDriveSyncCard(
+                                state = state,
+                                onToggleDriveSync = onToggleDriveSync,
+                                onSelectDriveScope = onSelectDriveScope,
+                                onReconnectDriveOAuth = onReconnectDriveOAuth,
+                            )
+                        }
+
+                        BackupScheduleAndRetentionSection(
+                            state = state,
+                            onClickSchedule = onClickSchedule,
+                            onClickRetention = onClickRetention,
+                        )
+
+                        if (state.isDriveSupportedInFlavor && state.driveStatus.enabled) {
+                            OutlinedButton(
+                                onClick = onRequestDeleteAllDriveBackups,
+                                enabled = !state.isDeletingDriveBackups && !state.isBackingUp,
+                                shape = MaterialTheme.shapes.medium,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                colors =
+                                    ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error,
+                                    ),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN),
+                            ) {
+                                Text(
+                                    text =
+                                        if (state.isDeletingDriveBackups) {
+                                            stringResource(R.string.backup_deleting_all_cloud_btn)
+                                        } else {
+                                            stringResource(R.string.backup_delete_all_cloud_btn)
+                                        },
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
+
+                    BackupSubScreen.SECURITY_RECOVERY -> {
+                        BackupSecurityAndRecoverySection(
+                            onClickSetPassphrase = onClickSetPassphrase,
+                            onClickRecoveryKey = onClickRecoveryKey,
+                        )
+                    }
+
+                    BackupSubScreen.CONTENT_SELECTION -> {
+                        BackupContentSelectionCard(
+                            selection = state.contentSelection,
+                            onUpdateSelection = onUpdateContentSelection,
+                            preBackupEstimate = state.preBackupEstimate,
+                            isCalculatingEstimate = state.isCalculatingEstimate,
+                            preBackupEstimateError = state.preBackupEstimateError,
+                            onSelectDateRangePreset = onSelectDateRangePreset,
+                            onOpenConversationPicker = onOpenConversationPicker,
+                        )
+                    }
+
+                    BackupSubScreen.IMPORT_EXPORT -> {
+                        BackupImportAndPlaintextExportCard(
+                            isImportingXml = state.isImportingXml,
+                            xmlImportProgressLabel = state.xmlImportProgressLabel,
+                            isExportingPlaintext = state.isExportingPlaintext,
+                            plaintextExportProgressLabel = state.plaintextExportProgressLabel,
+                            onClickImportXml = onClickImportXml,
+                            onClickExportPlaintext = onClickExportPlaintext,
+                            onCancelPlaintextExport = onCancelPlaintextExport,
+                        )
+                    }
                 }
             }
         }
@@ -1780,37 +1820,48 @@ internal fun BackupScheduleDialog(
 }
 
 @Composable
-private fun BackupTopBar(onNavigateBack: () -> Unit) {
+private fun BackupTopBar(
+    title: String,
+    showEncryptedSubtitle: Boolean,
+    onNavigateBack: () -> Unit,
+) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         ScreenTopBar(
-            title = stringResource(R.string.backup_top_bar_title),
+            title = title,
             titleStyle = MaterialTheme.typography.titleLarge,
             titleColor = MaterialTheme.colorScheme.onSurface,
+            titleTestTag = BackupHubTestTags.TOP_BAR_TITLE,
             onNavigateBack = onNavigateBack,
             backContentDescription = stringResource(R.string.backup_top_bar_back_cd),
+            backButtonTestTag = BackupHubTestTags.TOP_BAR_BACK_BUTTON,
             leadingSpacing = 4.dp,
-            subtitleContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.backup_top_bar_encrypted_subtitle),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-            },
+            subtitleContent =
+                if (showEncryptedSubtitle) {
+                    {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.backup_top_bar_encrypted_subtitle),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
             modifier =
                 Modifier
                     .statusBarsPadding()
@@ -2130,169 +2181,6 @@ private fun DriveScopeRadioRow(
         onClick = onClick,
         modifier = Modifier.testTag(rowTag),
     )
-}
-
-@Composable
-private fun ScheduleAndEncryptionSection(
-    state: BackupSettingsUiState,
-    onClickSchedule: () -> Unit,
-    onClickRetention: () -> Unit,
-    onClickSetPassphrase: () -> Unit,
-    onClickRecoveryKey: () -> Unit,
-    onClickRestoreFile: () -> Unit,
-    onClickRestoreFolder: () -> Unit = {},
-    onClickRestoreDrive: () -> Unit = {},
-) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionHeader(
-            title = stringResource(R.string.backup_schedule_encryption_header),
-            style = MaterialTheme.typography.labelLarge,
-            color = extendedColors.subtleText,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column {
-                val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
-                val locale = LocalLocale.current.platformLocale
-                val resources = LocalResources.current
-                SettingsActionRow(
-                    icon = Icons.Outlined.Schedule,
-                    label =
-                        formatBackupScheduleSummary(
-                            config = state.scheduleConfig,
-                            isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
-                            is24Hour = is24Hour,
-                            locale = locale,
-                            resources = resources,
-                        ),
-                    onClick = onClickSchedule,
-                    testTag = "schedule_row",
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-                SettingsActionRow(
-                    icon = Icons.Outlined.Inventory2,
-                    label = stringResource(R.string.backup_retention_keep_last, state.scheduleConfig.keepLastN),
-                    onClick = onClickRetention,
-                    testTag = "retention_row",
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-                SettingsActionRow(
-                    icon = Icons.Outlined.Lock,
-                    label = stringResource(R.string.backup_set_passphrase_row),
-                    onClick = onClickSetPassphrase,
-                    testTag = "set_passphrase_row",
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-                SettingsActionRow(
-                    icon = Icons.Outlined.Key,
-                    label = stringResource(R.string.backup_view_recovery_key_row),
-                    onClick = onClickRecoveryKey,
-                    testTag = "recovery_key_row",
-                )
-            }
-        }
-
-        Button(
-            onClick = onClickRestoreFile,
-            enabled = !state.isRestoring,
-            shape = MaterialTheme.shapes.medium,
-            colors =
-                ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ),
-            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-            modifier =
-                Modifier
-                    .padding(top = 4.dp)
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("restore_psmsbak_btn"),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Restore,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text =
-                    if (state.isRestoring) {
-                        stringResource(R.string.backup_restoring_archive)
-                    } else {
-                        stringResource(R.string.backup_restore_from_file)
-                    },
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-
-        OutlinedButton(
-            onClick = onClickRestoreFolder,
-            enabled = !state.isRestoring,
-            shape = MaterialTheme.shapes.medium,
-            border = BorderStroke(1.dp, extendedColors.controlBorder),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("restore_saf_folder_btn"),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Folder,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.backup_restore_from_folder),
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-
-        if (state.isDriveSupportedInFlavor) {
-            OutlinedButton(
-                onClick = onClickRestoreDrive,
-                enabled = !state.isRestoring,
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, extendedColors.controlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("restore_drive_btn"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.CloudDownload,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.backup_restore_from_drive),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-
-        if (state.isRestoring) {
-            AccessibleProgressIndicator(
-                contentDescription = stringResource(R.string.backup_restoring_progress_cd),
-                variant = AccessibleProgressIndicatorVariant.Linear,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("restore_progress_indicator"),
-                color = extendedColors.accentForeground,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            )
-        }
-    }
 }
 
 @Composable
@@ -3233,7 +3121,7 @@ private fun formatArchiveSize(
 }
 
 @Composable
-private fun SettingsActionRow(
+internal fun SettingsActionRow(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,

@@ -59,6 +59,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupRetryOperation
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
@@ -247,7 +248,9 @@ class WaveAK5BackupSecurityUxTest {
         }
         composeRule.waitForIdle()
 
-        // Tap Export Plaintext -> opens Vault PIN gate, NOT export dialog
+        // Open Import & unencrypted export sub-screen, then tap Export Plaintext -> opens Vault PIN gate, NOT export dialog
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_IMPORT_EXPORT).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_BTN).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertFalse(viewModel.uiState.value.showPlaintextExportDialog)
@@ -359,6 +362,8 @@ class WaveAK5BackupSecurityUxTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_DIALOG).assertIsDisplayed()
@@ -424,6 +429,8 @@ class WaveAK5BackupSecurityUxTest {
         composeRule.waitForIdle()
 
         val initialFreq = repo.getScheduleConfig().frequency
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("schedule_row").performScrollTo().performClick()
         composeRule.waitForIdle()
 
@@ -508,7 +515,14 @@ class WaveAK5BackupSecurityUxTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("drive_sync_switch").performScrollTo().assertIsToggleable()
+
+        composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CONTENT_SELECTION).performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(BackupWaveU2TestTags.CONTENT_MMS_ATTACHMENTS_SWITCH)
             .performScrollTo()
