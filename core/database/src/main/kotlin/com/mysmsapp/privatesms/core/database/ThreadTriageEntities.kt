@@ -77,6 +77,30 @@ interface ThreadTriageStateDao {
     suspend fun getByThreadKeysMap(threadKeys: List<String>): Map<String, ThreadTriageStateEntity> =
         getByThreadKeys(threadKeys).associateBy { it.threadKey }
 
+    @Query(
+        """
+        SELECT * FROM thread_triage_state
+        WHERE is_muted = 1
+          AND (
+            thread_key IN (:threadKeys)
+            OR thread_key NOT LIKE 'thread:%'
+          )
+        """,
+    )
+    suspend fun getMutedByThreadKeysOrNonThreadRowsChunk(threadKeys: List<String>): List<ThreadTriageStateEntity>
+
+    suspend fun getMutedByThreadKeysOrNonThreadRows(threadKeys: List<String>): List<ThreadTriageStateEntity> {
+        val distinctKeys = threadKeys.distinct()
+        if (distinctKeys.isEmpty()) return emptyList()
+        if (distinctKeys.size <= BATCH_CHUNK_SIZE) {
+            return getMutedByThreadKeysOrNonThreadRowsChunk(distinctKeys)
+        }
+        return distinctKeys
+            .chunked(BATCH_CHUNK_SIZE)
+            .flatMap { chunk -> getMutedByThreadKeysOrNonThreadRowsChunk(chunk) }
+            .distinctBy { it.threadKey }
+    }
+
     @Upsert
     suspend fun upsert(entity: ThreadTriageStateEntity)
 

@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
@@ -452,7 +453,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
         record: VaultedThreadRecord,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
     ): VaultedThreadEntity? {
-        val normalizedKey = record.normalizedAddressKey.trim()
+        val normalizedKey = SenderAddressNormalizer.DEFAULT.normalize(record.normalizedAddressKey)
         if (normalizedKey.isEmpty()) return null
         val targetThreadId =
             resolveThreadIdByNormalizedAddress(normalizedKey)?.takeIf { it > 0L }

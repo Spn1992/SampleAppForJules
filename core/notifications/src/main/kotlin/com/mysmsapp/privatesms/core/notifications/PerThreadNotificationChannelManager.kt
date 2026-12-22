@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
@@ -36,6 +37,12 @@ enum class ChatSnoozeStatus {
     /** A timed snooze window had expired (`snoozeUntil <= nowMillis`) and was cleaned up. */
     EXPIRED_AND_CLEARED,
 }
+
+internal data class ChatSnoozeReconciliationSnapshot(
+    val status: ChatSnoozeStatus,
+    val metadataByKey: Map<String, AppMetadataEntity>,
+    val preferences: List<ConversationNotificationPreferenceEntity>,
+)
 
 /**
  * Manages PII-free dynamic Android [NotificationChannel]s for conversations with custom
@@ -363,7 +370,7 @@ class PerThreadNotificationChannelManager
              *   [ChatSnoozeStatus.EXPIRED_AND_CLEARED].
              * - Otherwise returns [ChatSnoozeStatus.NONE].
              */
-            @Suppress("CyclomaticComplexMethod", "LongParameterList", "ReturnCount")
+            @Suppress("LongParameterList")
             suspend fun reconcileChatSnoozeState(
                 appMetadataDao: AppMetadataDao?,
                 threadTriageStateDao: ThreadTriageStateDao?,
@@ -371,90 +378,55 @@ class PerThreadNotificationChannelManager
                 threadId: Long?,
                 sender: String?,
                 nowMillis: Long = System.currentTimeMillis(),
-            ): ChatSnoozeStatus {
-                val snoozeKeys = candidateSnoozeMetadataKeys(threadId = threadId, sender = sender)
-                val candidateKeys = candidateThreadKeys(threadId = threadId, sender = sender)
-                if (snoozeKeys.isEmpty() && candidateKeys.isEmpty()) return ChatSnoozeStatus.NONE
-
-                var hasActiveSnooze = false
-                val expiredKeys = mutableListOf<String>()
-                if (appMetadataDao != null && snoozeKeys.isNotEmpty()) {
-                    val entitiesByKey =
-                        runCatching {
-                            appMetadataDao.getByKeys(snoozeKeys).associateBy { it.metadataKey }
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrDefault(emptyMap())
-                    for (key in snoozeKeys) {
-                        val storedUntil =
-                            entitiesByKey[key]
-                                ?.metadataValue
-                                ?.trim()
-                                ?.toLongOrNull()
-                                ?: continue
-                        if (storedUntil > nowMillis) {
-                            hasActiveSnooze = true
-                        } else {
-                            expiredKeys.add(key)
-                        }
-                    }
-                }
-                val (hasActiveTimedPref, hasExpiredTimedPref) =
-                    inspectTimedPreferenceState(
-                        dao = conversationNotificationPreferenceDao,
-                        candidateKeys = candidateKeys,
-                        nowMillis = nowMillis,
-                    )
-                if (hasActiveSnooze || hasActiveTimedPref) {
-                    return ChatSnoozeStatus.ACTIVE
-                }
-                if (expiredKeys.isEmpty() && !hasExpiredTimedPref) {
-                    return ChatSnoozeStatus.NONE
-                }
-
-                for (expiredKey in expiredKeys) {
-                    runCatching { appMetadataDao?.deleteByKey(expiredKey) }
-                        .onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }
-                }
-                clearLeakedSnoozeMuteState(
+            ): ChatSnoozeStatus =
+                reconcileChatSnoozeStateWithSnapshot(
+                    appMetadataDao = appMetadataDao,
                     threadTriageStateDao = threadTriageStateDao,
                     conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
                     threadId = threadId,
                     sender = sender,
                     nowMillis = nowMillis,
+                ).status
+
+            @Suppress("LongParameterList")
+            internal suspend fun reconcileChatSnoozeStateWithSnapshot(
+                appMetadataDao: AppMetadataDao?,
+                threadTriageStateDao: ThreadTriageStateDao?,
+                conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
+                threadId: Long?,
+                sender: String?,
+                nowMillis: Long = System.currentTimeMillis(),
+                additionalMetadataKeys: List<String> = emptyList(),
+            ): ChatSnoozeReconciliationSnapshot =
+                executeChatSnoozeReconciliation(
+                    appMetadataDao = appMetadataDao,
+                    threadTriageStateDao = threadTriageStateDao,
+                    conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+                    threadId = threadId,
+                    sender = sender,
+                    nowMillis = nowMillis,
+                    additionalMetadataKeys = additionalMetadataKeys,
+                    clearLeakedMuteState = { preloadedPrefs ->
+                        clearLeakedSnoozeMuteState(
+                            threadTriageStateDao = threadTriageStateDao,
+                            conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+                            threadId = threadId,
+                            sender = sender,
+                            nowMillis = nowMillis,
+                            preloadedPrefs = preloadedPrefs,
+                        )
+                    },
                 )
-                return ChatSnoozeStatus.EXPIRED_AND_CLEARED
-            }
 
-            private suspend fun inspectTimedPreferenceState(
-                dao: ConversationNotificationPreferenceDao?,
-                candidateKeys: List<String>,
-                nowMillis: Long,
-            ): Pair<Boolean, Boolean> {
-                if (dao == null || candidateKeys.isEmpty()) return false to false
-                val prefs =
-                    runCatching { dao.getByThreadKeys(candidateKeys) }
-                        .onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrDefault(emptyList())
-                var hasActive = false
-                var hasExpired = false
-                for (pref in prefs) {
-                    val until = pref.mutedUntilEpochMillis ?: continue
-                    if (until > nowMillis) hasActive = true else hasExpired = true
-                }
-                return hasActive to hasExpired
-            }
-
+            @Suppress("LongParameterList")
             private suspend fun clearLeakedSnoozeMuteState(
                 threadTriageStateDao: ThreadTriageStateDao?,
                 conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
                 threadId: Long?,
                 sender: String?,
                 nowMillis: Long,
-            ) {
+                preloadedPrefs: List<ConversationNotificationPreferenceEntity>,
+            ): List<ConversationNotificationPreferenceEntity> {
                 val candidateKeys = candidateThreadKeys(threadId = threadId, sender = sender)
                 if (threadTriageStateDao != null) {
                     clearLeakedTriageMuteState(
@@ -464,12 +436,14 @@ class PerThreadNotificationChannelManager
                         nowMillis = nowMillis,
                     )
                 }
-                if (conversationNotificationPreferenceDao != null && candidateKeys.isNotEmpty()) {
+                return if (conversationNotificationPreferenceDao != null && preloadedPrefs.isNotEmpty()) {
                     clearLeakedPreferenceMuteState(
                         conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
-                        candidateKeys = candidateKeys,
+                        prefs = preloadedPrefs,
                         nowMillis = nowMillis,
                     )
+                } else {
+                    preloadedPrefs
                 }
             }
 
@@ -518,17 +492,14 @@ class PerThreadNotificationChannelManager
 
             private suspend fun clearLeakedPreferenceMuteState(
                 conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
-                candidateKeys: List<String>,
+                prefs: List<ConversationNotificationPreferenceEntity>,
                 nowMillis: Long,
-            ) {
-                val prefs =
-                    runCatching { conversationNotificationPreferenceDao.getByThreadKeys(candidateKeys) }
-                        .onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrDefault(emptyList())
+            ): List<ConversationNotificationPreferenceEntity> {
+                val updatedPrefs = ArrayList<ConversationNotificationPreferenceEntity>(prefs.size)
                 for (pref in prefs) {
                     val hasExpiredTimedMute = pref.isTimedMuteExpired(nowMillis)
                     if (!hasExpiredTimedMute && resolveEffectiveAlertLevel(pref) != ConversationAlertLevel.MUTED && !pref.isMuted) {
+                        updatedPrefs += pref
                         continue
                     }
                     val updatedAlertLevel =
@@ -537,19 +508,22 @@ class PerThreadNotificationChannelManager
                         } else {
                             pref.alertLevel
                         }
-                    runCatching {
-                        conversationNotificationPreferenceDao.upsert(
-                            pref.copy(
-                                isMuted = false,
-                                alertLevel = updatedAlertLevel,
-                                mutedUntilEpochMillis = null,
-                                updatedAtEpochMillis = nowMillis,
-                            ),
+                    val clearedPref =
+                        pref.copy(
+                            isMuted = false,
+                            alertLevel = updatedAlertLevel,
+                            mutedUntilEpochMillis = null,
+                            updatedAtEpochMillis = nowMillis,
                         )
-                    }.onFailure { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                    }
+                    val succeeded =
+                        runCatching {
+                            conversationNotificationPreferenceDao.upsert(clearedPref)
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.isSuccess
+                    updatedPrefs += if (succeeded) clearedPref else pref
                 }
+                return updatedPrefs
             }
 
             /**
@@ -740,3 +714,132 @@ class PerThreadNotificationChannelManager
             }
         }
     }
+
+@Suppress("LongParameterList", "ReturnCount")
+private suspend fun executeChatSnoozeReconciliation(
+    appMetadataDao: AppMetadataDao?,
+    threadTriageStateDao: ThreadTriageStateDao?,
+    conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
+    threadId: Long?,
+    sender: String?,
+    nowMillis: Long,
+    additionalMetadataKeys: List<String>,
+    clearLeakedMuteState: suspend (
+        List<ConversationNotificationPreferenceEntity>,
+    ) -> List<ConversationNotificationPreferenceEntity>,
+): ChatSnoozeReconciliationSnapshot {
+    val snoozeKeys = PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(threadId, sender)
+    val candidateKeys = PerThreadNotificationChannelManager.candidateThreadKeys(threadId, sender)
+    val combinedKeys = if (additionalMetadataKeys.isEmpty()) snoozeKeys else (snoozeKeys + additionalMetadataKeys).distinct()
+    if (combinedKeys.isEmpty() && candidateKeys.isEmpty()) {
+        return ChatSnoozeReconciliationSnapshot(
+            status = ChatSnoozeStatus.NONE,
+            metadataByKey = emptyMap(),
+            preferences = emptyList(),
+        )
+    }
+
+    val metadataByKey = loadSnoozeMetadataByKey(appMetadataDao, combinedKeys)
+    val (hasActiveSnooze, expiredKeys) = inspectSnoozeMetadata(snoozeKeys, metadataByKey, nowMillis)
+    if (hasActiveSnooze) {
+        return ChatSnoozeReconciliationSnapshot(
+            status = ChatSnoozeStatus.ACTIVE,
+            metadataByKey = metadataByKey,
+            preferences = emptyList(),
+        )
+    }
+
+    val loadedPrefs = loadNotificationPreferences(conversationNotificationPreferenceDao, candidateKeys)
+    val (hasActiveTimedPref, hasExpiredTimedPref) = inspectTimedPreferenceState(loadedPrefs, nowMillis)
+    if (hasActiveTimedPref) {
+        return ChatSnoozeReconciliationSnapshot(
+            status = ChatSnoozeStatus.ACTIVE,
+            metadataByKey = metadataByKey,
+            preferences = loadedPrefs,
+        )
+    }
+    if (expiredKeys.isEmpty() && !hasExpiredTimedPref) {
+        return ChatSnoozeReconciliationSnapshot(
+            status = ChatSnoozeStatus.NONE,
+            metadataByKey = metadataByKey,
+            preferences = loadedPrefs,
+        )
+    }
+
+    deleteExpiredSnoozeKeys(appMetadataDao, expiredKeys)
+    val updatedPrefs =
+        if (threadTriageStateDao != null || conversationNotificationPreferenceDao != null) {
+            clearLeakedMuteState(loadedPrefs)
+        } else {
+            loadedPrefs
+        }
+    return ChatSnoozeReconciliationSnapshot(
+        status = ChatSnoozeStatus.EXPIRED_AND_CLEARED,
+        metadataByKey = metadataByKey,
+        preferences = updatedPrefs,
+    )
+}
+
+private suspend fun loadSnoozeMetadataByKey(
+    appMetadataDao: AppMetadataDao?,
+    keys: List<String>,
+): Map<String, AppMetadataEntity> {
+    if (appMetadataDao == null || keys.isEmpty()) return emptyMap()
+    return runCatching {
+        appMetadataDao.getByKeys(keys).associateBy { it.metadataKey }
+    }.onFailure { throwable ->
+        if (throwable is CancellationException) throw throwable
+    }.getOrDefault(emptyMap())
+}
+
+private fun inspectSnoozeMetadata(
+    snoozeKeys: List<String>,
+    metadataByKey: Map<String, AppMetadataEntity>,
+    nowMillis: Long,
+): Pair<Boolean, List<String>> {
+    if (snoozeKeys.isEmpty() || metadataByKey.isEmpty()) return false to emptyList()
+    var hasActive = false
+    val expiredKeys = mutableListOf<String>()
+    for (key in snoozeKeys) {
+        val storedUntil = metadataByKey[key]?.metadataValue?.trim()?.toLongOrNull() ?: continue
+        if (storedUntil > nowMillis) hasActive = true else expiredKeys.add(key)
+    }
+    return hasActive to expiredKeys
+}
+
+private suspend fun loadNotificationPreferences(
+    dao: ConversationNotificationPreferenceDao?,
+    candidateKeys: List<String>,
+): List<ConversationNotificationPreferenceEntity> {
+    if (dao == null || candidateKeys.isEmpty()) return emptyList()
+    return runCatching { dao.getByThreadKeys(candidateKeys) }
+        .onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrDefault(emptyList())
+}
+
+private fun inspectTimedPreferenceState(
+    prefs: List<ConversationNotificationPreferenceEntity>,
+    nowMillis: Long,
+): Pair<Boolean, Boolean> {
+    if (prefs.isEmpty()) return false to false
+    var hasActive = false
+    var hasExpired = false
+    for (pref in prefs) {
+        val until = pref.mutedUntilEpochMillis ?: continue
+        if (until > nowMillis) hasActive = true else hasExpired = true
+    }
+    return hasActive to hasExpired
+}
+
+private suspend fun deleteExpiredSnoozeKeys(
+    appMetadataDao: AppMetadataDao?,
+    expiredKeys: List<String>,
+) {
+    for (expiredKey in expiredKeys) {
+        runCatching { appMetadataDao?.deleteByKey(expiredKey) }
+            .onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }
+    }
+}

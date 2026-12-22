@@ -148,7 +148,7 @@ class CoreNotificationsLoopFindingsRegressionTest {
             )
             val getAllCalls = AtomicInteger(0)
             val getByKeyCalls = AtomicInteger(0)
-            val getMutedCalls = AtomicInteger(0)
+            val batchedTriageCalls = AtomicInteger(0)
             val spyTriageDao =
                 object : ThreadTriageStateDao by realTriageDao {
                     override suspend fun getAll(): List<ThreadTriageStateEntity> {
@@ -161,9 +161,14 @@ class CoreNotificationsLoopFindingsRegressionTest {
                         return realTriageDao.getByThreadKey(threadKey)
                     }
 
-                    override suspend fun getMutedStates(): List<ThreadTriageStateEntity> {
-                        getMutedCalls.incrementAndGet()
-                        return realTriageDao.getMutedStates()
+                    override suspend fun getByThreadKeys(threadKeys: List<String>): List<ThreadTriageStateEntity> {
+                        batchedTriageCalls.incrementAndGet()
+                        return realTriageDao.getByThreadKeys(threadKeys)
+                    }
+
+                    override suspend fun getMutedByThreadKeysOrNonThreadRows(threadKeys: List<String>): List<ThreadTriageStateEntity> {
+                        batchedTriageCalls.incrementAndGet()
+                        return realTriageDao.getMutedByThreadKeysOrNonThreadRows(threadKeys)
                     }
                 }
 
@@ -174,7 +179,7 @@ class CoreNotificationsLoopFindingsRegressionTest {
                     blockRuleDao = null,
                 )
 
-            // 1) Canonical muted sender is blocked via point lookup getByThreadKey() without calling getAll()
+            // 1) Canonical muted sender is blocked via single batched lookup without calling getAll() or getByThreadKey()
             val canonicalMutedPermitted =
                 filter.shouldPostIncomingNotification(
                     threadId = 55L,
@@ -184,9 +189,10 @@ class CoreNotificationsLoopFindingsRegressionTest {
                 )
             assertFalse(canonicalMutedPermitted)
             assertEquals(0, getAllCalls.get())
-            assertTrue(getByKeyCalls.get() >= 1)
+            assertEquals(0, getByKeyCalls.get())
+            assertEquals(1, batchedTriageCalls.get())
 
-            // 2) Non-canonical muted sender falls back to getMutedStates() (not getAll())
+            // 2) Non-canonical muted sender is also matched in a single batched lookup (not getAll())
             val fallbackMutedPermitted =
                 filter.shouldPostIncomingNotification(
                     threadId = 57L,
@@ -196,11 +202,12 @@ class CoreNotificationsLoopFindingsRegressionTest {
                 )
             assertFalse(fallbackMutedPermitted)
             assertEquals(0, getAllCalls.get())
-            assertTrue(getMutedCalls.get() >= 1)
+            assertEquals(0, getByKeyCalls.get())
+            assertEquals(2, batchedTriageCalls.get())
 
             // 3) When privacyFilterPreVerified = true, dispatcher must NOT re-run the filter
             val getByKeyBeforeDispatch = getByKeyCalls.get()
-            val getMutedBeforeDispatch = getMutedCalls.get()
+            val batchedBeforeDispatch = batchedTriageCalls.get()
             val dispatcher =
                 AndroidSmsNotificationDispatcher(
                     context = context,
@@ -215,7 +222,7 @@ class CoreNotificationsLoopFindingsRegressionTest {
                 routingOptions = IncomingNotificationRoutingOptions(privacyFilterPreVerified = true),
             )
             assertEquals(getByKeyBeforeDispatch, getByKeyCalls.get())
-            assertEquals(getMutedBeforeDispatch, getMutedCalls.get())
+            assertEquals(batchedBeforeDispatch, batchedTriageCalls.get())
             assertEquals(0, getAllCalls.get())
         }
 

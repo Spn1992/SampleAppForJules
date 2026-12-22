@@ -232,12 +232,13 @@ class AwayModeAutoReplyEvaluator private constructor(
         threadId: Long?,
         normalizedSender: String,
     ): Boolean {
-        val dao = vaultTrashDaoProvider?.let { runCatchingNonCancellation { it() }.getOrNull() } ?: return false
+        val provider = vaultTrashDaoProvider ?: return false
         return runCatchingNonCancellation {
-            val threadVaulted = threadId != null && threadId > 0L && dao.getVaultedThread(threadId) != null
-            if (threadVaulted) return@runCatchingNonCancellation true
-            normalizedSender.isNotEmpty() &&
-                dao.getAllVaultedThreads().any { it.normalizedAddressKey == normalizedSender }
+            val dao = provider() ?: return@runCatchingNonCancellation false
+            dao.isThreadOrNormalizedAddressVaulted(
+                threadId = threadId,
+                normalizedAddressKey = normalizedSender,
+            )
         }.getOrDefault(true)
     }
 
