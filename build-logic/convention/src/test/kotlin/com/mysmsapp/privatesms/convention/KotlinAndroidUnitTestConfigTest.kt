@@ -133,7 +133,27 @@ class KotlinAndroidUnitTestConfigTest {
     @Test
     fun `module-specific testOptions overrides in feature-backup and core-security remain intact`() {
         val backupBuild = File(repoRoot, "feature/backup/build.gradle.kts").readText()
-        assertTrue(backupBuild.contains("test.forkEvery = 1L"), "feature/backup must preserve forkEvery = 1L")
+        assertTrue(
+            Regex("""providers\s*\.\s*gradleProperty\(\s*"privatesms\.backup\.unitTest\.forkEvery"\s*\)""")
+                .containsMatchIn(backupBuild),
+            "feature/backup must read privatesms.backup.unitTest.forkEvery via configuration-cache-safe providers.gradleProperty",
+        )
+        val boundedRangeMatch =
+            Regex("""in\s+1L\.\.(\d+)L""").find(backupBuild)
+                ?: error("feature/backup must bound privatesms.backup.unitTest.forkEvery within an explicit 1L..NL range")
+        val defaultForkMatch =
+            Regex("""\?:\s*(\d+)L""").find(backupBuild)
+                ?: error("feature/backup must define an explicit positive default forkEvery value")
+        val maxForkCap = boundedRangeMatch.groupValues[1].toLong()
+        val defaultFork = defaultForkMatch.groupValues[1].toLong()
+        assertTrue(
+            maxForkCap in 1L..5L && defaultFork in 1L..maxForkCap,
+            "feature/backup forkEvery default ($defaultFork) and cap ($maxForkCap) must stay within 1L..5L",
+        )
+        assertTrue(
+            backupBuild.contains("test.forkEvery = backupUnitTestForkEvery"),
+            "feature/backup must assign the bounded backupUnitTestForkEvery to test.forkEvery",
+        )
         assertTrue(backupBuild.contains("test.maxHeapSize = \"256m\""), "feature/backup must preserve maxHeapSize = \"256m\"")
 
         val securityBuild = File(repoRoot, "core/security/build.gradle.kts").readText()

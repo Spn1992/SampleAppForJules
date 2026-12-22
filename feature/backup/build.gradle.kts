@@ -36,10 +36,19 @@ android {
         }
     }
 
+    val backupUnitTestForkEvery =
+        providers
+            .gradleProperty("privatesms.backup.unitTest.forkEvery")
+            .orNull
+            ?.trim()
+            ?.toLongOrNull()
+            ?.takeIf { it in 1L..5L }
+            ?: 5L
+
     testOptions {
         unitTests.all { test ->
             test.maxHeapSize = "256m"
-            test.forkEvery = 1L
+            test.forkEvery = backupUnitTestForkEvery
         }
     }
 
