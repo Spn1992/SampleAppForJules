@@ -31,6 +31,8 @@ import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PinnedMessageDao
+import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.ReminderDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
@@ -218,6 +220,7 @@ class LiveConversationViewModel(
     private val threadSearchMaxIndexedPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_INDEXED_PAGES,
     private val threadSearchMaxTelephonyPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_TELEPHONY_SCAN_PAGES,
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
+    private val pinnedMessageDao: PinnedMessageDao? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -250,6 +253,7 @@ class LiveConversationViewModel(
         boundedMessageQueryDao: BoundedMessageQueryDao,
         trustedSenderDao: TrustedSenderDao,
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
+        pinnedMessageDao: PinnedMessageDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -281,12 +285,14 @@ class LiveConversationViewModel(
         trustedSenderDao = trustedSenderDao,
         threadSearchDebounceMs = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
+        pinnedMessageDao = pinnedMessageDao,
     )
 
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null
     private var mmsTransferJob: Job? = null
     private var starredObserveJob: Job? = null
+    private var pinnedObserveJob: Job? = null
     private var scheduledObserveJob: Job? = null
     private var draftSaveJob: Job? = null
     private var subjectDraftSaveJob: Job? = null
@@ -394,6 +400,11 @@ class LiveConversationViewModel(
                     updateRecurrenceRule = updateRecurrenceRule,
                 )
             },
+            onTogglePinMessage = { message -> togglePinMessage(message) },
+            onUnpinMessage = { unpinMessage() },
+            onJumpToPinnedMessage = { jumpToPinnedMessage() },
+            onJumpToDateEpochDay = { epochDay -> jumpToDateEpochDay(epochDay) },
+            onDismissDateJumpStatus = { dismissDateJumpStatus() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -727,6 +738,7 @@ class LiveConversationViewModel(
         smsChangesJob?.cancel()
         mmsTransferJob?.cancel()
         starredObserveJob?.cancel()
+        pinnedObserveJob?.cancel()
         scheduledObserveJob?.cancel()
         draftSaveJob?.cancel()
         loadOlderJob?.cancel()
@@ -829,6 +841,10 @@ class LiveConversationViewModel(
             showIphoneReactionsAsEmoji = true,
             activeUnansweredNudge = null,
             customGroupName = null,
+            pinnedMessage = null,
+            dateJumpStatusMessage = null,
+            isDateJumpLoadCapped = false,
+            highlightJumpNonce = 0,
         )
 
     private suspend fun runInitialThreadBind(
@@ -875,6 +891,7 @@ class LiveConversationViewModel(
         lastThreadSignature = preLoadSignature
 
         launchPostBindRestorers(resolvedThreadId, normalized, generation)
+        observePinnedMessage(resolvedThreadId, generation)
         observePendingScheduledMessages(resolvedThreadId, normalized, generation)
         initialBindCompleted = true
         val shouldMarkReadNow = allowMarkAsReadForBind
@@ -969,6 +986,42 @@ class LiveConversationViewModel(
                         }
                 }
         }
+    }
+
+    private fun observePinnedMessage(
+        resolvedThreadId: Long,
+        expectedGeneration: Long,
+    ) {
+        val dao = pinnedMessageDao ?: return
+        pinnedObserveJob?.cancel()
+        if (resolvedThreadId <= 0L) {
+            _uiState.update { it.copy(pinnedMessage = null) }
+            return
+        }
+        pinnedObserveJob =
+            viewModelScope.launch {
+                dao
+                    .observePinnedMessage(resolvedThreadId)
+                    .map { entity -> entity?.toUiModel() }
+                    .flowOn(ioDispatcher)
+                    .distinctUntilChanged()
+                    .collect { pinnedUiModel ->
+                        if (bindGeneration.get() != expectedGeneration) return@collect
+                        val shouldClearMissing =
+                            pinnedUiModel != null &&
+                                !hasMoreOlderMessages &&
+                                loadedThreadRecords.isNotEmpty() &&
+                                !hasLoadedRecordWithId(loadedThreadRecords, pinnedUiModel.messageId)
+                        if (shouldClearMissing) {
+                            _uiState.update { it.copy(pinnedMessage = null) }
+                            viewModelScope.launch(ioDispatcher) {
+                                dao.unpinIfMatches(resolvedThreadId, pinnedUiModel.messageId)
+                            }
+                        } else {
+                            _uiState.update { it.copy(pinnedMessage = pinnedUiModel) }
+                        }
+                    }
+            }
     }
 
     private fun observePendingScheduledMessages(
@@ -1486,6 +1539,7 @@ class LiveConversationViewModel(
                 recomputeThreadSearchState(current, evaluated)
             val evaluatedNudge =
                 resolveActiveUnansweredNudgeForLoadedThread(current, resolvedSender, evaluated, outboundMeta)
+            val resolvedPinnedMessage = resolvePinnedMessageAfterLoad(current.pinnedMessage, evaluated, hasMoreOlder)
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
                 contactDisplayName = resolvedContact?.displayName,
@@ -1501,6 +1555,7 @@ class LiveConversationViewModel(
                 selectedMessageId = selected?.sms?.messageId,
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
                 highlightedMessageId = nextHighlightedId,
+                pinnedMessage = resolvedPinnedMessage,
                 activeUnansweredNudge = evaluatedNudge,
                 hasMoreOlderMessages = hasMoreOlder,
                 isLoadingOlderMessages = isLoadingOlder,
@@ -3543,6 +3598,376 @@ class LiveConversationViewModel(
         return accumulated to moreOlder
     }
 
+    private suspend fun loadPagesUntilDateCovered(
+        startOfDayEpochMillis: Long,
+        targetThreadId: Long,
+        targetSender: String,
+        initialRecords: List<ThreadSmsRecord>,
+        initialHasMoreOlder: Boolean,
+    ): Pair<List<ThreadSmsRecord>, Boolean> {
+        var accumulated = initialRecords
+        var moreOlder = initialHasMoreOlder
+        var pagesLoaded = 0
+        while (moreOlder) {
+            val oldest = accumulated.firstOrNull() ?: break
+            if (oldest.timestampEpochMs < startOfDayEpochMillis) break
+            if (pagesLoaded >= MAX_SEARCH_JUMP_PAGES || accumulated.size >= MAX_IN_MEMORY_SEARCH_RECORDS) break
+            val oldestCursor = oldest.toCursor()
+            val olderPage =
+                telephonyThreadRepository.loadMessagesPageForThread(
+                    threadId = targetThreadId,
+                    fallbackAddress = targetSender,
+                    beforeTimestampEpochMs = oldestCursor.timestampEpochMs,
+                    pageSize = initialPageSize,
+                    beforeCursor = oldestCursor,
+                )
+            pagesLoaded++
+            if (olderPage.records.isEmpty()) {
+                moreOlder = false
+                break
+            }
+            val nextMerged = mergeRecordsChronologically(olderPage.records, accumulated)
+            if (nextMerged.size == accumulated.size) {
+                moreOlder = false
+                break
+            }
+            accumulated = nextMerged
+            moreOlder = olderPage.hasMoreOlder
+        }
+        return accumulated to moreOlder
+    }
+
+    fun togglePinMessage(message: EvaluatedSmsMessage) {
+        val currentPinned = _uiState.value.pinnedMessage
+        if (currentPinned?.messageId == message.sms.messageId) {
+            unpinMessage()
+            return
+        }
+        val attachmentFallback = resolveText(R.string.inbox_pinned_attachment_fallback, "Attachment")
+        val preview = buildPinnedMessagePreview(message.sms.body, attachmentFallback)
+        val pinnedUiModel =
+            PinnedConversationMessageUiModel(
+                messageId = message.sms.messageId,
+                previewText = preview,
+                messageTimestampEpochMillis = message.sms.timestampEpochMs,
+            )
+        val feedback = resolveText(R.string.inbox_feedback_message_pinned, "Message pinned")
+        _uiState.update { current ->
+            current.copy(
+                pinnedMessage = pinnedUiModel,
+                activeSheetMode = ActiveSheetMode.NONE,
+                actionFeedbackMessage = feedback,
+            )
+        }
+        val dao = pinnedMessageDao ?: return
+        val threadId = boundThreadId
+        if (threadId <= 0L) return
+        val entity =
+            PinnedMessageEntity(
+                threadId = threadId,
+                messageId = message.sms.messageId,
+                previewText = preview,
+                messageTimestampEpochMillis = message.sms.timestampEpochMs,
+                pinnedAtEpochMillis = System.currentTimeMillis(),
+            )
+        viewModelScope.launch(ioDispatcher) {
+            dao.pinMessage(entity)
+        }
+    }
+
+    fun unpinMessage() {
+        val feedback = resolveText(R.string.inbox_feedback_message_unpinned, "Message unpinned")
+        _uiState.update { current ->
+            current.copy(
+                pinnedMessage = null,
+                activeSheetMode =
+                    if (current.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR) {
+                        ActiveSheetMode.NONE
+                    } else {
+                        current.activeSheetMode
+                    },
+                actionFeedbackMessage = feedback,
+            )
+        }
+        val dao = pinnedMessageDao ?: return
+        val threadId = boundThreadId
+        if (threadId <= 0L) return
+        viewModelScope.launch(ioDispatcher) {
+            dao.unpinThread(threadId)
+        }
+    }
+
+    fun jumpToPinnedMessage() {
+        val pinned = _uiState.value.pinnedMessage ?: return
+        val targetId = pinned.messageId
+        if (hasLoadedRecordWithId(loadedThreadRecords, targetId)) {
+            highlightJumpTarget(targetId)
+            return
+        }
+        if (!hasMoreOlderMessages) {
+            clearMissingPinnedMessage(targetId)
+            return
+        }
+        launchPaginatedPinnedJump(targetId)
+    }
+
+    private fun launchPaginatedPinnedJump(targetId: String) {
+        val expectedGeneration = bindGeneration.get()
+        val targetThreadId = boundThreadId
+        val targetSender = boundSenderAddress.orEmpty()
+        searchJumpJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isLoadingOlderMessages = true,
+                dateJumpStatusMessage = null,
+                isDateJumpLoadCapped = false,
+            )
+        }
+        searchJumpJob =
+            viewModelScope.launch {
+                val (updatedRecords, remainingMoreOlder) =
+                    withContext(ioDispatcher) {
+                        loadPagesUntilMatchFound(
+                            targetMessageId = targetId,
+                            targetThreadId = targetThreadId,
+                            targetSender = targetSender,
+                            initialRecords = loadedThreadRecords,
+                            initialHasMoreOlder = hasMoreOlderMessages,
+                        )
+                    }
+                if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
+                    return@launch
+                }
+                loadedThreadRecords = updatedRecords
+                hasMoreOlderMessages = remainingMoreOlder
+                applyLoadedThreadRecords(
+                    threadRecords = updatedRecords,
+                    senderAddress = targetSender,
+                    hasMoreOlder = remainingMoreOlder,
+                    isLoadingOlder = false,
+                    expectedGeneration = expectedGeneration,
+                )
+                applyPinnedJumpLoadResult(targetId, updatedRecords, remainingMoreOlder)
+            }
+    }
+
+    private fun applyPinnedJumpLoadResult(
+        targetId: String,
+        updatedRecords: List<ThreadSmsRecord>,
+        remainingMoreOlder: Boolean,
+    ) {
+        val targetNowLoaded = hasLoadedRecordWithId(updatedRecords, targetId)
+        when {
+            targetNowLoaded -> highlightJumpTarget(targetId)
+            !remainingMoreOlder -> clearMissingPinnedMessage(targetId)
+            else -> {
+                val cappedText =
+                    resolveText(
+                        R.string.inbox_pinned_jump_capped,
+                        "Pinned message is older than loaded history. Load older messages to jump to it.",
+                    )
+                _uiState.update { current ->
+                    current.copy(
+                        dateJumpStatusMessage = cappedText,
+                        isDateJumpLoadCapped = true,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun highlightJumpTarget(targetId: String) {
+        _uiState.update { current ->
+            current.copy(
+                highlightedMessageId = targetId,
+                highlightJumpNonce = current.highlightJumpNonce + 1,
+                dateJumpStatusMessage = null,
+                isDateJumpLoadCapped = false,
+            )
+        }
+    }
+
+    private fun resolvePinnedMessageAfterLoad(
+        currentPinned: PinnedConversationMessageUiModel?,
+        evaluated: List<EvaluatedSmsMessage>,
+        hasMoreOlder: Boolean,
+    ): PinnedConversationMessageUiModel? {
+        val stalePinnedId =
+            currentPinned
+                ?.takeIf { pin ->
+                    !hasMoreOlder && evaluated.none { it.sms.messageId == pin.messageId }
+                }?.messageId
+        if (stalePinnedId != null) {
+            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = stalePinnedId)
+            return null
+        }
+        return currentPinned
+    }
+
+    fun jumpToDateEpochDay(
+        epochDay: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ) {
+        val startOfDayEpochMillis =
+            LocalDate
+                .ofEpochDay(epochDay)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val oldestLoadedTs = loadedThreadRecords.firstOrNull()?.timestampEpochMs
+        val needsPagination =
+            hasMoreOlderMessages && (oldestLoadedTs == null || oldestLoadedTs >= startOfDayEpochMillis)
+        if (!needsPagination) {
+            applyDateJumpResult(
+                epochDay = epochDay,
+                zoneId = zoneId,
+                startOfDayEpochMillis = startOfDayEpochMillis,
+                remainingMoreOlder = hasMoreOlderMessages,
+            )
+            return
+        }
+        launchPaginatedDateJump(epochDay, zoneId, startOfDayEpochMillis)
+    }
+
+    private fun launchPaginatedDateJump(
+        epochDay: Long,
+        zoneId: ZoneId,
+        startOfDayEpochMillis: Long,
+    ) {
+        val expectedGeneration = bindGeneration.get()
+        val targetThreadId = boundThreadId
+        val targetSender = boundSenderAddress.orEmpty()
+        searchJumpJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isLoadingOlderMessages = true,
+                dateJumpStatusMessage = null,
+                isDateJumpLoadCapped = false,
+            )
+        }
+        searchJumpJob =
+            viewModelScope.launch {
+                val (updatedRecords, remainingMoreOlder) =
+                    withContext(ioDispatcher) {
+                        loadPagesUntilDateCovered(
+                            startOfDayEpochMillis = startOfDayEpochMillis,
+                            targetThreadId = targetThreadId,
+                            targetSender = targetSender,
+                            initialRecords = loadedThreadRecords,
+                            initialHasMoreOlder = hasMoreOlderMessages,
+                        )
+                    }
+                if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
+                    return@launch
+                }
+                loadedThreadRecords = updatedRecords
+                hasMoreOlderMessages = remainingMoreOlder
+                applyLoadedThreadRecords(
+                    threadRecords = updatedRecords,
+                    senderAddress = targetSender,
+                    hasMoreOlder = remainingMoreOlder,
+                    isLoadingOlder = false,
+                    expectedGeneration = expectedGeneration,
+                )
+                applyDateJumpResult(
+                    epochDay = epochDay,
+                    zoneId = zoneId,
+                    startOfDayEpochMillis = startOfDayEpochMillis,
+                    remainingMoreOlder = remainingMoreOlder,
+                )
+            }
+    }
+
+    fun dismissDateJumpStatus() {
+        _uiState.update { it.copy(dateJumpStatusMessage = null, isDateJumpLoadCapped = false) }
+    }
+
+    private fun applyDateJumpResult(
+        epochDay: Long,
+        zoneId: ZoneId,
+        startOfDayEpochMillis: Long,
+        remainingMoreOlder: Boolean,
+    ) {
+        val currentMessages = _uiState.value.messages
+        val matchedId = resolveMessageIdForDateJump(currentMessages, epochDay, zoneId)
+        val oldestLoadedTs = loadedThreadRecords.firstOrNull()?.timestampEpochMs
+        val cappedBeforeDay =
+            remainingMoreOlder && (oldestLoadedTs == null || oldestLoadedTs >= startOfDayEpochMillis)
+        when {
+            cappedBeforeDay -> {
+                val cappedText =
+                    resolveText(
+                        R.string.inbox_date_jump_capped,
+                        "Selected date is older than loaded history. Load older messages to jump further back.",
+                    )
+                _uiState.update { current ->
+                    current.copy(
+                        highlightedMessageId = matchedId ?: current.highlightedMessageId,
+                        highlightJumpNonce =
+                            if (matchedId != null) {
+                                current.highlightJumpNonce + 1
+                            } else {
+                                current.highlightJumpNonce
+                            },
+                        dateJumpStatusMessage = cappedText,
+                        isDateJumpLoadCapped = true,
+                    )
+                }
+            }
+            matchedId != null -> {
+                _uiState.update { current ->
+                    current.copy(
+                        highlightedMessageId = matchedId,
+                        highlightJumpNonce = current.highlightJumpNonce + 1,
+                        dateJumpStatusMessage = null,
+                        isDateJumpLoadCapped = false,
+                    )
+                }
+            }
+            else -> {
+                val emptyText =
+                    resolveText(
+                        R.string.inbox_date_jump_no_messages,
+                        "No messages found on or after the selected date.",
+                    )
+                _uiState.update { current ->
+                    current.copy(
+                        dateJumpStatusMessage = emptyText,
+                        isDateJumpLoadCapped = false,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun clearMissingPinnedMessage(messageId: String) {
+        val missingText =
+            resolveText(
+                R.string.inbox_feedback_pinned_message_missing,
+                "Pinned message is no longer in this conversation.",
+            )
+        _uiState.update { current ->
+            current.copy(
+                pinnedMessage = null,
+                actionFeedbackMessage = missingText,
+                dateJumpStatusMessage = null,
+                isDateJumpLoadCapped = false,
+            )
+        }
+        clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = messageId)
+    }
+
+    private fun clearStalePinnedMessageAsync(
+        threadId: Long,
+        messageId: String,
+    ) {
+        val dao = pinnedMessageDao ?: return
+        if (threadId <= 0L) return
+        viewModelScope.launch(ioDispatcher) {
+            dao.unpinIfMatches(threadId = threadId, messageId = messageId)
+        }
+    }
+
     private fun resolveNextActiveSearchIndex(
         previousActiveMatchId: String?,
         nextMatches: List<String>,
@@ -4662,16 +5087,24 @@ class LiveConversationViewModel(
                 fallback = if (count == 1) "Deleted 1 message" else "Deleted $count messages",
                 count,
             )
+        val deletedPinnedId =
+            snapshot.pinnedMessage
+                ?.messageId
+                ?.takeIf { it in selectedIds }
         _uiState.update { current ->
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in selectedIds },
                 selectedMessageIds = emptySet(),
+                pinnedMessage = if (deletedPinnedId != null) null else current.pinnedMessage,
                 pendingUndoAction =
                     ConversationUndoAction.BatchDelete(
                         deletedMessages = deletedMessages,
                         summaryMessage = summary,
                     ),
             )
+        }
+        if (deletedPinnedId != null) {
+            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = deletedPinnedId)
         }
         onPersistDelete?.invoke(deletedMessages)
     }

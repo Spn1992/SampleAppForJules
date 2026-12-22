@@ -63,6 +63,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -331,6 +333,201 @@ class ConversationThreadSearchAndIsolationTest {
         assertEquals(initialCompositions, screenRootCompositions)
     }
 
+    @Test
+    fun `LiveConversationViewModel persists pinned message across recreation and clears on delete`() =
+        runBlocking {
+            val pagedRepo = createMultiPagePinnedRepo()
+            val vm1 = createPinnedTestViewModel(pagedRepo)
+            vm1.bindConversation(senderAddress = "+919820144120", threadId = 10L)
+
+            val msg201 =
+                vm1.uiState.value.messages
+                    .first { it.sms.messageId == "sms:201" }
+            val msg202 =
+                vm1.uiState.value.messages
+                    .first { it.sms.messageId == "sms:202" }
+
+            // Pin first message, then replace with second message in the same thread
+            vm1.togglePinMessage(msg201)
+            assertEquals(
+                "sms:201",
+                vm1.uiState.value.pinnedMessage
+                    ?.messageId,
+            )
+            vm1.togglePinMessage(msg202)
+            assertEquals(
+                "sms:202",
+                vm1.uiState.value.pinnedMessage
+                    ?.messageId,
+            )
+            assertEquals("sms:202", db.pinnedMessageDao().getPinnedMessage(10L)?.messageId)
+
+            // Recreate ViewModel and confirm pin persists from Room
+            val vm2 = createPinnedTestViewModel(pagedRepo)
+            vm2.bindConversation(senderAddress = "+919820144120", threadId = 10L)
+            assertEquals(
+                "sms:202",
+                vm2.uiState.value.pinnedMessage
+                    ?.messageId,
+            )
+
+            // Deleting the pinned message gracefully clears the pin from state and Room
+            vm2.toggleMessageSelection("sms:202")
+            vm2.deleteSelectedMessages()
+            assertNull(vm2.uiState.value.pinnedMessage)
+            assertNull(db.pinnedMessageDao().getPinnedMessage(10L))
+        }
+
+    @Test
+    fun `LiveConversationViewModel jumpToPinnedMessage paginates older unloaded page and highlights target`() =
+        runBlocking {
+            val pagedRepo = createMultiPagePinnedRepo()
+            val olderTimestamp =
+                LocalDate
+                    .of(2026, 2, 10)
+                    .atTime(9, 0)
+                    .toInstant(ZoneOffset.UTC)
+                    .toEpochMilli()
+            db.pinnedMessageDao().pinMessage(
+                com.mysmsapp.privatesms.core.database.PinnedMessageEntity(
+                    threadId = 10L,
+                    messageId = "sms:101",
+                    previewText = "Old gate code 5511",
+                    messageTimestampEpochMillis = olderTimestamp,
+                    pinnedAtEpochMillis = 1_820_000_000_000L,
+                ),
+            )
+            val vm = createPinnedTestViewModel(pagedRepo)
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 10L)
+            assertEquals(
+                "sms:101",
+                vm.uiState.value.pinnedMessage
+                    ?.messageId,
+            )
+            assertFalse(
+                vm.uiState.value.messages
+                    .any { it.sms.messageId == "sms:101" },
+            )
+
+            vm.jumpToPinnedMessage()
+            assertTrue(
+                vm.uiState.value.messages
+                    .any { it.sms.messageId == "sms:101" },
+            )
+            assertEquals("sms:101", vm.uiState.value.highlightedMessageId)
+        }
+
+    private fun createPinnedTestViewModel(pagedRepo: TelephonyThreadRepository): LiveConversationViewModel =
+        LiveConversationViewModel(
+            scopedInboxRepository = scopedRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = pagedRepo,
+            outboundSmsCustodyHandler = outboundHandler,
+            ioDispatcher = Dispatchers.Unconfined,
+            pinnedMessageDao = db.pinnedMessageDao(),
+        )
+
+    private fun createMultiPagePinnedRepo(): FakeMultiPageTelephonyRepo {
+        val zone = ZoneOffset.UTC
+        val olderDay = LocalDate.of(2026, 2, 10)
+        val newerDay = LocalDate.of(2026, 3, 20)
+        val olderRecords =
+            listOf(
+                ThreadSmsRecord(
+                    providerId = 101L,
+                    threadId = 10L,
+                    address = "+919820144120",
+                    body = "Old gate code 5511",
+                    timestampEpochMs = olderDay.atTime(9, 0).toInstant(zone).toEpochMilli(),
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = true,
+                ),
+            )
+        val newerRecords =
+            listOf(
+                ThreadSmsRecord(
+                    providerId = 201L,
+                    threadId = 10L,
+                    address = "+919820144120",
+                    body = "Current delivery address 42 Park Ave",
+                    timestampEpochMs = newerDay.atTime(10, 0).toInstant(zone).toEpochMilli(),
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = true,
+                ),
+                ThreadSmsRecord(
+                    providerId = 202L,
+                    threadId = 10L,
+                    address = "+919820144120",
+                    body = "Latest ping",
+                    timestampEpochMs = newerDay.atTime(11, 0).toInstant(zone).toEpochMilli(),
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = true,
+                ),
+            )
+        return FakeMultiPageTelephonyRepo(newerPage = newerRecords, olderPage = olderRecords)
+    }
+
+    @Test
+    fun `LiveConversationViewModel jumpToDateEpochDay paginates older pages and handles empty future date`() =
+        runBlocking {
+            val zone = ZoneOffset.UTC
+            val janDay = LocalDate.of(2026, 1, 15)
+            val marDay = LocalDate.of(2026, 3, 20)
+            val olderRecords =
+                listOf(
+                    ThreadSmsRecord(
+                        providerId = 301L,
+                        threadId = 10L,
+                        address = "+919820144120",
+                        body = "January payment receipt",
+                        timestampEpochMs = janDay.atTime(8, 30).toInstant(zone).toEpochMilli(),
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    ),
+                )
+            val newerRecords =
+                listOf(
+                    ThreadSmsRecord(
+                        providerId = 302L,
+                        threadId = 10L,
+                        address = "+919820144120",
+                        body = "March update",
+                        timestampEpochMs = marDay.atTime(12, 0).toInstant(zone).toEpochMilli(),
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    ),
+                )
+            val pagedRepo = FakeMultiPageTelephonyRepo(newerPage = newerRecords, olderPage = olderRecords)
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = pagedRepo,
+                    outboundSmsCustodyHandler = outboundHandler,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    pinnedMessageDao = db.pinnedMessageDao(),
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 10L)
+            assertEquals(1, vm.uiState.value.messages.size)
+
+            // Jump to January date -> paginates older page and highlights sms:301
+            vm.jumpToDateEpochDay(janDay.toEpochDay(), zoneId = zone)
+            assertEquals("sms:301", vm.uiState.value.highlightedMessageId)
+            assertNull(vm.uiState.value.dateJumpStatusMessage)
+
+            // Jump to a future date after all messages -> surfaces polite status banner text
+            vm.jumpToDateEpochDay(LocalDate.of(2026, 12, 25).toEpochDay(), zoneId = zone)
+            assertTrue(
+                vm.uiState.value.dateJumpStatusMessage
+                    ?.isNotBlank() == true,
+            )
+        }
+
     private fun sampleEvaluated(
         id: String,
         body: String,
@@ -470,6 +667,69 @@ class ConversationThreadSearchAndIsolationTest {
             drafts.remove(threadId)
             return 1
         }
+
+        override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
+    }
+
+    private class FakeMultiPageTelephonyRepo(
+        private val newerPage: List<ThreadSmsRecord>,
+        private val olderPage: List<ThreadSmsRecord>,
+    ) : TelephonyThreadRepository {
+        override suspend fun loadMessagesForThread(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): List<ThreadSmsRecord> = olderPage + newerPage
+
+        override suspend fun loadMessagesPageForThread(
+            threadId: Long,
+            fallbackAddress: String?,
+            beforeTimestampEpochMs: Long?,
+            pageSize: Int,
+            beforeCursor: ThreadMessageCursor?,
+        ): ThreadMessagePage =
+            if (beforeTimestampEpochMs == null && beforeCursor == null) {
+                ThreadMessagePage(records = newerPage, hasMoreOlder = olderPage.isNotEmpty())
+            } else {
+                ThreadMessagePage(records = olderPage, hasMoreOlder = false)
+            }
+
+        override suspend fun loadThreadParticipants(threadId: Long): List<String> = emptyList()
+
+        override suspend fun readThreadSignature(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): ThreadChangeSignature =
+            ThreadChangeSignature(
+                smsCount = newerPage.size + olderPage.size,
+                maxSmsId = (newerPage + olderPage).maxOfOrNull { it.providerId } ?: 0L,
+                mmsCount = 0,
+                maxMmsId = 0L,
+                latestSmsStatusHash = 0,
+                latestMmsStatusHash = 0,
+            )
+
+        override suspend fun resolveThreadId(address: String): Long = 10L
+
+        override suspend fun markThreadAsRead(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): Int = 0
+
+        override suspend fun loadDraftForThread(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): String? = null
+
+        override suspend fun saveDraft(
+            threadId: Long,
+            address: String,
+            body: String,
+        ): Boolean = true
+
+        override suspend fun clearDraft(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): Int = 0
 
         override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
     }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatSize
@@ -58,6 +59,7 @@ internal fun ConversationOptionsSheet(
         isGroupMmsThread ||
             canOpenOrAddContact ||
             canSelectMessages ||
+            triageActions.onOpenJumpToDate != null ||
             triageActions.onExportChat != null
 
     MySmsModalBottomSheet(
@@ -124,6 +126,17 @@ internal fun ConversationOptionsSheet(
                         onClick = {
                             onDismiss()
                             onSelectMessages()
+                        },
+                    )
+                }
+                triageActions.onOpenJumpToDate?.let { onOpenJumpToDate ->
+                    ConversationOptionsActionRow(
+                        label = stringResource(R.string.inbox_menu_jump_to_date),
+                        icon = Icons.Outlined.DateRange,
+                        testTag = "conversation_menu_jump_to_date",
+                        onClick = {
+                            onDismiss()
+                            onOpenJumpToDate()
                         },
                     )
                 }

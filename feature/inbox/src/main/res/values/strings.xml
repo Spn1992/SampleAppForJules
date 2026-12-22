@@ -413,4 +413,21 @@
     <string name="inbox_file_size_bytes">%1$d B</string>
     <string name="inbox_file_size_kb">%1$s KB</string>
     <string name="inbox_file_size_mb">%1$s MB</string>
+    <string name="inbox_action_bar_pin">Pin</string>
+    <string name="inbox_action_bar_unpin">Unpin</string>
+    <string name="inbox_pinned_banner_label">Pinned message</string>
+    <string name="inbox_pinned_banner_jump_action">Jump to pinned message</string>
+    <string name="inbox_pinned_banner_cd">Pinned message: %1$s. Double tap to jump to message.</string>
+    <string name="inbox_pinned_banner_unpin_cd">Unpin message</string>
+    <string name="inbox_pinned_attachment_fallback">Attachment</string>
+    <string name="inbox_feedback_message_pinned">Message pinned</string>
+    <string name="inbox_feedback_message_unpinned">Message unpinned</string>
+    <string name="inbox_feedback_pinned_message_missing">Pinned message is no longer in this conversation.</string>
+    <string name="inbox_pinned_jump_capped">Pinned message is older than loaded history. Load older messages to jump to it.</string>
+    <string name="inbox_menu_jump_to_date">Jump to date</string>
+    <string name="inbox_thread_search_jump_to_date_cd">Jump to date</string>
+    <string name="inbox_date_jump_confirm_cta">Jump</string>
+    <string name="inbox_date_jump_no_messages">No messages found on or after the selected date.</string>
+    <string name="inbox_date_jump_capped">Selected date is older than loaded history. Load older messages to jump further back.</string>
+    <string name="inbox_date_jump_status_dismiss_cd">Dismiss status message</string>
 </resources>

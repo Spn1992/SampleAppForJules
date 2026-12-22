@@ -2433,6 +2433,37 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v37 to v38: creates the `pinned_messages` table for single
+     * active pinned-message-per-thread persistence with covering lookup indexes on `message_id`
+     * and `pinned_at_epoch_millis`.
+     */
+    val MIGRATION_37_38: Migration =
+        object : Migration(37, 38) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pinned_messages` (
+                        `thread_id` INTEGER NOT NULL,
+                        `message_id` TEXT NOT NULL,
+                        `preview_text` TEXT NOT NULL,
+                        `message_timestamp_epoch_millis` INTEGER NOT NULL,
+                        `pinned_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`thread_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pinned_messages_message_id` " +
+                        "ON `pinned_messages` (`message_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pinned_messages_pinned_at_epoch_millis` " +
+                        "ON `pinned_messages` (`pinned_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2471,6 +2502,7 @@ object DatabaseMigrations {
             MIGRATION_34_35,
             MIGRATION_35_36,
             MIGRATION_36_37,
+            MIGRATION_37_38,
         )
 }
 
@@ -2512,8 +2544,9 @@ object DatabaseMigrations {
         KeywordSortingRuleEntity::class,
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
+        PinnedMessageEntity::class,
     ],
-    version = 37,
+    version = 38,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -2576,6 +2609,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun trustedSenderDao(): TrustedSenderDao
 
     abstract fun conversationNotificationPreferenceDao(): ConversationNotificationPreferenceDao
+
+    abstract fun pinnedMessageDao(): PinnedMessageDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -2829,6 +2864,9 @@ object DatabaseModule {
     @Provides
     fun provideConversationNotificationPreferenceDao(database: PrivateSmsDatabase): ConversationNotificationPreferenceDao =
         database.conversationNotificationPreferenceDao()
+
+    @Provides
+    fun providePinnedMessageDao(database: PrivateSmsDatabase): PinnedMessageDao = database.pinnedMessageDao()
 
     @Provides
     @Singleton
