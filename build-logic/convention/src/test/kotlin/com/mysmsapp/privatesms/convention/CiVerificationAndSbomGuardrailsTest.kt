@@ -136,12 +136,32 @@ class CiVerificationAndSbomGuardrailsTest {
             "nativeAlignmentAudit",
             "androidLintVerificationAudit",
             "spotlessKtlintVerificationAudit",
+            "androidAapt2VerificationAudit",
+            "kspVerificationAudit",
         ).forEach { configName ->
             assertTrue(
                 rootGradle.contains("configurations.create(\"$configName\")"),
                 "build.gradle.kts must declare resolvable audit configuration '$configName'",
             )
         }
+        assertTrue(
+            rootGradle.contains("com/android/build/gradle/internal/res/aapt2_version.properties") &&
+                rootGradle.contains("Version.ANDROID_GRADLE_PLUGIN_VERSION") &&
+                rootGradle.contains("SdkConstants.currentPlatform()") &&
+                rootGradle.contains("com.android.tools.build:aapt2:"),
+            "build.gradle.kts must dynamically resolve aapt2 version and platform classifier for androidAapt2VerificationAudit",
+        )
+        assertTrue(
+            rootGradle.contains("KSP_VERSION") &&
+                rootGradle.contains("KSP_KOTLIN_BASE_VERSION") &&
+                rootGradle.contains("KSP_COROUTINES_VERSION") &&
+                rootGradle.contains("com.google.devtools.ksp:symbol-processing-api:") &&
+                rootGradle.contains("com.google.devtools.ksp:symbol-processing-common-deps:") &&
+                rootGradle.contains("com.google.devtools.ksp:symbol-processing-aa-embeddable:") &&
+                rootGradle.contains("org.jetbrains.kotlin:kotlin-stdlib:") &&
+                rootGradle.contains("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:"),
+            "build.gradle.kts must dynamically resolve all 5 KspAATask runtime artifacts for kspVerificationAudit",
+        )
 
         val buildLogicGradle = File(repoRoot, "build-logic/convention/build.gradle.kts").readText()
         assertTrue(
