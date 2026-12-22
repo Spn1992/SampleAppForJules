@@ -334,6 +334,7 @@ internal fun sanitizeChatFontScale(scale: Float): Float =
 @Suppress("LongParameterList")
 class ConversationActionBridge(
     val onToggleMuteChat: (Boolean) -> Unit,
+    val onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
     val onSelectNotificationMode: (ChatNotificationMode) -> Unit,
     val onSnoozeChat: (ChatSnoozePreset) -> Unit,
     val onClearChatSnooze: () -> Unit,
@@ -650,6 +651,7 @@ fun ConversationMoveRuleScreen(
     onSendScheduledMessageNow: ((String) -> Unit)? = null,
     onCancelScheduledMessage: ((String) -> Unit)? = null,
     onToggleMuteChat: ((Boolean) -> Unit)? = null,
+    onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
     onSelectNotificationMode: ((ChatNotificationMode) -> Unit)? = null,
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onExportChat: (() -> Unit)? = null,
@@ -960,6 +962,7 @@ fun ConversationMoveRuleScreen(
     val attachmentFallbackLabel = stringResource(R.string.inbox_feedback_attachment_fallback)
     val bridge = state.actionBridge
     val resolvedOnToggleMuteChat = onToggleMuteChat ?: bridge?.onToggleMuteChat
+    val resolvedOnSelectTimedMuteDuration = onSelectTimedMuteDuration ?: bridge?.onSelectTimedMuteDuration
     val resolvedOnSelectNotificationMode = onSelectNotificationMode ?: bridge?.onSelectNotificationMode
     val resolvedOnReportNotSpam = onReportNotSpam ?: bridge?.onReportNotSpam
     val resolvedOnSnoozeChat = onSnoozeChat ?: bridge?.onSnoozeChat
@@ -996,11 +999,31 @@ fun ConversationMoveRuleScreen(
         }
     val chatBubblePalette = resolveChatBubblePalette(effectiveChatThemeColor)
     val handleToggleMuteChat: (Boolean) -> Unit = { muted ->
+        if (!muted) {
+            localSnoozedUntilEpochMillis = null
+        }
         if (resolvedOnToggleMuteChat != null) {
             resolvedOnToggleMuteChat(muted)
         } else {
             localChatMuted = muted
             reportActionFeedback(if (muted) chatMutedFeedbackText else chatUnmutedFeedbackText)
+        }
+    }
+    val handleSelectTimedMuteDuration: (TimedMuteDurationOption, Long?) -> Unit = { option, customUntil ->
+        if (resolvedOnSelectTimedMuteDuration != null) {
+            resolvedOnSelectTimedMuteDuration(option, customUntil)
+        } else {
+            val until = computeTimedMuteUntilEpochMillis(option = option, customUntilEpochMillis = customUntil)
+            localChatMuted = true
+            localSnoozedUntilEpochMillis = until
+            val feedback =
+                if (until != null) {
+                    val formatted = formatScheduleTargetTime(until)
+                    resources.getString(R.string.inbox_feedback_snoozed_format, formatted)
+                } else {
+                    chatMutedFeedbackText
+                }
+            reportActionFeedback(feedback)
         }
     }
     val handleSelectNotificationMode: (ChatNotificationMode) -> Unit = { mode ->
@@ -1788,8 +1811,10 @@ fun ConversationMoveRuleScreen(
         ChatNotificationSettingsSheet(
             isMuted = effectiveChatMuted,
             isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+            mutedUntilEpochMillis = effectiveSnoozedUntil,
             notificationMode = effectiveChatNotificationMode,
             onToggleMute = handleToggleMuteChat,
+            onSelectTimedMuteDuration = handleSelectTimedMuteDuration,
             onSelectNotificationMode = handleSelectNotificationMode,
             onOpenSnoozeSheet = {
                 showNotificationSettingsSheet = false

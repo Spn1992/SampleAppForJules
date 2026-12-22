@@ -36,6 +36,8 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelSupport
+import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
+import com.mysmsapp.privatesms.core.notifications.QuietHoursPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.SimSlotChannelDescriptor
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -129,6 +131,7 @@ data class SettingsUiState(
     val hideNotificationPreviews: Boolean = false,
     val repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
     val repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
+    val quietHoursConfig: QuietHoursConfig = QuietHoursConfig(),
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
     val longSmsToMmsMode: LongSmsToMmsModeOption = LongSmsToMmsModeOption.CARRIER_DEFAULT,
@@ -211,6 +214,7 @@ class SettingsViewModel private constructor(
     private val inboxPreferencesStore: InboxPreferencesStore? = null,
     private val awayModePreferencesStore: AwayModePreferencesStore? = null,
     private val awayModeStatusNotifier: AwayModeStatusNotifier? = null,
+    private val quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
@@ -248,6 +252,7 @@ class SettingsViewModel private constructor(
         inboxPreferencesStore: InboxPreferencesStore,
         awayModePreferencesStore: AwayModePreferencesStore,
         awayModeStatusNotifier: AwayModeStatusNotifier,
+        quietHoursPreferencesStore: QuietHoursPreferencesStore,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -284,6 +289,7 @@ class SettingsViewModel private constructor(
         inboxPreferencesStore = inboxPreferencesStore,
         awayModePreferencesStore = awayModePreferencesStore,
         awayModeStatusNotifier = awayModeStatusNotifier,
+        quietHoursPreferencesStore = quietHoursPreferencesStore,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -387,6 +393,7 @@ class SettingsViewModel private constructor(
         inboxPreferencesStore: InboxPreferencesStore? = null,
         awayModePreferencesStore: AwayModePreferencesStore? = null,
         awayModeStatusNotifier: AwayModeStatusNotifier? = null,
+        quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) : this(
         context = context,
@@ -427,6 +434,7 @@ class SettingsViewModel private constructor(
         inboxPreferencesStore = inboxPreferencesStore,
         awayModePreferencesStore = awayModePreferencesStore,
         awayModeStatusNotifier = awayModeStatusNotifier,
+        quietHoursPreferencesStore = quietHoursPreferencesStore,
         ioDispatcher = ioDispatcher,
     )
 
@@ -546,6 +554,13 @@ class SettingsViewModel private constructor(
                 awayModePreferencesStore.observeSettings().collect { awaySettings ->
                     _uiState.update { it.copy(awayModeSettings = awaySettings) }
                     awayModeStatusNotifier?.showOrUpdate(awaySettings)
+                }
+            }
+        }
+        if (quietHoursPreferencesStore != null) {
+            viewModelScope.launch {
+                quietHoursPreferencesStore.observeConfig().collect { quietHours ->
+                    _uiState.update { it.copy(quietHoursConfig = quietHours) }
                 }
             }
         }
@@ -1696,6 +1711,23 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setHideNotificationPreviews(enabled)
+        }
+    }
+
+    fun onUpdateQuietHours(config: QuietHoursConfig) {
+        val normalized =
+            config.copy(
+                startMinutesOfDay = config.startMinutesOfDay.coerceIn(0, 1439),
+                endMinutesOfDay = config.endMinutesOfDay.coerceIn(0, 1439),
+            )
+        _uiState.update { current ->
+            current.copy(
+                quietHoursConfig = normalized,
+                snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_quiet_hours_updated)),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            quietHoursPreferencesStore?.updateConfig(normalized)
         }
     }
 
