@@ -397,7 +397,8 @@ class RoomPassbookLocalMetadataStore(
     private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val persistMutex = Mutex()
     private val migrationCompleted = AtomicBoolean(false)
-    private var hasLocalMutation: Boolean = false
+    private var isHydrated: Boolean = false
+    private val pendingMutations = ArrayDeque<MutationCommand>()
     private var lastPersistJob: Job? = null
 
     private val _manualCashExpenses = MutableStateFlow<List<ManualCashExpense>>(emptyList())
@@ -458,60 +459,12 @@ class RoomPassbookLocalMetadataStore(
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
-        synchronized(lock) {
-            hasLocalMutation = true
-            val nextExpenses =
-                (_manualCashExpenses.value.filterNot { it.id == sanitized.id } + sanitized)
-                    .sortedByDescending { it.occurredAtEpochMillis }
-            val existingAnnotation = _annotations.value[sanitized.id]
-            val candidateAnnotation =
-                TransactionAnnotation(
-                    transactionId = sanitized.id,
-                    note = sanitized.note,
-                    tags = sanitized.tags,
-                    updatedAtEpochMillis = sanitized.updatedAtEpochMillis,
-                    excludedFromSpend = existingAnnotation?.excludedFromSpend ?: false,
-                    personalSharePaise = existingAnnotation?.personalSharePaise,
-                )
-            val nextAnnotations =
-                if (candidateAnnotation.isEmpty) {
-                    _annotations.value - sanitized.id
-                } else {
-                    _annotations.value + (sanitized.id to candidateAnnotation)
-                }
-            _manualCashExpenses.value = nextExpenses
-            _annotations.value = nextAnnotations
-            schedulePersist(
-                nextExpenses,
-                nextAnnotations,
-                _hiddenAccountIds.value,
-                _accountNicknames.value,
-                _refundLinks.value,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(MutationCommand.UpsertManualCashExpense(sanitized))
     }
 
     override fun deleteManualCashExpense(expenseId: String) {
         if (expenseId.isBlank()) return
-        synchronized(lock) {
-            hasLocalMutation = true
-            val nextExpenses = _manualCashExpenses.value.filterNot { it.id == expenseId }
-            val nextAnnotations = _annotations.value - expenseId
-            val nextRefundLinks =
-                _refundLinks.value.filterNot { it.debitTransactionId == expenseId || it.refundTransactionId == expenseId }
-            _manualCashExpenses.value = nextExpenses
-            _annotations.value = nextAnnotations
-            _refundLinks.value = nextRefundLinks
-            schedulePersist(
-                nextExpenses,
-                nextAnnotations,
-                _hiddenAccountIds.value,
-                _accountNicknames.value,
-                nextRefundLinks,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(MutationCommand.DeleteManualCashExpense(expenseId))
     }
 
     override fun setAnnotation(
@@ -525,51 +478,16 @@ class RoomPassbookLocalMetadataStore(
         val normalizedNote = note.trim()
         val normalizedTags = normalizeTagList(tags)
         val normalizedPersonalShare = if (excludedFromSpend) null else personalSharePaise?.takeIf { it > 0L }
-        val now = clockMillis()
-        synchronized(lock) {
-            hasLocalMutation = true
-            val candidate =
-                TransactionAnnotation(
-                    transactionId = transactionId,
-                    note = normalizedNote,
-                    tags = normalizedTags,
-                    updatedAtEpochMillis = now,
-                    excludedFromSpend = excludedFromSpend,
-                    personalSharePaise = normalizedPersonalShare,
-                )
-            val nextAnnotations =
-                if (candidate.isEmpty) {
-                    _annotations.value - transactionId
-                } else {
-                    _annotations.value + (transactionId to candidate)
-                }
-            val nextExpenses =
-                if (isManualCashTransactionId(transactionId)) {
-                    _manualCashExpenses.value.map { item ->
-                        if (item.id == transactionId) {
-                            item.copy(
-                                note = normalizedNote,
-                                tags = normalizedTags,
-                                updatedAtEpochMillis = now,
-                            )
-                        } else {
-                            item
-                        }
-                    }
-                } else {
-                    _manualCashExpenses.value
-                }
-            _annotations.value = nextAnnotations
-            _manualCashExpenses.value = nextExpenses
-            schedulePersist(
-                nextExpenses,
-                nextAnnotations,
-                _hiddenAccountIds.value,
-                _accountNicknames.value,
-                _refundLinks.value,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(
+            MutationCommand.SetAnnotation(
+                transactionId = transactionId,
+                note = normalizedNote,
+                tags = normalizedTags,
+                excludedFromSpend = excludedFromSpend,
+                personalSharePaise = normalizedPersonalShare,
+                updatedAtEpochMillis = clockMillis(),
+            ),
+        )
     }
 
     override fun setAccountHidden(
@@ -578,36 +496,11 @@ class RoomPassbookLocalMetadataStore(
     ) {
         val trimmed = accountId.trim()
         if (trimmed.isEmpty()) return
-        synchronized(lock) {
-            val nextHidden = if (hidden) _hiddenAccountIds.value + trimmed else _hiddenAccountIds.value - trimmed
-            if (nextHidden == _hiddenAccountIds.value) return
-            hasLocalMutation = true
-            _hiddenAccountIds.value = nextHidden
-            schedulePersist(
-                _manualCashExpenses.value,
-                _annotations.value,
-                nextHidden,
-                _accountNicknames.value,
-                _refundLinks.value,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(MutationCommand.SetAccountHidden(trimmed, hidden))
     }
 
     override fun restoreAllHiddenAccounts() {
-        synchronized(lock) {
-            if (_hiddenAccountIds.value.isEmpty()) return
-            hasLocalMutation = true
-            _hiddenAccountIds.value = emptySet()
-            schedulePersist(
-                _manualCashExpenses.value,
-                _annotations.value,
-                emptySet(),
-                _accountNicknames.value,
-                _refundLinks.value,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(MutationCommand.RestoreAllHiddenAccounts)
     }
 
     override fun setAccountNickname(
@@ -617,25 +510,7 @@ class RoomPassbookLocalMetadataStore(
         val trimmedId = accountId.trim()
         if (trimmedId.isEmpty()) return
         val normalized = normalizeAccountNickname(nickname)
-        synchronized(lock) {
-            val nextNicknames =
-                if (normalized.isEmpty()) {
-                    _accountNicknames.value - trimmedId
-                } else {
-                    _accountNicknames.value + (trimmedId to normalized)
-                }
-            if (nextNicknames == _accountNicknames.value) return
-            hasLocalMutation = true
-            _accountNicknames.value = nextNicknames
-            schedulePersist(
-                _manualCashExpenses.value,
-                _annotations.value,
-                _hiddenAccountIds.value,
-                nextNicknames,
-                _refundLinks.value,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(MutationCommand.SetAccountNickname(trimmedId, normalized))
     }
 
     override fun linkRefund(
@@ -644,22 +519,7 @@ class RoomPassbookLocalMetadataStore(
         appliedAmountPaise: Long,
     ) {
         val sanitized = sanitizeRefundLink(refundTransactionId, debitTransactionId, appliedAmountPaise, clockMillis()) ?: return
-        synchronized(lock) {
-            val nextLinks =
-                normalizeRefundLinks(
-                    _refundLinks.value.filterNot { it.refundTransactionId == sanitized.refundTransactionId } + sanitized,
-                )
-            hasLocalMutation = true
-            _refundLinks.value = nextLinks
-            schedulePersist(
-                _manualCashExpenses.value,
-                _annotations.value,
-                _hiddenAccountIds.value,
-                _accountNicknames.value,
-                nextLinks,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(MutationCommand.LinkRefund(sanitized))
     }
 
     override fun unlinkRefund(
@@ -669,88 +529,53 @@ class RoomPassbookLocalMetadataStore(
         val trimmedRefund = refundTransactionId.trim()
         val trimmedDebit = debitTransactionId.trim()
         if (trimmedRefund.isEmpty() || trimmedDebit.isEmpty()) return
-        synchronized(lock) {
-            val nextLinks =
-                _refundLinks.value.filterNot {
-                    it.refundTransactionId == trimmedRefund && it.debitTransactionId == trimmedDebit
-                }
-            if (nextLinks.size == _refundLinks.value.size) return
-            hasLocalMutation = true
-            _refundLinks.value = nextLinks
-            schedulePersist(
-                _manualCashExpenses.value,
-                _annotations.value,
-                _hiddenAccountIds.value,
-                _accountNicknames.value,
-                nextLinks,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(MutationCommand.UnlinkRefund(trimmedRefund, trimmedDebit))
     }
 
     override fun unlinkAllForTransaction(transactionId: String) {
         val trimmed = transactionId.trim()
         if (trimmed.isEmpty()) return
-        synchronized(lock) {
-            val nextLinks =
-                _refundLinks.value.filterNot {
-                    it.refundTransactionId == trimmed || it.debitTransactionId == trimmed
-                }
-            if (nextLinks.size == _refundLinks.value.size) return
-            hasLocalMutation = true
-            _refundLinks.value = nextLinks
-            schedulePersist(
-                _manualCashExpenses.value,
-                _annotations.value,
-                _hiddenAccountIds.value,
-                _accountNicknames.value,
-                nextLinks,
-                _financialMonthStartDay.value,
-            )
-        }
+        dispatchMutation(MutationCommand.UnlinkAllForTransaction(trimmed))
     }
 
     override fun setFinancialMonthStartDay(startDay: Int) {
         val normalized = PassbookLocalMetadataJsonCodec.normalizeFinancialMonthStartDay(startDay)
-        synchronized(lock) {
-            if (_financialMonthStartDay.value == normalized) return
-            hasLocalMutation = true
-            _financialMonthStartDay.value = normalized
-            schedulePersist(
-                _manualCashExpenses.value,
-                _annotations.value,
-                _hiddenAccountIds.value,
-                _accountNicknames.value,
-                _refundLinks.value,
-                normalized,
-            )
-        }
+        dispatchMutation(MutationCommand.SetFinancialMonthStartDay(normalized))
     }
 
     override fun clearAll() {
         synchronized(lock) {
-            hasLocalMutation = true
-            _manualCashExpenses.value = emptyList()
-            _annotations.value = emptyMap()
-            _hiddenAccountIds.value = emptySet()
-            _accountNicknames.value = emptyMap()
-            _refundLinks.value = emptyList()
-            _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
-            val previousJob = lastPersistJob
-            lastPersistJob =
-                persistScope.launch {
-                    previousJob?.join()
-                    persistMutex.withLock {
-                        runCatching {
-                            appMetadataDao.deleteByKey(METADATA_KEY_MANUAL_EXPENSES)
-                            appMetadataDao.deleteByKey(METADATA_KEY_ANNOTATIONS)
-                            appMetadataDao.deleteByKey(METADATA_KEY_HIDDEN_ACCOUNTS)
-                            appMetadataDao.deleteByKey(METADATA_KEY_ACCOUNT_NICKNAMES)
-                            appMetadataDao.deleteByKey(METADATA_KEY_REFUND_LINKS)
-                            appMetadataDao.deleteByKey(METADATA_KEY_FINANCIAL_MONTH_START_DAY)
+            publishSnapshotLocked(PersistedPassbookLocalMetadata.EMPTY)
+            if (!isHydrated) {
+                pendingMutations.clear()
+                pendingMutations.addLast(MutationCommand.ClearAll)
+            } else {
+                val previousJob = lastPersistJob
+                lastPersistJob =
+                    persistScope.launch {
+                        previousJob?.join()
+                        persistMutex.withLock {
+                            runCatching {
+                                PassbookLocalMetadataCodec.deleteAllKeys(appMetadataDao)
+                            }
                         }
                     }
-                }
+            }
+        }
+    }
+
+    private fun dispatchMutation(command: MutationCommand) {
+        synchronized(lock) {
+            val current = currentSnapshotLocked()
+            val applied = applyMutation(current, command)
+            if (applied.dirtyDomains.isNotEmpty()) {
+                publishDirtyDomainsLocked(applied.state, applied.dirtyDomains)
+            }
+            if (!isHydrated) {
+                pendingMutations.addLast(command)
+            } else if (applied.dirtyDomains.isNotEmpty()) {
+                schedulePersistDomainsLocked(applied.state, applied.dirtyDomains)
+            }
         }
     }
 
@@ -772,45 +597,404 @@ class RoomPassbookLocalMetadataStore(
                 throw migrationResult.exceptionOrNull()!!
             }
         }
+        if (synchronized(lock) { isHydrated }) return
         val persisted = PassbookLocalMetadataCodec.readSnapshot(appMetadataDao)
-        synchronized(lock) {
-            if (!hasLocalMutation) {
-                _manualCashExpenses.value = persisted.expenses
-                _annotations.value = seedAnnotations(persisted.expenses, persisted.annotations)
-                _hiddenAccountIds.value = persisted.hiddenAccountIds
-                _accountNicknames.value = persisted.accountNicknames
-                _refundLinks.value = persisted.refundLinks
-                _financialMonthStartDay.value = persisted.financialMonthStartDay
+        val replayResult =
+            synchronized(lock) {
+                if (isHydrated) return
+                replayPendingMutationsLocked(persisted)
             }
+        if (replayResult.shouldDeleteAll) {
+            runCatching {
+                PassbookLocalMetadataCodec.deleteAllKeys(appMetadataDao)
+            }
+        }
+        if (replayResult.dirtyDomains.isNotEmpty()) {
+            PassbookLocalMetadataCodec.writeDomains(
+                appMetadataDao = appMetadataDao,
+                snapshot = replayResult.state,
+                domains = replayResult.dirtyDomains,
+                nowMillis = clockMillis(),
+            )
         }
     }
 
-    @Suppress("LongParameterList")
-    private fun schedulePersist(
-        expenses: List<ManualCashExpense>,
-        annotations: Map<String, TransactionAnnotation>,
-        hiddenAccounts: Set<String>,
-        accountNicknames: Map<String, String>,
-        refundLinks: List<RefundLink>,
-        financialMonthStartDay: Int,
+    private fun replayPendingMutationsLocked(persisted: PersistedPassbookLocalMetadata): HydrationReplayResult {
+        val hasClearBarrier = pendingMutations.firstOrNull() === MutationCommand.ClearAll
+        var state =
+            if (hasClearBarrier) {
+                pendingMutations.removeFirst()
+                PersistedPassbookLocalMetadata.EMPTY
+            } else {
+                persisted.copy(
+                    annotations = seedAnnotations(persisted.expenses, persisted.annotations),
+                )
+            }
+        val dirtyDomains = LinkedHashSet<PassbookMetadataDomain>()
+        while (pendingMutations.isNotEmpty()) {
+            val applied = applyMutation(state, pendingMutations.removeFirst())
+            state = applied.state
+            dirtyDomains.addAll(applied.dirtyDomains)
+        }
+        publishSnapshotLocked(state)
+        isHydrated = true
+        return HydrationReplayResult(
+            state = state,
+            dirtyDomains = dirtyDomains,
+            shouldDeleteAll = hasClearBarrier,
+        )
+    }
+
+    private fun schedulePersistDomainsLocked(
+        snapshot: PersistedPassbookLocalMetadata,
+        domains: Set<PassbookMetadataDomain>,
     ) {
         val previousJob = lastPersistJob
         lastPersistJob =
             persistScope.launch {
                 previousJob?.join()
                 persistMutex.withLock {
-                    PassbookLocalMetadataCodec.writeSnapshot(
+                    PassbookLocalMetadataCodec.writeDomains(
                         appMetadataDao = appMetadataDao,
-                        expenses = expenses,
-                        annotations = annotations,
-                        hiddenAccounts = hiddenAccounts,
-                        accountNicknames = accountNicknames,
-                        refundLinks = refundLinks,
-                        financialMonthStartDay = financialMonthStartDay,
+                        snapshot = snapshot,
+                        domains = domains,
                         nowMillis = clockMillis(),
                     )
                 }
             }
+    }
+
+    private fun currentSnapshotLocked(): PersistedPassbookLocalMetadata =
+        PersistedPassbookLocalMetadata(
+            expenses = _manualCashExpenses.value,
+            annotations = _annotations.value,
+            hiddenAccountIds = _hiddenAccountIds.value,
+            accountNicknames = _accountNicknames.value,
+            refundLinks = _refundLinks.value,
+            financialMonthStartDay = _financialMonthStartDay.value,
+        )
+
+    private fun publishSnapshotLocked(snapshot: PersistedPassbookLocalMetadata) {
+        _manualCashExpenses.value = snapshot.expenses
+        _annotations.value = snapshot.annotations
+        _hiddenAccountIds.value = snapshot.hiddenAccountIds
+        _accountNicknames.value = snapshot.accountNicknames
+        _refundLinks.value = snapshot.refundLinks
+        _financialMonthStartDay.value = snapshot.financialMonthStartDay
+    }
+
+    private fun publishDirtyDomainsLocked(
+        snapshot: PersistedPassbookLocalMetadata,
+        domains: Set<PassbookMetadataDomain>,
+    ) {
+        if (PassbookMetadataDomain.MANUAL_EXPENSES in domains) {
+            _manualCashExpenses.value = snapshot.expenses
+        }
+        if (PassbookMetadataDomain.ANNOTATIONS in domains) {
+            _annotations.value = snapshot.annotations
+        }
+        if (PassbookMetadataDomain.HIDDEN_ACCOUNTS in domains) {
+            _hiddenAccountIds.value = snapshot.hiddenAccountIds
+        }
+        if (PassbookMetadataDomain.ACCOUNT_NICKNAMES in domains) {
+            _accountNicknames.value = snapshot.accountNicknames
+        }
+        if (PassbookMetadataDomain.REFUND_LINKS in domains) {
+            _refundLinks.value = snapshot.refundLinks
+        }
+        if (PassbookMetadataDomain.FINANCIAL_MONTH_START_DAY in domains) {
+            _financialMonthStartDay.value = snapshot.financialMonthStartDay
+        }
+    }
+
+    private data class AppliedMutation(
+        val state: PersistedPassbookLocalMetadata,
+        val dirtyDomains: Set<PassbookMetadataDomain>,
+    )
+
+    private data class HydrationReplayResult(
+        val state: PersistedPassbookLocalMetadata,
+        val dirtyDomains: Set<PassbookMetadataDomain>,
+        val shouldDeleteAll: Boolean,
+    )
+
+    private sealed interface MutationCommand {
+        data class UpsertManualCashExpense(
+            val expense: ManualCashExpense,
+        ) : MutationCommand
+
+        data class DeleteManualCashExpense(
+            val expenseId: String,
+        ) : MutationCommand
+
+        data class SetAnnotation(
+            val transactionId: String,
+            val note: String,
+            val tags: List<String>,
+            val excludedFromSpend: Boolean,
+            val personalSharePaise: Long?,
+            val updatedAtEpochMillis: Long,
+        ) : MutationCommand
+
+        data class SetAccountHidden(
+            val accountId: String,
+            val hidden: Boolean,
+        ) : MutationCommand
+
+        data object RestoreAllHiddenAccounts : MutationCommand
+
+        data class SetAccountNickname(
+            val accountId: String,
+            val normalizedNickname: String,
+        ) : MutationCommand
+
+        data class LinkRefund(
+            val refundLink: RefundLink,
+        ) : MutationCommand
+
+        data class UnlinkRefund(
+            val refundTransactionId: String,
+            val debitTransactionId: String,
+        ) : MutationCommand
+
+        data class UnlinkAllForTransaction(
+            val transactionId: String,
+        ) : MutationCommand
+
+        data class SetFinancialMonthStartDay(
+            val startDay: Int,
+        ) : MutationCommand
+
+        data object ClearAll : MutationCommand
+    }
+
+    private fun applyMutation(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand,
+    ): AppliedMutation =
+        when (command) {
+            is MutationCommand.UpsertManualCashExpense -> applyUpsertManualCashExpense(state, command.expense)
+            is MutationCommand.DeleteManualCashExpense -> applyDeleteManualCashExpense(state, command.expenseId)
+            is MutationCommand.SetAnnotation -> applySetAnnotation(state, command)
+            is MutationCommand.SetAccountHidden -> applySetAccountHidden(state, command)
+            MutationCommand.RestoreAllHiddenAccounts -> applyRestoreAllHiddenAccounts(state)
+            is MutationCommand.SetAccountNickname -> applySetAccountNickname(state, command)
+            is MutationCommand.LinkRefund -> applyLinkRefund(state, command.refundLink)
+            is MutationCommand.UnlinkRefund -> applyUnlinkRefund(state, command)
+            is MutationCommand.UnlinkAllForTransaction -> applyUnlinkAllForTransaction(state, command.transactionId)
+            is MutationCommand.SetFinancialMonthStartDay -> applySetFinancialMonthStartDay(state, command.startDay)
+            MutationCommand.ClearAll -> AppliedMutation(PersistedPassbookLocalMetadata.EMPTY, emptySet())
+        }
+
+    private fun applyUpsertManualCashExpense(
+        state: PersistedPassbookLocalMetadata,
+        sanitized: ManualCashExpense,
+    ): AppliedMutation {
+        val nextExpenses =
+            (state.expenses.filterNot { it.id == sanitized.id } + sanitized)
+                .sortedByDescending { it.occurredAtEpochMillis }
+        val existingAnnotation = state.annotations[sanitized.id]
+        val candidateAnnotation =
+            TransactionAnnotation(
+                transactionId = sanitized.id,
+                note = sanitized.note,
+                tags = sanitized.tags,
+                updatedAtEpochMillis = sanitized.updatedAtEpochMillis,
+                excludedFromSpend = existingAnnotation?.excludedFromSpend ?: false,
+                personalSharePaise = existingAnnotation?.personalSharePaise,
+            )
+        val nextAnnotations =
+            if (candidateAnnotation.isEmpty) {
+                state.annotations - sanitized.id
+            } else {
+                state.annotations + (sanitized.id to candidateAnnotation)
+            }
+        val dirty = LinkedHashSet<PassbookMetadataDomain>(2)
+        dirty.add(PassbookMetadataDomain.MANUAL_EXPENSES)
+        if (nextAnnotations != state.annotations) {
+            dirty.add(PassbookMetadataDomain.ANNOTATIONS)
+        }
+        return AppliedMutation(
+            state = state.copy(expenses = nextExpenses, annotations = nextAnnotations),
+            dirtyDomains = dirty,
+        )
+    }
+
+    private fun applyDeleteManualCashExpense(
+        state: PersistedPassbookLocalMetadata,
+        expenseId: String,
+    ): AppliedMutation {
+        val nextExpenses = state.expenses.filterNot { it.id == expenseId }
+        val nextAnnotations = state.annotations - expenseId
+        val nextRefundLinks =
+            state.refundLinks.filterNot { it.debitTransactionId == expenseId || it.refundTransactionId == expenseId }
+        val dirty = LinkedHashSet<PassbookMetadataDomain>(3)
+        if (nextExpenses != state.expenses) dirty.add(PassbookMetadataDomain.MANUAL_EXPENSES)
+        if (nextAnnotations != state.annotations) dirty.add(PassbookMetadataDomain.ANNOTATIONS)
+        if (nextRefundLinks != state.refundLinks) dirty.add(PassbookMetadataDomain.REFUND_LINKS)
+        return AppliedMutation(
+            state =
+                state.copy(
+                    expenses = nextExpenses,
+                    annotations = nextAnnotations,
+                    refundLinks = nextRefundLinks,
+                ),
+            dirtyDomains = dirty,
+        )
+    }
+
+    private fun applySetAnnotation(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand.SetAnnotation,
+    ): AppliedMutation {
+        val candidate =
+            TransactionAnnotation(
+                transactionId = command.transactionId,
+                note = command.note,
+                tags = command.tags,
+                updatedAtEpochMillis = command.updatedAtEpochMillis,
+                excludedFromSpend = command.excludedFromSpend,
+                personalSharePaise = command.personalSharePaise,
+            )
+        val nextAnnotations =
+            if (candidate.isEmpty) {
+                state.annotations - command.transactionId
+            } else {
+                state.annotations + (command.transactionId to candidate)
+            }
+        val nextExpenses =
+            if (isManualCashTransactionId(command.transactionId)) {
+                state.expenses.map { item ->
+                    if (item.id == command.transactionId) {
+                        item.copy(
+                            note = command.note,
+                            tags = command.tags,
+                            updatedAtEpochMillis = command.updatedAtEpochMillis,
+                        )
+                    } else {
+                        item
+                    }
+                }
+            } else {
+                state.expenses
+            }
+        val dirty = LinkedHashSet<PassbookMetadataDomain>(2)
+        if (nextAnnotations != state.annotations) dirty.add(PassbookMetadataDomain.ANNOTATIONS)
+        if (nextExpenses != state.expenses) dirty.add(PassbookMetadataDomain.MANUAL_EXPENSES)
+        return AppliedMutation(
+            state = state.copy(expenses = nextExpenses, annotations = nextAnnotations),
+            dirtyDomains = dirty,
+        )
+    }
+
+    private fun applySetAccountHidden(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand.SetAccountHidden,
+    ): AppliedMutation {
+        val nextHidden =
+            if (command.hidden) {
+                state.hiddenAccountIds + command.accountId
+            } else {
+                state.hiddenAccountIds - command.accountId
+            }
+        val dirty =
+            if (nextHidden != state.hiddenAccountIds) {
+                setOf(PassbookMetadataDomain.HIDDEN_ACCOUNTS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(hiddenAccountIds = nextHidden), dirty)
+    }
+
+    private fun applyRestoreAllHiddenAccounts(state: PersistedPassbookLocalMetadata): AppliedMutation {
+        val dirty =
+            if (state.hiddenAccountIds.isNotEmpty()) {
+                setOf(PassbookMetadataDomain.HIDDEN_ACCOUNTS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(hiddenAccountIds = emptySet()), dirty)
+    }
+
+    private fun applySetAccountNickname(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand.SetAccountNickname,
+    ): AppliedMutation {
+        val nextNicknames =
+            if (command.normalizedNickname.isEmpty()) {
+                state.accountNicknames - command.accountId
+            } else {
+                state.accountNicknames + (command.accountId to command.normalizedNickname)
+            }
+        val dirty =
+            if (nextNicknames != state.accountNicknames) {
+                setOf(PassbookMetadataDomain.ACCOUNT_NICKNAMES)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(accountNicknames = nextNicknames), dirty)
+    }
+
+    private fun applyLinkRefund(
+        state: PersistedPassbookLocalMetadata,
+        sanitized: RefundLink,
+    ): AppliedMutation {
+        val nextLinks =
+            normalizeRefundLinks(
+                state.refundLinks.filterNot { it.refundTransactionId == sanitized.refundTransactionId } + sanitized,
+            )
+        return AppliedMutation(
+            state = state.copy(refundLinks = nextLinks),
+            dirtyDomains = setOf(PassbookMetadataDomain.REFUND_LINKS),
+        )
+    }
+
+    private fun applyUnlinkRefund(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand.UnlinkRefund,
+    ): AppliedMutation {
+        val nextLinks =
+            state.refundLinks.filterNot {
+                it.refundTransactionId == command.refundTransactionId &&
+                    it.debitTransactionId == command.debitTransactionId
+            }
+        val dirty =
+            if (nextLinks.size != state.refundLinks.size) {
+                setOf(PassbookMetadataDomain.REFUND_LINKS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(refundLinks = nextLinks), dirty)
+    }
+
+    private fun applyUnlinkAllForTransaction(
+        state: PersistedPassbookLocalMetadata,
+        transactionId: String,
+    ): AppliedMutation {
+        val nextLinks =
+            state.refundLinks.filterNot {
+                it.refundTransactionId == transactionId || it.debitTransactionId == transactionId
+            }
+        val dirty =
+            if (nextLinks.size != state.refundLinks.size) {
+                setOf(PassbookMetadataDomain.REFUND_LINKS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(refundLinks = nextLinks), dirty)
+    }
+
+    private fun applySetFinancialMonthStartDay(
+        state: PersistedPassbookLocalMetadata,
+        startDay: Int,
+    ): AppliedMutation {
+        val dirty =
+            if (state.financialMonthStartDay != startDay) {
+                setOf(PassbookMetadataDomain.FINANCIAL_MONTH_START_DAY)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(financialMonthStartDay = startDay), dirty)
     }
 
     companion object {
