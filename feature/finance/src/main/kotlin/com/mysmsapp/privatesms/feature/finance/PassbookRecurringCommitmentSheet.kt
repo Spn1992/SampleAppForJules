@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -24,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -34,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -257,43 +256,31 @@ private fun RecurringSheetActionArea(
     onSave: () -> Unit,
     onRequestReset: () -> Unit,
 ) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
+    val actionRowModifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+    val cancelAndSaveActions: @Composable () -> Unit = {
+        OutlinedButton(
+            onClick = onCancel,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(PassbookRecurringSheetTestTags.CANCEL_BUTTON),
         ) {
-            OutlinedButton(
-                onClick = onCancel,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookRecurringSheetTestTags.CANCEL_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.passbook_recurring_sheet_cancel))
-            }
-            Button(
-                onClick = onSave,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookRecurringSheetTestTags.SAVE_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.passbook_recurring_sheet_save))
-            }
+            Text(text = stringResource(R.string.passbook_recurring_sheet_cancel))
         }
-        if (hasOverride) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-            ) {
+        Button(
+            onClick = onSave,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(PassbookRecurringSheetTestTags.SAVE_BUTTON),
+        ) {
+            Text(text = stringResource(R.string.passbook_recurring_sheet_save))
+        }
+    }
+
+    if (hasOverride) {
+        AdaptiveActionRow(
+            leadingContent = {
                 TextButton(
                     onClick = onRequestReset,
                     modifier =
@@ -306,7 +293,13 @@ private fun RecurringSheetActionArea(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-            }
+            },
+            trailingContent = cancelAndSaveActions,
+            modifier = actionRowModifier,
+        )
+    } else {
+        AdaptiveActionRow(modifier = actionRowModifier) {
+            cancelAndSaveActions()
         }
     }
 }

@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -205,29 +206,30 @@ internal fun VaultIntrusionHistoryCard(
                             surfaceLabel,
                             formattedTime,
                         )
-                    Row(
+                    AdaptiveActionRow(
+                        leadingContent = {
+                            Text(
+                                text = surfaceLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        trailingContent = {
+                            Text(
+                                text = formattedTime,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
                         modifier =
                             Modifier
-                                .fillMaxWidth()
                                 .padding(vertical = 4.dp)
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = entryCd
                                 }.testTag("${VaultIntrusionTestTags.HISTORY_ITEM_PREFIX}$index"),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = surfaceLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(end = 12.dp),
-                        )
-                        Text(
-                            text = formattedTime,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                        horizontalSpacing = 12.dp,
+                        verticalSpacing = 4.dp,
+                    )
                 }
             }
 

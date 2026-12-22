@@ -43,6 +43,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 
 internal enum class OffboardingPinSheetMode {
@@ -54,15 +55,17 @@ internal object OffboardingSelectionRules {
     fun requiresVaultAuth(thread: HiddenThreadSummary): Boolean =
         thread.storageState == MessageStorageState.VAULT_OWNED || thread.hasVaultOrigin
 
-    fun requiresVaultAuth(
-        inventory: VaultTrashInventory,
+    fun requiresVaultAuth(vaultSessionMode: VaultSessionMode): Boolean = vaultSessionMode == VaultSessionMode.LOCKED
+
+    fun hasLockedVaultRows(
+        inventory: VaultTrashInventory?,
+        vaultAuthRequired: Boolean,
+    ): Boolean = vaultAuthRequired && inventory?.hiddenThreads?.any(::requiresVaultAuth) == true
+
+    fun selectableHiddenThreadIndices(
+        inventory: VaultTrashInventory?,
         isVaultUnlocked: Boolean,
-    ): Boolean {
-        val hasVaultThreads =
-            inventory.vaultConversationCount > 0 ||
-                inventory.hiddenThreads.any(::requiresVaultAuth)
-        return hasVaultThreads && !isVaultUnlocked
-    }
+    ): List<Int> = inventory?.let { selectableHiddenThreadIndices(it.hiddenThreads, isVaultUnlocked) } ?: emptyList()
 
     fun selectableHiddenThreadIndices(
         hiddenThreads: List<HiddenThreadSummary>,
@@ -71,6 +74,14 @@ internal object OffboardingSelectionRules {
         hiddenThreads.indices.filter { idx ->
             !requiresVaultAuth(hiddenThreads[idx]) || isVaultUnlocked
         }
+
+    fun resolveSelectedHiddenThreadKeys(
+        inventory: VaultTrashInventory?,
+        selectedIndices: List<Int>,
+        isVaultUnlocked: Boolean,
+    ): Set<HiddenThreadSelectionKey> =
+        inventory?.let { resolveSelectedHiddenThreadKeys(it.hiddenThreads, selectedIndices, isVaultUnlocked) }
+            ?: emptySet()
 
     fun resolveSelectedHiddenThreadKeys(
         hiddenThreads: List<HiddenThreadSummary>,

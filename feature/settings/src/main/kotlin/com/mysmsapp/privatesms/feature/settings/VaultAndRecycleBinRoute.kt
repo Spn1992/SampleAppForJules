@@ -169,6 +169,7 @@ fun VaultAndRecycleBinStatefulRoute(
         VaultAuthUiSnapshot(
             isVaultUnlocked = isVaultUnlocked,
             isDecoyUnlocked = isDecoyUnlocked,
+            vaultSessionMode = vaultSessionMode,
             isAuthStateHydrated = isAuthStateHydrated,
             isAppLockEnabled = isAppLockEnabled,
             isPinConfigured = isPinConfigured,
@@ -449,8 +450,7 @@ private fun rememberVaultObservedData(
     val offboardingFlow =
         remember(stateMachine, authSessionManager, destination) {
             if (destination == VaultSettingsDestination.DEFAULT_SMS_OFFBOARDING) {
-                val lockedFlow = authSessionManager.isUnlocked.map { unlocked -> !unlocked }
-                stateMachine.observeInventory(lockedFlow).asLoadStateFlow()
+                stateMachine.observeInventory(authSessionManager.vaultSessionMode).asLoadStateFlow()
             } else {
                 flowOf(VaultLoadState.Loading)
             }
@@ -1049,6 +1049,7 @@ private fun VaultDestinationContent(
                     )
                 },
                 isVaultUnlocked = authUi.isVaultUnlocked,
+                vaultSessionMode = authUi.vaultSessionMode,
                 isPinConfigured = authUi.isPinConfigured,
                 hasPinStorageReadError = authUi.hasPinStorageReadError,
                 isBiometricAvailable = authUi.isBiometricAvailable,

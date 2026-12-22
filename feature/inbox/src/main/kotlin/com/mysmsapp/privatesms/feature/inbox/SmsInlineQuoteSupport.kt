@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
+import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
+import java.util.Locale
 
 /**
  * Represents the message currently targeted for a quoted reply in the conversation composer.
@@ -132,6 +134,67 @@ object SmsInlineQuoteSupport {
         )
     }
 
+    fun resolveQuotedOriginalMessageIds(
+        messages: List<EvaluatedSmsMessage>,
+        mmsMetaByMessageId: Map<String, MmsMessageMeta>,
+        attachmentFallbackLabels: Set<String> = emptySet(),
+    ): Map<String, String> {
+        if (messages.isEmpty()) return emptyMap()
+        val parsedQuotes = arrayOfNulls<ParsedInlineQuote>(messages.size)
+        var lastQuotedIndex = -1
+        for (index in messages.indices) {
+            val item = messages[index]
+            val mmsSubject = mmsMetaByMessageId[item.sms.messageId]?.subject.orEmpty().trim()
+            val displayBody = stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject.ifEmpty { null })
+            val parsed = parseInlineQuotedMessage(displayBody)
+            if (parsed != null) {
+                parsedQuotes[index] = parsed
+                lastQuotedIndex = index
+            }
+        }
+        if (lastQuotedIndex < 0) return emptyMap()
+
+        val normalizedAttachmentFallbacks =
+            attachmentFallbackLabels.mapTo(HashSet(attachmentFallbackLabels.size)) { it.lowercase(Locale.ROOT) }
+        val latestMatchIndexByKey = HashMap<String, Int>(lastQuotedIndex * 2)
+        val priorCandidates = ArrayList<IndexedQuoteCandidate>(lastQuotedIndex)
+        val resolvedByMessageId = HashMap<String, String>()
+        var latestAttachmentOnlyIndex = -1
+
+        for (index in 0..lastQuotedIndex) {
+            val item = messages[index]
+            val currentMessageId = item.sms.messageId
+            parsedQuotes[index]?.let { parsedQuote ->
+                val matchedIndex =
+                    resolveIndexedQuoteMatch(
+                        quotedText = parsedQuote.quotedText,
+                        latestMatchIndexByKey = latestMatchIndexByKey,
+                        priorCandidates = priorCandidates,
+                        latestAttachmentOnlyIndex = latestAttachmentOnlyIndex,
+                        normalizedAttachmentFallbacks = normalizedAttachmentFallbacks,
+                    )
+                if (matchedIndex >= 0) {
+                    resolvedByMessageId[currentMessageId] = messages[matchedIndex].sms.messageId
+                }
+            }
+            if (index == lastQuotedIndex) break
+            val candidateBody = extractComparableCandidateBody(item.sms.body)
+            if (candidateBody.isEmpty()) {
+                if (!mmsMetaByMessageId[currentMessageId]?.parts.isNullOrEmpty()) {
+                    latestAttachmentOnlyIndex = index
+                }
+            } else {
+                val transliteratedBody = SmsSimpleCharacterTransliterator.transliterate(candidateBody)
+                val normalizedLower = candidateBody.lowercase(Locale.ROOT)
+                val transliteratedLower = transliteratedBody.lowercase(Locale.ROOT)
+                latestMatchIndexByKey[normalizedLower] = index
+                latestMatchIndexByKey[transliteratedLower] = index
+                priorCandidates.add(IndexedQuoteCandidate(index, normalizedLower, transliteratedLower))
+            }
+        }
+        return resolvedByMessageId
+    }
+
     fun findQuotedOriginalMessageId(
         quotedText: String,
         currentMessageId: String,
@@ -180,6 +243,46 @@ object SmsInlineQuoteSupport {
         val isTruncated: Boolean,
         val isAttachmentFallbackQuote: Boolean,
     )
+
+    private data class IndexedQuoteCandidate(
+        val index: Int,
+        val normalizedLower: String,
+        val transliteratedLower: String,
+    )
+
+    private fun resolveIndexedQuoteMatch(
+        quotedText: String,
+        latestMatchIndexByKey: Map<String, Int>,
+        priorCandidates: List<IndexedQuoteCandidate>,
+        latestAttachmentOnlyIndex: Int,
+        normalizedAttachmentFallbacks: Set<String>,
+    ): Int {
+        val normalizedQuoteKey = quotedText.lowercase(Locale.ROOT)
+        val attachmentIndex =
+            if (normalizedQuoteKey in normalizedAttachmentFallbacks) latestAttachmentOnlyIndex else -1
+        var bestIndex = maxOf(attachmentIndex, latestMatchIndexByKey[normalizedQuoteKey] ?: -1)
+        val truncatedPrefix =
+            when {
+                normalizedQuoteKey.endsWith(TRUNCATION_ELLIPSIS) ->
+                    normalizedQuoteKey.removeSuffix(TRUNCATION_ELLIPSIS).trimEnd()
+                normalizedQuoteKey.endsWith(UNICODE_ELLIPSIS) ->
+                    normalizedQuoteKey.removeSuffix(UNICODE_ELLIPSIS).trimEnd()
+                else -> ""
+            }
+        if (truncatedPrefix.isNotEmpty()) {
+            for (candidateIdx in priorCandidates.lastIndex downTo 0) {
+                val candidate = priorCandidates[candidateIdx]
+                if (candidate.index <= bestIndex) break
+                if (candidate.normalizedLower.startsWith(truncatedPrefix) ||
+                    candidate.transliteratedLower.startsWith(truncatedPrefix)
+                ) {
+                    bestIndex = candidate.index
+                    break
+                }
+            }
+        }
+        return bestIndex
+    }
 
     private fun extractComparableCandidateBody(rawBody: String): String {
         val trimmed = rawBody.trim()

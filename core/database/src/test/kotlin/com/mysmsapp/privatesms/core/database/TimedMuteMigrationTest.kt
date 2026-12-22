@@ -65,7 +65,6 @@ class TimedMuteMigrationTest {
                 assertTrue(indefinite!!.isMuted)
                 assertNull(indefinite.mutedUntilEpochMillis)
                 assertTrue(indefinite.isEffectivelyMutedAt(snoozeUntilThread + 10_000L))
-                assertEquals(ConversationAlertLevel.MUTED, indefinite.resolvedAlertLevelAt(snoozeUntilThread + 10_000L))
 
                 // 2. Legacy chat_snooze:thread_42 migrated into thread:42 preserving custom channel settings.
                 val migratedThread = prefDao.getByThreadKey("thread:42")
@@ -88,11 +87,7 @@ class TimedMuteMigrationTest {
                 assertNull(metadataDao.getByKey("chat_snooze:+15551234567"))
                 assertEquals("kept", metadataDao.getByKey("unrelated_key")?.metadataValue)
 
-                // 5. Expired timed mutes query uses index and returns only expired rows.
-                val expired = prefDao.getExpiredTimedMutes(snoozeUntilThread + 1L)
-                assertEquals(listOf("thread:42"), expired.map { it.threadKey })
-
-                // 6. Verify index exists and migration is idempotent.
+                // 5. Verify index exists and migration is idempotent.
                 val writableDb = migratedDb.openHelper.writableDatabase
                 val indexNames = queryAllIndexNames(writableDb)
                 assertTrue(

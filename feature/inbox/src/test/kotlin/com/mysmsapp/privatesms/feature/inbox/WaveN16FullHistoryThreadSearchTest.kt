@@ -1042,22 +1042,28 @@ class WaveN16FullHistoryThreadSearchTest {
             vm.onThreadSearchQueryChange("nonexistent_token_unverified")
             assertEquals(1, vmRepo.filteredSearchCalls)
 
-            // Watermark committed + sorter still SortingInBackground -> still incomplete -> telephony fallback runs
+            // Partial SMS-only watermark + sorter UpToDate -> still incomplete without explicit completion -> fallback runs
             watermarkStore.setLastSmsId(65L)
+            sortingStateFlow.value = InboxSortingState.UpToDate(65)
+            vm.onThreadSearchQueryChange("nonexistent_token_partial_sms")
+            assertEquals(2, vmRepo.filteredSearchCalls)
+
+            // Explicit completion + sorter still SortingInBackground -> still incomplete -> telephony fallback runs
+            watermarkStore.markBaselineHydrationCompleted()
             sortingStateFlow.value = InboxSortingState.SortingInBackground(processedMessages = 10, totalMessages = 65)
             vm.onThreadSearchQueryChange("nonexistent_token_abc")
-            assertEquals(2, vmRepo.filteredSearchCalls)
+            assertEquals(3, vmRepo.filteredSearchCalls)
 
-            // Watermark committed + sorter UpToDate -> verified baseline hydration -> skips telephony fallback
+            // Explicit completion + sorter UpToDate -> verified baseline hydration -> skips telephony fallback
             sortingStateFlow.value = InboxSortingState.UpToDate(65)
             vm.onThreadSearchQueryChange("nonexistent_token_def")
-            assertEquals(2, vmRepo.filteredSearchCalls)
+            assertEquals(3, vmRepo.filteredSearchCalls)
 
-            // Reset watermark again -> incomplete hydration -> telephony fallback discovers unindexed sms:3
+            // Reset watermark again -> clears completion flag -> telephony fallback discovers unindexed sms:3
             watermarkStore.reset()
             vm.onThreadSearchQueryChange("4567")
             assertEquals(listOf("sms:3", "sms:10"), vm.uiState.value.threadSearchMatchIds)
-            assertEquals(3, vmRepo.filteredSearchCalls)
+            assertEquals(4, vmRepo.filteredSearchCalls)
         }
 
     @Test
@@ -1249,30 +1255,6 @@ class WaveN16FullHistoryThreadSearchTest {
             private set
         var olderCheckCalls: Int = 0
             private set
-
-        override suspend fun searchProviderBackedFtsForThreadPage(
-            ftsQuery: String,
-            threadId: Long,
-            rawAddress: String?,
-            normalizedAddress: String?,
-            cursorTimestampMillis: Long?,
-            cursorMessageMetaId: Long,
-            limit: Int,
-        ): List<MessageMetaEntity> {
-            threadFtsQueryCalls++
-            val result =
-                delegate.searchProviderBackedFtsForThreadPage(
-                    ftsQuery = ftsQuery,
-                    threadId = threadId,
-                    rawAddress = rawAddress,
-                    normalizedAddress = normalizedAddress,
-                    cursorTimestampMillis = cursorTimestampMillis,
-                    cursorMessageMetaId = cursorMessageMetaId,
-                    limit = limit,
-                )
-            threadFtsRowsFetched += result.size
-            return result
-        }
 
         override suspend fun searchProviderBackedSubstringForThreadIdPage(
             likePattern: String,

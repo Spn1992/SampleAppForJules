@@ -45,6 +45,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupReco
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
@@ -576,6 +577,8 @@ interface SmsRestoreStore {
         resolveSmsProviderId: (String) -> Long? = { null },
     ): Int = 0
 
+    suspend fun restorePassbookRecurringCommitmentsBatch(commitments: List<PassbookRecurringCommitmentBackupRecord>): Int = 0
+
     suspend fun restoreSavedOfferBookmarksBatch(
         offers: List<SavedOfferBookmarkBackupRecord>,
         resolveSmsProviderId: (String) -> Long? = { null },
@@ -1083,6 +1086,7 @@ class BackupRestoreManager(
                     "passbookHiddenAccountsRestored" to orgCounts.passbookHiddenAccountsRestored.toString(),
                     "passbookAccountNicknamesRestored" to orgCounts.passbookAccountNicknamesRestored.toString(),
                     "passbookRefundLinksRestored" to orgCounts.passbookRefundLinksRestored.toString(),
+                    "passbookRecurringCommitmentsRestored" to orgCounts.passbookRecurringCommitmentsRestored.toString(),
                     "savedOfferBookmarksRestored" to orgCounts.savedOfferBookmarksRestored.toString(),
                     "simRemappingState" to simRemappingReport.state.name,
                     "simRemappedCount" to simRemappingReport.remappedSimCount.toString(),
@@ -1651,6 +1655,7 @@ private fun bufferPassbookOrganizationRecord(
         is NdjsonArchiveRecord.PassbookHiddenAccount -> acc.passbookHiddenAccountBuffer.add(record.record)
         is NdjsonArchiveRecord.PassbookAccountNickname -> acc.passbookAccountNicknameBuffer.add(record.record)
         is NdjsonArchiveRecord.PassbookRefundLink -> acc.passbookRefundLinkBuffer.add(record.record)
+        is NdjsonArchiveRecord.PassbookRecurringCommitment -> acc.passbookRecurringCommitmentBuffer.add(record.record)
         else -> false
     }
 }
@@ -1663,7 +1668,8 @@ private fun NdjsonArchiveRecord.isPassbookRecord(): Boolean =
         this is NdjsonArchiveRecord.PassbookTransactionAnnotation ||
         this is NdjsonArchiveRecord.PassbookHiddenAccount ||
         this is NdjsonArchiveRecord.PassbookAccountNickname ||
-        this is NdjsonArchiveRecord.PassbookRefundLink
+        this is NdjsonArchiveRecord.PassbookRefundLink ||
+        this is NdjsonArchiveRecord.PassbookRecurringCommitment
 
 private class StreamingPass1Counter {
     private var schemaVersion: Int = BackupPayload.CURRENT_SCHEMA_VERSION
@@ -1726,6 +1732,7 @@ private class StreamingPass1Counter {
             is NdjsonArchiveRecord.PassbookHiddenAccount,
             is NdjsonArchiveRecord.PassbookAccountNickname,
             is NdjsonArchiveRecord.PassbookRefundLink,
+            is NdjsonArchiveRecord.PassbookRecurringCommitment,
             -> totalFinanceInArchive++
             else -> Unit
         }
@@ -1857,6 +1864,7 @@ private class StreamingApplyAccumulator(
     val passbookHiddenAccountBuffer = ArrayList<PassbookHiddenAccountBackupRecord>()
     val passbookAccountNicknameBuffer = ArrayList<PassbookAccountNicknameBackupRecord>()
     val passbookRefundLinkBuffer = ArrayList<PassbookRefundLinkBackupRecord>()
+    val passbookRecurringCommitmentBuffer = ArrayList<PassbookRecurringCommitmentBackupRecord>()
 
     var blockRulesRestored = 0
     var keywordSortingRulesRestored = 0
@@ -1876,6 +1884,7 @@ private class StreamingApplyAccumulator(
     var passbookHiddenAccountsRestored = 0
     var passbookAccountNicknamesRestored = 0
     var passbookRefundLinksRestored = 0
+    var passbookRecurringCommitmentsRestored = 0
     var savedOfferBookmarksRestored = 0
 
     fun applyVaultTrashBatchResult(result: VaultTrashBatchRestoreResult) {
@@ -1999,6 +2008,7 @@ private suspend fun flushOrganizationRecords(
         savedOfferBookmarksRestored = acc.savedOfferBookmarksRestored,
         threadCustomizationsRestored = acc.threadCustomizationsRestored,
         passbookRefundLinksRestored = acc.passbookRefundLinksRestored,
+        passbookRecurringCommitmentsRestored = acc.passbookRecurringCommitmentsRestored,
     )
 }
 
@@ -2119,6 +2129,10 @@ private suspend fun flushPassbookOverrideBuffers(
     acc.passbookRefundLinksRestored +=
         flushChunkedOrgBuffer(acc.passbookRefundLinkBuffer) { chunk ->
             store.restorePassbookRefundLinksBatch(chunk, session::resolveSmsProviderIdByFingerprint)
+        }
+    acc.passbookRecurringCommitmentsRestored +=
+        flushChunkedOrgBuffer(acc.passbookRecurringCommitmentBuffer) { chunk ->
+            store.restorePassbookRecurringCommitmentsBatch(chunk)
         }
     acc.savedOfferBookmarksRestored +=
         flushChunkedOrgBuffer(acc.savedOfferBookmarkBuffer) { chunk ->

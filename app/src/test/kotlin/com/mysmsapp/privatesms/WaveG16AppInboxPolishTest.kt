@@ -645,16 +645,19 @@ class WaveG16AppInboxPolishTest {
                         updatedAtMillis = 3_100L,
                     ),
                 )
-                val summary =
-                    observeVaultBannerInventorySummary(
-                        database = db,
-                        isVaultBiometricLockedFlow = flowOf(true),
-                        ioDispatcher = Dispatchers.Unconfined,
-                    ).first()
-                assertEquals(1, summary.vaultMessageCount)
-                assertEquals(1, summary.vaultConversationCount)
-                assertEquals(1, summary.recycleBinMessageCount)
-                assertTrue("Lightweight banner summary must not materialize hidden threads", summary.hiddenThreads.isEmpty())
+                val lockedSummary =
+                    observeVaultBannerInventorySummary(db, flowOf(true), Dispatchers.Unconfined).first()
+                assertEquals(0, lockedSummary.vaultMessageCount)
+                assertEquals(0, lockedSummary.vaultConversationCount)
+                assertEquals(1, lockedSummary.recycleBinMessageCount)
+                assertTrue("Lightweight banner summary must not materialize hidden threads", lockedSummary.hiddenThreads.isEmpty())
+
+                val unlockedSummary =
+                    observeVaultBannerInventorySummary(db, flowOf(false), Dispatchers.Unconfined).first()
+                assertEquals(1, unlockedSummary.vaultMessageCount)
+                assertEquals(1, unlockedSummary.vaultConversationCount)
+                assertEquals(1, unlockedSummary.recycleBinMessageCount)
+                assertTrue("Lightweight banner summary must not materialize hidden threads", unlockedSummary.hiddenThreads.isEmpty())
             } finally {
                 db.close()
             }

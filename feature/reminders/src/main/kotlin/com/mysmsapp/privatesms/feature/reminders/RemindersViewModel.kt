@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultGuard
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
@@ -27,6 +28,7 @@ import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ContactDisplayNameCache
+import com.mysmsapp.privatesms.core.telephony.ContactsPermissionRefreshTracker
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
@@ -50,7 +52,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
@@ -118,9 +119,18 @@ class RemindersViewModel(
     )
 
     private val contactDisplayNameCache = ContactDisplayNameCache()
-
-    @Volatile
-    private var lastObservedContactsPermission: Boolean? = null
+    private val contactsPermissionTracker =
+        ContactsPermissionRefreshTracker(
+            contactsResolver = contactsResolver,
+            displayNameCache = contactDisplayNameCache,
+        )
+    private val vaultGuard =
+        ScheduledMessageVaultGuard(
+            ledgerDao = ledgerDao,
+            vaultAuthSessionManager = vaultAuthSessionManager,
+            vaultTrashDao = vaultTrashDao,
+            ioDispatcher = dispatcherProvider.io,
+        )
 
     private enum class LoadStream {
         REMINDERS,
@@ -167,7 +177,6 @@ class RemindersViewModel(
     private val autoPayStreamRetryTrigger = MutableStateFlow(0)
     private val pendingCompletionIdsFlow = MutableStateFlow<Set<String>>(emptySet())
     private val pendingSnoozeFlow = MutableStateFlow<Map<String, StagedSnooze>>(emptyMap())
-    private val contactsRefreshTrigger = MutableStateFlow(0)
     private val searchQueryFlow = MutableStateFlow("")
     private val isClearingCompletedFlow = MutableStateFlow(false)
     internal var currentTimeMillisProvider: () -> Long = System::currentTimeMillis
@@ -312,35 +321,14 @@ class RemindersViewModel(
         }.distinctUntilChanged()
             .flowOn(dispatcherProvider.io)
 
-    private val isVaultLockedFlow: Flow<Boolean> =
-        vaultAuthSessionManager
-            ?.isUnlocked
-            ?.map { unlocked -> !unlocked }
-            ?.distinctUntilChanged()
-            ?: flowOf(true)
-
-    private val vaultedThreadsFlow: Flow<List<VaultedThreadEntity>?> =
-        ledgerDao
-            .observeAllVaultedThreads()
-            .map<List<VaultedThreadEntity>, List<VaultedThreadEntity>?> { fromLedger ->
-                vaultTrashDao?.let { dao ->
-                    runCatching { dao.getAllVaultedThreads() }.getOrDefault(fromLedger)
-                } ?: fromLedger
-            }.distinctUntilChanged()
-            .catch { throwable ->
-                if (throwable is CancellationException) throw throwable
-                emit(null)
-            }
-
     private val mappedAttentionMessagesFlow =
         combine(
             failingScheduledMessagesFlow,
-            contactsRefreshTrigger,
-            isVaultLockedFlow,
-            vaultedThreadsFlow,
+            contactsPermissionTracker.refreshTrigger,
+            vaultGuard.isVaultLockedFlow,
+            vaultGuard.vaultedThreadsFlow,
         ) { messages, _, isVaultLocked, vaultedThreads ->
-            lastObservedContactsPermission =
-                runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+            contactsPermissionTracker.recordCurrentPermission()
             if (isVaultLocked && vaultedThreads == null) {
                 emptyList()
             } else {
@@ -376,7 +364,7 @@ class RemindersViewModel(
             headerStateFlow,
             errorAndLoadStateFlow,
         ) { sections, attentionSms, autoPayNotices, headerState, errorAndLoad ->
-            syncContactsPermissionIfChanged()
+            contactsPermissionTracker.syncPermissionIfChanged()
             val errorState = errorAndLoad.error
             val query = headerState.searchQuery
             val filteredActiveReminders = sections.activeReminders.filter { it.matchesSearchQuery(query) }
@@ -424,8 +412,7 @@ class RemindersViewModel(
 
     fun onForegroundResume() {
         currentTimeMillisFlow.value = currentTimeMillisProvider()
-        contactDisplayNameCache.clear()
-        contactsRefreshTrigger.value += 1
+        contactsPermissionTracker.invalidateAndRefresh()
         if (failedLoadStreamsFlow.value.isNotEmpty()) {
             errorFlow.value = null
             viewModelScope.launch {
@@ -435,18 +422,6 @@ class RemindersViewModel(
         }
         runMutation(R.string.reminders_error_refresh) {
             coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
-        }
-    }
-
-    private fun syncContactsPermissionIfChanged() {
-        val hasPermission = runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
-        val previous = lastObservedContactsPermission
-        if (previous != null && previous != hasPermission) {
-            lastObservedContactsPermission = hasPermission
-            if (!hasPermission) {
-                contactDisplayNameCache.clear()
-            }
-            contactsRefreshTrigger.value += 1
         }
     }
 
@@ -816,25 +791,10 @@ class RemindersViewModel(
 
     fun onRetryFailedSmsParts(scheduleUuid: String) {
         runMutation(R.string.reminders_error_retry_sms_parts) {
-            if (isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)) return@runMutation
+            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runMutation
             radioDispatcher.retryFailedParts(scheduleUuid)
         }
     }
-
-    private fun isVaultLocked(): Boolean = vaultAuthSessionManager?.isUnlocked?.value != true
-
-    private suspend fun loadVaultedThreads(): List<VaultedThreadEntity> =
-        vaultTrashDao?.getAllVaultedThreads() ?: ledgerDao.getAllVaultedThreadsForDispatch()
-
-    private suspend fun isScheduleUuidVaulted(scheduleUuid: String): Boolean =
-        withContext(dispatcherProvider.io) {
-            val canonicalUuid =
-                runCatching { UUID.fromString(scheduleUuid).toString().lowercase() }
-                    .getOrElse { scheduleUuid }
-            val bundle = ledgerDao.getWithParts(canonicalUuid) ?: return@withContext false
-            val vaultedThreads = loadVaultedThreads()
-            ScheduledMessageVaultMatcher.isVaulted(bundle.message, vaultedThreads)
-        }
 
     fun onRetryLastError() {
         val pending = errorFlow.value

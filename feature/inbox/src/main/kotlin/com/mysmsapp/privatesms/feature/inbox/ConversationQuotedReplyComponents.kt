@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,9 +40,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -89,9 +90,6 @@ internal fun SwipeToReplyBubbleContainer(
     val maxDragPx = remember(density) { with(density) { SWIPE_REPLY_MAX_DRAG.toPx() } }
     val offsetX = remember(messageId) { Animatable(0f) }
     var hasTriggeredHaptic by remember(messageId) { mutableStateOf(false) }
-
-    val progress = (abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
-    val colors = MaterialTheme.colorScheme
 
     Box(
         modifier =
@@ -143,27 +141,11 @@ internal fun SwipeToReplyBubbleContainer(
                     )
                 },
     ) {
-        if (progress > 0.05f) {
-            Surface(
-                color = if (progress >= 1f) colors.primaryContainer else colors.surfaceContainerHighest,
-                shape = CircleShape,
-                modifier =
-                    Modifier
-                        .align(if (isOutbound) Alignment.CenterEnd else Alignment.CenterStart)
-                        .padding(horizontal = 8.dp)
-                        .size(32.dp)
-                        .alpha(progress),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Reply,
-                        contentDescription = null,
-                        tint = if (progress >= 1f) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
+        SwipeReplyIndicator(
+            offsetX = offsetX,
+            thresholdPx = thresholdPx,
+            modifier = Modifier.align(if (isOutbound) Alignment.CenterEnd else Alignment.CenterStart),
+        )
         Box(
             modifier =
                 Modifier
@@ -171,6 +153,48 @@ internal fun SwipeToReplyBubbleContainer(
                     .offset { IntOffset(offsetX.value.roundToInt(), 0) },
         ) {
             content()
+        }
+    }
+}
+
+@Composable
+private fun SwipeReplyIndicator(
+    offsetX: Animatable<Float, *>,
+    thresholdPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val showIndicator by remember(offsetX, thresholdPx) {
+        derivedStateOf { thresholdPx > 0f && abs(offsetX.value) / thresholdPx > 0.05f }
+    }
+    if (!showIndicator) return
+
+    val reachedThreshold by remember(offsetX, thresholdPx) {
+        derivedStateOf { thresholdPx > 0f && abs(offsetX.value) >= thresholdPx }
+    }
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        color = if (reachedThreshold) colors.primaryContainer else colors.surfaceContainerHighest,
+        shape = CircleShape,
+        modifier =
+            modifier
+                .padding(horizontal = 8.dp)
+                .size(32.dp)
+                .graphicsLayer {
+                    alpha =
+                        if (thresholdPx > 0f) {
+                            (abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.Reply,
+                contentDescription = null,
+                tint = if (reachedThreshold) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

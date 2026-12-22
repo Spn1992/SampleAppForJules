@@ -26,18 +26,6 @@ data class ProviderBackedSearchRow(
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
 interface BoundedMessageQueryDao {
-    @Query(SEARCH_PROVIDER_BACKED_FTS_FOR_THREAD_PAGE_SQL)
-    @Suppress("LongParameterList")
-    suspend fun searchProviderBackedFtsForThreadPage(
-        ftsQuery: String,
-        threadId: Long,
-        rawAddress: String? = null,
-        normalizedAddress: String? = null,
-        cursorTimestampMillis: Long? = null,
-        cursorMessageMetaId: Long = Long.MAX_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<MessageMetaEntity>
-
     @Query(SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL)
     suspend fun searchProviderBackedSubstringForThreadIdPage(
         likePattern: String,
@@ -57,35 +45,6 @@ interface BoundedMessageQueryDao {
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
-
-    @Suppress("LongParameterList")
-    suspend fun searchProviderBackedSubstringForThreadPage(
-        likePattern: String,
-        threadId: Long,
-        rawAddress: String? = null,
-        normalizedAddress: String? = null,
-        cursorTimestampMillis: Long? = null,
-        cursorMessageMetaId: Long = Long.MAX_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<MessageMetaEntity> =
-        if (threadId > 0L) {
-            searchProviderBackedSubstringForThreadIdPage(
-                likePattern = likePattern,
-                threadId = threadId,
-                cursorTimestampMillis = cursorTimestampMillis,
-                cursorMessageMetaId = cursorMessageMetaId,
-                limit = limit,
-            )
-        } else {
-            searchProviderBackedSubstringForAddressPage(
-                likePattern = likePattern,
-                rawAddress = rawAddress,
-                normalizedAddress = normalizedAddress,
-                cursorTimestampMillis = cursorTimestampMillis,
-                cursorMessageMetaId = cursorMessageMetaId,
-                limit = limit,
-            )
-        }
 
     @Query(HAS_PROVIDER_BACKED_OLDER_THAN_FOR_THREAD_ID_SQL)
     suspend fun hasProviderBackedMessageOlderThanForThreadId(
@@ -515,37 +474,6 @@ interface BoundedMessageQueryDao {
               OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
           )
         ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
-        LIMIT :limit
-        """
-
-        internal const val SEARCH_PROVIDER_BACKED_FTS_FOR_THREAD_PAGE_SQL =
-            """
-        SELECT m.* FROM message_search_fts AS fts
-        CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
-        WHERE message_search_fts MATCH :ftsQuery
-          AND m.storage_state = 'PROVIDER_BACKED'
-          AND (
-              (:threadId > 0 AND m.thread_id = :threadId)
-              OR (
-                  :threadId <= 0
-                  AND (
-                      (:rawAddress IS NOT NULL AND m.address = :rawAddress COLLATE NOCASE)
-                      OR (
-                          :normalizedAddress IS NOT NULL
-                          AND (
-                              m.address = :normalizedAddress COLLATE NOCASE
-                              OR REPLACE(REPLACE(REPLACE(REPLACE(TRIM(m.address), ' ', ''), '-', ''), '(', ''), ')', '') = :normalizedAddress COLLATE NOCASE
-                          )
-                      )
-                  )
-              )
-          )
-          AND (
-              :cursorTimestampMillis IS NULL
-              OR m.timestamp_millis < :cursorTimestampMillis
-              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
-          )
-        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
         LIMIT :limit
         """
 

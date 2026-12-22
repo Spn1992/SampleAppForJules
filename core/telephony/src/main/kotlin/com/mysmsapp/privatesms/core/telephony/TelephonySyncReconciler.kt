@@ -743,6 +743,7 @@ class TelephonySyncReconciler(
             )
         setWatermark(MessageProtocol.SMS, smsDelta.nextWatermark)
         setWatermark(MessageProtocol.MMS, mmsDelta.nextWatermark)
+        collectionWatermarkStore.markBaselineHydrationCompleted()
 
         val report =
             SyncReconciliationReport(
@@ -1625,6 +1626,15 @@ class SharedPreferencesReconcilerWatermarkStore(
         }
     }
 
+    override fun hasCompletedBaselineHydration(): Boolean =
+        runCatching { prefs.getBoolean(KEY_BASELINE_HYDRATION_COMPLETED, false) }.getOrDefault(false)
+
+    override fun markBaselineHydrationCompleted() {
+        runCatching {
+            prefs.edit { putBoolean(KEY_BASELINE_HYDRATION_COMPLETED, true) }
+        }
+    }
+
     override fun reset() {
         runCatching {
             prefs.edit(commit = true) { clear() }
@@ -1635,5 +1645,6 @@ class SharedPreferencesReconcilerWatermarkStore(
         internal const val PREFS_NAME = "mysms_reconciler_collection_watermarks"
         private const val KEY_LAST_SMS_ID = "last_contiguous_sms_id"
         private const val KEY_LAST_MMS_ID = "last_contiguous_mms_id"
+        private const val KEY_BASELINE_HYDRATION_COMPLETED = "baseline_hydration_completed"
     }
 }

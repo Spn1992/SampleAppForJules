@@ -9,10 +9,10 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultGuard
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
-import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageInput
@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactDisplayNameCache
+import com.mysmsapp.privatesms.core.telephony.ContactsPermissionRefreshTracker
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
@@ -46,15 +47,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Provider
 
@@ -132,10 +130,6 @@ class SchedulerViewModel(
     private val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
     private val streamRetryTrigger = MutableStateFlow(0)
     private val simRefreshTrigger = MutableStateFlow(0)
-    private val contactsRefreshTrigger = MutableStateFlow(0)
-
-    @Volatile
-    private var lastObservedContactsPermission: Boolean? = null
 
     @Volatile
     private var lastLoadedMessages: List<ScheduledMessageWithParts> = emptyList()
@@ -144,6 +138,18 @@ class SchedulerViewModel(
     private var streamLoadFailed: Boolean = false
     private var lastFailedAction: (() -> Unit)? = null
     private val contactDisplayNameCache = ContactDisplayNameCache()
+    private val contactsPermissionTracker =
+        ContactsPermissionRefreshTracker(
+            contactsResolver = contactsResolver,
+            displayNameCache = contactDisplayNameCache,
+        )
+    private val vaultGuard =
+        ScheduledMessageVaultGuard(
+            ledgerDao = ledgerDao,
+            vaultAuthSessionManager = vaultAuthSessionManager,
+            vaultTrashDao = vaultTrashDao,
+            ioDispatcher = dispatcherProvider.io,
+        )
 
     private val observedMessages: Flow<ObservedMessagesState> =
         streamRetryTrigger.flatMapLatest {
@@ -180,36 +186,15 @@ class SchedulerViewModel(
             }.distinctUntilChanged()
             .flowOn(dispatcherProvider.io)
 
-    private val isVaultLockedFlow: Flow<Boolean> =
-        vaultAuthSessionManager
-            ?.isUnlocked
-            ?.map { unlocked -> !unlocked }
-            ?.distinctUntilChanged()
-            ?: flowOf(true)
-
-    private val vaultedThreadsFlow: Flow<List<VaultedThreadEntity>?> =
-        ledgerDao
-            .observeAllVaultedThreads()
-            .map<List<VaultedThreadEntity>, List<VaultedThreadEntity>?> { fromLedger ->
-                vaultTrashDao?.let { dao ->
-                    runCatching { dao.getAllVaultedThreads() }.getOrDefault(fromLedger)
-                } ?: fromLedger
-            }.distinctUntilChanged()
-            .catch { throwable ->
-                if (throwable is CancellationException) throw throwable
-                emit(null)
-            }
-
     private val baseUiStateFlow: Flow<SchedulerUiState> =
         combine(
             observedMessages,
             coordinator.canScheduleExactAlarms,
-            contactsRefreshTrigger,
-            isVaultLockedFlow,
-            vaultedThreadsFlow,
+            contactsPermissionTracker.refreshTrigger,
+            vaultGuard.isVaultLockedFlow,
+            vaultGuard.vaultedThreadsFlow,
         ) { streamState, canExact, _, isVaultLocked, vaultedThreads ->
-            lastObservedContactsPermission =
-                runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+            contactsPermissionTracker.recordCurrentPermission()
             val (rawMessages, isLoading, hasLoadError) =
                 when (streamState) {
                     ObservedMessagesState.Loading -> Triple(lastLoadedMessages, true, false)
@@ -265,7 +250,7 @@ class SchedulerViewModel(
             activeSimsFlow,
             actionOverlayFlow,
         ) { baseState, armedCount, availableSims, overlay ->
-            syncContactsPermissionIfChanged()
+            contactsPermissionTracker.syncPermissionIfChanged()
             baseState.copy(
                 armedDirectBootCount = armedCount,
                 availableSims = availableSims,
@@ -288,9 +273,8 @@ class SchedulerViewModel(
             )
 
     fun onForegroundResume() {
-        contactDisplayNameCache.clear()
         simRefreshTrigger.value += 1
-        contactsRefreshTrigger.value += 1
+        contactsPermissionTracker.invalidateAndRefresh()
         runAction(
             errorMessageRes = R.string.scheduler_error_refresh,
             retry = { onForegroundResume() },
@@ -317,7 +301,7 @@ class SchedulerViewModel(
                 retryingScheduleUuids.update { it - scheduleUuid }
             },
         ) {
-            if (isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)) return@runAction
+            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
             radioDispatcher.retryFailedParts(scheduleUuid)
             transientStatusMessage.value =
                 SchedulerStatusBannerState(
@@ -332,7 +316,7 @@ class SchedulerViewModel(
             errorMessageRes = R.string.scheduler_error_cancel,
             retry = { onCancelScheduledMessage(scheduleUuid) },
         ) {
-            if (isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)) return@runAction
+            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
             radioDispatcher.cancelScheduledMessage(scheduleUuid)
             transientStatusMessage.value =
                 SchedulerStatusBannerState(
@@ -378,7 +362,7 @@ class SchedulerViewModel(
         viewModelScope.launch {
             val isVaulted =
                 runCatching {
-                    isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)
+                    vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)
                 }.getOrElse { error ->
                     if (error is CancellationException) throw error
                     lastFailedAction = retryAction
@@ -490,33 +474,6 @@ class SchedulerViewModel(
     }
 
     fun createRequestExactAlarmIntent(): Intent = exactAlarmCapability.createRequestExactAlarmIntent()
-
-    private fun isVaultLocked(): Boolean = vaultAuthSessionManager?.isUnlocked?.value != true
-
-    private suspend fun loadVaultedThreads(): List<VaultedThreadEntity> =
-        vaultTrashDao?.getAllVaultedThreads() ?: ledgerDao.getAllVaultedThreadsForDispatch()
-
-    private suspend fun isScheduleUuidVaulted(scheduleUuid: String): Boolean =
-        withContext(dispatcherProvider.io) {
-            val canonicalUuid =
-                runCatching { UUID.fromString(scheduleUuid).toString().lowercase() }
-                    .getOrElse { scheduleUuid }
-            val bundle = ledgerDao.getWithParts(canonicalUuid) ?: return@withContext false
-            val vaultedThreads = loadVaultedThreads()
-            ScheduledMessageVaultMatcher.isVaulted(bundle.message, vaultedThreads)
-        }
-
-    private fun syncContactsPermissionIfChanged() {
-        val hasPermission = runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
-        val previous = lastObservedContactsPermission
-        if (previous != null && previous != hasPermission) {
-            lastObservedContactsPermission = hasPermission
-            if (!hasPermission) {
-                contactDisplayNameCache.clear()
-            }
-            contactsRefreshTrigger.value += 1
-        }
-    }
 
     private fun runAction(
         @StringRes errorMessageRes: Int,

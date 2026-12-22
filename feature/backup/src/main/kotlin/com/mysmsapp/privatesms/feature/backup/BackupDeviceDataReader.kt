@@ -319,4 +319,8 @@ internal fun FinancialTransactionEntity.toFinanceTransactionRecord(account: Fina
         rrn = rrn,
         counterpartyLast4 = counterpartyLast4,
         userOverridden = userOverridden,
+        pairedSourceSmsId = pairedSourceSmsId,
+        counterpartyAccountId = counterpartyAccountId,
+        supersededByTransactionId = supersededByTransactionId,
+        matchedMandateId = matchedMandateId,
     )

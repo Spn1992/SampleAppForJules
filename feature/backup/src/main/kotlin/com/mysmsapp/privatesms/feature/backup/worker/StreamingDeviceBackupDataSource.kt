@@ -54,6 +54,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupReco
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
@@ -753,6 +754,23 @@ internal class StreamingDeviceBackupDataSource(
                     PassbookAccountNicknameBackupRecord(
                         accountId = accountId,
                         nickname = decoded.getValue(accountId),
+                    ),
+                )
+            }
+        }
+
+    override fun passbookRecurringCommitments(): Flow<PassbookRecurringCommitmentBackupRecord> =
+        flow {
+            for (entity in database.passbookRecurringCommitmentDao().getAllSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookRecurringCommitmentBackupRecord(
+                        merchantKey = entity.merchantKey,
+                        lifecycleState = entity.lifecycleState,
+                        remainingInstallments = entity.remainingInstallments,
+                        cadenceOverride = entity.cadenceOverride,
+                        commitmentKindOverride = entity.commitmentKindOverride,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
                     ),
                 )
             }

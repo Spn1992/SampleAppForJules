@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -86,22 +87,69 @@ class VaultInventorySummaryObserverTest {
                 )
 
                 seedVaultAndTrashSamples(dao)
-                awaitCondition { emissions.last().vaultMessageCount == 3 && emissions.last().recycleBinMessageCount == 1 }
-                val latest = emissions.last()
-                assertEquals(3, latest.vaultMessageCount)
-                assertEquals(2, latest.vaultConversationCount)
-                assertEquals(1, latest.recycleBinMessageCount)
-                assertTrue(latest.hasHiddenItems)
+                awaitCondition { emissions.last().recycleBinMessageCount == 1 }
+                val lockedLatest = emissions.last()
+                assertEquals(0, lockedLatest.vaultMessageCount)
+                assertEquals(0, lockedLatest.vaultConversationCount)
+                assertEquals(0, lockedLatest.vaultMmsPhotoCount)
+                assertEquals(1, lockedLatest.recycleBinMessageCount)
+                assertTrue(lockedLatest.isVaultBiometricLocked)
+                assertTrue(lockedLatest.hasHiddenItems)
 
                 lockedFlow.value = false
-                awaitCondition { !emissions.last().isVaultBiometricLocked }
-                assertFalse(emissions.last().isVaultBiometricLocked)
+                awaitCondition { !emissions.last().isVaultBiometricLocked && emissions.last().vaultMessageCount == 3 }
+                val unlockedLatest = emissions.last()
+                assertFalse(unlockedLatest.isVaultBiometricLocked)
+                assertEquals(3, unlockedLatest.vaultMessageCount)
+                assertEquals(2, unlockedLatest.vaultConversationCount)
+                assertEquals(1, unlockedLatest.recycleBinMessageCount)
 
                 job.cancelAndJoin()
             } finally {
                 ioDispatcher.close()
                 workerExecutor.shutdownNow()
             }
+        }
+
+    @Test
+    fun `observeVaultBannerInventorySummary masks Vault and Vault-origin trash in LOCKED and UNLOCKED_DECOY modes`() =
+        runBlocking {
+            val dao = database.vaultTrashDao()
+            dao.insertMessageMeta(
+                sampleMessageMeta(20L, "+919800000020", MessageProtocol.MMS, null, MessageStorageState.VAULT_OWNED)
+                    .copy(mmsPhotoCount = 2),
+            )
+            dao.insertMessageMeta(
+                sampleMessageMeta(30L, "+919800000030", providerMessageId = null, storageState = MessageStorageState.TRASH_OWNED)
+                    .copy(originBeforeTrash = MessageStorageState.VAULT_OWNED),
+            )
+            dao.insertMessageMeta(
+                sampleMessageMeta(31L, "+919800000031", providerMessageId = null, storageState = MessageStorageState.TRASH_OWNED)
+                    .copy(originBeforeTrash = MessageStorageState.PROVIDER_BACKED),
+            )
+
+            val sessionModeFlow = MutableStateFlow(VaultSessionMode.LOCKED)
+            val lockedInventory =
+                observeVaultBannerInventorySummary(database, sessionModeFlow, Dispatchers.Unconfined).first()
+            assertEquals(0, lockedInventory.vaultConversationCount)
+            assertEquals(0, lockedInventory.vaultMessageCount)
+            assertEquals(0, lockedInventory.vaultMmsPhotoCount)
+            assertEquals(1, lockedInventory.recycleBinMessageCount)
+            assertTrue(lockedInventory.isVaultBiometricLocked)
+
+            sessionModeFlow.value = VaultSessionMode.UNLOCKED_DECOY
+            val decoyInventory =
+                observeVaultBannerInventorySummary(database, sessionModeFlow, Dispatchers.Unconfined).first()
+            assertEquals(lockedInventory, decoyInventory)
+
+            sessionModeFlow.value = VaultSessionMode.UNLOCKED_REAL
+            val realInventory =
+                observeVaultBannerInventorySummary(database, sessionModeFlow, Dispatchers.Unconfined).first()
+            assertEquals(1, realInventory.vaultConversationCount)
+            assertEquals(1, realInventory.vaultMessageCount)
+            assertEquals(2, realInventory.vaultMmsPhotoCount)
+            assertEquals(2, realInventory.recycleBinMessageCount)
+            assertFalse(realInventory.isVaultBiometricLocked)
         }
 
     private suspend fun awaitCondition(condition: () -> Boolean) {

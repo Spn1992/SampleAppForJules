@@ -241,8 +241,16 @@ internal object ThreadFullHistorySearchHelper {
             }
 
             val nextCursor = page.nextCursor
-            if (!page.hasMoreOlder || nextCursor == null || nextCursor == cursor) break
-            cursor = nextCursor
+            val isAdvancing =
+                nextCursor != null &&
+                    nextCursor != cursor &&
+                    cursor.isStrictlyAfter(
+                        timestampEpochMs = nextCursor.timestampEpochMs,
+                        providerId = nextCursor.providerId,
+                        isMms = nextCursor.isMms,
+                    )
+            if (!page.hasMoreOlder || !isAdvancing) break
+            cursor = requireNotNull(nextCursor)
             if (pagesRemaining == 0) {
                 isTruncated = true
                 continuationCursor = cursor
