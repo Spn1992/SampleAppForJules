@@ -261,4 +261,76 @@ class PrivateSmsInputFieldsTest {
         composeRule.onNodeWithTag("title_error_text", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Shown when valid").assertIsDisplayed()
     }
+
+    @Test
+    fun `PrivateSmsLabeledTextField promotes supportingText to Error semantics and Polite liveRegion when isError is true`() {
+        var isError by mutableStateOf(true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsLabeledTextField(
+                    value = "29",
+                    onValueChange = {},
+                    label = "Billing cycle day",
+                    supportingText = "Enter a day between 1 and 28",
+                    isError = isError,
+                    errorTestTag = "cycle_error_text",
+                    modifier = Modifier.fillMaxWidth().testTag("cycle_input"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("cycle_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Enter a day between 1 and 28"))
+        composeRule
+            .onNodeWithTag("cycle_error_text", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        isError = false
+        composeRule.waitForIdle()
+
+        val clearedSemantics = composeRule.onNodeWithTag("cycle_input").fetchSemanticsNode().config
+        assertNull(clearedSemantics.getOrElseNullable(SemanticsProperties.Error) { null })
+        composeRule.onNodeWithTag("cycle_error_text", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Enter a day between 1 and 28").assertIsDisplayed()
+    }
+
+    @Test
+    fun `PrivateSmsLabeledTextField attaches fallback Error semantics and Polite liveRegion when isError is true with blank messages`() {
+        var isError by mutableStateOf(true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsLabeledTextField(
+                    value = "bad",
+                    onValueChange = {},
+                    label = "Account limit",
+                    supportingText = " ",
+                    errorMessage = " ",
+                    isError = isError,
+                    errorTestTag = "fallback_error_text",
+                    modifier = Modifier.fillMaxWidth().testTag("fallback_input"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("fallback_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Invalid input"))
+        composeRule
+            .onNodeWithTag("fallback_error_text", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        isError = false
+        composeRule.waitForIdle()
+
+        val clearedSemantics = composeRule.onNodeWithTag("fallback_input").fetchSemanticsNode().config
+        assertNull(clearedSemantics.getOrElseNullable(SemanticsProperties.Error) { null })
+        composeRule.onNodeWithTag("fallback_error_text", useUnmergedTree = true).assertDoesNotExist()
+    }
 }

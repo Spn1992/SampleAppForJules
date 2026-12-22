@@ -11,19 +11,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
+import com.mysmsapp.privatesms.core.designsystem.R
 
 /**
  * Shared accessible Material 3 [OutlinedTextField] requiring a persistent non-blank [label]
  * (WCAG 2.2 SC 3.3.2 / Technique G131) so field identity remains visible both when empty and
  * when populated. When [errorMessage] is non-blank, attaches `semantics { error(errorMessage) }`
  * (WCAG 2.2 SC 4.1.2) and renders it inside `supportingText` with `LiveRegionMode.Polite`
- * (WCAG 2.2 SC 3.3.1), taking precedence over non-error [supportingText].
+ * (WCAG 2.2 SC 3.3.1), taking precedence over non-error [supportingText]. When [isError] is true
+ * and [errorMessage] is blank, promotes non-blank [supportingText] (or a localized fallback error
+ * message when both are blank) so active error states never omit programmatic error semantics or
+ * polite live-region announcements.
  */
 @Composable
 @Suppress("LongParameterList")
@@ -55,7 +60,12 @@ fun PrivateSmsLabeledTextField(
         "PrivateSmsLabeledTextField requires a non-blank label."
     }
 
-    val normalizedErrorMessage = errorMessage?.takeIf { it.isNotBlank() }
+    val normalizedErrorMessage =
+        resolveLabeledFieldErrorMessage(
+            isError = isError,
+            errorMessage = errorMessage,
+            supportingText = supportingText,
+        )
     val effectiveIsError = isError || normalizedErrorMessage != null
     val fieldModifier =
         if (normalizedErrorMessage != null) {
@@ -107,4 +117,17 @@ fun PrivateSmsLabeledTextField(
         shape = shape,
         colors = colors,
     )
+}
+
+@Composable
+private fun resolveLabeledFieldErrorMessage(
+    isError: Boolean,
+    errorMessage: String?,
+    supportingText: String?,
+): String? {
+    val explicitError = errorMessage?.takeIf { it.isNotBlank() }
+    if (explicitError != null) return explicitError
+    if (!isError) return null
+    return supportingText?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.labeled_text_field_invalid_fallback_error)
 }

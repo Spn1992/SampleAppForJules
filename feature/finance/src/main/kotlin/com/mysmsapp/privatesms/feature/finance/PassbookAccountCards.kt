@@ -107,6 +107,8 @@ object PassbookAccountCardsTestTags {
 
     fun accountBillingCycleInput(accountId: String): String = "passbook_account_billing_cycle_input_$accountId"
 
+    fun accountBillingCycleError(accountId: String): String = "passbook_account_billing_cycle_error_$accountId"
+
     fun accountCardSettingsSaveButton(accountId: String): String = "passbook_account_card_settings_save_$accountId"
 
     fun accountCardSettingsClearButton(accountId: String): String = "passbook_account_card_settings_clear_$accountId"
@@ -1378,13 +1380,13 @@ private fun CreditCardSettingsEditorRow(
             label = stringResource(R.string.passbook_accounts_billing_cycle_label),
             placeholder = stringResource(R.string.passbook_accounts_billing_cycle_placeholder),
             singleLine = true,
-            isError = billingCycleDayInvalid,
-            supportingText =
+            errorMessage =
                 if (billingCycleDayInvalid) {
                     stringResource(R.string.passbook_accounts_billing_cycle_error)
                 } else {
                     null
                 },
+            errorTestTag = PassbookAccountCardsTestTags.accountBillingCycleError(accountId),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier =
                 Modifier
