@@ -9,13 +9,17 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageInput
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartStatusInput
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactDisplayNameCache
@@ -42,308 +46,378 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
 import javax.inject.Inject
+import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
-@Suppress("TooManyFunctions")
-class SchedulerViewModel
+@Suppress("TooManyFunctions", "LongParameterList")
+class SchedulerViewModel(
+    private val ledgerDao: ScheduledMessageLedgerDao,
+    private val coordinator: DirectBootScheduleCoordinator,
+    private val radioDispatcher: ScheduledSmsRadioDispatcher,
+    private val exactAlarmCapability: ExactAlarmCapability,
+    private val appContext: Context,
+    private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
+    private val vaultTrashDao: VaultTrashDao? = null,
+) : ViewModel() {
     @Inject
-    @Suppress("LongParameterList")
     constructor(
-        private val ledgerDao: ScheduledMessageLedgerDao,
-        private val coordinator: DirectBootScheduleCoordinator,
-        private val radioDispatcher: ScheduledSmsRadioDispatcher,
-        private val exactAlarmCapability: ExactAlarmCapability,
-        @ApplicationContext private val appContext: Context,
-        private val contactsResolver: ContactsResolver = EmptyContactsResolver,
-        private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
-        private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
-    ) : ViewModel() {
-        private data class SchedulerErrorBannerState(
-            val fallbackMessage: String,
-            @StringRes val messageRes: Int? = null,
-            val isStreamLoadError: Boolean = false,
-        )
+        ledgerDao: ScheduledMessageLedgerDao,
+        coordinator: DirectBootScheduleCoordinator,
+        radioDispatcher: ScheduledSmsRadioDispatcher,
+        exactAlarmCapability: ExactAlarmCapability,
+        @ApplicationContext appContext: Context,
+        contactsResolver: ContactsResolver,
+        dispatcherProvider: DispatcherProvider,
+        activeSimProvider: ActiveSimProvider,
+        vaultAuthSessionManager: VaultAuthSessionManager,
+        vaultTrashDaoProvider: Provider<VaultTrashDao>,
+    ) : this(
+        ledgerDao = ledgerDao,
+        coordinator = coordinator,
+        radioDispatcher = radioDispatcher,
+        exactAlarmCapability = exactAlarmCapability,
+        appContext = appContext,
+        contactsResolver = contactsResolver,
+        dispatcherProvider = dispatcherProvider,
+        activeSimProvider = activeSimProvider,
+        vaultAuthSessionManager = vaultAuthSessionManager,
+        vaultTrashDao = vaultTrashDaoProvider.get(),
+    )
 
-        private sealed interface ObservedMessagesState {
-            data object Loading : ObservedMessagesState
+    private data class SchedulerErrorBannerState(
+        val fallbackMessage: String,
+        @StringRes val messageRes: Int? = null,
+        val isStreamLoadError: Boolean = false,
+    )
 
-            data class Loaded(
-                val messages: List<ScheduledMessageWithParts>,
-            ) : ObservedMessagesState
+    private sealed interface ObservedMessagesState {
+        data object Loading : ObservedMessagesState
 
-            data class Error(
-                val previousMessages: List<ScheduledMessageWithParts>,
-            ) : ObservedMessagesState
-        }
+        data class Loaded(
+            val messages: List<ScheduledMessageWithParts>,
+        ) : ObservedMessagesState
 
-        private data class SchedulerStatusBannerState(
-            val fallbackMessage: String,
-            val statusDisplay: SchedulerStatusMessage? = null,
-        )
+        data class Error(
+            val previousMessages: List<ScheduledMessageWithParts>,
+        ) : ObservedMessagesState
+    }
 
-        private data class SchedulerActionOverlayState(
-            val statusMessage: SchedulerStatusBannerState? = null,
-            val errorMessage: SchedulerErrorBannerState? = null,
-            val retryingScheduleUuids: Set<String> = emptySet(),
-        )
+    private data class SchedulerStatusBannerState(
+        val fallbackMessage: String,
+        val statusDisplay: SchedulerStatusMessage? = null,
+    )
 
-        private val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
-        private val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
-        private val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
-        private val streamRetryTrigger = MutableStateFlow(0)
-        private val simRefreshTrigger = MutableStateFlow(0)
-        private val contactsRefreshTrigger = MutableStateFlow(0)
+    private data class SchedulerActionOverlayState(
+        val statusMessage: SchedulerStatusBannerState? = null,
+        val errorMessage: SchedulerErrorBannerState? = null,
+        val retryingScheduleUuids: Set<String> = emptySet(),
+    )
 
-        @Volatile
-        private var lastObservedContactsPermission: Boolean? = null
+    private val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
+    private val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
+    private val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
+    private val streamRetryTrigger = MutableStateFlow(0)
+    private val simRefreshTrigger = MutableStateFlow(0)
+    private val contactsRefreshTrigger = MutableStateFlow(0)
 
-        @Volatile
-        private var lastLoadedMessages: List<ScheduledMessageWithParts> = emptyList()
+    @Volatile
+    private var lastObservedContactsPermission: Boolean? = null
 
-        @Volatile
-        private var streamLoadFailed: Boolean = false
-        private var lastFailedAction: (() -> Unit)? = null
-        private val contactDisplayNameCache = ContactDisplayNameCache()
+    @Volatile
+    private var lastLoadedMessages: List<ScheduledMessageWithParts> = emptyList()
 
-        private val observedMessages: Flow<ObservedMessagesState> =
-            streamRetryTrigger.flatMapLatest {
-                ledgerDao
-                    .observeAllWithParts()
-                    .distinctUntilChanged()
-                    .map<List<ScheduledMessageWithParts>, ObservedMessagesState> { messages ->
-                        lastLoadedMessages = messages
-                        streamLoadFailed = false
-                        if (errorMessageState.value?.isStreamLoadError == true) {
-                            errorMessageState.value = null
-                        }
-                        ObservedMessagesState.Loaded(messages)
-                    }.onStart {
-                        emit(ObservedMessagesState.Loading)
-                    }.catch { error ->
-                        if (error is CancellationException) throw error
-                        streamLoadFailed = true
-                        lastFailedAction = { retryMessageStream() }
-                        errorMessageState.value =
-                            SchedulerErrorBannerState(
-                                fallbackMessage = appContext.getString(R.string.scheduler_error_load),
-                                messageRes = R.string.scheduler_error_load,
-                                isStreamLoadError = true,
-                            )
-                        emit(ObservedMessagesState.Error(previousMessages = lastLoadedMessages))
+    @Volatile
+    private var streamLoadFailed: Boolean = false
+    private var lastFailedAction: (() -> Unit)? = null
+    private val contactDisplayNameCache = ContactDisplayNameCache()
+
+    private val observedMessages: Flow<ObservedMessagesState> =
+        streamRetryTrigger.flatMapLatest {
+            ledgerDao
+                .observeAllWithParts()
+                .distinctUntilChanged()
+                .map<List<ScheduledMessageWithParts>, ObservedMessagesState> { messages ->
+                    lastLoadedMessages = messages
+                    streamLoadFailed = false
+                    if (errorMessageState.value?.isStreamLoadError == true) {
+                        errorMessageState.value = null
                     }
-            }
-
-        private val activeSimsFlow: Flow<List<ActiveSimSlot>> =
-            combine(simRefreshTrigger, streamRetryTrigger) { simTick, retryTick -> simTick to retryTick }
-                .map {
-                    runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
-                }.distinctUntilChanged()
-                .flowOn(dispatcherProvider.io)
-
-        private val baseUiStateFlow: Flow<SchedulerUiState> =
-            combine(
-                observedMessages,
-                coordinator.canScheduleExactAlarms,
-                contactsRefreshTrigger,
-            ) { streamState, canExact, _ ->
-                lastObservedContactsPermission =
-                    runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
-                val (messages, isLoading, hasLoadError) =
-                    when (streamState) {
-                        ObservedMessagesState.Loading -> Triple(lastLoadedMessages, true, false)
-                        is ObservedMessagesState.Loaded -> Triple(streamState.messages, false, false)
-                        is ObservedMessagesState.Error -> Triple(streamState.previousMessages, false, true)
-                    }
-                buildSchedulerUiState(
-                    allMessages = messages,
-                    canScheduleExactAlarms = canExact,
-                    armedDirectBootCount = 0,
-                    statusMessage = null,
-                    errorMessage = null,
-                    canRetryError = false,
-                    availableSims = emptyList(),
-                    contactsResolver = contactsResolver,
-                    contactDisplayNameCache = contactDisplayNameCache,
-                    resources = appContext.resources,
-                ).copy(
-                    isLoading = isLoading,
-                    hasLoadError = hasLoadError,
-                )
-            }.distinctUntilChanged()
-                .flowOn(dispatcherProvider.io)
-
-        private val actionOverlayFlow: Flow<SchedulerActionOverlayState> =
-            combine(
-                transientStatusMessage,
-                errorMessageState,
-                retryingScheduleUuids,
-            ) { statusMsg, errorMsg, retryingUuids ->
-                SchedulerActionOverlayState(
-                    statusMessage = statusMsg,
-                    errorMessage = errorMsg,
-                    retryingScheduleUuids = retryingUuids,
-                )
-            }
-
-        val uiState: StateFlow<SchedulerUiState> =
-            combine(
-                baseUiStateFlow,
-                coordinator.armedDirectBootCount,
-                activeSimsFlow,
-                actionOverlayFlow,
-            ) { baseState, armedCount, availableSims, overlay ->
-                syncContactsPermissionIfChanged()
-                baseState.copy(
-                    armedDirectBootCount = armedCount,
-                    availableSims = availableSims,
-                    statusMessage = overlay.statusMessage?.fallbackMessage,
-                    statusMessageDisplay = overlay.statusMessage?.statusDisplay,
-                    errorMessage = overlay.errorMessage?.fallbackMessage,
-                    errorMessageRes = overlay.errorMessage?.messageRes,
-                    canRetryError = (overlay.errorMessage != null && lastFailedAction != null) || baseState.hasLoadError,
-                    retryingScheduleUuids = overlay.retryingScheduleUuids,
-                )
-            }.distinctUntilChanged()
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5_000),
-                    initialValue =
-                        SchedulerUiState(
-                            isLoading = true,
-                            canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
-                        ),
-                )
-
-        fun onForegroundResume() {
-            contactDisplayNameCache.clear()
-            simRefreshTrigger.value += 1
-            contactsRefreshTrigger.value += 1
-            runAction(
-                errorMessageRes = R.string.scheduler_error_refresh,
-                retry = { onForegroundResume() },
-            ) {
-                coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
-            }
-        }
-
-        fun onRetryFailedParts(scheduleUuid: String) {
-            var added = false
-            retryingScheduleUuids.update { current ->
-                if (scheduleUuid in current) {
-                    current
-                } else {
-                    added = true
-                    current + scheduleUuid
-                }
-            }
-            if (!added) return
-            runAction(
-                errorMessageRes = R.string.scheduler_error_retry_parts,
-                retry = { onRetryFailedParts(scheduleUuid) },
-                onFinally = {
-                    retryingScheduleUuids.update { it - scheduleUuid }
-                },
-            ) {
-                radioDispatcher.retryFailedParts(scheduleUuid)
-                transientStatusMessage.value =
-                    SchedulerStatusBannerState(
-                        fallbackMessage = appContext.getString(R.string.scheduler_status_retrying_failed_parts),
-                        statusDisplay = SchedulerStatusMessage.RetryingFailedParts,
-                    )
-            }
-        }
-
-        fun onCancelScheduledMessage(scheduleUuid: String) {
-            runAction(
-                errorMessageRes = R.string.scheduler_error_cancel,
-                retry = { onCancelScheduledMessage(scheduleUuid) },
-            ) {
-                radioDispatcher.cancelScheduledMessage(scheduleUuid)
-                transientStatusMessage.value =
-                    SchedulerStatusBannerState(
-                        fallbackMessage = appContext.getString(R.string.scheduler_status_cancelled),
-                        statusDisplay = SchedulerStatusMessage.Cancelled,
-                    )
-            }
-        }
-
-        @Suppress("LongParameterList", "LongMethod")
-        fun onEditScheduledMessage(
-            scheduleUuid: String,
-            scheduledForEpochMillis: Long,
-            bodyText: String? = null,
-            subId: Int? = null,
-            updateSubId: Boolean = false,
-            simLabel: String? = null,
-            nowEpochMillis: Long = System.currentTimeMillis(),
-            recurrenceRule: String? = null,
-            updateRecurrenceRule: Boolean = false,
-        ) {
-            if (scheduledForEpochMillis <= nowEpochMillis) {
-                transientStatusMessage.value =
-                    SchedulerStatusBannerState(
-                        fallbackMessage = appContext.getString(R.string.scheduler_status_choose_future_time),
-                        statusDisplay = SchedulerStatusMessage.ChooseFutureTime,
-                    )
-                return
-            }
-            val retryAction = {
-                onEditScheduledMessage(
-                    scheduleUuid = scheduleUuid,
-                    scheduledForEpochMillis = scheduledForEpochMillis,
-                    bodyText = bodyText,
-                    subId = subId,
-                    updateSubId = updateSubId,
-                    simLabel = simLabel,
-                    nowEpochMillis = System.currentTimeMillis(),
-                    recurrenceRule = recurrenceRule,
-                    updateRecurrenceRule = updateRecurrenceRule,
-                )
-            }
-            viewModelScope.launch {
-                val result =
-                    runCatching {
-                        radioDispatcher.updateScheduledMessage(
-                            scheduleUuid = scheduleUuid,
-                            scheduledForEpochMillis = scheduledForEpochMillis,
-                            bodyText = bodyText,
-                            subId = subId,
-                            updateSubId = updateSubId,
-                            simLabel = simLabel,
-                            nowEpochMillis = nowEpochMillis,
-                            recurrenceRule = recurrenceRule,
-                            updateRecurrenceRule = updateRecurrenceRule,
+                    ObservedMessagesState.Loaded(messages)
+                }.onStart {
+                    emit(ObservedMessagesState.Loading)
+                }.catch { error ->
+                    if (error is CancellationException) throw error
+                    streamLoadFailed = true
+                    lastFailedAction = { retryMessageStream() }
+                    errorMessageState.value =
+                        SchedulerErrorBannerState(
+                            fallbackMessage = appContext.getString(R.string.scheduler_error_load),
+                            messageRes = R.string.scheduler_error_load,
+                            isStreamLoadError = true,
                         )
-                    }
-                result
-                    .onSuccess { updated ->
-                        if (updated != null) {
-                            onDismissError()
-                            val formattedTime = TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)
-                            transientStatusMessage.value =
-                                SchedulerStatusBannerState(
-                                    fallbackMessage =
-                                        appContext.getString(R.string.scheduler_status_updated_format, formattedTime),
-                                    statusDisplay = SchedulerStatusMessage.UpdatedFor(formattedTime),
-                                )
-                        } else {
-                            lastFailedAction = retryAction
-                            errorMessageState.value =
-                                SchedulerErrorBannerState(
-                                    fallbackMessage = appContext.getString(R.string.scheduler_error_update),
-                                    messageRes = R.string.scheduler_error_update,
-                                )
-                        }
-                    }.onFailure { error ->
-                        if (error is CancellationException) throw error
+                    emit(ObservedMessagesState.Error(previousMessages = lastLoadedMessages))
+                }
+        }
+
+    private val activeSimsFlow: Flow<List<ActiveSimSlot>> =
+        combine(simRefreshTrigger, streamRetryTrigger) { simTick, retryTick -> simTick to retryTick }
+            .map {
+                runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
+            }.distinctUntilChanged()
+            .flowOn(dispatcherProvider.io)
+
+    private val isVaultLockedFlow: Flow<Boolean> =
+        vaultAuthSessionManager
+            ?.isUnlocked
+            ?.map { unlocked -> !unlocked }
+            ?.distinctUntilChanged()
+            ?: flowOf(true)
+
+    private val vaultedThreadsFlow: Flow<List<VaultedThreadEntity>?> =
+        ledgerDao
+            .observeAllVaultedThreads()
+            .map<List<VaultedThreadEntity>, List<VaultedThreadEntity>?> { fromLedger ->
+                vaultTrashDao?.let { dao ->
+                    runCatching { dao.getAllVaultedThreads() }.getOrDefault(fromLedger)
+                } ?: fromLedger
+            }.distinctUntilChanged()
+            .catch { throwable ->
+                if (throwable is CancellationException) throw throwable
+                emit(null)
+            }
+
+    private val baseUiStateFlow: Flow<SchedulerUiState> =
+        combine(
+            observedMessages,
+            coordinator.canScheduleExactAlarms,
+            contactsRefreshTrigger,
+            isVaultLockedFlow,
+            vaultedThreadsFlow,
+        ) { streamState, canExact, _, isVaultLocked, vaultedThreads ->
+            lastObservedContactsPermission =
+                runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+            val (rawMessages, isLoading, hasLoadError) =
+                when (streamState) {
+                    ObservedMessagesState.Loading -> Triple(lastLoadedMessages, true, false)
+                    is ObservedMessagesState.Loaded -> Triple(streamState.messages, false, false)
+                    is ObservedMessagesState.Error -> Triple(streamState.previousMessages, false, true)
+                }
+            val messages =
+                when {
+                    !isVaultLocked -> rawMessages
+                    vaultedThreads == null -> emptyList()
+                    rawMessages.isEmpty() -> rawMessages
+                    else ->
+                        ScheduledMessageVaultMatcher.filterNonVaulted(
+                            messages = rawMessages,
+                            vaultedThreads = vaultedThreads,
+                        )
+                }
+            buildSchedulerUiState(
+                allMessages = messages,
+                canScheduleExactAlarms = canExact,
+                armedDirectBootCount = 0,
+                statusMessage = null,
+                errorMessage = null,
+                canRetryError = false,
+                availableSims = emptyList(),
+                contactsResolver = contactsResolver,
+                contactDisplayNameCache = contactDisplayNameCache,
+                resources = appContext.resources,
+            ).copy(
+                isLoading = isLoading,
+                hasLoadError = hasLoadError,
+            )
+        }.distinctUntilChanged()
+            .flowOn(dispatcherProvider.io)
+
+    private val actionOverlayFlow: Flow<SchedulerActionOverlayState> =
+        combine(
+            transientStatusMessage,
+            errorMessageState,
+            retryingScheduleUuids,
+        ) { statusMsg, errorMsg, retryingUuids ->
+            SchedulerActionOverlayState(
+                statusMessage = statusMsg,
+                errorMessage = errorMsg,
+                retryingScheduleUuids = retryingUuids,
+            )
+        }
+
+    val uiState: StateFlow<SchedulerUiState> =
+        combine(
+            baseUiStateFlow,
+            coordinator.armedDirectBootCount,
+            activeSimsFlow,
+            actionOverlayFlow,
+        ) { baseState, armedCount, availableSims, overlay ->
+            syncContactsPermissionIfChanged()
+            baseState.copy(
+                armedDirectBootCount = armedCount,
+                availableSims = availableSims,
+                statusMessage = overlay.statusMessage?.fallbackMessage,
+                statusMessageDisplay = overlay.statusMessage?.statusDisplay,
+                errorMessage = overlay.errorMessage?.fallbackMessage,
+                errorMessageRes = overlay.errorMessage?.messageRes,
+                canRetryError = (overlay.errorMessage != null && lastFailedAction != null) || baseState.hasLoadError,
+                retryingScheduleUuids = overlay.retryingScheduleUuids,
+            )
+        }.distinctUntilChanged()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue =
+                    SchedulerUiState(
+                        isLoading = true,
+                        canScheduleExactAlarms = coordinator.canScheduleExactAlarms.value,
+                    ),
+            )
+
+    fun onForegroundResume() {
+        contactDisplayNameCache.clear()
+        simRefreshTrigger.value += 1
+        contactsRefreshTrigger.value += 1
+        runAction(
+            errorMessageRes = R.string.scheduler_error_refresh,
+            retry = { onForegroundResume() },
+        ) {
+            coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
+        }
+    }
+
+    fun onRetryFailedParts(scheduleUuid: String) {
+        var added = false
+        retryingScheduleUuids.update { current ->
+            if (scheduleUuid in current) {
+                current
+            } else {
+                added = true
+                current + scheduleUuid
+            }
+        }
+        if (!added) return
+        runAction(
+            errorMessageRes = R.string.scheduler_error_retry_parts,
+            retry = { onRetryFailedParts(scheduleUuid) },
+            onFinally = {
+                retryingScheduleUuids.update { it - scheduleUuid }
+            },
+        ) {
+            if (isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)) return@runAction
+            radioDispatcher.retryFailedParts(scheduleUuid)
+            transientStatusMessage.value =
+                SchedulerStatusBannerState(
+                    fallbackMessage = appContext.getString(R.string.scheduler_status_retrying_failed_parts),
+                    statusDisplay = SchedulerStatusMessage.RetryingFailedParts,
+                )
+        }
+    }
+
+    fun onCancelScheduledMessage(scheduleUuid: String) {
+        runAction(
+            errorMessageRes = R.string.scheduler_error_cancel,
+            retry = { onCancelScheduledMessage(scheduleUuid) },
+        ) {
+            if (isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)) return@runAction
+            radioDispatcher.cancelScheduledMessage(scheduleUuid)
+            transientStatusMessage.value =
+                SchedulerStatusBannerState(
+                    fallbackMessage = appContext.getString(R.string.scheduler_status_cancelled),
+                    statusDisplay = SchedulerStatusMessage.Cancelled,
+                )
+        }
+    }
+
+    @Suppress("LongParameterList", "LongMethod")
+    fun onEditScheduledMessage(
+        scheduleUuid: String,
+        scheduledForEpochMillis: Long,
+        bodyText: String? = null,
+        subId: Int? = null,
+        updateSubId: Boolean = false,
+        simLabel: String? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+        recurrenceRule: String? = null,
+        updateRecurrenceRule: Boolean = false,
+    ) {
+        if (scheduledForEpochMillis <= nowEpochMillis) {
+            transientStatusMessage.value =
+                SchedulerStatusBannerState(
+                    fallbackMessage = appContext.getString(R.string.scheduler_status_choose_future_time),
+                    statusDisplay = SchedulerStatusMessage.ChooseFutureTime,
+                )
+            return
+        }
+        val retryAction = {
+            onEditScheduledMessage(
+                scheduleUuid = scheduleUuid,
+                scheduledForEpochMillis = scheduledForEpochMillis,
+                bodyText = bodyText,
+                subId = subId,
+                updateSubId = updateSubId,
+                simLabel = simLabel,
+                nowEpochMillis = System.currentTimeMillis(),
+                recurrenceRule = recurrenceRule,
+                updateRecurrenceRule = updateRecurrenceRule,
+            )
+        }
+        viewModelScope.launch {
+            val isVaulted =
+                runCatching {
+                    isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    lastFailedAction = retryAction
+                    errorMessageState.value =
+                        SchedulerErrorBannerState(
+                            fallbackMessage = appContext.getString(R.string.scheduler_error_update),
+                            messageRes = R.string.scheduler_error_update,
+                        )
+                    return@launch
+                }
+            if (isVaulted) {
+                return@launch
+            }
+            val result =
+                runCatching {
+                    radioDispatcher.updateScheduledMessage(
+                        scheduleUuid = scheduleUuid,
+                        scheduledForEpochMillis = scheduledForEpochMillis,
+                        bodyText = bodyText,
+                        subId = subId,
+                        updateSubId = updateSubId,
+                        simLabel = simLabel,
+                        nowEpochMillis = nowEpochMillis,
+                        recurrenceRule = recurrenceRule,
+                        updateRecurrenceRule = updateRecurrenceRule,
+                    )
+                }
+            result
+                .onSuccess { updated ->
+                    if (updated != null) {
+                        onDismissError()
+                        val formattedTime = TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)
+                        transientStatusMessage.value =
+                            SchedulerStatusBannerState(
+                                fallbackMessage =
+                                    appContext.getString(R.string.scheduler_status_updated_format, formattedTime),
+                                statusDisplay = SchedulerStatusMessage.UpdatedFor(formattedTime),
+                            )
+                    } else {
                         lastFailedAction = retryAction
                         errorMessageState.value =
                             SchedulerErrorBannerState(
@@ -351,110 +425,134 @@ class SchedulerViewModel
                                 messageRes = R.string.scheduler_error_update,
                             )
                     }
-            }
-        }
-
-        fun onUpdateScheduledMessage(
-            scheduleUuid: String,
-            bodyText: String,
-            scheduledForEpochMillis: Long,
-        ) {
-            onEditScheduledMessage(
-                scheduleUuid = scheduleUuid,
-                scheduledForEpochMillis = scheduledForEpochMillis,
-                bodyText = bodyText,
-            )
-        }
-
-        fun onRetryLastError() {
-            val action =
-                lastFailedAction
-                    ?: if (streamLoadFailed) {
-                        { retryMessageStream() }
-                    } else {
-                        null
-                    }
-                    ?: return
-            lastFailedAction = null
-            errorMessageState.value = null
-            action()
-        }
-
-        fun onDismissError() {
-            if (!streamLoadFailed) {
-                lastFailedAction = null
-            }
-            errorMessageState.value = null
-        }
-
-        private fun retryMessageStream() {
-            streamLoadFailed = false
-            errorMessageState.value = null
-            streamRetryTrigger.value += 1
-        }
-
-        fun onExactAlarmSettingsLaunchFailed(message: String) {
-            lastFailedAction = null
-            errorMessageState.value =
-                SchedulerErrorBannerState(
-                    fallbackMessage = message,
-                    messageRes = R.string.scheduler_error_exact_alarm_settings,
-                )
-        }
-
-        fun onDismissStatusMessage() {
-            transientStatusMessage.value = null
-        }
-
-        fun createRequestExactAlarmIntent(): Intent = exactAlarmCapability.createRequestExactAlarmIntent()
-
-        private fun syncContactsPermissionIfChanged() {
-            val hasPermission = runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
-            val previous = lastObservedContactsPermission
-            if (previous != null && previous != hasPermission) {
-                lastObservedContactsPermission = hasPermission
-                if (!hasPermission) {
-                    contactDisplayNameCache.clear()
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                    lastFailedAction = retryAction
+                    errorMessageState.value =
+                        SchedulerErrorBannerState(
+                            fallbackMessage = appContext.getString(R.string.scheduler_error_update),
+                            messageRes = R.string.scheduler_error_update,
+                        )
                 }
-                contactsRefreshTrigger.value += 1
-            }
-        }
-
-        private fun runAction(
-            @StringRes errorMessageRes: Int,
-            retry: () -> Unit,
-            onFinally: () -> Unit = {},
-            block: suspend () -> Unit,
-        ) {
-            val job =
-                viewModelScope.launch {
-                    try {
-                        runCatching { block() }
-                            .onSuccess {
-                                if (!streamLoadFailed) {
-                                    lastFailedAction = null
-                                }
-                                if (errorMessageState.value?.isStreamLoadError != true) {
-                                    errorMessageState.value = null
-                                }
-                            }.onFailure { error ->
-                                if (error is CancellationException) throw error
-                                lastFailedAction = retry
-                                errorMessageState.value =
-                                    SchedulerErrorBannerState(
-                                        fallbackMessage = appContext.getString(errorMessageRes),
-                                        messageRes = errorMessageRes,
-                                    )
-                            }
-                    } finally {
-                        onFinally()
-                    }
-                }
-            if (job.isCancelled) {
-                onFinally()
-            }
         }
     }
+
+    fun onUpdateScheduledMessage(
+        scheduleUuid: String,
+        bodyText: String,
+        scheduledForEpochMillis: Long,
+    ) {
+        onEditScheduledMessage(
+            scheduleUuid = scheduleUuid,
+            scheduledForEpochMillis = scheduledForEpochMillis,
+            bodyText = bodyText,
+        )
+    }
+
+    fun onRetryLastError() {
+        val action =
+            lastFailedAction
+                ?: if (streamLoadFailed) {
+                    { retryMessageStream() }
+                } else {
+                    null
+                }
+                ?: return
+        lastFailedAction = null
+        errorMessageState.value = null
+        action()
+    }
+
+    fun onDismissError() {
+        if (!streamLoadFailed) {
+            lastFailedAction = null
+        }
+        errorMessageState.value = null
+    }
+
+    private fun retryMessageStream() {
+        streamLoadFailed = false
+        errorMessageState.value = null
+        streamRetryTrigger.value += 1
+    }
+
+    fun onExactAlarmSettingsLaunchFailed(message: String) {
+        lastFailedAction = null
+        errorMessageState.value =
+            SchedulerErrorBannerState(
+                fallbackMessage = message,
+                messageRes = R.string.scheduler_error_exact_alarm_settings,
+            )
+    }
+
+    fun onDismissStatusMessage() {
+        transientStatusMessage.value = null
+    }
+
+    fun createRequestExactAlarmIntent(): Intent = exactAlarmCapability.createRequestExactAlarmIntent()
+
+    private fun isVaultLocked(): Boolean = vaultAuthSessionManager?.isUnlocked?.value != true
+
+    private suspend fun loadVaultedThreads(): List<VaultedThreadEntity> =
+        vaultTrashDao?.getAllVaultedThreads() ?: ledgerDao.getAllVaultedThreadsForDispatch()
+
+    private suspend fun isScheduleUuidVaulted(scheduleUuid: String): Boolean =
+        withContext(dispatcherProvider.io) {
+            val canonicalUuid =
+                runCatching { UUID.fromString(scheduleUuid).toString().lowercase() }
+                    .getOrElse { scheduleUuid }
+            val bundle = ledgerDao.getWithParts(canonicalUuid) ?: return@withContext false
+            val vaultedThreads = loadVaultedThreads()
+            ScheduledMessageVaultMatcher.isVaulted(bundle.message, vaultedThreads)
+        }
+
+    private fun syncContactsPermissionIfChanged() {
+        val hasPermission = runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+        val previous = lastObservedContactsPermission
+        if (previous != null && previous != hasPermission) {
+            lastObservedContactsPermission = hasPermission
+            if (!hasPermission) {
+                contactDisplayNameCache.clear()
+            }
+            contactsRefreshTrigger.value += 1
+        }
+    }
+
+    private fun runAction(
+        @StringRes errorMessageRes: Int,
+        retry: () -> Unit,
+        onFinally: () -> Unit = {},
+        block: suspend () -> Unit,
+    ) {
+        val job =
+            viewModelScope.launch {
+                try {
+                    runCatching { block() }
+                        .onSuccess {
+                            if (!streamLoadFailed) {
+                                lastFailedAction = null
+                            }
+                            if (errorMessageState.value?.isStreamLoadError != true) {
+                                errorMessageState.value = null
+                            }
+                        }.onFailure { error ->
+                            if (error is CancellationException) throw error
+                            lastFailedAction = retry
+                            errorMessageState.value =
+                                SchedulerErrorBannerState(
+                                    fallbackMessage = appContext.getString(errorMessageRes),
+                                    messageRes = errorMessageRes,
+                                )
+                        }
+                } finally {
+                    onFinally()
+                }
+            }
+        if (job.isCancelled) {
+            onFinally()
+        }
+    }
+}
 
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 private fun buildSchedulerUiState(

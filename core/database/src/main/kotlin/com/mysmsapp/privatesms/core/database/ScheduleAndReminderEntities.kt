@@ -13,6 +13,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.flow.Flow
 
 private const val REMINDER_SQLITE_IN_CHUNK_SIZE = 500
@@ -854,7 +855,22 @@ interface ScheduledMessageLedgerDao {
     }
 
     @Transaction
-    @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
+    @Query(
+        """
+        SELECT sm.* FROM scheduled_messages sm
+        WHERE NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE sm.conversation_id > 0
+              AND vtr.thread_id = sm.conversation_id
+        )
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE vtr.normalized_address_key != ''
+              AND vtr.normalized_address_key = sm.recipient_address
+          )
+        ORDER BY sm.scheduled_for_epoch_millis ASC
+        """,
+    )
     fun observeAllWithParts(): Flow<List<ScheduledMessageWithParts>>
 
     @Transaction
@@ -862,6 +878,16 @@ interface ScheduledMessageLedgerDao {
         """
         SELECT * FROM scheduled_messages
         WHERE state IN (:states)
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE scheduled_messages.conversation_id > 0
+              AND vtr.thread_id = scheduled_messages.conversation_id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE vtr.normalized_address_key != ''
+              AND vtr.normalized_address_key = scheduled_messages.recipient_address
+          )
         ORDER BY scheduled_for_epoch_millis ASC
         """,
     )
@@ -869,7 +895,7 @@ interface ScheduledMessageLedgerDao {
 
     @Query(
         """
-        SELECT * FROM (
+        SELECT sm.* FROM (
             SELECT * FROM scheduled_messages
             WHERE state = :state
               AND conversation_id = :conversationId
@@ -878,8 +904,18 @@ interface ScheduledMessageLedgerDao {
             WHERE state = :state
               AND conversation_id <= 0
               AND conversation_id != :conversationId
+        ) sm
+        WHERE NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE sm.conversation_id > 0
+              AND vtr.thread_id = sm.conversation_id
         )
-        ORDER BY scheduled_for_epoch_millis ASC
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE vtr.normalized_address_key != ''
+              AND vtr.normalized_address_key = sm.recipient_address
+          )
+        ORDER BY sm.scheduled_for_epoch_millis ASC
         """,
     )
     fun observeScheduledMessagesForConversation(
@@ -889,12 +925,25 @@ interface ScheduledMessageLedgerDao {
 
     @Query(
         """
-        SELECT * FROM scheduled_messages
-        WHERE state = :state
-        ORDER BY scheduled_for_epoch_millis ASC
+        SELECT sm.* FROM scheduled_messages sm
+        WHERE sm.state = :state
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE sm.conversation_id > 0
+              AND vtr.thread_id = sm.conversation_id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE vtr.normalized_address_key != ''
+              AND vtr.normalized_address_key = sm.recipient_address
+          )
+        ORDER BY sm.scheduled_for_epoch_millis ASC
         """,
     )
     fun observeScheduledMessagesByState(state: String): Flow<List<ScheduledMessageEntity>>
+
+    @Query("SELECT * FROM vaulted_thread_rule")
+    suspend fun getAllVaultedThreadsForDispatch(): List<VaultedThreadEntity>
 
     @Transaction
     @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
@@ -914,7 +963,23 @@ interface ScheduledMessageLedgerDao {
 
     suspend fun getMessageWithParts(scheduleUuid: String): ScheduledMessageWithParts? = getWithParts(scheduleUuid)
 
-    @Query("SELECT * FROM scheduled_messages WHERE state = 'SCHEDULED' ORDER BY scheduled_for_epoch_millis ASC")
+    @Query(
+        """
+        SELECT * FROM scheduled_messages
+        WHERE state = 'SCHEDULED'
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE scheduled_messages.conversation_id > 0
+              AND vtr.thread_id = scheduled_messages.conversation_id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE vtr.normalized_address_key != ''
+              AND vtr.normalized_address_key = scheduled_messages.recipient_address
+          )
+        ORDER BY scheduled_for_epoch_millis ASC
+        """,
+    )
     suspend fun getPendingScheduledMessages(): List<ScheduledMessageEntity>
 
     @Query(
@@ -1035,6 +1100,9 @@ interface ScheduledMessageLedgerDao {
         failureReason: String?,
     )
 
+    @Query("SELECT * FROM vaulted_thread_rule")
+    fun observeAllVaultedThreads(): Flow<List<VaultedThreadEntity>>
+
     @Query("DELETE FROM scheduled_messages WHERE schedule_uuid = :scheduleUuid")
     suspend fun deleteScheduledMessage(scheduleUuid: String)
 
@@ -1074,5 +1142,85 @@ interface ScheduledMessageLedgerDao {
                 dispatchedAtEpochMillis = dispatchedAtEpochMillis,
             )
         return claimedPartRows == distinctPartIndices.size
+    }
+}
+
+/**
+ * Matches a [ScheduledMessageEntity] against `vaulted_thread_rule` entries by `conversation_id`,
+ * normalized `recipient_address`, and every normalized recipient in `group_recipients_json`
+ * using [SenderAddressNormalizer.DEFAULT].
+ */
+object ScheduledMessageVaultMatcher {
+    fun isVaulted(
+        message: ScheduledMessageEntity,
+        vaultedThreads: Collection<VaultedThreadEntity>,
+    ): Boolean {
+        if (vaultedThreads.isEmpty()) return false
+        val vaultedThreadIds = HashSet<Long>(vaultedThreads.size)
+        val vaultedAddresses = HashSet<String>(vaultedThreads.size)
+        for (rule in vaultedThreads) {
+            if (rule.threadId > 0L) {
+                vaultedThreadIds += rule.threadId
+            }
+            val normalizedRuleAddress = SenderAddressNormalizer.DEFAULT.normalize(rule.normalizedAddressKey)
+            if (normalizedRuleAddress.isNotEmpty()) {
+                vaultedAddresses += normalizedRuleAddress
+            }
+        }
+        return matchesVaultedTargets(
+            message = message,
+            vaultedThreadIds = vaultedThreadIds,
+            vaultedNormalizedAddresses = vaultedAddresses,
+        )
+    }
+
+    fun matchesVaultedTargets(
+        message: ScheduledMessageEntity,
+        vaultedThreadIds: Set<Long>,
+        vaultedNormalizedAddresses: Set<String>,
+    ): Boolean {
+        if (vaultedThreadIds.isEmpty() && vaultedNormalizedAddresses.isEmpty()) return false
+        if (message.conversationId > 0L && message.conversationId in vaultedThreadIds) {
+            return true
+        }
+        if (vaultedNormalizedAddresses.isEmpty()) return false
+        val normalizedPrimary = SenderAddressNormalizer.DEFAULT.normalize(message.recipientAddress)
+        if (normalizedPrimary.isNotEmpty() && normalizedPrimary in vaultedNormalizedAddresses) {
+            return true
+        }
+        val groupRecipients = ScheduledMessageRecipientsCodec.decode(message.groupRecipientsJson)
+        for (recipient in groupRecipients) {
+            val normalizedRecipient = SenderAddressNormalizer.DEFAULT.normalize(recipient)
+            if (normalizedRecipient.isNotEmpty() && normalizedRecipient in vaultedNormalizedAddresses) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun filterNonVaulted(
+        messages: List<ScheduledMessageWithParts>,
+        vaultedThreads: Collection<VaultedThreadEntity>,
+    ): List<ScheduledMessageWithParts> {
+        if (messages.isEmpty() || vaultedThreads.isEmpty()) return messages
+        val vaultedThreadIds = HashSet<Long>(vaultedThreads.size)
+        val vaultedAddresses = HashSet<String>(vaultedThreads.size)
+        for (rule in vaultedThreads) {
+            if (rule.threadId > 0L) {
+                vaultedThreadIds += rule.threadId
+            }
+            val normalizedRuleAddress = SenderAddressNormalizer.DEFAULT.normalize(rule.normalizedAddressKey)
+            if (normalizedRuleAddress.isNotEmpty()) {
+                vaultedAddresses += normalizedRuleAddress
+            }
+        }
+        if (vaultedThreadIds.isEmpty() && vaultedAddresses.isEmpty()) return messages
+        return messages.filterNot { bundle ->
+            matchesVaultedTargets(
+                message = bundle.message,
+                vaultedThreadIds = vaultedThreadIds,
+                vaultedNormalizedAddresses = vaultedAddresses,
+            )
+        }
     }
 }
