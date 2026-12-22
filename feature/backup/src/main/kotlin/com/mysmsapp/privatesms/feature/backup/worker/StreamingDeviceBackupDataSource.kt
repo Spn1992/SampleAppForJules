@@ -590,9 +590,10 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun financeTransactions(): Flow<FinanceTransactionRecord> =
         flow {
+            val accountsById = database.passbookDao().getAccountsSnapshot().associateBy { it.accountId }
             for (entity in database.passbookDao().getTransactionsSnapshot()) {
                 currentCoroutineContext().ensureActive()
-                emit(entity.toFinanceTransactionRecord())
+                emit(entity.toFinanceTransactionRecord(accountsById[entity.accountId]))
             }
         }
 

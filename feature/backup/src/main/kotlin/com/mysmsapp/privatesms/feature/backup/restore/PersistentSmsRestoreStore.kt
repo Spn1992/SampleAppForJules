@@ -1976,13 +1976,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord> =
         withRestoreIoContext {
             val db = databaseProvider.get()
-            db.passbookDao().getTransactionsSnapshot().map { it.toFinanceTransactionRecord() }
+            val accountsById = db.passbookDao().getAccountsSnapshot().associateBy { it.accountId }
+            db.passbookDao().getTransactionsSnapshot().map {
+                it.toFinanceTransactionRecord(accountsById[it.accountId])
+            }
         }
 
     override suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) {
         replaceFinanceTransactionsWithSourceLinks(transactions = transactions, resolveSmsProviderId = { null })
     }
 
+    @Suppress("CyclomaticComplexMethod")
     override suspend fun replaceFinanceTransactionsWithSourceLinks(
         transactions: List<FinanceTransactionRecord>,
         resolveSmsProviderId: (String) -> Long?,
@@ -1998,6 +2002,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             val parentSmsMeta = mutableListOf<SmsMessageMetaEntity>()
             val entities = mutableListOf<FinancialTransactionEntity>()
             val seenRemappedIds = HashSet<String>(transactions.size * 2)
+            val restoredCardConfigsByAccountId = HashMap<String, Pair<Long?, Int?>>()
 
             for (tx in transactions) {
                 val mapped =
@@ -2006,13 +2011,26 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         existingAccountsByKey = existingAccountsByKey,
                         resolveSmsProviderId = resolveSmsProviderId,
                     ) ?: continue
+                val accountId = mapped.second.accountId
+                val incomingLimit = tx.totalCreditLimitPaise?.takeIf { it > 0L }
+                val incomingCycleDay = tx.billingCycleDay?.takeIf { it in 1..28 }
+                if (incomingLimit != null || incomingCycleDay != null) {
+                    val prev = restoredCardConfigsByAccountId[accountId]
+                    restoredCardConfigsByAccountId[accountId] =
+                        (incomingLimit ?: prev?.first) to (incomingCycleDay ?: prev?.second)
+                }
                 val entityId = mapped.second.id
                 if (entityId in existingTransactionIds || !seenRemappedIds.add(entityId)) continue
                 parentSmsMeta += mapped.first
                 entities += mapped.second
             }
 
-            val accountEntities = buildRestoredAccountEntities(entities, existingAccountsByKey)
+            val accountEntities =
+                buildRestoredAccountEntities(
+                    transactions = entities,
+                    existingAccountsByKey = existingAccountsByKey,
+                    restoredCardConfigsByAccountId = restoredCardConfigsByAccountId,
+                )
             if (parentSmsMeta.isNotEmpty()) dao.insertSmsMessagesIgnore(parentSmsMeta)
             if (accountEntities.isNotEmpty()) dao.upsertAccounts(accountEntities)
             if (entities.isNotEmpty()) dao.upsertTransactions(entities)
@@ -2623,9 +2641,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             else -> TransactionDirection.DEBIT
         }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun buildRestoredAccountEntities(
         transactions: List<FinancialTransactionEntity>,
         existingAccountsByKey: Map<Triple<String, String, AccountKind>, FinancialAccountEntity>,
+        restoredCardConfigsByAccountId: Map<String, Pair<Long?, Int?>> = emptyMap(),
     ): List<FinancialAccountEntity> =
         transactions.groupBy { it.accountId }.map { (accountId, txns) ->
             val ordered = txns.sortedBy { it.occurredAtEpochMillis }
@@ -2638,12 +2658,26 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         it.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND &&
                             it.direction == TransactionDirection.DEBIT
                     }.sumOf { it.amountPaise }
+            val totalSpendPaise =
+                ordered
+                    .filter {
+                        it.direction == TransactionDirection.DEBIT &&
+                            (
+                                it.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND ||
+                                    (
+                                        it.accountKind.isCreditCard &&
+                                            it.state == FinancialTransactionState.POSTED_EXPENSE
+                                    )
+                            )
+                    }.sumOf { it.amountPaise }
             val anchorTxn =
-                when (latest.accountKind) {
-                    AccountKind.RUPAY_CREDIT_CARD -> latestWithLimit ?: latest
-                    else -> latestWithBalance ?: latest
+                if (latest.accountKind.isCreditCard) {
+                    latestWithLimit ?: latest
+                } else {
+                    latestWithBalance ?: latest
                 }
             val existing = existingAccountsByKey[Triple(latest.institution, latest.last4, latest.accountKind)]
+            val restoredConfig = restoredCardConfigsByAccountId[accountId]
             FinancialAccountEntity(
                 accountId = accountId,
                 institution = latest.institution,
@@ -2654,7 +2688,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 availableCreditLimitPaise =
                     latestWithLimit?.availableLimitAfterPaise
                         ?: existing?.availableCreditLimitPaise,
+                totalCreditLimitPaise = restoredConfig?.first ?: existing?.totalCreditLimitPaise,
                 cycleUpiSpendPaise = upiSpendPaise,
+                cycleTotalSpendPaise = totalSpendPaise,
+                billingCycleDay = restoredConfig?.second ?: existing?.billingCycleDay,
                 lastSmsTimestampMillis =
                     maxOf(
                         existing?.lastSmsTimestampMillis ?: 0L,

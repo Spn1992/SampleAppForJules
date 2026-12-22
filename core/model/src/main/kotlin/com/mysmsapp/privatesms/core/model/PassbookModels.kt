@@ -68,9 +68,22 @@ data class FinancialAccountRef(
     val cycleUpiSpendPaise: Long = 0L,
     val lastSmsTimestampMillis: Long,
     val lastSmsId: String,
+    val totalCreditLimitPaise: Long? = null,
+    val cycleTotalSpendPaise: Long = 0L,
+    val billingCycleDay: Int? = null,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
+        billingCycleDay?.let { day ->
+            require(day in MIN_BILLING_CYCLE_DAY..MAX_BILLING_CYCLE_DAY) {
+                "billingCycleDay must be in $MIN_BILLING_CYCLE_DAY..$MAX_BILLING_CYCLE_DAY, got $day"
+            }
+        }
+    }
+
+    companion object {
+        const val MIN_BILLING_CYCLE_DAY: Int = 1
+        const val MAX_BILLING_CYCLE_DAY: Int = 28
     }
 }
 
@@ -104,6 +117,7 @@ data class FinancialTransaction(
     val confidence: Float = 0.98f,
     val userOverridden: Boolean = false,
     val currencyCode: String = DEFAULT_CURRENCY_CODE,
+    val totalLimitAfterPaise: Long? = null,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)

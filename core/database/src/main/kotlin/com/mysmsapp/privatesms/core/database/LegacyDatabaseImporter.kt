@@ -420,6 +420,7 @@ class LegacyDatabaseImporter(
         val rows = mutableListOf<FinancialAccountEntity>()
         db.query("SELECT * FROM financial_accounts").use { c ->
             while (c.moveToNext()) {
+                val cycleUpiSpendPaise = c.lng("cycleUpiSpendPaise")
                 rows +=
                     FinancialAccountEntity(
                         accountId = c.str("accountId"),
@@ -429,7 +430,10 @@ class LegacyDatabaseImporter(
                         last4 = c.str("last4"),
                         reportedBalancePaise = c.lngOrNull("reportedBalancePaise"),
                         availableCreditLimitPaise = c.lngOrNull("availableCreditLimitPaise"),
-                        cycleUpiSpendPaise = c.lng("cycleUpiSpendPaise"),
+                        totalCreditLimitPaise = c.lngOrNull("totalCreditLimitPaise")?.takeIf { it > 0L },
+                        cycleUpiSpendPaise = cycleUpiSpendPaise,
+                        cycleTotalSpendPaise = c.lngOrNull("cycleTotalSpendPaise") ?: cycleUpiSpendPaise,
+                        billingCycleDay = c.intOrNull("billingCycleDay")?.takeIf { it in 1..28 },
                         lastSmsTimestampMillis = c.lng("lastSmsTimestampMillis"),
                         lastSmsId = c.str("lastSmsId"),
                         createdAt = c.lng("createdAt"),
@@ -628,6 +632,11 @@ class LegacyDatabaseImporter(
     }
 
     private fun Cursor.int(col: String): Int = getInt(getColumnIndexOrThrow(col))
+
+    private fun Cursor.intOrNull(col: String): Int? {
+        val idx = getColumnIndex(col)
+        return if (idx < 0 || isNull(idx)) null else getInt(idx)
+    }
 
     private fun Cursor.flt(col: String): Float = getFloat(getColumnIndexOrThrow(col))
 

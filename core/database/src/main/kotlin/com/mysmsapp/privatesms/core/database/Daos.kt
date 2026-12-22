@@ -608,6 +608,22 @@ interface PassbookDao {
 
     @Query(
         """
+        UPDATE financial_accounts
+        SET totalCreditLimitPaise = :totalCreditLimitPaise,
+            billingCycleDay = :billingCycleDay,
+            updatedAt = :updatedAt
+        WHERE accountId = :accountId
+        """,
+    )
+    suspend fun updateAccountCreditCardConfig(
+        accountId: String,
+        totalCreditLimitPaise: Long?,
+        billingCycleDay: Int?,
+        updatedAt: Long,
+    ): Int
+
+    @Query(
+        """
         SELECT * FROM sms_message_meta
         WHERE previewBody LIKE '%' || :query || '%' COLLATE NOCASE
            OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE

@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.common.BillingCycleWindow
+import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -37,7 +39,7 @@ import kotlin.math.abs
  * - Local user state and merchant overrides with immediate chart recalculation
  */
 @Singleton
-@Suppress("TooManyFunctions", "LongMethod", "CyclomaticComplexMethod", "LongParameterList", "LargeClass")
+@Suppress("TooManyFunctions", "LongMethod", "CyclomaticComplexMethod", "LongParameterList", "LargeClass", "NestedBlockDepth")
 open class PassbookLedgerEngine(
     private val extractor: IndianFinancialSmsExtractor = IndianFinancialSmsExtractor(),
     private val scorer: JointSmsScorer = JointSmsScorer(),
@@ -644,10 +646,22 @@ open class PassbookLedgerEngine(
             overlaidById[row.id] = row
         }
         val affectedRows = overlaidById.values.filter { it.accountId in affectedAccountIds }
-        val derivedAccounts = deriveAccountSnapshots(affectedRows)
+        val effectiveDeltaRefTime =
+            if (referenceTimeEpochMillis > 0L) referenceTimeEpochMillis else System.currentTimeMillis()
+        val derivedAccounts =
+            deriveAccountSnapshots(
+                rows = affectedRows,
+                referenceTimeEpochMillis = effectiveDeltaRefTime,
+                persistedAccountsById = existingAccountsById,
+            )
         val persistedAffectedAccounts =
             affectedAccountIds.mapNotNull { existingAccountsById[it] }
-        val mergedAccounts = mergePersistedAccounts(derivedAccounts, persistedAffectedAccounts)
+        val mergedAccounts =
+            mergePersistedAccounts(
+                derivedAccounts = derivedAccounts,
+                persistedAccounts = persistedAffectedAccounts,
+                preferDerivedCycleSpend = true,
+            )
         val derivedAccountIds = derivedAccounts.mapTo(HashSet()) { it.accountId }
         val deletedAccountIds =
             affectedAccountIds.filterTo(LinkedHashSet()) { accountId ->
@@ -894,6 +908,7 @@ open class PassbookLedgerEngine(
             last4 = resolvedLast4,
             reportedBalanceAfterPaise = incoming.reportedBalanceAfterPaise ?: existing.reportedBalanceAfterPaise,
             availableLimitAfterPaise = incoming.availableLimitAfterPaise ?: existing.availableLimitAfterPaise,
+            totalLimitAfterPaise = incoming.totalLimitAfterPaise ?: existing.totalLimitAfterPaise,
             occurredAtEpochMillis = maxOf(existing.occurredAtEpochMillis, incoming.occurredAtEpochMillis),
         )
     }
@@ -936,7 +951,13 @@ open class PassbookLedgerEngine(
         summaryAcc.openUpcomingMandates.sortBy { it.scheduledDebitEpochMillis ?: it.occurredAtEpochMillis }
         summaryAcc.derivedReminders.sortBy { it.dueAtEpochMillis }
 
-        val derivedAccounts = deriveAccountSnapshots(rows)
+        val persistedAccountsById = persistedAccounts?.associateBy { it.accountId }.orEmpty()
+        val derivedAccounts =
+            deriveAccountSnapshots(
+                rows = rows,
+                referenceTimeEpochMillis = targetReferenceTime,
+                persistedAccountsById = persistedAccountsById,
+            )
         val accountsWithStateOverride =
             rows
                 .asSequence()
@@ -980,8 +1001,22 @@ open class PassbookLedgerEngine(
         )
     }
 
-    private fun deriveAccountSnapshots(rows: List<FinancialTransaction>): List<FinancialAccountRef> {
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    private fun deriveAccountSnapshots(
+        rows: List<FinancialTransaction>,
+        referenceTimeEpochMillis: Long,
+        persistedAccountsById: Map<String, FinancialAccountRef> = emptyMap(),
+    ): List<FinancialAccountRef> {
         val accumulatorsByAccount = LinkedHashMap<String, AccountSnapshotAccumulator>()
+        val cycleWindowCache = HashMap<Int?, BillingCycleWindow>()
+
+        fun cycleWindowFor(billingCycleDay: Int?): BillingCycleWindow =
+            cycleWindowCache.getOrPut(billingCycleDay) {
+                CreditCardCycleCalculator.activeCycleWindow(
+                    referenceTimeEpochMillis = referenceTimeEpochMillis,
+                    billingCycleDay = billingCycleDay,
+                )
+            }
 
         for (row in rows) {
             val acc =
@@ -1007,11 +1042,27 @@ open class PassbookLedgerEngine(
             ) {
                 acc.latestWithLimit = row
             }
-            if (row.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND &&
-                row.direction == TransactionDirection.DEBIT &&
-                row.isInr
+            if (row.totalLimitAfterPaise != null &&
+                (
+                    acc.latestWithTotalLimit == null ||
+                        row.occurredAtEpochMillis >= acc.latestWithTotalLimit!!.occurredAtEpochMillis
+                )
             ) {
-                acc.upiSpendPaise += row.amountPaise
+                acc.latestWithTotalLimit = row
+            }
+            if (row.direction == TransactionDirection.DEBIT && row.isInr) {
+                val billingCycleDay = persistedAccountsById[row.accountId]?.billingCycleDay
+                val cycleWindow = cycleWindowFor(billingCycleDay)
+                val inActiveCycle =
+                    row.occurredAtEpochMillis in cycleWindow.startInclusiveMillis until cycleWindow.endExclusiveMillis
+                if (inActiveCycle) {
+                    if (row.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND) {
+                        acc.upiSpendPaise += row.amountPaise
+                        acc.cycleTotalSpendPaise += row.amountPaise
+                    } else if (row.accountKind.isCreditCard && row.state == FinancialTransactionState.POSTED_EXPENSE) {
+                        acc.cycleTotalSpendPaise += row.amountPaise
+                    }
+                }
             }
         }
 
@@ -1021,10 +1072,11 @@ open class PassbookLedgerEngine(
             val latestWithBalance = acc.latestWithBalance
             val latestWithLimit = acc.latestWithLimit
             val anchorTxn =
-                when (latest.accountKind) {
-                    AccountKind.RUPAY_CREDIT_CARD -> latestWithLimit ?: latest
+                when {
+                    latest.accountKind.isCreditCard -> latestWithLimit ?: latest
                     else -> latestWithBalance ?: latest
                 }
+            val persisted = persistedAccountsById[accountId]
 
             refs.add(
                 FinancialAccountRef(
@@ -1038,6 +1090,9 @@ open class PassbookLedgerEngine(
                     cycleUpiSpendPaise = acc.upiSpendPaise,
                     lastSmsTimestampMillis = anchorTxn.occurredAtEpochMillis,
                     lastSmsId = anchorTxn.sourceSmsId,
+                    totalCreditLimitPaise = acc.latestWithTotalLimit?.totalLimitAfterPaise,
+                    cycleTotalSpendPaise = acc.cycleTotalSpendPaise,
+                    billingCycleDay = persisted?.billingCycleDay,
                 ),
             )
         }
@@ -1050,6 +1105,7 @@ open class PassbookLedgerEngine(
         derivedAccounts: List<FinancialAccountRef>,
         persistedAccounts: List<FinancialAccountRef>?,
         accountsWithStateOverride: Set<String> = emptySet(),
+        preferDerivedCycleSpend: Boolean = false,
     ): List<FinancialAccountRef> {
         if (persistedAccounts.isNullOrEmpty()) return derivedAccounts
         if (derivedAccounts.isEmpty()) return sortAccountRefs(persistedAccounts)
@@ -1064,11 +1120,18 @@ open class PassbookLedgerEngine(
                                 persisted.availableCreditLimitPaise != derived.availableCreditLimitPaise ||
                                     persisted.reportedBalancePaise != derived.reportedBalancePaise
                             )
+                    val useDerivedSpend = preferDerivedCycleSpend || derived.accountId in accountsWithStateOverride
                     val resolvedCycleUpiSpendPaise =
-                        if (derived.accountId !in accountsWithStateOverride) {
-                            maxOf(derived.cycleUpiSpendPaise, persisted.cycleUpiSpendPaise)
-                        } else {
+                        if (useDerivedSpend) {
                             derived.cycleUpiSpendPaise
+                        } else {
+                            maxOf(derived.cycleUpiSpendPaise, persisted.cycleUpiSpendPaise)
+                        }
+                    val resolvedCycleTotalSpendPaise =
+                        if (useDerivedSpend) {
+                            derived.cycleTotalSpendPaise
+                        } else {
+                            maxOf(derived.cycleTotalSpendPaise, persisted.cycleTotalSpendPaise)
                         }
                     derived.copy(
                         reportedBalancePaise =
@@ -1096,6 +1159,9 @@ open class PassbookLedgerEngine(
                             } else {
                                 derived.lastSmsId
                             },
+                        totalCreditLimitPaise = persisted.totalCreditLimitPaise ?: derived.totalCreditLimitPaise,
+                        cycleTotalSpendPaise = resolvedCycleTotalSpendPaise,
+                        billingCycleDay = persisted.billingCycleDay ?: derived.billingCycleDay,
                     )
                 }.toMutableList()
         val derivedIds = derivedAccounts.map { it.accountId }.toSet()
@@ -1112,8 +1178,9 @@ open class PassbookLedgerEngine(
             compareBy<FinancialAccountRef> {
                 when (it.accountKind) {
                     AccountKind.BANK_ACCOUNT -> 0
-                    AccountKind.RUPAY_CREDIT_CARD -> 1
-                    AccountKind.WALLET -> 2
+                    AccountKind.CREDIT_CARD -> 1
+                    AccountKind.RUPAY_CREDIT_CARD -> 2
+                    AccountKind.WALLET -> 3
                 }
             }.thenBy { it.displayName },
         )
@@ -1265,7 +1332,9 @@ private class AccountSnapshotAccumulator(
     var latest: FinancialTransaction,
     var latestWithBalance: FinancialTransaction? = null,
     var latestWithLimit: FinancialTransaction? = null,
+    var latestWithTotalLimit: FinancialTransaction? = null,
     var upiSpendPaise: Long = 0L,
+    var cycleTotalSpendPaise: Long = 0L,
 )
 
 private class LedgerReconciliationIndex(
@@ -1781,7 +1850,7 @@ private fun isTwelveAsciiDigits(value: String): Boolean {
 
 private fun isRuPayCardBillReceiptRow(row: FinancialTransaction): Boolean =
     row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-        row.accountKind == AccountKind.RUPAY_CREDIT_CARD &&
+        row.accountKind.isCreditCard &&
         row.direction == TransactionDirection.CREDIT
 
 private fun shouldCreateReminderForRow(row: FinancialTransaction): Boolean =
@@ -1792,7 +1861,7 @@ private fun isSecondaryPairedTransfer(row: FinancialTransaction): Boolean =
     row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
         row.direction == TransactionDirection.CREDIT &&
         row.pairedSourceSmsId != null &&
-        (row.accountKind == AccountKind.RUPAY_CREDIT_CARD || row.accountKind == AccountKind.BANK_ACCOUNT)
+        (row.accountKind.isCreditCard || row.accountKind == AccountKind.BANK_ACCOUNT)
 
 private fun inspectRowTimeOrderAndMax(rows: List<FinancialTransaction>): Pair<RowTimeOrder, Long> {
     if (rows.isEmpty()) return RowTimeOrder.ASCENDING to 0L

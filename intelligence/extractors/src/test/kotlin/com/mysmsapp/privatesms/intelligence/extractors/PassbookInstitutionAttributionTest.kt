@@ -131,7 +131,7 @@ class PassbookInstitutionAttributionTest {
             )!!
         assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, hdfcBillDebit.state)
         assertEquals("ICICI Bank", hdfcBillDebit.institution)
-        assertEquals("rupay_credit_card_hdfc_credit_card_4821", hdfcBillDebit.counterpartyAccountId)
+        assertEquals("credit_card_hdfc_credit_card_4821", hdfcBillDebit.counterpartyAccountId)
         assertEquals("HDFC Card Bill Settlement", hdfcBillDebit.merchantDisplayName)
 
         val credBillDebit =
