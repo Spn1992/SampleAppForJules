@@ -1,13 +1,18 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.blocking
 
 import android.content.Context
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -257,6 +262,96 @@ class BlocklistTransferUiAndViewModelTest {
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
                 .assertIsNotEnabled()
         }
+
+    @Test
+    fun importPreview_emptyParsedFileDisablesConfirmInMergeAndReplaceModes() =
+        runTest(testDispatcher) {
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+            val invalidOnlyCsv = "number,type\n---,blacklist\n"
+            viewModel.prepareBlocklistImport(
+                fileNameHint = "invalid_only.csv",
+                openInputStream = { ByteArrayInputStream(invalidOnlyCsv.toByteArray(StandardCharsets.UTF_8)) },
+            )
+            advanceUntilIdle()
+
+            composeRule.setContent {
+                val state by viewModel.uiState.collectAsState()
+                MySmsTheme {
+                    BlockingScreen(
+                        state = state,
+                        onSelectBlocklistImportMode = viewModel::selectBlocklistImportMode,
+                        onConfirmBlocklistImport = viewModel::confirmBlocklistImport,
+                        onDismissBlocklistImport = viewModel::dismissBlocklistImportPreview,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("blocklist_import_preview_empty_notice").assertIsDisplayed()
+            composeRule.onNodeWithTag("blocklist_import_confirm_button").assertIsNotEnabled()
+
+            composeRule.onNodeWithTag("blocklist_import_mode_replace").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("blocklist_import_preview_empty_notice").assertIsDisplayed()
+            composeRule.onNodeWithTag("blocklist_import_confirm_button").assertIsNotEnabled()
+        }
+
+    @Test
+    fun confirmBlocklistImport_emptyParsedEntriesReturnsEarlyWithoutWipingExistingData() =
+        runTest(testDispatcher) {
+            repository.addRule(BlockingRuleKind.SENDER, "+15551112222")
+            repository.addTrustedSender("BANKOTP")
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+
+            val invalidOnlyCsv = "number,type\n---,blacklist\n"
+            viewModel.prepareBlocklistImport(
+                fileNameHint = "invalid_only.csv",
+                openInputStream = { ByteArrayInputStream(invalidOnlyCsv.toByteArray(StandardCharsets.UTF_8)) },
+            )
+            advanceUntilIdle()
+            viewModel.selectBlocklistImportMode(BlocklistImportMode.REPLACE)
+
+            viewModel.confirmBlocklistImport()
+            advanceUntilIdle()
+
+            assertEquals(1, repository.getAllRulesSnapshot().size)
+            assertEquals(1, repository.getTrustedSenders().size)
+            assertFalse(viewModel.uiState.value.isBlocklistTransferInProgress)
+            val overlay = viewModel.uiState.value.activeOverlay as BlockingOverlayState.BlocklistImportPreview
+            assertEquals(BlocklistImportMode.REPLACE, overlay.selectedMode)
+            assertFalse(overlay.isApplying)
+        }
+
+    @Test
+    fun blockingScreen_showsAccessibleTransferProgressIndicatorWhileTransferInProgress() {
+        var transferInProgress by mutableStateOf(false)
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state =
+                        BlockingUiState(
+                            contentState = BlockingContentState.Empty,
+                            isBlocklistTransferInProgress = transferInProgress,
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("blocking_transfer_progress_indicator").assertDoesNotExist()
+
+        transferInProgress = true
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("blocking_transfer_progress_indicator")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertContentDescriptionEquals("Transferring blocklist…")
+    }
 
     private fun assertImportModeRadioGroupSemantics() {
         composeRule

@@ -1876,6 +1876,8 @@ class BlockingViewModel(
     fun confirmBlocklistImport() {
         val overlay = _uiState.value.activeOverlay as? BlockingOverlayState.BlocklistImportPreview ?: return
         if (overlay.isApplying) return
+        val parsed = overlay.preview.parsed
+        if (parsed.rules.isEmpty() && parsed.trustedSenders.isEmpty()) return
         _uiState.update {
             it.copy(
                 isBlocklistTransferInProgress = true,
