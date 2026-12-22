@@ -2197,6 +2197,7 @@ class ScheduledSmsRadioDispatcher(
         const val FAILURE_REASON_MMS_SEND = "MMS delivery failed"
         const val FAILURE_REASON_MMS_UNAVAILABLE = "MMS transport unavailable"
         const val FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE = "Staged attachment unavailable"
+        const val FAILURE_REASON_RESTORED_PAST_DUE = "Scheduled time passed before backup restore"
 
         fun deriveNextOccurrenceUuid(
             completedScheduleUuid: String,
