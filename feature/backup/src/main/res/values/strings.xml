@@ -534,6 +534,7 @@
     <string name="backup_stale_alert_permission_message">Re-authorize your backup folder so automatic and manual backups can continue.</string>
     <string name="backup_stale_alert_scheduled_failed_title">Scheduled backup failed</string>
     <string name="backup_stale_alert_scheduled_failed_fallback">Your last scheduled backup did not complete</string>
+    <string name="backup_stale_alert_scheduled_failed_choose_folder">%1$s. Choose a backup folder to start automatic backups.</string>
     <string name="backup_stale_alert_scheduled_failed_reauthorize">%1$s. Re-authorize your backup folder to resume automatic backups.</string>
     <string name="backup_stale_alert_scheduled_failed_backup_now">%1$s. Run a backup now to keep your messages protected.</string>
     <string name="backup_stale_alert_overdue_title">Backup overdue</string>
@@ -545,6 +546,7 @@
 
     <string name="backup_verify_latest_button">Verify Latest Backup</string>
     <string name="backup_verify_latest_in_progress">Verifying…</string>
+    <string name="backup_verify_latest_progress_cd">Verifying latest encrypted backup</string>
     <string name="backup_verify_latest_success">Latest backup verified · %1$s (.psmsbak)</string>
     <string name="backup_verify_latest_permission_error">Backup folder access expired. Choose the backup folder again to verify.</string>
     <string name="backup_verify_latest_failed">Latest backup could not be verified. Run a new backup to ensure your messages are protected.</string>
