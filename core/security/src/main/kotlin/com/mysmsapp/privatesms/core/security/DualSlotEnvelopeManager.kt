@@ -111,23 +111,6 @@ class DualSlotEnvelopeManager(
         TinkInitializer.ensureRegistered()
     }
 
-    fun createEnvelope(
-        passphrase: CharArray,
-        recoveryKey: RecoveryKey,
-        argon2Config: Argon2idConfig = Argon2idConfig(),
-        backupId: UUID = UUID.randomUUID(),
-        createdAtEpochMillis: Long = System.currentTimeMillis(),
-        kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
-    ): CreatedBackupEnvelope =
-        createEnvelopeSession(
-            passphrase = passphrase,
-            recoveryKey = recoveryKey,
-            argon2Config = argon2Config,
-            backupId = backupId,
-            createdAtEpochMillis = createdAtEpochMillis,
-            kdfFallbackPolicy = kdfFallbackPolicy,
-        ).use { it.envelope }
-
     @Suppress("LongParameterList")
     fun createEnvelopeSession(
         passphrase: CharArray,

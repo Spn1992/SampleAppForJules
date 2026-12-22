@@ -634,8 +634,6 @@ internal class PinAuthSessionCore<R : Any>(
 
     fun buildCurrentRecordLocked(): R = buildRecordLocked()
 
-    fun buildRecordWithSnapshotLocked(snapshot: PinCredentialSnapshot): R = adapter.buildRecord(snapshot)
-
     private fun buildRecordLocked(): R {
         val encoder = Base64.getEncoder()
         return adapter.buildRecord(
