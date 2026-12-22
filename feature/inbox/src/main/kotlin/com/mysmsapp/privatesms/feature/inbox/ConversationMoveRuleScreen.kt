@@ -1002,8 +1002,7 @@ fun ConversationMoveRuleScreen(
         onSelectScheduleRecurrenceRule ?: bridge?.onSelectScheduleRecurrenceRule
     val resolvedOnEditScheduledMessage = onEditScheduledMessage ?: bridge?.onEditScheduledMessage
     val resolvedOnEditScheduledMessageWithRecurrence =
-        onEditScheduledMessageWithRecurrence
-            ?: if (onEditScheduledMessage == null) bridge?.onEditScheduledMessageWithRecurrence else null
+        onEditScheduledMessageWithRecurrence ?: bridge?.onEditScheduledMessageWithRecurrence
     val resolvedOnSendScheduledMessageNow = onSendScheduledMessageNow ?: bridge?.onSendScheduledMessageNow
     val resolvedOnCancelScheduledMessage = onCancelScheduledMessage ?: bridge?.onCancelScheduledMessage
     val resolvedOnOpenSystemNotificationSettings =
