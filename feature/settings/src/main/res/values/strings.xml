@@ -37,6 +37,8 @@
     <string name="vault_decoy_pin_setup_cta">Set up Decoy PIN</string>
     <string name="vault_decoy_pin_change_cta">Change Decoy PIN</string>
     <string name="vault_decoy_pin_remove_cta">Remove Decoy PIN</string>
+    <string name="vault_decoy_pin_remove_confirm_title">Remove Decoy PIN?</string>
+    <string name="vault_decoy_pin_remove_confirm_body">Removing your Decoy PIN disables coercion protection immediately. Entering a decoy code will no longer open an empty Private Vault until you set a new Decoy PIN.</string>
     <string name="vault_decoy_pin_sheet_title_create">Create Decoy PIN</string>
     <string name="vault_decoy_pin_sheet_title_confirm">Confirm Decoy PIN</string>
     <string name="vault_decoy_pin_sheet_subtitle_create">Choose a 4 to 8 digit PIN different from your primary Vault PIN. Entering it opens an empty Private Vault.</string>

@@ -403,6 +403,124 @@ class VaultStealthAndDecoyUiTest {
         composeRule.onNodeWithText("Vault Trash Contact").assertIsDisplayed()
     }
 
+    @Test
+    fun vaultRoute_removeDecoyPin_opensConfirmationDialogAndRespectsCancelAndConfirm() {
+        val fixture = createDecoyVaultFixture()
+
+        composeRule.setContent {
+            MySmsTheme {
+                VaultAndRecycleBinStatefulRoute(
+                    stateMachine = fixture.stateMachine,
+                    dao = fixture.recordingDao,
+                    authSessionManager = fixture.authSession,
+                    roleController = DefaultSmsRoleController(fixture.context),
+                    biometricAuthenticator = fixture.fakeBiometric,
+                    onNavigateUpFromHub = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
+                    onRequestEncryptedSafBackup = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Open Private Vault and unlock with real primary PIN ("1234").
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        submitVaultPin("1234")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL &&
+                composeRule.onAllNodesWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(fixture.authSession.isDecoyPinConfigured.value)
+
+        // Tapping Remove Decoy PIN opens DestructiveActionConfirmDialog without clearing the Decoy PIN.
+        composeRule.onNodeWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText("Remove Decoy PIN?").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Removing your Decoy PIN disables coercion protection immediately. " +
+                    "Entering a decoy code will no longer open an empty Private Vault until you set a new Decoy PIN.",
+            ).assertIsDisplayed()
+        assertTrue(fixture.authSession.isDecoyPinConfigured.value)
+
+        // Tapping Cancel dismisses the dialog and keeps the Decoy PIN intact.
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+        assertTrue(fixture.authSession.isDecoyPinConfigured.value)
+
+        // Re-open dialog and confirm -> clears Decoy PIN and shows removed status feedback.
+        composeRule.onNodeWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+        assertFalse(fixture.authSession.isDecoyPinConfigured.value)
+        composeRule.onNodeWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithText("Decoy PIN removed.").assertIsDisplayed()
+    }
+
+    @Test
+    fun vaultRoute_removeDecoyPin_dialogDismissesOnVaultLockAndDestinationChange() {
+        val fixture = createDecoyVaultFixture()
+
+        composeRule.setContent {
+            MySmsTheme {
+                VaultAndRecycleBinStatefulRoute(
+                    stateMachine = fixture.stateMachine,
+                    dao = fixture.recordingDao,
+                    authSessionManager = fixture.authSession,
+                    roleController = DefaultSmsRoleController(fixture.context),
+                    biometricAuthenticator = fixture.fakeBiometric,
+                    onNavigateUpFromHub = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
+                    onRequestEncryptedSafBackup = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        submitVaultPin("1234")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL &&
+                composeRule.onAllNodesWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open confirmation dialog, then lock the vault -> dialog dismisses and Decoy PIN stays configured.
+        composeRule.onNodeWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+
+        fixture.authSession.lockVaultSession()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+        assertTrue(fixture.authSession.isDecoyPinConfigured.value)
+
+        // Unlock again -> dialog must NOT reappear automatically until requested again.
+        submitVaultPin("1234")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL &&
+                composeRule.onAllNodesWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+
+        // Open confirmation dialog, navigate back to Hub -> dialog dismisses and Decoy PIN stays configured.
+        composeRule.onNodeWithTag(VaultStealthTestTags.DECOY_PIN_REMOVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertDoesNotExist()
+        assertTrue(fixture.authSession.isDecoyPinConfigured.value)
+    }
+
     private fun createDecoyVaultFixture(
         includeStandardTrash: Boolean = false,
         includeVaultTrash: Boolean = false,

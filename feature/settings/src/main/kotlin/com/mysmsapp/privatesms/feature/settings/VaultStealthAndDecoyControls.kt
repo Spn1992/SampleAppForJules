@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -212,5 +213,23 @@ internal fun VaultDecoyPinSheet(
                     )
                 },
             ),
+    )
+}
+
+@Composable
+internal fun RemoveDecoyPinConfirmDialogHost(
+    isConfirmationVisible: Boolean,
+    isVaultUnlocked: Boolean,
+    isDecoyPinConfigured: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    if (!isConfirmationVisible || !isVaultUnlocked || !isDecoyPinConfigured) return
+    DestructiveActionConfirmDialog(
+        title = stringResource(R.string.vault_decoy_pin_remove_confirm_title),
+        impactSummary = stringResource(R.string.vault_decoy_pin_remove_confirm_body),
+        confirmLabel = stringResource(R.string.vault_decoy_pin_remove_cta),
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
     )
 }

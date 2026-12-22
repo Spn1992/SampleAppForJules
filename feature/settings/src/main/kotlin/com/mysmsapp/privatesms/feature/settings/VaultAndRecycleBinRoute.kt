@@ -279,7 +279,7 @@ fun VaultAndRecycleBinStatefulRoute(
         onOpenDecoyPinSheet = { authCoordinator.setDecoyPinSheetVisible(true) },
         onCloseDecoyPinSheet = { authCoordinator.setDecoyPinSheetVisible(false) },
         onConfigureDecoyPin = authCoordinator::configureDecoyPin,
-        onRemoveDecoyPin = authCoordinator::removeDecoyPin,
+        onRemoveDecoyPin = authCoordinator::requestRemoveDecoyPin,
         onLaunchSystemDefaultSmsPicker = onLaunchSystemDefaultSmsPicker,
         onRequestEncryptedSafBackup = onRequestEncryptedSafBackup,
         discreetPreferences = discreetPreferences,
@@ -359,6 +359,14 @@ fun VaultAndRecycleBinStatefulRoute(
                 canBootstrapInitialPin = canBootstrapInitialPin,
             )
         },
+    )
+
+    RemoveDecoyPinConfirmDialogHost(
+        isConfirmationVisible = authCoordinator.pendingRemoveDecoyPinConfirmation,
+        isVaultUnlocked = isVaultUnlocked,
+        isDecoyPinConfigured = isDecoyPinConfigured,
+        onDismiss = authCoordinator::dismissRemoveDecoyPinConfirmation,
+        onConfirm = authCoordinator::confirmRemoveDecoyPin,
     )
 }
 

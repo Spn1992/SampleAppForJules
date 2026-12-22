@@ -179,6 +179,18 @@ class VaultAuthSessionManager(
         }
     }
 
+    fun recoverHiddenVaultEntryPointsWithPin(pin: CharArray): Boolean {
+        val verified = verifyPinInternal(pin, PinVerificationScope.ACTION_ONLY)
+        if (!verified) return false
+        sessionCore.mutateDomainAndEnqueueWrite {
+            persistedHideVaultEntryPoints = false
+            if (!sessionCore.isHydratedOnceLocked) {
+                hideVaultEntryMutatedBeforeHydration = true
+            }
+        }
+        return true
+    }
+
     fun lockVaultSession() {
         sessionCore.withStateLock {
             setVaultSessionModeLocked(VaultSessionMode.LOCKED)
