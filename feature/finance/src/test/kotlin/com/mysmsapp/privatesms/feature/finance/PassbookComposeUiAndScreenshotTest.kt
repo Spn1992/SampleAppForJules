@@ -555,6 +555,9 @@ class PassbookComposeUiAndScreenshotTest {
             listOf("4821", "7714", "9012", "5511").map { last4 ->
                 accounts.first { it.last4 == last4 }
             }
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("accounts_carousel"))
         carouselAccounts.forEach { acc ->
             composeRule
                 .onNodeWithTag("accounts_carousel")

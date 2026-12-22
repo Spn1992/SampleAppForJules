@@ -493,4 +493,19 @@
         <item quantity="other">%1$s, %2$d active filters</item>
     </plurals>
     <string name="passbook_account_filter_indicator">Account: %1$s</string>
+
+    <!-- Liquid Position Summary Card -->
+    <string name="passbook_liquid_position_title">Liquid Position</string>
+    <string name="passbook_liquid_position_net_label">Net Liquid Position</string>
+    <string name="passbook_liquid_position_total_liquid_label">Total Liquid Balance</string>
+    <string name="passbook_liquid_position_card_dues_label">Total Card Dues</string>
+    <plurals name="passbook_liquid_position_coverage">
+        <item quantity="one">Based on %1$d of %2$d account</item>
+        <item quantity="other">Based on %1$d of %2$d accounts</item>
+    </plurals>
+    <string name="passbook_liquid_position_coverage_with_date">%1$s · Oldest SMS %2$s</string>
+    <plurals name="passbook_liquid_position_card_dues_only_coverage">
+        <item quantity="one">Based on %1$d card bill due · No liquid balances reported</item>
+        <item quantity="other">Based on %1$d card bills due · No liquid balances reported</item>
+    </plurals>
 </resources>
