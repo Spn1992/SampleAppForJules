@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.common.BillingCycleWindow
 import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.common.SmsInlineQuoteParser
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -139,7 +140,8 @@ open class PassbookLedgerEngine(
                     senderHeader = toTraiSenderHeader(headerInfo),
                 )
             }
-        val trimmedBody = sms.body.trim()
+        val trimmedBody = SmsInlineQuoteParser.stripInlineQuotePrefix(sms.body).trim()
+        if (trimmedBody.isEmpty()) return null
         val lowerBody = trimmedBody.lowercase(Locale.ROOT)
         val excluded =
             !alreadyGated &&
@@ -148,7 +150,7 @@ open class PassbookLedgerEngine(
                         IncomingSms(
                             messageId = sms.smsId,
                             sender = sms.senderAddress,
-                            body = sms.body,
+                            body = trimmedBody,
                             timestampEpochMs = sms.timestampEpochMillis,
                         ),
                     header = parsedHeaders.traiHeaderInfo,

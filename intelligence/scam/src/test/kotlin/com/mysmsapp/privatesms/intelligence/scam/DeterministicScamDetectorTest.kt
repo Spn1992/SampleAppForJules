@@ -234,4 +234,53 @@ class DeterministicScamDetectorTest {
             assertEquals("Expected zero signals for legitimate message: ${sample.body}", emptyList<ScamSignalHit>(), result.signals)
         }
     }
+
+    @Test
+    fun `ignores inline-quoted bank or KYC text from personal numbers while flagging unquoted impersonation`() {
+        val quotedStraight =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "+919876543210",
+                    body =
+                        "> \"Dear HDFC customer, your account will be blocked today! Update KYC immediately.\"\n" +
+                            "Is this message you got a scam?",
+                ),
+            )
+        assertFalse(quotedStraight.isSuspicious)
+        assertEquals(ScamSignalSeverity.NONE, quotedStraight.severity)
+        assertFalse(quotedStraight.signals.any { it.type == ScamSignalType.PERSONAL_NUMBER_IMPERSONATION })
+
+        val quotedCurly =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "+919876543210",
+                    body =
+                        "> \u201CYour SBI YONO KYC is suspended, verify today.\u201D\n" +
+                            "Please ignore that forwarded text.",
+                ),
+            )
+        assertFalse(quotedCurly.isSuspicious)
+        assertEquals(ScamSignalSeverity.NONE, quotedCurly.severity)
+
+        val unquotedLure =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "+919876543210",
+                    body = "Dear HDFC customer, your account will be blocked today! Update KYC immediately.",
+                ),
+            )
+        assertTrue(unquotedLure.isSuspicious)
+        assertTrue(unquotedLure.signals.any { it.type == ScamSignalType.PERSONAL_NUMBER_IMPERSONATION })
+
+        // Non-quote '>' line must NOT be stripped.
+        val nonQuoteGreaterThan =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "+919876543210",
+                    body = "> Dear HDFC customer, your account will be blocked today! Update KYC immediately.",
+                ),
+            )
+        assertTrue(nonQuoteGreaterThan.isSuspicious)
+        assertTrue(nonQuoteGreaterThan.signals.any { it.type == ScamSignalType.PERSONAL_NUMBER_IMPERSONATION })
+    }
 }

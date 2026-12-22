@@ -6,3 +6,7 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.intelligence.scam"
 }
+
+dependencies {
+    implementation(project(":core:common"))
+}

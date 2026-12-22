@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.scam
 
+import com.mysmsapp.privatesms.core.common.SmsInlineQuoteParser
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,7 +26,7 @@ class DeterministicScamDetector
         @Suppress("LongMethod", "CyclomaticComplexMethod", "ComplexCondition")
         override fun evaluate(input: ScamEvaluationInput): ScamEvaluationResult {
             val sender = input.sender.trim()
-            val body = input.body.trim()
+            val body = SmsInlineQuoteParser.stripInlineQuotePrefix(input.body).trim()
             if (body.length < MIN_BODY_LENGTH) {
                 return ScamEvaluationResult(
                     severity = ScamSignalSeverity.NONE,

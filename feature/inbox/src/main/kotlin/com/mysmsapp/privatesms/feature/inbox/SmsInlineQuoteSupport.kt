@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.runtime.Immutable
+import com.mysmsapp.privatesms.core.common.SmsInlineQuoteParser
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
@@ -32,11 +33,9 @@ data class ParsedInlineQuote(
  * Pure formatting, parsing, and original-message lookup helpers for inline SMS/MMS quoted replies.
  */
 object SmsInlineQuoteSupport {
-    const val MAX_INLINE_QUOTE_LENGTH = 120
+    const val MAX_INLINE_QUOTE_LENGTH = SmsInlineQuoteParser.MAX_INLINE_QUOTE_LENGTH
     private const val TRUNCATION_ELLIPSIS = "..."
     private const val UNICODE_ELLIPSIS = "\u2026"
-    private val WHITESPACE_REGEX = Regex("\\s+")
-    private val QUOTE_LINE_REGEX = Regex("^>\\s*[\"\u201C](.+)[\"\u201D]\\s*$")
 
     fun buildQuotedReplyTarget(
         item: EvaluatedSmsMessage,
@@ -68,17 +67,7 @@ object SmsInlineQuoteSupport {
         )
     }
 
-    fun formatInlineQuotePrefix(previewText: String): String {
-        val cleaned = normalizeInlineWhitespace(previewText)
-        if (cleaned.isEmpty()) return ""
-        val bounded =
-            if (cleaned.length > MAX_INLINE_QUOTE_LENGTH) {
-                cleaned.take(MAX_INLINE_QUOTE_LENGTH).trimEnd() + TRUNCATION_ELLIPSIS
-            } else {
-                cleaned
-            }
-        return "> \"$bounded\""
-    }
+    fun formatInlineQuotePrefix(previewText: String): String = SmsInlineQuoteParser.formatInlineQuotePrefix(previewText)
 
     fun composeOutboundReplyBody(
         draft: String,
@@ -110,29 +99,13 @@ object SmsInlineQuoteSupport {
         }
     }
 
-    fun parseInlineQuotedMessage(body: String): ParsedInlineQuote? {
-        if (!body.startsWith(">")) return null
-        val newlineIndex = body.indexOf('\n')
-        val firstLine =
-            if (newlineIndex >= 0) {
-                body.substring(0, newlineIndex).trimEnd('\r')
-            } else {
-                body.trimEnd('\r')
-            }
-        val match = QUOTE_LINE_REGEX.matchEntire(firstLine) ?: return null
-        val quotedText = normalizeInlineWhitespace(match.groupValues[1])
-        if (quotedText.isEmpty()) return null
-        val replyBody =
-            if (newlineIndex >= 0) {
-                body.substring(newlineIndex + 1).trimStart('\r', '\n')
-            } else {
-                ""
-            }
-        return ParsedInlineQuote(
-            quotedText = quotedText,
-            replyBody = replyBody,
-        )
-    }
+    fun parseInlineQuotedMessage(body: String): ParsedInlineQuote? =
+        SmsInlineQuoteParser.parseInlineQuotedMessage(body)?.let { parsed ->
+            ParsedInlineQuote(
+                quotedText = parsed.quotedText,
+                replyBody = parsed.replyBody,
+            )
+        }
 
     fun resolveQuotedOriginalMessageIds(
         messages: List<EvaluatedSmsMessage>,
@@ -317,5 +290,5 @@ object SmsInlineQuoteSupport {
         return false
     }
 
-    private fun normalizeInlineWhitespace(text: String): String = text.trim().replace(WHITESPACE_REGEX, " ")
+    private fun normalizeInlineWhitespace(text: String): String = SmsInlineQuoteParser.normalizeInlineWhitespace(text)
 }

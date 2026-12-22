@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.intelligence.extractors
 
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.common.SmsInlineQuoteParser
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -79,7 +80,7 @@ class IndianFinancialSmsExtractor {
         val header = parseTraiHeader(sms.senderAddress)
         if (header.isPromotional) return null
 
-        val body = sms.body.trim()
+        val body = SmsInlineQuoteParser.stripInlineQuotePrefix(sms.body).trim()
         if (body.isEmpty()) return null
         val lower = body.lowercase(Locale.ENGLISH)
         return extract(
