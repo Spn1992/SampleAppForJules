@@ -766,6 +766,7 @@ class LiveConversationViewModel(
             selectedMessageId = null,
             activeSheetMode = ActiveSheetMode.NONE,
             replyDraft = "",
+            activeQuotedReply = null,
             isDraftSaved = false,
             selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
             highlightedMessageId = normalizedHighlight,
@@ -2847,21 +2848,12 @@ class LiveConversationViewModel(
                 scheduleValidationError = null,
             )
         }
-        val signedScheduledBody =
-            if (draft.isNotEmpty()) {
-                SmsSignatureResolver.applySignatureToBody(
-                    body = draft,
-                    activeSignature = snapshot.activeSignature,
-                )
-            } else {
-                ""
-            }
         val effectiveScheduledBody =
-            if (!isMmsSchedule && snapshot.simpleCharactersEnabled) {
-                SmsSimpleCharacterTransliterator.transliterate(signedScheduledBody)
-            } else {
-                signedScheduledBody
-            }
+            resolveOutboundReplyBody(
+                snapshot = snapshot,
+                draft = draft,
+                isMms = isMmsSchedule,
+            )
         val recipientDisplayName =
             if (resolvedRecipients.size > 1) {
                 snapshot.groupParticipants
@@ -2916,6 +2908,7 @@ class LiveConversationViewModel(
                     it.copy(
                         isSendingReply = false,
                         replyDraft = "",
+                        activeQuotedReply = null,
                         pendingAttachments = emptyList(),
                         isSubjectFieldVisible = false,
                         isDraftSaved = false,
