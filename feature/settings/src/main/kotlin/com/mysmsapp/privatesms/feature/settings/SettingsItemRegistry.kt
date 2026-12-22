@@ -1,0 +1,607 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import androidx.annotation.StringRes
+
+internal object SettingsItemKeys {
+    // Appearance & Inbox
+    const val MSG_APPEARANCE = "msg_appearance"
+    const val MSG_SWIPE_GESTURES = "msg_swipe_gestures"
+    const val MSG_DEFAULT_TAB = "msg_default_tab"
+    const val MSG_INBOX_EXPERIENCE = "msg_inbox_experience"
+
+    // Messaging & SIM
+    const val MSG_DEFAULT_SMS = "msg_default_sms"
+    const val MSG_RESTRICTED_UNLOCK = "msg_restricted_unlock"
+    const val MSG_DELIVERY_REPORTS = "msg_delivery_reports"
+    const val MSG_SIMPLE_CHARACTERS = "msg_simple_characters"
+    const val MSG_LONG_SMS_TO_MMS = "msg_long_sms_to_mms"
+    const val MSG_SMS_SEND_DELAY = "msg_sms_send_delay"
+    const val MSG_ASK_SIM_EVERY_TIME = "msg_ask_sim_every_time"
+    const val MSG_MMS_AUTO_DOWNLOAD = "msg_mms_auto_download"
+    const val MSG_DRILLDOWN_SMS_SIGNATURES = "msg_drilldown_sms_signatures"
+    const val MSG_DRILLDOWN_QUICK_REPLIES = "msg_drilldown_quick_replies"
+    const val MSG_DRILLDOWN_AUTO_REPLY = "msg_drilldown_auto_reply"
+
+    // Notifications & Privacy
+    const val NP_NOTIFICATIONS = "np_notifications"
+    const val NP_BATTERY_EXEMPTION = "np_battery_exemption"
+    const val NP_CONTACTS = "np_contacts"
+    const val NP_ROOT_WARNING = "np_root_warning"
+    const val NP_FLAG_SECURE = "np_flag_secure"
+    const val NP_OTP_CLIPBOARD = "np_otp_clipboard"
+    const val NP_APP_LOCK = "np_app_lock"
+    const val NP_VAULT_BIN = "np_vault_bin"
+    const val NP_SPAM_AND_BLOCKED = "np_spam_and_blocked"
+
+    // Backup & Storage
+    const val BS_BACKUP_RESTORE = "bs_backup_restore"
+    const val BS_DRILLDOWN_AUTO_DELETE = "bs_drilldown_auto_delete"
+    const val BS_DRILLDOWN_SMART_SORTING = "bs_drilldown_smart_sorting"
+
+    // Advanced & Maintenance
+    const val ADVANCED_DB_ENCRYPTION = "advanced_db_encryption"
+    const val ADVANCED_DATA_MANAGEMENT = "advanced_data_management"
+
+    // About & Support
+    const val ABOUT_LEGAL = "about_legal"
+    const val ABOUT_DIAGNOSTICS = "about_diagnostics"
+    const val ABOUT_HELP_SUPPORT = "about_help_support"
+}
+
+internal data class SettingsCallbackAvailability(
+    val hasAppLock: Boolean = false,
+    val hasVaultAndBin: Boolean = false,
+    val hasSpamAndBlocked: Boolean = false,
+    val hasBackup: Boolean = false,
+)
+
+internal enum class SettingsDirectAction {
+    APP_LOCK,
+    VAULT_AND_BIN,
+    SPAM_AND_BLOCKED,
+    BACKUP,
+}
+
+internal data class SettingsRegistryEntry(
+    val itemKey: String,
+    val searchKey: String,
+    val hostSubScreen: SettingsSubScreen,
+    val searchTargetSubScreen: SettingsSubScreen = hostSubScreen,
+    @StringRes val titleRes: Int,
+    val keywords: String,
+    @StringRes val localizedSearchResIds: List<Int> = emptyList(),
+    val directAction: SettingsDirectAction? = null,
+    val isVisible: (SettingsUiState, SettingsCallbackAvailability) -> Boolean = { _, _ -> true },
+) {
+    val searchTargetItemKey: String?
+        get() = if (directAction == null && searchTargetSubScreen == hostSubScreen) itemKey else null
+}
+
+internal object SettingsItemRegistry {
+    val entries: List<SettingsRegistryEntry> =
+        AppearanceInboxEntries +
+            MessagingRoleAndCarrierEntries +
+            MessagingSimAndMmsEntries +
+            MessagingDrillDownEntries +
+            NotificationsAndPermissionsEntries +
+            PrivacyAndSecurityEntries +
+            PrivacyDirectActionEntries +
+            BackupStorageEntries +
+            AdvancedMaintenanceEntries +
+            AboutSupportEntries
+
+    fun visibleEntriesFor(
+        subScreen: SettingsSubScreen,
+        uiState: SettingsUiState,
+        callbacks: SettingsCallbackAvailability = SettingsCallbackAvailability(),
+    ): List<SettingsRegistryEntry> =
+        entries.filter { entry ->
+            entry.hostSubScreen == subScreen && entry.isVisible(uiState, callbacks)
+        }
+
+    fun itemKeysFor(
+        subScreen: SettingsSubScreen,
+        uiState: SettingsUiState,
+        callbacks: SettingsCallbackAvailability = SettingsCallbackAvailability(),
+    ): List<String> = visibleEntriesFor(subScreen, uiState, callbacks).map { it.itemKey }
+
+    fun matchingEntries(
+        query: String,
+        uiState: SettingsUiState,
+        callbacks: SettingsCallbackAvailability,
+        resolveString: (Int) -> String,
+    ): List<SettingsRegistryEntry> =
+        entries.filter { entry ->
+            entry.isVisible(uiState, callbacks) &&
+                matchesSettingsSearch(
+                    query = query,
+                    keywords = entry.keywords,
+                    localizedFields =
+                        entry.localizedSearchResIds
+                            .map(resolveString)
+                            .toTypedArray(),
+                )
+        }
+}
+
+private val AppearanceInboxEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_APPEARANCE,
+            searchKey = "appearance",
+            hostSubScreen = SettingsSubScreen.APPEARANCE_INBOX,
+            titleRes = R.string.settings_appearance_title,
+            keywords = "appearance theme dark light amoled font text size dynamic color",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_appearance_title,
+                    R.string.settings_appearance_subtitle,
+                    R.string.settings_chat_font_size_title,
+                    R.string.settings_chat_font_size_subtitle,
+                    R.string.settings_dynamic_color_title,
+                    R.string.settings_dynamic_color_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_SWIPE_GESTURES,
+            searchKey = "swipe_gestures",
+            hostSubScreen = SettingsSubScreen.APPEARANCE_INBOX,
+            titleRes = R.string.settings_swipe_gestures_title,
+            keywords = "inbox swipe gestures left right archive pin delete star",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_swipe_gestures_title,
+                    R.string.settings_swipe_gestures_subtitle,
+                    R.string.settings_swipe_left_title,
+                    R.string.settings_swipe_right_title,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_DEFAULT_TAB,
+            searchKey = "default_tab",
+            hostSubScreen = SettingsSubScreen.APPEARANCE_INBOX,
+            titleRes = R.string.settings_default_tab_title,
+            keywords = "default inbox tab personal transactions promotions starred",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_default_tab_title,
+                    R.string.settings_default_tab_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_INBOX_EXPERIENCE,
+            searchKey = "inbox_experience",
+            hostSubScreen = SettingsSubScreen.APPEARANCE_INBOX,
+            titleRes = R.string.settings_inbox_experience_title,
+            keywords =
+                "inbox conversations preview density lines compact balanced comfortable " +
+                    "iphone tapback reactions emoji unanswered nudges reply follow up",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_inbox_experience_title,
+                    R.string.settings_inbox_experience_subtitle,
+                    R.string.settings_inbox_preview_density_title,
+                    R.string.settings_inbox_preview_density_subtitle,
+                    R.string.settings_iphone_reactions_title,
+                    R.string.settings_iphone_reactions_subtitle,
+                    R.string.settings_unanswered_nudges_title,
+                    R.string.settings_unanswered_nudges_subtitle,
+                ),
+        ),
+    )
+
+private val MessagingRoleAndCarrierEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_DEFAULT_SMS,
+            searchKey = "default_sms",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            titleRes = R.string.settings_default_sms_active_title,
+            keywords = "default sms app role restore restricted unlock",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_default_sms_active_title,
+                    R.string.settings_default_sms_inactive_title,
+                    R.string.settings_default_sms_restore_cta,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_RESTRICTED_UNLOCK,
+            searchKey = "restricted_unlock",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            titleRes = R.string.settings_restricted_unlock_guide_title,
+            keywords = "restricted unlock sideload app info allow restricted settings checklist",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_restricted_unlock_guide_title,
+                    R.string.settings_restricted_open_app_info_cta,
+                    R.string.settings_restricted_retry_cta,
+                ),
+            isVisible = { uiState, _ -> !uiState.isSmsRoleHeld && uiState.showRestrictedUnlockGuide },
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_DELIVERY_REPORTS,
+            searchKey = "delivery_reports",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            titleRes = R.string.settings_delivery_reports_title,
+            keywords = "sms delivery reports carrier status",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_delivery_reports_title,
+                    R.string.settings_delivery_reports_subtitle,
+                    R.string.settings_delivery_reports_switch_label,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_SIMPLE_CHARACTERS,
+            searchKey = "simple_characters",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            titleRes = R.string.settings_simple_characters_title,
+            keywords = "simple characters gsm transliteration unicode sms",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_simple_characters_title,
+                    R.string.settings_simple_characters_subtitle,
+                    R.string.settings_simple_characters_switch_label,
+                ),
+        ),
+    )
+
+private val MessagingSimAndMmsEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_LONG_SMS_TO_MMS,
+            searchKey = "long_sms_to_mms",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            titleRes = R.string.settings_long_sms_to_mms_title,
+            keywords = "long text sms mms convert carrier limit always sms",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_long_sms_to_mms_title,
+                    R.string.settings_long_sms_to_mms_subtitle,
+                    R.string.settings_long_sms_to_mms_mode_carrier_default,
+                    R.string.settings_long_sms_to_mms_mode_custom_threshold,
+                    R.string.settings_long_sms_to_mms_mode_always_sms,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_SMS_SEND_DELAY,
+            searchKey = "sms_send_delay",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            titleRes = R.string.settings_sms_send_delay_title,
+            keywords = "delay before sending sms undo cancel timer seconds 3s 5s",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_sms_send_delay_title,
+                    R.string.settings_sms_send_delay_subtitle,
+                    R.string.settings_sms_send_delay_off,
+                    R.string.settings_sms_send_delay_desc_off,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_ASK_SIM_EVERY_TIME,
+            searchKey = "ask_sim_every_time",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            titleRes = R.string.settings_ask_sim_every_time_title,
+            keywords = "ask sim dual sim sim prompt ask every time choose sim before sending",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_ask_sim_every_time_title,
+                    R.string.settings_ask_sim_every_time_subtitle,
+                    R.string.settings_ask_sim_every_time_toggle_title,
+                    R.string.settings_ask_sim_every_time_toggle_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_MMS_AUTO_DOWNLOAD,
+            searchKey = "mms_auto_download",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            titleRes = R.string.settings_mms_card_title,
+            keywords = "mms auto download roaming media group mass sms",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_mms_card_title,
+                    R.string.settings_mms_card_subtitle,
+                    R.string.settings_mms_auto_download_title,
+                    R.string.settings_mms_auto_download_roaming_title,
+                    R.string.settings_group_mms_default_title,
+                ),
+        ),
+    )
+
+private val MessagingDrillDownEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_DRILLDOWN_SMS_SIGNATURES,
+            searchKey = "sms_signature",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            searchTargetSubScreen = SettingsSubScreen.SMS_SIGNATURES,
+            titleRes = R.string.settings_sms_signature_title,
+            keywords = "sms signature global sim",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_sms_signature_title,
+                    R.string.settings_sms_signature_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_DRILLDOWN_QUICK_REPLIES,
+            searchKey = "quick_replies",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            searchTargetSubScreen = SettingsSubScreen.QUICK_REPLIES,
+            titleRes = R.string.settings_quick_replies_title,
+            keywords = "quick replies templates canned responses fast reply presets",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_quick_replies_title,
+                    R.string.settings_quick_replies_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_DRILLDOWN_AUTO_REPLY,
+            searchKey = "auto_reply",
+            hostSubScreen = SettingsSubScreen.MESSAGING_SIM,
+            searchTargetSubScreen = SettingsSubScreen.AUTO_REPLY,
+            titleRes = R.string.settings_auto_reply_title,
+            keywords = "auto reply away mode driving meeting vacation out of office roaming cooldown do not reply",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_auto_reply_title,
+                    R.string.settings_auto_reply_subtitle,
+                ),
+        ),
+    )
+
+private val NotificationsAndPermissionsEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_NOTIFICATIONS,
+            searchKey = "notifications",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_notifications_title,
+            keywords =
+                "notifications preview hide sensitive alerts channels " +
+                    "quiet hours dnd do not disturb mute schedule " +
+                    "repeat unread reminder alerts " +
+                    "per-sim per sim sim tone sim channels",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_notifications_title,
+                    R.string.settings_notifications_subtitle,
+                    R.string.settings_notifications_hide_previews_title,
+                    R.string.settings_notifications_hide_previews_subtitle,
+                    R.string.settings_quiet_hours_title,
+                    R.string.settings_quiet_hours_subtitle,
+                    R.string.settings_repeat_unread_title,
+                    R.string.settings_repeat_unread_subtitle,
+                    R.string.settings_notifications_per_sim_title,
+                    R.string.settings_notifications_per_sim_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_BATTERY_EXEMPTION,
+            searchKey = "battery_exemption",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_battery_exemption_title,
+            keywords =
+                "battery optimization exemption reliability background reminders " +
+                    "scheduled sms oem xiaomi samsung oppo vivo unrestricted",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_battery_exemption_title,
+                    R.string.settings_battery_exemption_subtitle,
+                    R.string.settings_battery_oem_guide_header,
+                    R.string.settings_battery_open_settings_cta,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_CONTACTS,
+            searchKey = "contacts",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_contacts_title,
+            keywords = "contacts permission names",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_contacts_title,
+                    R.string.settings_contacts_subtitle,
+                ),
+            isVisible = { uiState, _ -> !uiState.isContactsGranted },
+        ),
+    )
+
+private val PrivacyAndSecurityEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_ROOT_WARNING,
+            searchKey = "root_warning",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_root_warning_title,
+            keywords = "root tamper security warning device",
+            localizedSearchResIds = listOf(R.string.settings_root_warning_title),
+            isVisible = { uiState, _ -> uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed },
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_FLAG_SECURE,
+            searchKey = "flag_secure",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_whole_app_flag_secure_title,
+            keywords = "block screenshots screen capture flag secure privacy",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_whole_app_flag_secure_title,
+                    R.string.settings_whole_app_flag_secure_body,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_OTP_CLIPBOARD,
+            searchKey = "otp_clipboard",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_otp_clipboard_title,
+            keywords = "otp clipboard auto clear verification code",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_otp_clipboard_title,
+                    R.string.settings_otp_clipboard_body,
+                ),
+        ),
+    )
+
+private val PrivacyDirectActionEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_APP_LOCK,
+            searchKey = "app_lock",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_app_lock_title,
+            keywords = "app lock pin biometric security",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_app_lock_title,
+                    R.string.settings_app_lock_subtitle,
+                ),
+            directAction = SettingsDirectAction.APP_LOCK,
+            isVisible = { _, callbacks -> callbacks.hasAppLock },
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_VAULT_BIN,
+            searchKey = "vault_and_bin",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_vault_bin_card_title,
+            keywords = "private vault recycle bin hidden trash",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_vault_bin_card_title,
+                    R.string.settings_vault_bin_card_subtitle,
+                ),
+            directAction = SettingsDirectAction.VAULT_AND_BIN,
+            isVisible = { _, callbacks -> callbacks.hasVaultAndBin },
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_SPAM_AND_BLOCKED,
+            searchKey = "spam_and_blocked",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_spam_and_blocked_title,
+            keywords = "spam blocked numbers sender blocklist quarantine export import keyword regex",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_spam_and_blocked_title,
+                    R.string.settings_spam_and_blocked_subtitle,
+                ),
+            directAction = SettingsDirectAction.SPAM_AND_BLOCKED,
+            isVisible = { _, callbacks -> callbacks.hasSpamAndBlocked },
+        ),
+    )
+
+private val BackupStorageEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.BS_BACKUP_RESTORE,
+            searchKey = "backup",
+            hostSubScreen = SettingsSubScreen.BACKUP_STORAGE,
+            titleRes = R.string.settings_backup_card_title,
+            keywords = "encrypted backup restore export import",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_backup_card_title,
+                    R.string.settings_backup_card_subtitle,
+                ),
+            directAction = SettingsDirectAction.BACKUP,
+            isVisible = { _, callbacks -> callbacks.hasBackup },
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.BS_DRILLDOWN_AUTO_DELETE,
+            searchKey = "auto_delete",
+            hostSubScreen = SettingsSubScreen.BACKUP_STORAGE,
+            searchTargetSubScreen = SettingsSubScreen.AUTO_DELETE_CLEANUP,
+            titleRes = R.string.settings_auto_delete_title,
+            keywords = "auto delete cleanup retention otp promotions spam",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_auto_delete_title,
+                    R.string.settings_auto_delete_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.BS_DRILLDOWN_SMART_SORTING,
+            searchKey = "smart_sorting",
+            hostSubScreen = SettingsSubScreen.BACKUP_STORAGE,
+            searchTargetSubScreen = SettingsSubScreen.SMART_SORTING_RULES,
+            titleRes = R.string.settings_smart_sorting_title,
+            keywords = "smart sorting rules folders create custom folder keyword move",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_smart_sorting_title,
+                    R.string.settings_smart_sorting_subtitle,
+                    R.string.settings_smart_sorting_create_folder_cta,
+                ),
+        ),
+    )
+
+private val AdvancedMaintenanceEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.ADVANCED_DB_ENCRYPTION,
+            searchKey = "db_encryption",
+            hostSubScreen = SettingsSubScreen.ADVANCED_MAINTENANCE,
+            titleRes = R.string.settings_db_encryption_title,
+            keywords = "database encryption key rotation rekey sqlcipher recovery advanced",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_db_encryption_title,
+                    R.string.settings_db_encryption_body,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.ADVANCED_DATA_MANAGEMENT,
+            searchKey = "data_management",
+            hostSubScreen = SettingsSubScreen.ADVANCED_MAINTENANCE,
+            titleRes = R.string.settings_data_management_title,
+            keywords = "data management maintenance storage vacuum integrity cache erase wipe advanced",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_data_management_title,
+                    R.string.settings_data_management_storage_header,
+                ),
+        ),
+    )
+
+private val AboutSupportEntries: List<SettingsRegistryEntry> =
+    listOf(
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.ABOUT_LEGAL,
+            searchKey = "about_legal",
+            hostSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
+            titleRes = R.string.settings_about_legal_title,
+            keywords = "about legal privacy policy licenses offline",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_about_legal_title,
+                    R.string.settings_about_legal_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.ABOUT_DIAGNOSTICS,
+            searchKey = "install_summary",
+            hostSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
+            titleRes = R.string.settings_summary_title,
+            keywords = "install source diagnostics version package network access export",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_summary_title,
+                    R.string.settings_summary_copy_diagnostics_cta,
+                    R.string.settings_export_diagnostics_file_cta,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.ABOUT_HELP_SUPPORT,
+            searchKey = "help_support",
+            hostSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
+            titleRes = R.string.settings_help_title,
+            keywords = "help support faq troubleshooting diagnostics",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_help_title,
+                    R.string.settings_help_subtitle,
+                ),
+        ),
+    )

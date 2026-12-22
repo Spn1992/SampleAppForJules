@@ -34,7 +34,8 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 
 internal enum class SettingsSubScreen {
     HUB,
-    MESSAGING_APPEARANCE,
+    APPEARANCE_INBOX,
+    MESSAGING_SIM,
     NOTIFICATIONS_PRIVACY,
     BACKUP_STORAGE,
     ADVANCED_MAINTENANCE,
@@ -49,7 +50,8 @@ internal enum class SettingsSubScreen {
 internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
     when (this) {
         SettingsSubScreen.HUB -> SettingsSubScreen.HUB
-        SettingsSubScreen.MESSAGING_APPEARANCE,
+        SettingsSubScreen.APPEARANCE_INBOX,
+        SettingsSubScreen.MESSAGING_SIM,
         SettingsSubScreen.NOTIFICATIONS_PRIVACY,
         SettingsSubScreen.BACKUP_STORAGE,
         SettingsSubScreen.ADVANCED_MAINTENANCE,
@@ -58,7 +60,7 @@ internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
         SettingsSubScreen.SMS_SIGNATURES,
         SettingsSubScreen.QUICK_REPLIES,
         SettingsSubScreen.AUTO_REPLY,
-        -> SettingsSubScreen.MESSAGING_APPEARANCE
+        -> SettingsSubScreen.MESSAGING_SIM
         SettingsSubScreen.AUTO_DELETE_CLEANUP,
         SettingsSubScreen.SMART_SORTING_RULES,
         -> SettingsSubScreen.BACKUP_STORAGE
@@ -68,7 +70,8 @@ internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
 internal fun SettingsSubScreen.titleText(): String =
     when (this) {
         SettingsSubScreen.HUB -> stringResource(R.string.settings_screen_title)
-        SettingsSubScreen.MESSAGING_APPEARANCE -> stringResource(R.string.settings_section_messaging)
+        SettingsSubScreen.APPEARANCE_INBOX -> stringResource(R.string.settings_section_appearance_inbox)
+        SettingsSubScreen.MESSAGING_SIM -> stringResource(R.string.settings_section_messaging)
         SettingsSubScreen.NOTIFICATIONS_PRIVACY -> stringResource(R.string.settings_section_notifications_privacy)
         SettingsSubScreen.BACKUP_STORAGE -> stringResource(R.string.settings_section_backup_storage)
         SettingsSubScreen.ADVANCED_MAINTENANCE -> stringResource(R.string.settings_section_advanced)
@@ -219,348 +222,33 @@ internal data class SettingsSearchResultItem(
 )
 
 @Composable
-@Suppress("LongMethod", "CyclomaticComplexMethod")
 internal fun buildSettingsSearchResults(
     visibility: SettingsSearchVisibility,
     onOpenAppLockClick: (() -> Unit)?,
     onOpenVaultAndRecycleBinClick: (() -> Unit)?,
     onOpenSpamAndBlockedClick: (() -> Unit)?,
     onOpenBackupClick: (() -> Unit)?,
-): List<SettingsSearchResultItem> {
-    val messagingCat = stringResource(R.string.settings_section_messaging)
-    val notificationsCat = stringResource(R.string.settings_section_notifications_privacy)
-    val backupCat = stringResource(R.string.settings_section_backup_storage)
-    val advancedCat = stringResource(R.string.settings_section_advanced)
-    val aboutCat = stringResource(R.string.settings_section_about_support)
-
-    return buildList {
-        if (visibility.showDefaultSms) {
-            add(
-                SettingsSearchResultItem(
-                    key = "default_sms",
-                    title = stringResource(R.string.settings_default_sms_active_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_default_sms",
-                ),
+): List<SettingsSearchResultItem> =
+    SettingsItemRegistry.entries
+        .filter { entry -> visibility.isMatched(entry.itemKey) }
+        .map { entry ->
+            val directAction =
+                when (entry.directAction) {
+                    SettingsDirectAction.APP_LOCK -> onOpenAppLockClick
+                    SettingsDirectAction.VAULT_AND_BIN -> onOpenVaultAndRecycleBinClick
+                    SettingsDirectAction.SPAM_AND_BLOCKED -> onOpenSpamAndBlockedClick
+                    SettingsDirectAction.BACKUP -> onOpenBackupClick
+                    null -> null
+                }
+            SettingsSearchResultItem(
+                key = entry.searchKey,
+                title = stringResource(entry.titleRes),
+                categoryTitle = entry.hostSubScreen.titleText(),
+                targetSubScreen = entry.searchTargetSubScreen,
+                directAction = directAction,
+                targetItemKey = entry.searchTargetItemKey,
             )
         }
-        if (visibility.showAppearance) {
-            add(
-                SettingsSearchResultItem(
-                    key = "appearance",
-                    title = stringResource(R.string.settings_appearance_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_appearance",
-                ),
-            )
-        }
-        if (visibility.showSwipeGestures) {
-            add(
-                SettingsSearchResultItem(
-                    key = "swipe_gestures",
-                    title = stringResource(R.string.settings_swipe_gestures_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_swipe_gestures",
-                ),
-            )
-        }
-        if (visibility.showDefaultTab) {
-            add(
-                SettingsSearchResultItem(
-                    key = "default_tab",
-                    title = stringResource(R.string.settings_default_tab_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_default_tab",
-                ),
-            )
-        }
-        if (visibility.showInboxExperience) {
-            add(
-                SettingsSearchResultItem(
-                    key = "inbox_experience",
-                    title = stringResource(R.string.settings_inbox_experience_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_inbox_experience",
-                ),
-            )
-        }
-        if (visibility.showDeliveryReports) {
-            add(
-                SettingsSearchResultItem(
-                    key = "delivery_reports",
-                    title = stringResource(R.string.settings_delivery_reports_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_delivery_reports",
-                ),
-            )
-        }
-        if (visibility.showSimpleCharacters) {
-            add(
-                SettingsSearchResultItem(
-                    key = "simple_characters",
-                    title = stringResource(R.string.settings_simple_characters_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_simple_characters",
-                ),
-            )
-        }
-        if (visibility.showLongSmsToMms) {
-            add(
-                SettingsSearchResultItem(
-                    key = "long_sms_to_mms",
-                    title = stringResource(R.string.settings_long_sms_to_mms_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_long_sms_to_mms",
-                ),
-            )
-        }
-        if (visibility.showSmsSendDelay) {
-            add(
-                SettingsSearchResultItem(
-                    key = "sms_send_delay",
-                    title = stringResource(R.string.settings_sms_send_delay_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_sms_send_delay",
-                ),
-            )
-        }
-        if (visibility.showMmsAutoDownload) {
-            add(
-                SettingsSearchResultItem(
-                    key = "mms_auto_download",
-                    title = stringResource(R.string.settings_mms_card_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
-                    targetItemKey = "msg_mms_auto_download",
-                ),
-            )
-        }
-        if (visibility.showSmsSignature) {
-            add(
-                SettingsSearchResultItem(
-                    key = "sms_signature",
-                    title = stringResource(R.string.settings_sms_signature_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.SMS_SIGNATURES,
-                ),
-            )
-        }
-        if (visibility.showQuickReplies) {
-            add(
-                SettingsSearchResultItem(
-                    key = "quick_replies",
-                    title = stringResource(R.string.settings_quick_replies_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.QUICK_REPLIES,
-                ),
-            )
-        }
-        if (visibility.showAutoReply) {
-            add(
-                SettingsSearchResultItem(
-                    key = "auto_reply",
-                    title = stringResource(R.string.settings_auto_reply_title),
-                    categoryTitle = messagingCat,
-                    targetSubScreen = SettingsSubScreen.AUTO_REPLY,
-                ),
-            )
-        }
-        if (visibility.showNotifications) {
-            add(
-                SettingsSearchResultItem(
-                    key = "notifications",
-                    title = stringResource(R.string.settings_notifications_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    targetItemKey = "np_notifications",
-                ),
-            )
-        }
-        if (visibility.showBatteryExemption) {
-            add(
-                SettingsSearchResultItem(
-                    key = "battery_exemption",
-                    title = stringResource(R.string.settings_battery_exemption_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    targetItemKey = "np_battery_exemption",
-                ),
-            )
-        }
-        if (visibility.showContacts) {
-            add(
-                SettingsSearchResultItem(
-                    key = "contacts",
-                    title = stringResource(R.string.settings_contacts_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    targetItemKey = "np_contacts",
-                ),
-            )
-        }
-        if (visibility.showRootWarning) {
-            add(
-                SettingsSearchResultItem(
-                    key = "root_warning",
-                    title = stringResource(R.string.settings_root_warning_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    targetItemKey = "np_root_warning",
-                ),
-            )
-        }
-        if (visibility.showFlagSecure) {
-            add(
-                SettingsSearchResultItem(
-                    key = "flag_secure",
-                    title = stringResource(R.string.settings_whole_app_flag_secure_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    targetItemKey = "np_flag_secure",
-                ),
-            )
-        }
-        if (visibility.showOtpClipboard) {
-            add(
-                SettingsSearchResultItem(
-                    key = "otp_clipboard",
-                    title = stringResource(R.string.settings_otp_clipboard_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    targetItemKey = "np_otp_clipboard",
-                ),
-            )
-        }
-        if (visibility.showAppLock) {
-            add(
-                SettingsSearchResultItem(
-                    key = "app_lock",
-                    title = stringResource(R.string.settings_app_lock_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    directAction = onOpenAppLockClick,
-                ),
-            )
-        }
-        if (visibility.showVaultAndBin) {
-            add(
-                SettingsSearchResultItem(
-                    key = "vault_and_bin",
-                    title = stringResource(R.string.settings_vault_bin_card_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    directAction = onOpenVaultAndRecycleBinClick,
-                ),
-            )
-        }
-        if (visibility.showSpamAndBlocked) {
-            add(
-                SettingsSearchResultItem(
-                    key = "spam_and_blocked",
-                    title = stringResource(R.string.settings_spam_and_blocked_title),
-                    categoryTitle = notificationsCat,
-                    targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
-                    directAction = onOpenSpamAndBlockedClick,
-                ),
-            )
-        }
-        if (visibility.showBackup) {
-            add(
-                SettingsSearchResultItem(
-                    key = "backup",
-                    title = stringResource(R.string.settings_backup_card_title),
-                    categoryTitle = backupCat,
-                    targetSubScreen = SettingsSubScreen.BACKUP_STORAGE,
-                    directAction = onOpenBackupClick,
-                ),
-            )
-        }
-        if (visibility.showAutoDelete) {
-            add(
-                SettingsSearchResultItem(
-                    key = "auto_delete",
-                    title = stringResource(R.string.settings_auto_delete_title),
-                    categoryTitle = backupCat,
-                    targetSubScreen = SettingsSubScreen.AUTO_DELETE_CLEANUP,
-                ),
-            )
-        }
-        if (visibility.showSmartSorting) {
-            add(
-                SettingsSearchResultItem(
-                    key = "smart_sorting",
-                    title = stringResource(R.string.settings_smart_sorting_title),
-                    categoryTitle = backupCat,
-                    targetSubScreen = SettingsSubScreen.SMART_SORTING_RULES,
-                ),
-            )
-        }
-        if (visibility.showDbEncryption) {
-            add(
-                SettingsSearchResultItem(
-                    key = "db_encryption",
-                    title = stringResource(R.string.settings_db_encryption_title),
-                    categoryTitle = advancedCat,
-                    targetSubScreen = SettingsSubScreen.ADVANCED_MAINTENANCE,
-                    targetItemKey = "advanced_db_encryption",
-                ),
-            )
-        }
-        if (visibility.showDataManagement) {
-            add(
-                SettingsSearchResultItem(
-                    key = "data_management",
-                    title = stringResource(R.string.settings_data_management_title),
-                    categoryTitle = advancedCat,
-                    targetSubScreen = SettingsSubScreen.ADVANCED_MAINTENANCE,
-                    targetItemKey = "advanced_data_management",
-                ),
-            )
-        }
-        if (visibility.showAboutLegal) {
-            add(
-                SettingsSearchResultItem(
-                    key = "about_legal",
-                    title = stringResource(R.string.settings_about_legal_title),
-                    categoryTitle = aboutCat,
-                    targetSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
-                    targetItemKey = "about_legal",
-                ),
-            )
-        }
-        if (visibility.showInstallSummary) {
-            add(
-                SettingsSearchResultItem(
-                    key = "install_summary",
-                    title = stringResource(R.string.settings_summary_title),
-                    categoryTitle = aboutCat,
-                    targetSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
-                    targetItemKey = "about_diagnostics",
-                ),
-            )
-        }
-        if (visibility.showHelpSupport) {
-            add(
-                SettingsSearchResultItem(
-                    key = "help_support",
-                    title = stringResource(R.string.settings_help_title),
-                    categoryTitle = aboutCat,
-                    targetSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
-                    targetItemKey = "about_help_support",
-                ),
-            )
-        }
-    }
-}
 
 @Composable
 internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryTexts {
@@ -588,13 +276,32 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
             uiState.customFolders.size,
         )
 
+    val messagingShortcutsCount =
+        SettingsItemRegistry.entries.count { entry ->
+            entry.hostSubScreen == SettingsSubScreen.MESSAGING_SIM &&
+                entry.searchTargetSubScreen != SettingsSubScreen.MESSAGING_SIM
+        }
+    val messagingShortcutsLabel =
+        pluralStringResource(
+            R.plurals.settings_hub_shortcuts_count,
+            messagingShortcutsCount,
+            messagingShortcutsCount,
+        )
+
     return SettingsHubSummaryTexts(
-        messaging =
+        appearanceInbox =
             stringResource(
-                R.string.settings_hub_messaging_summary_format,
+                R.string.settings_hub_appearance_inbox_summary_format,
                 themeLabel,
                 fontSizeLabel,
                 tabLabel,
+            ),
+        messagingSim =
+            stringResource(
+                R.string.settings_hub_messaging_sim_summary_format,
+                if (uiState.smsDeliveryReportsEnabled) onLabel else offLabel,
+                if (uiState.askSimEveryTimeEnabled) onLabel else offLabel,
+                messagingShortcutsLabel,
             ),
         notificationsPrivacy =
             stringResource(
@@ -647,7 +354,8 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
 }
 
 internal data class SettingsHubSummaryTexts(
-    val messaging: String,
+    val appearanceInbox: String,
+    val messagingSim: String,
     val notificationsPrivacy: String,
     val backupStorage: String,
     val advanced: String,

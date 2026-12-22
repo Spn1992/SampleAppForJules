@@ -93,7 +93,7 @@ class SettingsAppearanceTest {
                 }
             }
             composeRule.waitForIdle()
-            composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+            composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
 
             // Verify card and initial Dark state
             composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertIsDisplayed()
