@@ -615,17 +615,60 @@ jobs:
           set -euo pipefail
           gh api "repos/${GITHUB_REPOSITORY}/actions/cache/usage" || true
 
-          CACHES_JSON="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100")"
+          CACHES_FILE="$(mktemp)"
+          API_ERR_FILE="$(mktemp)"
+          trap 'rm -f "$CACHES_FILE" "$API_ERR_FILE"' EXIT
+
+          if ! gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" >"$CACHES_FILE" 2>"$API_ERR_FILE"; then
+            API_ERR="$(cat "$API_ERR_FILE" 2>/dev/null || true)"
+            echo "Warning: Failed to list Actions caches via gh api; skipping cache pruning. ${API_ERR}" >&2
+            exit 0
+          fi
+
+          if [[ ! -s "$CACHES_FILE" ]] || ! grep -q '[^[:space:]]' "$CACHES_FILE"; then
+            echo "No Actions caches returned (empty response); skipping cache pruning."
+            exit 0
+          fi
+
           DELETE_TARGETS="$(
-            printf '%s' "$CACHES_JSON" | python3 - "$DEFAULT_BRANCH" <<'PY'
+            python3 - "$DEFAULT_BRANCH" "$CACHES_FILE" <<'PY'
           import json
           import re
           import sys
 
           default_branch = sys.argv[1]
+          caches_path = sys.argv[2]
           default_ref = f"refs/heads/{default_branch}"
-          pages = json.load(sys.stdin)
-          caches = [c for page in pages for c in page.get("actions_caches", [])]
+
+          with open(caches_path, "r", encoding="utf-8") as fh:
+              raw = fh.read().strip()
+
+          if not raw:
+              sys.exit(0)
+
+          try:
+              payload = json.loads(raw)
+          except json.JSONDecodeError as exc:
+              print(f"Warning: Unable to parse Actions caches JSON ({exc}); skipping cache pruning.", file=sys.stderr)
+              sys.exit(0)
+
+          if isinstance(payload, dict):
+              pages = [payload]
+          elif isinstance(payload, list):
+              pages = [page for page in payload if isinstance(page, dict)]
+          else:
+              print(
+                  f"Warning: Unexpected Actions caches JSON payload type ({type(payload).__name__}); skipping cache pruning.",
+                  file=sys.stderr,
+              )
+              sys.exit(0)
+
+          caches = [
+              c
+              for page in pages
+              for c in (page.get("actions_caches") or [])
+              if isinstance(c, dict) and "id" in c
+          ]
 
           writer_re = re.compile(r"^gradle-home-v2\|[^|]+\|static-analysis-and-sbom(?:\[|-|$)")
           sha_re = re.compile(r"-([0-9a-f]{40})$")

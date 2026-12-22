@@ -925,6 +925,22 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertFalse(pruneJob.contains("uses:"), "prune-stale-caches must use preinstalled gh CLI instead of third-party actions")
         assertTrue(pruneJob.contains("gh api"), "prune-stale-caches must call GitHub Actions Cache REST API via gh api")
         assertTrue(pruneJob.contains("404"), "prune-stale-caches must handle HTTP 404 races gracefully")
+        assertFalse(
+            pruneJob.contains("| python3 -"),
+            "prune-stale-caches must not pipe into python3 - alongside a heredoc (stdin conflict)",
+        )
+        assertFalse(
+            pruneJob.contains("json.load(sys.stdin)"),
+            "prune-stale-caches must read cached JSON from a file argument rather than heredoc-occupied sys.stdin",
+        )
+        assertTrue(
+            pruneJob.contains("if ! gh api --paginate --slurp"),
+            "prune-stale-caches must handle gh api list failures cleanly instead of crashing",
+        )
+        assertTrue(
+            pruneJob.contains("empty response") && pruneJob.contains("json.JSONDecodeError"),
+            "prune-stale-caches must handle empty and malformed gh api cache payloads cleanly",
+        )
     }
 
     @Test
