@@ -16,8 +16,12 @@ import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.telephony.R
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.text.DateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,6 +64,20 @@ object NoOpAwayModeStatusNotifier : AwayModeStatusNotifier {
     override fun cancel() = Unit
 }
 
+private val AWAY_MODE_SHORT_TIME_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+private fun formatAwayModeExpiryTime(expiresAtEpochMillis: Long): String {
+    val locale = Locale.getDefault()
+    val formatter =
+        AWAY_MODE_SHORT_TIME_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+            DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(targetLocale)
+        }
+    return Instant
+        .ofEpochMilli(expiresAtEpochMillis)
+        .atZone(ZoneId.systemDefault())
+        .format(formatter)
+}
+
 @Singleton
 class AndroidAwayModeStatusNotifier
     @Inject
@@ -83,7 +101,7 @@ class AndroidAwayModeStatusNotifier
             val expiresAt = settings.expiresAtEpochMillis
             val contentText =
                 if (expiresAt != null && expiresAt > nowEpochMillis) {
-                    val formattedTime = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(expiresAt))
+                    val formattedTime = formatAwayModeExpiryTime(expiresAt)
                     context.getString(R.string.away_mode_notification_body_until, formattedTime)
                 } else {
                     context.getString(R.string.away_mode_notification_body_manual)
