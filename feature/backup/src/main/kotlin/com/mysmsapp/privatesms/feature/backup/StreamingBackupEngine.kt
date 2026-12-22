@@ -783,6 +783,53 @@ class StreamingBackupEngine(
             zeroizeCredentialIfPassphrase(credential)
         }
 
+    /**
+     * Authenticates and streams an existing `PSMSBK01` archive in a single pass through
+     * [Pass1DigestingInputStream], invoking [reader] on the decrypted plaintext stream, draining
+     * any remaining bytes to EOF so Tink authenticates the final segment tag, and returning both
+     * the [BackupVerificationResult] and the reader output. Always zeroizes passphrase credentials
+     * in `finally`.
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun <T> verifyArchiveStream(
+        encryptedInputStream: InputStream,
+        credential: BackupUnlockCredential,
+        reader: (InputStream) -> T,
+    ): Pair<BackupVerificationResult, T> =
+        try {
+            val header = BackupEnvelopeHeader.readFrom(encryptedInputStream)
+            val opened = unlockEnvelope(header, credential)
+            zeroizeCredentialIfPassphrase(credential)
+            verifyDecryptedStreamWithReader(encryptedInputStream, header, opened, reader)
+        } finally {
+            zeroizeCredentialIfPassphrase(credential)
+        }
+
+    private fun <T> verifyDecryptedStreamWithReader(
+        encryptedInputStream: InputStream,
+        header: BackupEnvelopeHeader,
+        opened: OpenedBackupEnvelope,
+        reader: (InputStream) -> T,
+    ): Pair<BackupVerificationResult, T> =
+        opened.streamingAead
+            .newDecryptingStream(encryptedInputStream, opened.associatedData)
+            .use { decryptingStream ->
+                val digestingStream = Pass1DigestingInputStream(decryptingStream)
+                val readerOutput = reader(digestingStream)
+                digestingStream.drainToEof()
+                val sha256 = digestingStream.digest()
+                val verification =
+                    BackupVerificationResult(
+                        backupId = header.backupId,
+                        createdAtEpochMillis = header.createdAtEpochMillis,
+                        unlockedSlot = opened.unlockedSlot,
+                        plaintextByteCount = digestingStream.bytesRead,
+                        plaintextSha256 = sha256,
+                        plaintextSha256Hex = sha256.toHexLower(),
+                    )
+                verification to readerOutput
+            }
+
     private fun verifyBackupWithSession(
         sourceStore: BackupArtifactStore,
         envelopeSession: CreatedBackupEnvelopeSession,

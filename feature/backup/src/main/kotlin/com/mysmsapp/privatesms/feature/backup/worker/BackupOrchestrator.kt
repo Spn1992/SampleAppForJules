@@ -896,10 +896,16 @@ class BackupOrchestrator
                 val recoveryKey = RecoveryKey.parse(configRepository.getPrintableRecoveryKey())
                 try {
                     val result = safStorage.verifyLatestBackup(safConfig.treeUri, passphrase, recoveryKey)
+                    val resolvedVerifiedEpochMs =
+                        when {
+                            result.archiveCreatedAtEpochMs > 0L -> result.archiveCreatedAtEpochMs
+                            result.verifiedEntry.lastModifiedEpochMs > 0L -> result.verifiedEntry.lastModifiedEpochMs
+                            else -> safConfig.lastVerifiedEpochMs
+                        }
                     configRepository.updateSafFolderConfig(
                         safConfig.copy(
                             hasPersistedReadWritePermission = true,
-                            lastVerifiedEpochMs = nowEpochMs,
+                            lastVerifiedEpochMs = resolvedVerifiedEpochMs,
                             lastArchiveSizeBytes = result.verifiedEntry.sizeBytes,
                             lastArchiveFileName = result.verifiedEntry.name,
                         ),

@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
+import com.mysmsapp.privatesms.feature.backup.BackupVerificationResult
 import com.mysmsapp.privatesms.feature.backup.CompletedBackupSummary
 import com.mysmsapp.privatesms.feature.backup.ExtractedManifestBlobs
 import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
@@ -23,6 +24,7 @@ import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.FilterOutputStream
 import java.io.IOException
@@ -615,6 +617,8 @@ data class SafArchiveVerificationResult(
     val verifiedEntry: SafArchiveEntry,
     val verifiedPayloadSha256: String,
     val plaintextByteCount: Long,
+    val archiveCreatedAtEpochMs: Long,
+    val verifiedBlobCount: Int = 0,
 )
 
 /**
@@ -730,6 +734,8 @@ class SafBackupStorage(
                             verifiedEntry = archive,
                             verifiedPayloadSha256 = verified.header.payloadSha256Hex,
                             plaintextByteCount = bytes.size.toLong(),
+                            archiveCreatedAtEpochMs = verified.header.createdAtEpochMs,
+                            verifiedBlobCount = 0,
                         )
                     } finally {
                         SecretMemory.zeroize(passphraseCopy)
@@ -746,37 +752,85 @@ class SafBackupStorage(
         pushback: PushbackInputStream,
         passphrase: CharArray,
         recoveryKey: RecoveryKey,
-    ): SafArchiveVerificationResult =
+    ): SafArchiveVerificationResult {
+        val (verified, extractedBlobs) =
+            verifyStreamingManifestPreferSlot2(treeUri, archive, pushback, passphrase, recoveryKey)
+        val verifiedBlobCount = verifyReferencedSidecarBlobs(treeUri, extractedBlobs)
+        return SafArchiveVerificationResult(
+            verifiedEntry = archive,
+            verifiedPayloadSha256 = verified.plaintextSha256Hex,
+            plaintextByteCount = verified.plaintextByteCount,
+            archiveCreatedAtEpochMs = verified.createdAtEpochMillis,
+            verifiedBlobCount = verifiedBlobCount,
+        )
+    }
+
+    private fun verifyStreamingManifestPreferSlot2(
+        treeUri: String,
+        archive: SafArchiveEntry,
+        pushback: PushbackInputStream,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+    ): Pair<BackupVerificationResult, ExtractedManifestBlobs> =
         try {
-            val verified =
-                streamingEngine.verifyArchiveStream(
-                    encryptedInputStream = pushback,
-                    credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
-                )
-            SafArchiveVerificationResult(
-                verifiedEntry = archive,
-                verifiedPayloadSha256 = verified.plaintextSha256Hex,
-                plaintextByteCount = verified.plaintextByteCount,
-            )
+            streamingEngine.verifyArchiveStream(
+                encryptedInputStream = pushback,
+                credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
+            ) { decrypted ->
+                BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
+            }
         } catch (_: GeneralSecurityException) {
             val passphraseCopy = passphrase.copyOf()
             try {
                 gateway.openArchiveInputStream(treeUri, archive.uriString).use { retryRaw ->
-                    val verified =
-                        streamingEngine.verifyArchiveStream(
-                            encryptedInputStream = retryRaw,
-                            credential = StreamingUnlockCredential.Passphrase(passphraseCopy),
-                        )
-                    SafArchiveVerificationResult(
-                        verifiedEntry = archive,
-                        verifiedPayloadSha256 = verified.plaintextSha256Hex,
-                        plaintextByteCount = verified.plaintextByteCount,
-                    )
+                    streamingEngine.verifyArchiveStream(
+                        encryptedInputStream = retryRaw,
+                        credential = StreamingUnlockCredential.Passphrase(passphraseCopy),
+                    ) { decrypted ->
+                        BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
+                    }
                 }
             } finally {
                 SecretMemory.zeroize(passphraseCopy)
             }
         }
+
+    private fun verifyReferencedSidecarBlobs(
+        treeUri: String,
+        extractedBlobs: ExtractedManifestBlobs,
+    ): Int {
+        if (extractedBlobs.referencedBlobShas.isEmpty()) {
+            return 0
+        }
+        val blobIndex = gateway.openBlobIndex(treeUri)
+        var verifiedCount = 0
+        for (sha in extractedBlobs.referencedBlobShas) {
+            val blobRef =
+                extractedBlobs.blobReferencesBySha[sha]
+                    ?: throw GeneralSecurityException(
+                        "Backup manifest is missing sidecar blob key reference",
+                    )
+            if (!blobIndex.contains(sha)) {
+                throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
+            }
+            val originBackupId =
+                try {
+                    UUID.fromString(blobRef.originBackupId)
+                } catch (e: IllegalArgumentException) {
+                    throw GeneralSecurityException("Malformed sidecar blob originBackupId UUID", e)
+                }
+            blobIndex.openInputStream(sha).use { blobStream ->
+                SidecarBlobCipher.verifyBlob(
+                    ciphertextInput = blobStream,
+                    keyBase64 = blobRef.keyBase64,
+                    expectedSha256Hex = sha,
+                    originBackupId = originBackupId,
+                )
+            }
+            verifiedCount++
+        }
+        return verifiedCount
+    }
 
     /**
      * Performs a single scan over pre-existing retained `PSMSBK01` archives (newest-first),

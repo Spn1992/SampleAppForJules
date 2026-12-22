@@ -322,6 +322,71 @@ class PsmsbakArchiveSecurityTest {
     }
 
     @Test
+    fun sidecarBlobCipher_verifyBlob_authenticatesInMemoryAndRejectsWrongAadTruncatedOrTampered() {
+        val mediaBytes = ByteArray(96 * 1024) { idx -> (idx * 31 + 11).toByte() }
+        val sha256Hex = PsmsbakArchiveCodec.sha256Hex(mediaBytes)
+        val backupId = UUID.randomUUID()
+
+        val cipherOut = ByteArrayOutputStream()
+        val encrypted =
+            SidecarBlobCipher.encryptBlob(
+                plaintextInput = ByteArrayInputStream(mediaBytes),
+                ciphertextOutput = cipherOut,
+                expectedSha256Hex = sha256Hex,
+                backupId = backupId,
+            )
+        val ciphertextBytes = cipherOut.toByteArray()
+
+        val verifiedLen =
+            SidecarBlobCipher.verifyBlob(
+                ciphertextInput = ByteArrayInputStream(ciphertextBytes),
+                keyBase64 = encrypted.keyBase64,
+                expectedSha256Hex = sha256Hex,
+                originBackupId = backupId,
+            )
+        assertEquals(mediaBytes.size.toLong(), verifiedLen)
+
+        assertThrows(Exception::class.java) {
+            SidecarBlobCipher.verifyBlob(
+                ciphertextInput = ByteArrayInputStream(ciphertextBytes),
+                keyBase64 = encrypted.keyBase64,
+                expectedSha256Hex = sha256Hex,
+                originBackupId = UUID.randomUUID(),
+            )
+        }
+
+        assertThrows(Exception::class.java) {
+            SidecarBlobCipher.verifyBlob(
+                ciphertextInput = ByteArrayInputStream(ciphertextBytes),
+                keyBase64 = encrypted.keyBase64,
+                expectedSha256Hex = "0".repeat(64),
+                originBackupId = backupId,
+            )
+        }
+
+        val truncated = ciphertextBytes.copyOf(ciphertextBytes.size / 2)
+        assertThrows(Exception::class.java) {
+            SidecarBlobCipher.verifyBlob(
+                ciphertextInput = ByteArrayInputStream(truncated),
+                keyBase64 = encrypted.keyBase64,
+                expectedSha256Hex = sha256Hex,
+                originBackupId = backupId,
+            )
+        }
+
+        val tampered = ciphertextBytes.copyOf()
+        tampered[tampered.lastIndex] = (tampered[tampered.lastIndex].toInt() xor 0x01).toByte()
+        assertThrows(Exception::class.java) {
+            SidecarBlobCipher.verifyBlob(
+                ciphertextInput = ByteArrayInputStream(tampered),
+                keyBase64 = encrypted.keyBase64,
+                expectedSha256Hex = sha256Hex,
+                originBackupId = backupId,
+            )
+        }
+    }
+
+    @Test
     fun privacySafeLogger_neverLogsBodiesPhoneNumbersOtpsBalancesPassphrasesOrRecoveryKeys() {
         val logger = PrivacySafeLogger()
         val recoveryKey = LegacyPrintableRecoveryKeyTestFixture.nextLegacyPrintableKey()
