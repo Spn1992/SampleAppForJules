@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -3657,32 +3658,15 @@ private suspend fun computeOverriddenSummary(
             previousSnapshot = null,
         )
     }
-    val baseTransactions =
-        snapshot?.transactions?.takeIf { it.isNotEmpty() }
-            ?: current.summary.allTransactions
-                .filterNot(::isManualCashTransaction)
-                .takeIf { it.isNotEmpty() }
-            ?: withContext(ioDispatcher) { repo.getTransactionsSnapshot() }
     val sourceTransactions =
-        if (baseTransactions.any { it.id == transactionId }) {
-            baseTransactions
-        } else {
-            val outOfWindowTxn = withContext(ioDispatcher) { repo.getTransactionById(transactionId) }
-            if (outOfWindowTxn != null) {
-                mergeDescendingByTimestamp(baseTransactions, listOf(outOfWindowTxn))
-            } else {
-                baseTransactions
-            }
-        }
-    val sourceAccounts =
-        snapshot?.accounts?.takeIf { it.isNotEmpty() }
-            ?: current.summary.accounts
-    val sourceReminders =
-        snapshot?.reminders?.takeIf { it.isNotEmpty() }
-            ?: current.summary.syncedReminders
+        loadOverrideSourceTransactions(repo, ioDispatcher, snapshot, current, transactionId)
+    val transactionsForSummary =
+        attachRestoredBankTransferCounterparts(repo, engine, ioDispatcher, sourceTransactions, nextOverrides)
+    val sourceAccounts = snapshot?.accounts?.takeIf { it.isNotEmpty() } ?: current.summary.accounts
+    val sourceReminders = snapshot?.reminders?.takeIf { it.isNotEmpty() } ?: current.summary.syncedReminders
     val summary =
         engine.buildSummaryFromPersistedRows(
-            transactions = sourceTransactions,
+            transactions = transactionsForSummary,
             accounts = sourceAccounts,
             reminders = sourceReminders,
             userOverrides = nextOverrides,
@@ -3698,6 +3682,97 @@ private suspend fun computeOverriddenSummary(
                 reminders = sourceReminders,
                 overrides = current.userOverrides,
             ),
+    )
+}
+
+private suspend fun loadOverrideSourceTransactions(
+    repo: OfflinePassbookRepository,
+    ioDispatcher: CoroutineDispatcher,
+    snapshot: PersistedLedgerSnapshot?,
+    current: PassbookUiState,
+    transactionId: String,
+): List<FinancialTransaction> {
+    val baseTransactions =
+        snapshot?.transactions?.takeIf { it.isNotEmpty() }
+            ?: current.summary.allTransactions
+                .filterNot(::isManualCashTransaction)
+                .takeIf { it.isNotEmpty() }
+            ?: withContext(ioDispatcher) { repo.getTransactionsSnapshot() }
+    if (baseTransactions.any { it.id == transactionId }) {
+        return baseTransactions
+    }
+    val outOfWindowTxn = withContext(ioDispatcher) { repo.getTransactionById(transactionId) }
+    return if (outOfWindowTxn != null) {
+        mergeDescendingByTimestamp(baseTransactions, listOf(outOfWindowTxn))
+    } else {
+        baseTransactions
+    }
+}
+
+private suspend fun attachRestoredBankTransferCounterparts(
+    repo: OfflinePassbookRepository,
+    engine: PassbookLedgerEngine,
+    ioDispatcher: CoroutineDispatcher,
+    sourceTransactions: List<FinancialTransaction>,
+    nextOverrides: Map<String, UserTransactionOverride>,
+): List<FinancialTransaction> {
+    val unlinkingDebitByPairedSmsId =
+        collectUnlinkingDebitByPairedSmsId(engine, sourceTransactions, nextOverrides)
+    if (unlinkingDebitByPairedSmsId.isEmpty()) return sourceTransactions
+
+    val eligibleMessages =
+        withContext(ioDispatcher) {
+            repo.getFinancialEligibleMessagesByIds(unlinkingDebitByPairedSmsId.keys)
+        }
+    if (eligibleMessages.isEmpty()) return sourceTransactions
+
+    val extracted =
+        engine
+            .extractDeltaCandidates(newMessages = eligibleMessages, alreadyGated = true)
+            .extractedTransactions
+    val restoredCounterparts =
+        extracted
+            .mapNotNull { credit -> buildPairedCreditCounterpart(credit, unlinkingDebitByPairedSmsId) }
+            .sortedByDescending { it.occurredAtEpochMillis }
+    return if (restoredCounterparts.isEmpty()) {
+        sourceTransactions
+    } else {
+        mergeDescendingByTimestamp(sourceTransactions, restoredCounterparts)
+    }
+}
+
+private fun collectUnlinkingDebitByPairedSmsId(
+    engine: PassbookLedgerEngine,
+    sourceTransactions: List<FinancialTransaction>,
+    nextOverrides: Map<String, UserTransactionOverride>,
+): Map<String, FinancialTransaction> {
+    val existingSourceSmsIds = sourceTransactions.mapTo(HashSet(sourceTransactions.size)) { it.sourceSmsId }
+    val result = LinkedHashMap<String, FinancialTransaction>()
+    for (row in sourceTransactions) {
+        val override = nextOverrides[row.id] ?: continue
+        val newState = override.overriddenState ?: row.state
+        val pairedSmsId = row.pairedSourceSmsId ?: continue
+        if (engine.shouldUnlinkBankSelfTransfer(row, newState) && pairedSmsId !in existingSourceSmsIds) {
+            result[pairedSmsId] = row
+        }
+    }
+    return result
+}
+
+private fun buildPairedCreditCounterpart(
+    credit: FinancialTransaction,
+    unlinkingDebitByPairedSmsId: Map<String, FinancialTransaction>,
+): FinancialTransaction? {
+    val debitRow = unlinkingDebitByPairedSmsId[credit.sourceSmsId] ?: return null
+    if (credit.accountKind != AccountKind.BANK_ACCOUNT || credit.direction != TransactionDirection.CREDIT) {
+        return null
+    }
+    return credit.copy(
+        state = FinancialTransactionState.INTERNAL_TRANSFER,
+        direction = TransactionDirection.CREDIT,
+        pairedSourceSmsId = debitRow.sourceSmsId,
+        counterpartyAccountId = debitRow.accountId,
+        counterpartyLast4 = debitRow.last4,
     )
 }
 

@@ -6,6 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import kotlinx.coroutines.flow.Flow
 
 private const val SQLITE_IN_CHUNK_SIZE: Int = 500
@@ -478,22 +481,11 @@ interface PassbookDao {
     )
     suspend fun deleteRemindersByTransactionSourceSmsIds(smsIds: List<String>): Int
 
-    @Query(
-        """
-        DELETE FROM smart_reminders
-        WHERE linkedTransactionId IN (
-            SELECT id FROM financial_transactions WHERE pairedSourceSmsId IN (:smsIds)
-        )
-        """,
-    )
-    suspend fun deleteRemindersByTransactionPairedSourceSmsIds(smsIds: List<String>): Int
-
     @Transaction
     suspend fun deleteRemindersBySourceSmsIds(smsIds: List<String>): Int {
         if (smsIds.isEmpty()) return 0
         return deleteRemindersByDirectSourceSmsIds(smsIds) +
-            deleteRemindersByTransactionSourceSmsIds(smsIds) +
-            deleteRemindersByTransactionPairedSourceSmsIds(smsIds)
+            deleteRemindersByTransactionSourceSmsIds(smsIds)
     }
 
     @Query(
@@ -506,35 +498,45 @@ interface PassbookDao {
     )
     suspend fun deleteUserOverridesByPrimarySourceSmsIds(smsIds: List<String>): Int
 
-    @Query(
-        """
-        DELETE FROM user_transaction_overrides
-        WHERE transactionId IN (
-            SELECT id FROM financial_transactions WHERE pairedSourceSmsId IN (:smsIds)
-        )
-        """,
-    )
-    suspend fun deleteUserOverridesByPairedSourceSmsIds(smsIds: List<String>): Int
-
     @Transaction
     suspend fun deleteUserOverridesBySourceSmsIds(smsIds: List<String>): Int {
         if (smsIds.isEmpty()) return 0
-        return deleteUserOverridesByPrimarySourceSmsIds(smsIds) +
-            deleteUserOverridesByPairedSourceSmsIds(smsIds)
+        return deleteUserOverridesByPrimarySourceSmsIds(smsIds)
     }
 
     @Query("DELETE FROM financial_transactions WHERE sourceSmsId IN (:smsIds)")
     suspend fun deleteTransactionsByPrimarySourceSmsIds(smsIds: List<String>): Int
 
-    @Query("DELETE FROM financial_transactions WHERE pairedSourceSmsId IN (:smsIds)")
-    suspend fun deleteTransactionsByPairedSourceSmsIds(smsIds: List<String>): Int
-
     @Transaction
     suspend fun deleteTransactionsBySourceSmsIds(smsIds: List<String>): Int {
         if (smsIds.isEmpty()) return 0
-        return deleteTransactionsByPrimarySourceSmsIds(smsIds) +
-            deleteTransactionsByPairedSourceSmsIds(smsIds)
+        return deleteTransactionsByPrimarySourceSmsIds(smsIds)
     }
+
+    @Query(
+        """
+        UPDATE financial_transactions
+        SET pairedSourceSmsId = NULL,
+            counterpartyAccountId = NULL,
+            counterpartyLast4 = NULL,
+            state = CASE
+                WHEN userOverridden = 0
+                     AND state = 'INTERNAL_TRANSFER'
+                     AND accountKind = 'BANK_ACCOUNT'
+                THEN 'POSTED_EXPENSE'
+                ELSE state
+            END,
+            direction = CASE
+                WHEN userOverridden = 0
+                     AND state = 'INTERNAL_TRANSFER'
+                     AND accountKind = 'BANK_ACCOUNT'
+                THEN 'DEBIT'
+                ELSE direction
+            END
+        WHERE pairedSourceSmsId IN (:smsIds)
+        """,
+    )
+    suspend fun unlinkTransactionsByPairedSourceSmsIds(smsIds: List<String>): Int
 
     @Transaction
     suspend fun pruneNonTransactionDerivedRowsByPrimarySourceSmsIds(smsIds: List<String>): List<String> {
@@ -737,6 +739,7 @@ interface PassbookDao {
             deleteRemindersBySourceSmsIds(chunk)
             deleteUserOverridesBySourceSmsIds(chunk)
             deleteTransactionsBySourceSmsIds(chunk)
+            unlinkTransactionsByPairedSourceSmsIds(chunk)
             deletedMessages += deleteSmsMessagesByIds(chunk)
         }
         return deletedMessages
@@ -752,6 +755,7 @@ interface PassbookDao {
             deleteRemindersBySourceSmsIds(chunk)
             deleteUserOverridesBySourceSmsIds(chunk)
             deletedTransactions += deleteTransactionsBySourceSmsIds(chunk)
+            unlinkTransactionsByPairedSourceSmsIds(chunk)
             deletedMessages += deleteSmsMessagesByIds(chunk)
         }
         if (deletedMessages > 0 || deletedTransactions > 0) {
@@ -839,10 +843,11 @@ interface PassbookDao {
             if (suppressedIds.isEmpty()) {
                 transactions
             } else {
-                transactions.filter {
-                    it.sourceSmsId !in suppressedIds &&
-                        (it.pairedSourceSmsId == null || it.pairedSourceSmsId !in suppressedIds)
-                }
+                transactions
+                    .asSequence()
+                    .filter { it.sourceSmsId !in suppressedIds }
+                    .map { unlinkIfPairedSuppressed(it, suppressedIds) }
+                    .toList()
             }
         val filteredReminders =
             if (suppressedIds.isEmpty()) {
@@ -963,10 +968,11 @@ interface PassbookDao {
             if (suppressedIds.isEmpty()) {
                 transactions
             } else {
-                transactions.filter {
-                    it.sourceSmsId !in suppressedIds &&
-                        (it.pairedSourceSmsId == null || it.pairedSourceSmsId !in suppressedIds)
-                }
+                transactions
+                    .asSequence()
+                    .filter { it.sourceSmsId !in suppressedIds }
+                    .map { unlinkIfPairedSuppressed(it, suppressedIds) }
+                    .toList()
             }
         val filteredReminders =
             if (suppressedIds.isEmpty()) {
@@ -1114,6 +1120,25 @@ interface PassbookDao {
             existing: FinancialAccountEntity,
             candidate: FinancialAccountEntity,
         ): Boolean = existing.copy(createdAt = 0L, updatedAt = 0L) == candidate.copy(createdAt = 0L, updatedAt = 0L)
+
+        private fun unlinkIfPairedSuppressed(
+            txn: FinancialTransactionEntity,
+            suppressedIds: Set<String>,
+        ): FinancialTransactionEntity {
+            val pairedId = txn.pairedSourceSmsId ?: return txn
+            if (pairedId !in suppressedIds) return txn
+            val restoreBankTransfer =
+                !txn.userOverridden &&
+                    txn.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                    txn.accountKind == AccountKind.BANK_ACCOUNT
+            return txn.copy(
+                pairedSourceSmsId = null,
+                counterpartyAccountId = null,
+                counterpartyLast4 = null,
+                state = if (restoreBankTransfer) FinancialTransactionState.POSTED_EXPENSE else txn.state,
+                direction = if (restoreBankTransfer) TransactionDirection.DEBIT else txn.direction,
+            )
+        }
 
         private fun sameTransactionBusinessFields(
             existing: FinancialTransactionEntity,
