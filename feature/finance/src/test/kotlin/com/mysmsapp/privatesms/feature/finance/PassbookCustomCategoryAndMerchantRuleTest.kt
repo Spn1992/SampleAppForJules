@@ -408,7 +408,7 @@ class PassbookCustomCategoryAndMerchantRuleTest {
         composeRule.waitForIdle()
 
         // Save -> persists both per-transaction override and merchant rule
-        composeRule.onNodeWithTag("save_override_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_override_button").performClick()
         composeRule.waitForIdle()
 
         assertEquals(petsCategory.key, vm.uiState.value.effectiveCategoryKeyOverrides[txn.id])

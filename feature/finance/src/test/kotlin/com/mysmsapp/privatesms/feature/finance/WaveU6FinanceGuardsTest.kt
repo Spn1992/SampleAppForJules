@@ -202,6 +202,8 @@ class WaveU6FinanceGuardsTest {
 
         // Make a dirty edit to merchant name
         composeRule.onNodeWithTag("merchant_override_input").performScrollTo().performTextReplacement("Swiggy Instamart")
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("open_source_sms_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
