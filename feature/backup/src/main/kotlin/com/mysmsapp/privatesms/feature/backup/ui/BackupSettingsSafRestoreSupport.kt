@@ -1,8 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.res.Resources
-import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
@@ -186,8 +186,8 @@ internal fun matchesSafArchiveUri(
 ): Boolean {
     if (entryUriString == selectedUriString) return true
     return runCatching {
-        val entryUri = Uri.parse(entryUriString)
-        val selectedUri = Uri.parse(selectedUriString)
+        val entryUri = entryUriString.toUri()
+        val selectedUri = selectedUriString.toUri()
         val entryAuthority = entryUri.authority
         val selectedAuthority = selectedUri.authority
         entryAuthority != null &&

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import androidx.core.content.IntentCompat
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.model.ComposeDraftPayload
 import java.util.Locale
 
@@ -113,7 +114,7 @@ object ComposeSmsUriParser {
         if ('?' !in rawPart) return null
         val rawQuery = rawPart.substringAfter('?')
         if (rawQuery.isBlank()) return null
-        val syntheticHierarchical = Uri.parse("sms://compose?$rawQuery")
+        val syntheticHierarchical = "sms://compose?$rawQuery".toUri()
         return syntheticHierarchical.getQueryParameter("body")
             ?: syntheticHierarchical.getQueryParameter(EXTRA_SMS_BODY)
     }

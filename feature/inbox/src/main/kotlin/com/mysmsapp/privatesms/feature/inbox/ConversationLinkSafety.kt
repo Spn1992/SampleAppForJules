@@ -27,6 +27,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.UrlSafetyEngine
 import com.mysmsapp.privatesms.core.designsystem.component.UrlSafetyDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.UrlSafetyWarningChip
@@ -477,7 +478,7 @@ internal fun launchOpenUrlIntent(
 ): String? {
     val normalized = UrlSafetyEngine.normalizeUrlCandidate(url)
     val intent =
-        Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
+        Intent(Intent.ACTION_VIEW, normalized.toUri()).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     return startExternalIntentSafely(
@@ -556,7 +557,7 @@ internal fun createOpenInMapsIntent(
     addressQuery: String,
 ): Intent {
     val encodedQuery = Uri.encode(addressQuery.trim())
-    return Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encodedQuery")).apply {
+    return Intent(Intent.ACTION_VIEW, "geo:0,0?q=$encodedQuery".toUri()).apply {
         if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

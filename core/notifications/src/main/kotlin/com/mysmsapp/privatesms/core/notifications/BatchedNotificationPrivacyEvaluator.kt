@@ -1,7 +1,7 @@
 package com.mysmsapp.privatesms.core.notifications
 
 import android.content.ContentUris
-import android.net.Uri
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
@@ -356,7 +356,7 @@ private fun prepareCandidate(candidate: IncomingNotificationCandidate): Prepared
     val uri = candidate.providerMessageUri?.takeIf { it.isNotBlank() }
     val parsedId =
         uri?.let { nonBlankUri ->
-            runCatching { ContentUris.parseId(Uri.parse(nonBlankUri)) }
+            runCatching { ContentUris.parseId(nonBlankUri.toUri()) }
                 .getOrNull()
                 ?.takeIf { it > 0L }
         }

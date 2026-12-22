@@ -4,11 +4,11 @@ import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.UserManager
 import android.telephony.SubscriptionManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.ClipboardClearScheduler
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
@@ -639,7 +639,7 @@ class NotificationActionReceiver(
         stateMachine: VaultTrashStateMachine,
         reconciler: TelephonySyncReconciler?,
     ) {
-        val parsedUri = runCatching { Uri.parse(messageUriString) }.getOrNull() ?: return
+        val parsedUri = runCatching { messageUriString.toUri() }.getOrNull() ?: return
         val providerId = runCatching { ContentUris.parseId(parsedUri) }.getOrNull()?.takeIf { it > 0L } ?: return
         val protocol =
             if (messageUriString.contains("/mms", ignoreCase = true)) {
@@ -926,7 +926,7 @@ private suspend fun syncNotificationMarkReadToMessageMeta(
 
 private fun launchSafeBillPaymentIntent(context: Context) {
     val upiIntent =
-        Intent(Intent.ACTION_VIEW, Uri.parse(NotificationActionContract.BILL_PAY_UPI_URI)).apply {
+        Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_UPI_URI.toUri()).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
     val launchedUpi =
@@ -937,7 +937,7 @@ private fun launchSafeBillPaymentIntent(context: Context) {
         }
     if (!launchedUpi) {
         val fallbackIntent =
-            Intent(Intent.ACTION_VIEW, Uri.parse(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL)).apply {
+            Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL.toUri()).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
         runCatching { context.startActivity(fallbackIntent) }

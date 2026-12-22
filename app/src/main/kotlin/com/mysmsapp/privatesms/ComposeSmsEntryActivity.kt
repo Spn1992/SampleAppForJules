@@ -2,9 +2,9 @@ package com.mysmsapp.privatesms
 
 import android.content.ClipData
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 
@@ -75,7 +75,7 @@ class ComposeSmsEntryActivity : ComponentActivity() {
         for (rawUri in attachmentUris) {
             runCatching {
                 contentResolver.takePersistableUriPermission(
-                    Uri.parse(rawUri),
+                    rawUri.toUri(),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
@@ -83,7 +83,7 @@ class ComposeSmsEntryActivity : ComponentActivity() {
     }
 
     private fun buildReadGrantClipData(attachmentUris: List<String>): ClipData? {
-        val parsed = attachmentUris.map { Uri.parse(it) }
+        val parsed = attachmentUris.map { it.toUri() }
         val first = parsed.firstOrNull() ?: return null
         val clip = ClipData.newRawUri(getString(R.string.compose_shared_mms_attachments_label), first)
         for (index in 1 until parsed.size) {

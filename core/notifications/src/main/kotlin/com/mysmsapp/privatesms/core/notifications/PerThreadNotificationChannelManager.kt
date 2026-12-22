@@ -6,9 +6,9 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
@@ -671,7 +671,7 @@ class PerThreadNotificationChannelManager
                             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
-                    channel.setSound(Uri.parse(uriString), audioAttributes)
+                    channel.setSound(uriString.toUri(), audioAttributes)
                 }
                 preference.vibrationEnabled?.let(channel::enableVibration)
                 if (preference.bypassDnd) {

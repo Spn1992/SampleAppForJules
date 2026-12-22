@@ -1,8 +1,8 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Context
-import android.net.Uri
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
@@ -1552,7 +1552,7 @@ class TelephonySyncReconciler(
 
     private fun parseSingleRowUri(rawUri: String?): ParsedSingleRowUri? {
         if (rawUri.isNullOrBlank()) return null
-        val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
+        val uri = runCatching { rawUri.toUri() }.getOrNull() ?: return null
         if (uri.scheme != "content") return null
         val protocol =
             when (uri.authority) {

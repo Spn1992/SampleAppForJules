@@ -4,9 +4,9 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.telephony.SmsManager
 import androidx.core.app.AlarmManagerCompat
+import androidx.core.net.toUri
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -192,7 +192,7 @@ object AlarmTriggerIntentFactory {
         val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
         return Intent(context, ScheduleTriggerReceiver::class.java).apply {
             action = ACTION_ALARM_TRIGGER
-            data = Uri.parse("privatesms://alarm/${itemType.name.lowercase()}/$canonicalUuid")
+            data = "privatesms://alarm/${itemType.name.lowercase()}/$canonicalUuid".toUri()
             putExtra(EXTRA_ITEM_TYPE, itemType.name)
             putExtra(EXTRA_SCHEDULE_UUID, canonicalUuid)
         }
@@ -2025,7 +2025,7 @@ class DirectBootScheduleCoordinator(
         if (!isVaultedConversation) {
             bundle.message.providerMessageUri?.let { rawUri ->
                 runCatching {
-                    radioDispatcherProvider.get().markOutboxRowFailedIfAuthorized(Uri.parse(rawUri))
+                    radioDispatcherProvider.get().markOutboxRowFailedIfAuthorized(rawUri.toUri())
                 }
             }
             bundle.message.providerMmsId?.takeIf { it > 0L }?.let { mmsId ->

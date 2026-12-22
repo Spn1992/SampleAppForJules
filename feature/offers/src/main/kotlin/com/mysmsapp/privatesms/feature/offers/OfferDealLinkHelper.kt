@@ -4,8 +4,8 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.annotation.StringRes
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.UrlRiskLevel
 import com.mysmsapp.privatesms.core.common.UrlRiskSignal
 import com.mysmsapp.privatesms.core.common.UrlSafetyEngine
@@ -128,7 +128,7 @@ object OfferDealLinkHelper {
         safeUrl: String,
     ): Intent? {
         val normalized = normalizeSafeDealUrl(safeUrl) ?: return null
-        return Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
+        return Intent(Intent.ACTION_VIEW, normalized.toUri()).apply {
             if (context !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }

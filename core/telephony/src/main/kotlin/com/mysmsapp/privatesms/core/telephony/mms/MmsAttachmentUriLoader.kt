@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.telephony.SubscriptionManager
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
@@ -127,7 +128,7 @@ class MmsDraftBudgetEstimator
             val loadedInputs = ArrayList<MmsAttachmentInput>(attachments.size)
             var fallbackUnreadableBytes = 0L
             for (draft in attachments) {
-                val uri = runCatching { Uri.parse(draft.uri) }.getOrNull()
+                val uri = runCatching { draft.uri.toUri() }.getOrNull()
                 val input = uri?.let { runCatching { attachmentUriLoader.readAttachmentInput(it) }.getOrNull() }
                 if (input != null) {
                     loadedInputs += input

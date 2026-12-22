@@ -8,6 +8,7 @@ import android.net.Uri
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
@@ -1584,7 +1585,7 @@ private fun buildTransferCallbackPendingIntent(
         Intent(context, MmsTransferResultReceiver::class.java).apply {
             this.action = action
             setPackage(context.packageName)
-            data = Uri.parse("privatesms-mms://transfer/${metadata.transferId}")
+            data = "privatesms-mms://transfer/${metadata.transferId}".toUri()
             putExtra(MmsTransferResultReceiver.EXTRA_TRANSFER_ID, metadata.transferId)
             putExtra(MmsTransferResultReceiver.EXTRA_TRANSFER_KIND, metadata.kind.name)
             putExtra(MmsTransferResultReceiver.EXTRA_SLOT_ID, metadata.slotId)
