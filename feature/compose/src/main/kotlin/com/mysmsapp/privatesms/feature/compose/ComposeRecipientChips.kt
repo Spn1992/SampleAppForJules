@@ -24,7 +24,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -324,48 +324,52 @@ private fun ComposeRecipientInputChip(
 ) {
     val colors = MaterialTheme.colorScheme
     val removeCd = stringResource(R.string.compose_remove_recipient_cd, chip.label)
-    InputChip(
-        selected = false,
-        onClick = { if (removable) onRemove() },
-        label = {
-            Text(
-                text = chip.label,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        },
-        avatar = {
+    Surface(
+        shape = InputChipDefaults.shape,
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .testTag(ComposeTestTags.recipientChip(index)),
+    ) {
+        Row(
+            modifier =
+                Modifier.padding(
+                    start = 8.dp,
+                    end = if (removable) 0.dp else 12.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             RecipientChipAvatar(
                 label = chip.label,
                 initials = chip.initials,
                 photoUri = chip.photoThumbnailUri,
             )
-        },
-        trailingIcon =
+            Text(
+                text = chip.label,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurface,
+            )
             if (removable) {
-                {
-                    IconButton(
-                        onClick = onRemove,
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag(ComposeTestTags.recipientChipRemove(index)),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = removeCd,
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                IconButton(
+                    onClick = onRemove,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(ComposeTestTags.recipientChipRemove(index)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = removeCd,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
-            } else {
-                null
-            },
-        modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .testTag(ComposeTestTags.recipientChip(index)),
-    )
+            }
+        }
+    }
 }
 
 @Composable

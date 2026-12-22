@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
 
+    testImplementation(testFixtures(project(":core:designsystem")))
     testImplementation(project(":core:notifications"))
     testImplementation(project(":core:logging"))
     testImplementation(libs.junit.jupiter.api)

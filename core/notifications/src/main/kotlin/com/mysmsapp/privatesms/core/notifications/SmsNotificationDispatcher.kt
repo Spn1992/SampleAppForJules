@@ -19,6 +19,7 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.PhishingBanner
@@ -39,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.lang.ref.WeakReference
+import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -483,6 +485,8 @@ class AndroidSmsNotificationDispatcher private constructor(
     private val repeatAlertSchedulerProvider: (() -> RepeatingUnreadAlertScheduler?)? = null,
     private val unreadThreadChecker: (suspend (Long?, String?) -> Boolean?)? = null,
     private val simSlotResolver: ((Int) -> SimSlotChannelDescriptor?)? = null,
+    private val quietHoursPreferencesStoreProvider: (() -> QuietHoursPreferencesStore?)? = null,
+    private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) : SmsNotificationDispatcher {
     private data class ThreadMessageEntry(
         val text: String,
@@ -549,6 +553,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         previewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>,
         discreetVaultPreferencesStore: Lazy<DiscreetVaultNotificationPreferencesStore>,
         repeatAlertScheduler: Lazy<RepeatingUnreadAlertScheduler>,
+        quietHoursPreferencesStore: Lazy<QuietHoursPreferencesStore>,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter.get() },
@@ -557,6 +562,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         previewPreferencesStoreProvider = { previewPreferencesStore.get() },
         discreetVaultPreferencesStoreProvider = { discreetVaultPreferencesStore.get() },
         repeatAlertSchedulerProvider = { repeatAlertScheduler.get() },
+        quietHoursPreferencesStoreProvider = { quietHoursPreferencesStore.get() },
     )
 
     constructor(
@@ -596,6 +602,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         repeatAlertScheduler: RepeatingUnreadAlertScheduler? = null,
         unreadThreadChecker: (suspend (Long?, String?) -> Boolean?)? = null,
         simSlotResolver: ((Int) -> SimSlotChannelDescriptor?)? = null,
+        quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
+        zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter },
@@ -609,7 +617,33 @@ class AndroidSmsNotificationDispatcher private constructor(
         repeatAlertSchedulerProvider = repeatAlertScheduler?.let { scheduler -> { scheduler } },
         unreadThreadChecker = unreadThreadChecker,
         simSlotResolver = simSlotResolver,
+        quietHoursPreferencesStoreProvider = quietHoursPreferencesStore?.let { store -> { store } },
+        zoneIdProvider = zoneIdProvider,
     )
+
+    private suspend fun evaluateQuietHoursDecisionSuspend(
+        stores: NotificationRoutingStores?,
+        baseChannelId: String,
+        conversationPreference: ConversationNotificationPreferenceEntity?,
+        resolvedAlertLevel: ConversationAlertLevel,
+    ): QuietHoursDecision {
+        val store = quietHoursPreferencesStoreProvider?.invoke()
+        val config =
+            QuietHoursPreferencesResolver.resolveSuspend(
+                preferencesStore = store,
+                stores = stores,
+            )
+        val isOtp = baseChannelId == NotificationChannelRouter.CHANNEL_OTP
+        val isVipConversation =
+            conversationPreference?.bypassDnd == true ||
+                resolvedAlertLevel == ConversationAlertLevel.HIGH_PRIORITY
+        return config.evaluateNotification(
+            epochMillis = clockMillis(),
+            zoneId = zoneIdProvider(),
+            isOtp = isOtp,
+            isVipConversation = isVipConversation,
+        )
+    }
 
     override fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
@@ -788,8 +822,9 @@ class AndroidSmsNotificationDispatcher private constructor(
                 sender = sender,
             )
         val resolvedAlertLevel =
-            conversationPreference?.let(PerThreadNotificationChannelManager::resolveEffectiveAlertLevel)
-                ?: ConversationAlertLevel.DEFAULT
+            conversationPreference?.let { pref ->
+                PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref, clockMillis())
+            } ?: ConversationAlertLevel.DEFAULT
         if (resolvedAlertLevel == ConversationAlertLevel.MUTED) {
             return
         }
@@ -801,6 +836,16 @@ class AndroidSmsNotificationDispatcher private constructor(
                 categoryOverride = routingOptions.categoryOverride,
                 isMutedSender = routingOptions.isMutedSender,
             )
+        val quietHoursDecision =
+            evaluateQuietHoursDecisionSuspend(
+                stores = stores,
+                baseChannelId = baseChannelId,
+                conversationPreference = conversationPreference,
+                resolvedAlertLevel = resolvedAlertLevel,
+            )
+        if (quietHoursDecision == QuietHoursDecision.SUPPRESS) {
+            return
+        }
         val perSimChannelsEnabled = resolvePerSimChannelsEnabledSuspend(stores)
         val channelId =
             resolveTargetChannelId(
@@ -811,18 +856,21 @@ class AndroidSmsNotificationDispatcher private constructor(
                 subId = subId,
                 perSimChannelsEnabled = perSimChannelsEnabled,
             )
-        val silentOverride = resolvedAlertLevel == ConversationAlertLevel.SILENT
+        val silentOverride =
+            resolvedAlertLevel == ConversationAlertLevel.SILENT ||
+                quietHoursDecision == QuietHoursDecision.DELIVER_SILENTLY
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
         val repeatEligible =
-            RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
-                baseChannelId = baseChannelId,
-                resolvedAlertLevel = resolvedAlertLevel,
-                isMutedSender = routingOptions.isMutedSender,
-                isScamOrPhishing = scamOrPhishing,
-                effectiveCategory = effectiveCategory,
-            )
+            quietHoursDecision != QuietHoursDecision.DELIVER_SILENTLY &&
+                RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
+                    baseChannelId = baseChannelId,
+                    resolvedAlertLevel = resolvedAlertLevel,
+                    isMutedSender = routingOptions.isMutedSender,
+                    isScamOrPhishing = scamOrPhishing,
+                    effectiveCategory = effectiveCategory,
+                )
         if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
             threadStates.remove(notificationId)
             val notification =
@@ -1104,8 +1152,9 @@ class AndroidSmsNotificationDispatcher private constructor(
                 sender = normalizedSender,
             )
         val resolvedAlertLevel =
-            conversationPreference?.let(PerThreadNotificationChannelManager::resolveEffectiveAlertLevel)
-                ?: ConversationAlertLevel.DEFAULT
+            conversationPreference?.let { pref ->
+                PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref, clockMillis())
+            } ?: ConversationAlertLevel.DEFAULT
         if (resolvedAlertLevel == ConversationAlertLevel.MUTED) {
             return
         }
@@ -1117,6 +1166,16 @@ class AndroidSmsNotificationDispatcher private constructor(
                 categoryOverride = routingOptions.categoryOverride,
                 isMutedSender = routingOptions.isMutedSender,
             )
+        val quietHoursDecision =
+            evaluateQuietHoursDecisionSuspend(
+                stores = stores,
+                baseChannelId = baseChannelId,
+                conversationPreference = conversationPreference,
+                resolvedAlertLevel = resolvedAlertLevel,
+            )
+        if (quietHoursDecision == QuietHoursDecision.SUPPRESS) {
+            return
+        }
         val perSimChannelsEnabled = resolvePerSimChannelsEnabledSuspend(stores)
         val channelId =
             resolveTargetChannelId(
@@ -1127,18 +1186,21 @@ class AndroidSmsNotificationDispatcher private constructor(
                 subId = subId,
                 perSimChannelsEnabled = perSimChannelsEnabled,
             )
-        val silentOverride = resolvedAlertLevel == ConversationAlertLevel.SILENT
+        val silentOverride =
+            resolvedAlertLevel == ConversationAlertLevel.SILENT ||
+                quietHoursDecision == QuietHoursDecision.DELIVER_SILENTLY
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
         val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
         val repeatEligible =
-            RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
-                baseChannelId = baseChannelId,
-                resolvedAlertLevel = resolvedAlertLevel,
-                isMutedSender = routingOptions.isMutedSender,
-                isScamOrPhishing = scamOrPhishing,
-                effectiveCategory = effectiveCategory,
-            )
+            quietHoursDecision != QuietHoursDecision.DELIVER_SILENTLY &&
+                RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
+                    baseChannelId = baseChannelId,
+                    resolvedAlertLevel = resolvedAlertLevel,
+                    isMutedSender = routingOptions.isMutedSender,
+                    isScamOrPhishing = scamOrPhishing,
+                    effectiveCategory = effectiveCategory,
+                )
         if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
             threadStates.remove(notificationId)
             val notification =
@@ -2993,4 +3055,8 @@ abstract class NotificationsModule {
     @Binds
     @Singleton
     abstract fun bindRepeatingUnreadAlertScheduler(impl: WorkManagerRepeatingUnreadAlertScheduler): RepeatingUnreadAlertScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindQuietHoursPreferencesStore(impl: AppMetadataQuietHoursPreferencesStore): QuietHoursPreferencesStore
 }
