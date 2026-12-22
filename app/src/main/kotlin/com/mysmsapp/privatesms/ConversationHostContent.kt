@@ -15,7 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
@@ -143,7 +143,8 @@ internal fun ConversationHostContent(
     conversationViewModel: LiveConversationViewModel = hiltViewModel(),
 ) {
     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
-    val hostContext = LocalContext.current
+    val notificationSettingsUnavailableMessage =
+        stringResource(R.string.inbox_feedback_notification_settings_unavailable)
     val conversationScope = rememberCoroutineScope()
     val trashedMetaIdsByMessageId =
         remember(senderAddress, threadId) { ConcurrentHashMap<String, Deferred<List<Long>>>() }
@@ -406,12 +407,12 @@ internal fun ConversationHostContent(
             { conversationViewModel.emptySpamMessages(batchMoveToTrash) }
         }
     val onOpenSystemNotificationSettings =
-        remember(conversationViewModel, callbacks, hostContext) {
+        remember(conversationViewModel, callbacks, notificationSettingsUnavailableMessage) {
             {
                 val result = callbacks.onOpenSystemNotificationSettings()
                 if (!result.isSuccess) {
                     conversationViewModel.showActionFeedback(
-                        hostContext.getString(R.string.inbox_feedback_notification_settings_unavailable),
+                        notificationSettingsUnavailableMessage,
                     )
                 }
             }
