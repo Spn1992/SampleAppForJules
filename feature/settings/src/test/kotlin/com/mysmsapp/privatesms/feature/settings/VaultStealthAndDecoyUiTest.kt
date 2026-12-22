@@ -2,8 +2,19 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
 import android.content.pm.ActivityInfo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,6 +24,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.room.Room
@@ -196,6 +208,54 @@ class VaultStealthAndDecoyUiTest {
         composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_ENTRY_SWITCH).performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(fixture.authSession.isHideVaultEntryPointsEnabled.value)
+    }
+
+    @Test
+    fun vaultStealthControlsCard_exposesNamedRoleSwitchAndTogglesState() {
+        composeRule.setContent {
+            var hideEntryPoints by remember { mutableStateOf(false) }
+            MySmsTheme {
+                VaultStealthAndDecoyControlsCard(
+                    hideVaultEntryPoints = hideEntryPoints,
+                    isPinConfigured = true,
+                    isDecoyPinConfigured = false,
+                    onToggleHideVaultEntryPoints = { hideEntryPoints = it },
+                    onConfigureDecoyPinClick = {},
+                    onRemoveDecoyPinClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val stealthSwitch = composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_ENTRY_SWITCH)
+        stealthSwitch
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assertIsOff()
+
+        val texts =
+            stealthSwitch
+                .fetchSemanticsNode()
+                .config
+                .getOrElse(SemanticsProperties.Text) { emptyList() }
+                .map { it.text }
+        assertTrue(
+            "Stealth toggle row must merge visible title and subtitle as its accessible name, got $texts",
+            texts.size >= 2 && texts.all { it.isNotBlank() },
+        )
+
+        val toggleableNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+        assertEquals("Expected a single merged toggleable switch node", 1, toggleableNodes.size)
+
+        stealthSwitch.performClick()
+        composeRule.waitForIdle()
+        stealthSwitch.assertIsOn()
     }
 
     @Test
