@@ -238,6 +238,7 @@ import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.DefaultSmsRoleBanner
 import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensity
 import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensityStore
+import com.mysmsapp.privatesms.feature.inbox.InboxSimColorResolver
 import com.mysmsapp.privatesms.feature.inbox.InboxUnreadBadgeCalculator
 import com.mysmsapp.privatesms.feature.inbox.InboxUnreadCountBadge
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
@@ -3950,7 +3951,7 @@ fun InboxHomeScreen(
             value =
                 if (availableSims.size > 1) {
                     withContext(Dispatchers.IO) {
-                        AppSimColorResolver.readSubscriptionTintMap(inboxContext)
+                        InboxSimColorResolver.readSubscriptionTintMap(inboxContext)
                     }
                 } else {
                     emptyMap()
@@ -4017,7 +4018,7 @@ fun InboxHomeScreen(
     val simFilteredThreads =
         remember(threads, activeSimFilterId, availableSims) {
             threads.filter {
-                AppSimColorResolver.threadMatchesSimFilter(
+                threadMatchesSimFilter(
                     thread = it,
                     selectedSimSubscriptionId = activeSimFilterId,
                     availableSims = availableSims,
@@ -4897,7 +4898,7 @@ private fun InboxDualSimFilterRow(
     val surfaceColor = MaterialTheme.colorScheme.surface
     val simColorsBySubscriptionId =
         remember(availableSims, subscriptionTints, isDarkTheme, surfaceColor) {
-            AppSimColorResolver.resolveColorsForSims(
+            InboxSimColorResolver.resolveColorsForSims(
                 availableSims = availableSims,
                 subscriptionTints = subscriptionTints,
                 isDarkTheme = isDarkTheme,
@@ -4927,7 +4928,7 @@ private fun InboxDualSimFilterRow(
             val isSelected = selectedSimSubscriptionId == sim.subscriptionId
             val simColors =
                 simColorsBySubscriptionId[sim.subscriptionId]
-                    ?: AppSimColorResolver.resolveColorsForSim(
+                    ?: InboxSimColorResolver.resolveColorsForSim(
                         sim = sim,
                         subscriptionTints = subscriptionTints,
                         isDarkTheme = isDarkTheme,
@@ -5636,7 +5637,7 @@ internal fun InboxThreadRow(
                     simBadgeLabel?.let { simLabel ->
                         val surfaceColor = MaterialTheme.colorScheme.surface
                         val simColors =
-                            AppSimColorResolver.resolveColorsForSimBadgeLabel(
+                            InboxSimColorResolver.resolveColorsForSimBadgeLabel(
                                 simBadgeLabel = simLabel,
                                 availableSims = simTintPalette.availableSims,
                                 subscriptionTints = simTintPalette.subscriptionTints,
