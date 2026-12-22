@@ -5,9 +5,13 @@ set -euo pipefail
 # verifying downloaded artifacts against pinned official SHA-256 digests with sha256sum -c.
 #
 # Usage:
-#   ./scripts/ci/install_security_scanners.sh [--only gitleaks|osv-scanner|all] <dest-dir>
-#   ./scripts/ci/install_security_scanners.sh <dest-dir> [--only gitleaks|osv-scanner|all]
+#   ./scripts/ci/install_security_scanners.sh [--only gitleaks|osv-scanner|all] [--cache-dir <dir>] <dest-dir>
+#   ./scripts/ci/install_security_scanners.sh <dest-dir> [--only gitleaks|osv-scanner|all] [--cache-dir <dir>]
 #   ./scripts/ci/install_security_scanners.sh --self-test
+#
+# Optional environment variables:
+#   SECURITY_SCANNER_CACHE_DIR  Cache directory for verified release artifacts (overridden by --cache-dir)
+#   GITHUB_TOKEN                Bearer token sent via curl -K - only for https://github.com/ downloads
 #
 # When upgrading gitleaks or osv-scanner, update both the version constant and
 # its corresponding pinned SHA-256 digest from the official release checksum manifest.
@@ -24,8 +28,8 @@ readonly OSV_SCANNER_SHA256="3abcfd7126c453a00421487e721b296e0cb68085bd431d6cef6
 
 readonly -a CURL_FLAGS=(
   -fsSL
-  --retry 3
-  --retry-delay 2
+  --retry 5
+  --retry-max-time 60
   --retry-all-errors
   --connect-timeout 15
   --max-time 60
@@ -34,8 +38,8 @@ readonly -a CURL_FLAGS=(
 usage() {
   cat >&2 <<EOF
 Usage:
-  $0 [--only gitleaks|osv-scanner|all] <dest-dir>
-  $0 <dest-dir> [--only gitleaks|osv-scanner|all]
+  $0 [--only gitleaks|osv-scanner|all] [--cache-dir <dir>] <dest-dir>
+  $0 <dest-dir> [--only gitleaks|osv-scanner|all] [--cache-dir <dir>]
   $0 --self-test
 EOF
 }
@@ -51,6 +55,7 @@ parse_args() {
   PARSED_MODE="install"
   PARSED_DEST_DIR=""
   PARSED_ONLY="all"
+  PARSED_CACHE_DIR="${SECURITY_SCANNER_CACHE_DIR:-}"
 
   if [[ $# -eq 1 && "$1" == "--self-test" ]]; then
     PARSED_MODE="self-test"
@@ -58,6 +63,7 @@ parse_args() {
   fi
 
   local only_seen=0
+  local cache_dir_seen=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --self-test)
@@ -91,6 +97,29 @@ parse_args() {
         only_seen=1
         shift
         ;;
+      --cache-dir)
+        if [[ "$cache_dir_seen" -ne 0 || $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+          usage
+          return 2
+        fi
+        PARSED_CACHE_DIR="$2"
+        cache_dir_seen=1
+        shift 2
+        ;;
+      --cache-dir=*)
+        if [[ "$cache_dir_seen" -ne 0 ]]; then
+          usage
+          return 2
+        fi
+        local cache_value="${1#--cache-dir=}"
+        if [[ -z "$cache_value" || "$cache_value" == -* ]]; then
+          usage
+          return 2
+        fi
+        PARSED_CACHE_DIR="$cache_value"
+        cache_dir_seen=1
+        shift
+        ;;
       -*)
         usage
         return 2
@@ -115,7 +144,48 @@ parse_args() {
 download_artifact() {
   local dest_path="$1"
   local url="$2"
-  curl "${CURL_FLAGS[@]}" -o "$dest_path" "$url"
+  if [[ -n "${GITHUB_TOKEN:-}" && "$url" == https://github.com/* ]]; then
+    local escaped_token="${GITHUB_TOKEN//\\/\\\\}"
+    escaped_token="${escaped_token//\"/\\\"}"
+    printf 'header = "Authorization: Bearer %s"\n' "$escaped_token" | \
+      curl "${CURL_FLAGS[@]}" -K - -o "$dest_path" "$url"
+  else
+    curl "${CURL_FLAGS[@]}" -o "$dest_path" "$url"
+  fi
+}
+
+fetch_verified_artifact() {
+  local artifact_name="$1"
+  local url="$2"
+  local expected_sha256="$3"
+  local work_path="$4"
+  local cache_dir="${5:-}"
+  local cache_path=""
+
+  if [[ -n "$cache_dir" ]]; then
+    cache_path="${cache_dir}/${artifact_name}"
+    if [[ -f "$cache_path" ]]; then
+      if printf '%s  %s\n' "$expected_sha256" "$cache_path" | sha256sum -c - >/dev/null 2>&1; then
+        cp "$cache_path" "$work_path" || return 1
+        return 0
+      fi
+      echo "Cached artifact '${cache_path}' failed SHA-256 verification; removing and re-downloading." >&2
+      rm -f "$cache_path"
+    fi
+  fi
+
+  download_artifact "$work_path" "$url" || return 1
+  printf '%s  %s\n' "$expected_sha256" "$work_path" | sha256sum -c - || return 1
+
+  if [[ -n "$cache_dir" ]]; then
+    mkdir -p "$cache_dir" || return 1
+    local tmp_cache_path
+    tmp_cache_path="$(mktemp "${cache_dir}/.${artifact_name}.XXXXXX")" || return 1
+    if ! cp "$work_path" "$tmp_cache_path" || ! mv -f "$tmp_cache_path" "$cache_path"; then
+      rm -f "$tmp_cache_path"
+      return 1
+    fi
+  fi
 }
 
 install_verified_scanners() {
@@ -125,6 +195,7 @@ install_verified_scanners() {
   local osv_url="$4"
   local osv_sha256="$5"
   local selection="${6:-all}"
+  local cache_dir="${7:-${SECURITY_SCANNER_CACHE_DIR:-}}"
 
   if ! is_valid_scanner_selection "$selection"; then
     usage
@@ -158,12 +229,12 @@ install_verified_scanners() {
     local checksum_manifest=""
 
     if [[ "$install_gitleaks" -eq 1 ]]; then
-      download_artifact "$gitleaks_archive_path" "$gitleaks_url" || exit 1
+      fetch_verified_artifact "$GITLEAKS_ARCHIVE" "$gitleaks_url" "$gitleaks_sha256" "$gitleaks_archive_path" "$cache_dir" || exit 1
       checksum_manifest+="${gitleaks_sha256}  ${gitleaks_archive_path}"$'\n'
     fi
 
     if [[ "$install_osv" -eq 1 ]]; then
-      download_artifact "$osv_binary_path" "$osv_url" || exit 1
+      fetch_verified_artifact "$OSV_SCANNER_ASSET" "$osv_url" "$osv_sha256" "$osv_binary_path" "$cache_dir" || exit 1
       checksum_manifest+="${osv_sha256}  ${osv_binary_path}"$'\n'
     fi
 
@@ -195,9 +266,15 @@ assert_curl_flags_present() {
   fi
   local line
   while IFS= read -r line; do
-    for flag in "-fsSL" "--retry 3" "--retry-delay 2" "--retry-all-errors" "--connect-timeout 15" "--max-time 60"; do
+    for flag in "-fsSL" "--retry 5" "--retry-max-time 60" "--retry-all-errors" "--connect-timeout 15" "--max-time 60"; do
       if [[ "$line" != *"$flag"* ]]; then
         echo "Expected curl invocation to contain '${flag}', got: ${line}" >&2
+        exit 1
+      fi
+    done
+    for forbidden_flag in "--retry-delay" "--location-trusted"; do
+      if [[ "$line" == *"$forbidden_flag"* ]]; then
+        echo "Expected curl invocation NOT to contain '${forbidden_flag}', got: ${line}" >&2
         exit 1
       fi
     done
@@ -218,11 +295,14 @@ run_self_test() {
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' RETURN
 
+  unset SECURITY_SCANNER_CACHE_DIR GITHUB_TOKEN
+
   local fixtures_dir="${tmp_dir}/fixtures"
   local bin_dir="${tmp_dir}/bin"
   local runner_temp="${tmp_dir}/runner_temp"
   local spy_log="${tmp_dir}/spy_calls.log"
   local curl_log="${tmp_dir}/curl_calls.log"
+  local curl_config_log="${tmp_dir}/curl_configs.log"
   mkdir -p "$fixtures_dir" "$bin_dir" "$runner_temp"
 
   # Build valid fixture artifacts
@@ -261,7 +341,16 @@ out=""
 url=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -o|--retry|--retry-delay|--connect-timeout|--max-time)
+    -K)
+      if [[ "$2" == "-" ]]; then
+        config_content="$(cat)"
+        if [[ -n "${MOCK_CURL_CONFIG_LOG:-}" ]]; then
+          printf '%s\n' "$config_content" >> "$MOCK_CURL_CONFIG_LOG"
+        fi
+      fi
+      shift 2
+      ;;
+    -o|--retry|--retry-delay|--retry-max-time|--connect-timeout|--max-time)
       if [[ "$1" == "-o" ]]; then
         out="$2"
       fi
@@ -381,15 +470,25 @@ EOF
     exit 1
   fi
 
-  # 4) CLI parser accepts --only before or after <dest-dir>, --only=<scanner>, and omitted --only
+  # 4) CLI parser accepts --only and --cache-dir in any position, plus SECURITY_SCANNER_CACHE_DIR fallback
   parse_args "/tmp/bin"
-  test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "all"
+  test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "all" && test -z "$PARSED_CACHE_DIR"
   parse_args --only gitleaks "/tmp/bin"
   test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "gitleaks"
   parse_args "/tmp/bin" --only osv-scanner
   test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "osv-scanner"
   parse_args --only=all "/tmp/bin"
   test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "all"
+  parse_args --cache-dir "/tmp/cache" "/tmp/bin"
+  test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_CACHE_DIR" = "/tmp/cache"
+  parse_args "/tmp/bin" --cache-dir "/tmp/cache" --only gitleaks
+  test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_ONLY" = "gitleaks" && test "$PARSED_CACHE_DIR" = "/tmp/cache"
+  parse_args --cache-dir=/tmp/cache-eq "/tmp/bin"
+  test "$PARSED_MODE" = "install" && test "$PARSED_DEST_DIR" = "/tmp/bin" && test "$PARSED_CACHE_DIR" = "/tmp/cache-eq"
+  SECURITY_SCANNER_CACHE_DIR="/tmp/env-cache" parse_args "/tmp/bin"
+  test "$PARSED_CACHE_DIR" = "/tmp/env-cache"
+  SECURITY_SCANNER_CACHE_DIR="/tmp/env-cache" parse_args --cache-dir "/tmp/cli-cache" "/tmp/bin"
+  test "$PARSED_CACHE_DIR" = "/tmp/cli-cache"
 
   # 5) Invalid CLI arguments exit with status 2
   assert_cli_exit_2
@@ -399,6 +498,12 @@ EOF
   assert_cli_exit_2 --only= "/tmp/bin"
   assert_cli_exit_2 "/tmp/bin" --only
   assert_cli_exit_2 --only gitleaks --only osv-scanner "/tmp/bin"
+  assert_cli_exit_2 --cache-dir
+  assert_cli_exit_2 --cache-dir= "/tmp/bin"
+  assert_cli_exit_2 --cache-dir "" "/tmp/bin"
+  assert_cli_exit_2 "/tmp/bin" --cache-dir
+  assert_cli_exit_2 --cache-dir /tmp/a --cache-dir /tmp/b "/tmp/bin"
+  assert_cli_exit_2 --cache-dir --only gitleaks "/tmp/bin"
   assert_cli_exit_2 --unknown-flag "/tmp/bin"
   assert_cli_exit_2 "/tmp/bin" "/tmp/extra"
   assert_cli_exit_2 --self-test "/tmp/bin"
@@ -502,7 +607,178 @@ EOF
     exit 1
   fi
 
-  echo "Self-test passed: verified curl retry/timeout flags, selective installation, CLI validation, SHA-256 enforcement, and temp cleanup."
+  # 9) Warm cache hit installs verified binaries with zero curl invocations
+  local cache_dir="${tmp_dir}/scanner_cache"
+  local cache_cold_dest="${tmp_dir}/dest_cache_cold"
+  local cache_warm_dest="${tmp_dir}/dest_cache_warm"
+  : > "$spy_log"
+  : > "$curl_log"
+  PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    MOCK_CURL_LOG="$curl_log" \
+    install_verified_scanners \
+      "$cache_cold_dest" \
+      "https://example.invalid/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://example.invalid/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "all" \
+      "$cache_dir"
+
+  test -x "${cache_cold_dest}/gitleaks"
+  test -x "${cache_cold_dest}/osv-scanner"
+  test -f "${cache_dir}/${GITLEAKS_ARCHIVE}"
+  test -f "${cache_dir}/${OSV_SCANNER_ASSET}"
+  assert_curl_flags_present "$curl_log" 2
+
+  : > "$spy_log"
+  : > "$curl_log"
+  PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    SECURITY_SCANNER_CACHE_DIR="$cache_dir" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    MOCK_CURL_LOG="$curl_log" \
+    install_verified_scanners \
+      "$cache_warm_dest" \
+      "https://example.invalid/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://example.invalid/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "all"
+
+  test -x "${cache_warm_dest}/gitleaks"
+  test -x "${cache_warm_dest}/osv-scanner"
+  assert_curl_flags_present "$curl_log" 0
+  grep -Fq "tar -xzf" "$spy_log"
+  grep -Fq "chmod +x" "$spy_log"
+  if [[ -n "$(ls -A "$runner_temp")" ]]; then
+    echo "Expected temporary staging directories to be cleaned up after warm cache install" >&2
+    exit 1
+  fi
+
+  # 10) Tampered cache entry is rejected, removed, re-downloaded, and replaced with verified artifact
+  local cache_recover_dest="${tmp_dir}/dest_cache_recover"
+  printf 'corrupt-cached-gitleaks\n' > "${cache_dir}/${GITLEAKS_ARCHIVE}"
+  : > "$spy_log"
+  : > "$curl_log"
+  PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    MOCK_CURL_LOG="$curl_log" \
+    install_verified_scanners \
+      "$cache_recover_dest" \
+      "https://example.invalid/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://example.invalid/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "gitleaks" \
+      "$cache_dir" 2>/dev/null
+
+  test -x "${cache_recover_dest}/gitleaks"
+  assert_curl_flags_present "$curl_log" 1
+  printf '%s  %s\n' "$valid_gitleaks_sha256" "${cache_dir}/${GITLEAKS_ARCHIVE}" | sha256sum -c - >/dev/null
+
+  # Tampered cache + tampered remote fails closed before tar/chmod and leaves corrupt cache file removed
+  local cache_fail_dest="${tmp_dir}/dest_cache_fail"
+  printf 'corrupt-cached-osv\n' > "${cache_dir}/${OSV_SCANNER_ASSET}"
+  : > "$spy_log"
+  : > "$curl_log"
+  if PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    MOCK_CURL_LOG="$curl_log" \
+    install_verified_scanners \
+      "$cache_fail_dest" \
+      "https://example.invalid/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://example.invalid/${OSV_SCANNER_ASSET}.tampered" \
+      "$valid_osv_sha256" \
+      "osv-scanner" \
+      "$cache_dir" >/dev/null 2>&1; then
+    echo "Expected tampered cache + tampered remote to fail checksum verification" >&2
+    exit 1
+  fi
+  if [[ -s "$spy_log" || -e "${cache_fail_dest}/osv-scanner" || -e "${cache_dir}/${OSV_SCANNER_ASSET}" || -n "$(ls -A "$runner_temp")" ]]; then
+    echo "Tampered cache failure must remove corrupt cache file, avoid tar/chmod, and clean temp dir" >&2
+    exit 1
+  fi
+
+  # 11) Conditional GITHUB_TOKEN auth via curl -K - only on https://github.com/ without --location-trusted
+  local auth_github_dest="${tmp_dir}/dest_auth_github"
+  : > "$curl_log"
+  : > "$curl_config_log"
+  PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    GITHUB_TOKEN="ghs_test_secret_token_123" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    MOCK_CURL_LOG="$curl_log" \
+    MOCK_CURL_CONFIG_LOG="$curl_config_log" \
+    install_verified_scanners \
+      "$auth_github_dest" \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "gitleaks"
+
+  assert_curl_flags_present "$curl_log" 1
+  grep -Fq -- "-K -" "$curl_log"
+  if grep -Fq "ghs_test_secret_token_123" "$curl_log"; then
+    echo "GITHUB_TOKEN must not appear in curl argv" >&2
+    exit 1
+  fi
+  grep -Fq 'header = "Authorization: Bearer ghs_test_secret_token_123"' "$curl_config_log"
+
+  # Non-github.com URL must not receive GITHUB_TOKEN even when GITHUB_TOKEN is set
+  local auth_other_dest="${tmp_dir}/dest_auth_other"
+  : > "$curl_log"
+  : > "$curl_config_log"
+  PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    GITHUB_TOKEN="ghs_test_secret_token_123" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    MOCK_CURL_LOG="$curl_log" \
+    MOCK_CURL_CONFIG_LOG="$curl_config_log" \
+    install_verified_scanners \
+      "$auth_other_dest" \
+      "https://example.invalid/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://example.invalid/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "gitleaks"
+
+  assert_curl_flags_present "$curl_log" 1
+  if grep -Fq -- "-K -" "$curl_log" || [[ -s "$curl_config_log" ]]; then
+    echo "GITHUB_TOKEN must not be sent to non-github.com URLs" >&2
+    exit 1
+  fi
+
+  # Empty GITHUB_TOKEN must not pass -K - even for https://github.com/ URLs
+  local no_auth_github_dest="${tmp_dir}/dest_no_auth_github"
+  : > "$curl_log"
+  : > "$curl_config_log"
+  PATH="${bin_dir}:${PATH}" \
+    RUNNER_TEMP="$runner_temp" \
+    GITHUB_TOKEN="" \
+    MOCK_CURL_SOURCE_DIR="$fixtures_dir" \
+    MOCK_CURL_LOG="$curl_log" \
+    MOCK_CURL_CONFIG_LOG="$curl_config_log" \
+    install_verified_scanners \
+      "$no_auth_github_dest" \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${GITLEAKS_ARCHIVE}" \
+      "$valid_gitleaks_sha256" \
+      "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/${OSV_SCANNER_ASSET}" \
+      "$valid_osv_sha256" \
+      "gitleaks"
+
+  assert_curl_flags_present "$curl_log" 1
+  if grep -Fq -- "-K -" "$curl_log" || [[ -s "$curl_config_log" ]]; then
+    echo "curl -K - must not be used when GITHUB_TOKEN is empty" >&2
+    exit 1
+  fi
+
+  echo "Self-test passed: verified curl exponential backoff, verified cache reuse and recovery, conditional GITHUB_TOKEN auth, selective installation, CLI validation, SHA-256 enforcement, and temp cleanup."
 }
 
 parse_args "$@" || exit $?
@@ -518,4 +794,5 @@ install_verified_scanners \
   "$GITLEAKS_SHA256" \
   "$OSV_SCANNER_URL" \
   "$OSV_SCANNER_SHA256" \
-  "$PARSED_ONLY"
+  "$PARSED_ONLY" \
+  "$PARSED_CACHE_DIR"

@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
+import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveVerificationResult
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupExecutionReport
 import kotlinx.coroutines.CoroutineDispatcher
@@ -33,6 +34,8 @@ internal fun buildInitialBackupSettingsUiState(
 ): BackupSettingsUiState {
     val saf = configRepository.getSafFolderConfig()
     val drive = configRepository.getDriveSyncStatus()
+    val schedule = configRepository.getScheduleConfig()
+    val recentRuns = configRepository.getBackupRunHistory()
     return BackupSettingsUiState(
         safFolder = saf,
         lastVerifiedLabel = formatSafMetadata(saf, resources = resources),
@@ -40,8 +43,10 @@ internal fun buildInitialBackupSettingsUiState(
         driveStatus = if (driveSupported) drive else drive.copy(enabled = false),
         driveBannerAlert = if (driveSupported) DriveOAuthTokenTracker.evaluateAlert(drive, nowEpochMs, resources) else null,
         printableRecoveryKey = "",
-        scheduleConfig = configRepository.getScheduleConfig(),
+        scheduleConfig = schedule,
         contentSelection = configRepository.getContentSelection(),
+        recentBackupRuns = recentRuns,
+        staleBackupAlert = evaluateStaleBackupAlert(saf, schedule, recentRuns, nowEpochMs, resources),
     )
 }
 
@@ -57,7 +62,26 @@ internal fun mergeHydratedBackupSettingsUiState(
         driveBannerAlert = hydrated.driveBannerAlert,
         scheduleConfig = hydrated.scheduleConfig,
         contentSelection = hydrated.contentSelection,
+        recentBackupRuns = hydrated.recentBackupRuns,
+        staleBackupAlert = hydrated.staleBackupAlert,
     )
+
+internal fun formatVerifyLatestBackupSuccess(
+    result: SafArchiveVerificationResult,
+    locale: Locale = Locale.getDefault(),
+    resources: Resources? = null,
+): String {
+    val sizeBytes = result.verifiedEntry.sizeBytes
+    val sizeMb = sizeBytes.toDouble() / (1024.0 * 1024.0)
+    val formattedSize =
+        if (sizeMb >= 0.1) {
+            String.format(locale, "%.1f MB", sizeMb)
+        } else {
+            String.format(locale, "%.1f KB", sizeBytes.toDouble() / 1024.0)
+        }
+    return resources?.getString(R.string.backup_verify_latest_success, formattedSize)
+        ?: "Latest backup verified · $formattedSize (.psmsbak)"
+}
 
 internal data class BackupExecutionOutcomeStatus(
     val message: String,

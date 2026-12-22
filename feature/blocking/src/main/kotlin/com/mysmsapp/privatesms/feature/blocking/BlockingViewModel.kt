@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 import javax.inject.Inject
 
@@ -156,6 +159,12 @@ sealed interface BlockingOverlayState {
         val isEmptyQuarantine: Boolean = false,
         val isFilteredScope: Boolean = false,
     ) : BlockingOverlayState
+
+    data class BlocklistImportPreview(
+        val preview: BlocklistImportPreviewData,
+        val selectedMode: BlocklistImportMode = BlocklistImportMode.MERGE,
+        val isApplying: Boolean = false,
+    ) : BlockingOverlayState
 }
 
 data class BlockingUiState(
@@ -180,6 +189,8 @@ data class BlockingUiState(
     val selectedQuarantineReasonFilter: QuarantineReasonFilter = QuarantineReasonFilter.ALL,
     val selectedQuarantinedIds: Set<String> = emptySet(),
     val totalQuarantinedCount: Int? = null,
+    val isBlocklistTransferInProgress: Boolean = false,
+    val statusBannerTransfer: BlocklistTransferBanner? = null,
 ) {
     val effectiveFilterKind: BlockingRuleKind?
         get() = selectedRuleKindFilter ?: selectedFilter?.let(BlockingRuleKind::fromBlockRuleType)
@@ -1718,9 +1729,241 @@ class BlockingViewModel(
 
     fun dismissStatusBanner() {
         _uiState.update {
-            it.copy(statusBannerMessage = null, statusBannerRes = null, statusBannerIsError = false)
+            it.copy(
+                statusBannerMessage = null,
+                statusBannerRes = null,
+                statusBannerTransfer = null,
+                statusBannerIsError = false,
+            )
         }
     }
+
+    fun exportBlocklist(openOutputStream: () -> OutputStream?) {
+        if (_uiState.value.isBlocklistTransferInProgress) return
+        _uiState.update { it.copy(isBlocklistTransferInProgress = true) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    val rules = repository.getAllRulesSnapshot()
+                    val trustedSenders = repository.getTrustedSenders()
+                    val json = BlocklistTransferCodec.encodeToJson(rules = rules, trustedSenders = trustedSenders)
+                    val stream = checkNotNull(openOutputStream()) { "Output stream unavailable" }
+                    stream.use { output ->
+                        output.write(json.toByteArray(StandardCharsets.UTF_8))
+                        output.flush()
+                    }
+                    rules.size to trustedSenders.size
+                }
+            }.onSuccess { (rulesCount, trustedCount) ->
+                _uiState.update {
+                    it.copy(
+                        isBlocklistTransferInProgress = false,
+                        statusBannerMessage = formatExportSuccessFallback(rulesCount, trustedCount),
+                        statusBannerRes = null,
+                        statusBannerTransfer = BlocklistTransferBanner.ExportSuccess(rulesCount, trustedCount),
+                        statusBannerIsError = false,
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                publishTransferError(BlocklistTransferErrorReason.EXPORT_WRITE_FAILED)
+            }
+        }
+    }
+
+    fun prepareBlocklistImport(
+        fileNameHint: String? = null,
+        openInputStream: () -> InputStream?,
+    ) {
+        if (_uiState.value.isBlocklistTransferInProgress) return
+        _uiState.update { it.copy(isBlocklistTransferInProgress = true) }
+        viewModelScope.launch {
+            val outcome =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        val stream =
+                            openInputStream()
+                                ?: return@withContext BlocklistParseResult.Failure(
+                                    BlocklistTransferErrorReason.UNREADABLE_STREAM,
+                                )
+                        val parsedResult =
+                            stream.use { input ->
+                                BlocklistTransferCodec.parseStream(input, fileNameHint = fileNameHint)
+                            }
+                        when (parsedResult) {
+                            is BlocklistParseResult.Failure -> parsedResult
+                            is BlocklistParseResult.Success -> {
+                                val existingRules = repository.getAllRulesSnapshot()
+                                val existingTrusted = repository.getTrustedSenders()
+                                BlocklistTransferCodec.computePreview(
+                                    parsed = parsedResult.parsed,
+                                    existingRules = existingRules,
+                                    existingTrustedSenders = existingTrusted,
+                                )
+                            }
+                        }
+                    }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    BlocklistParseResult.Failure(BlocklistTransferErrorReason.UNREADABLE_STREAM)
+                }
+            when (outcome) {
+                is BlocklistImportPreviewData -> {
+                    _uiState.update {
+                        it.copy(
+                            isBlocklistTransferInProgress = false,
+                            activeOverlay =
+                                BlockingOverlayState.BlocklistImportPreview(
+                                    preview = outcome,
+                                    selectedMode = BlocklistImportMode.MERGE,
+                                ),
+                        )
+                    }
+                }
+
+                is BlocklistParseResult.Failure -> publishTransferError(outcome.reason)
+                else -> publishTransferError(BlocklistTransferErrorReason.UNREADABLE_STREAM)
+            }
+        }
+    }
+
+    fun selectBlocklistImportMode(mode: BlocklistImportMode) {
+        _uiState.update { current ->
+            val overlay = current.activeOverlay as? BlockingOverlayState.BlocklistImportPreview ?: return@update current
+            if (overlay.isApplying) return@update current
+            current.copy(activeOverlay = overlay.copy(selectedMode = mode))
+        }
+    }
+
+    fun dismissBlocklistImportPreview() {
+        _uiState.update { current ->
+            val overlay = current.activeOverlay as? BlockingOverlayState.BlocklistImportPreview ?: return@update current
+            if (overlay.isApplying) return@update current
+            current.copy(activeOverlay = BlockingOverlayState.None)
+        }
+    }
+
+    fun confirmBlocklistImport() {
+        val overlay = _uiState.value.activeOverlay as? BlockingOverlayState.BlocklistImportPreview ?: return
+        if (overlay.isApplying) return
+        _uiState.update {
+            it.copy(
+                isBlocklistTransferInProgress = true,
+                activeOverlay = overlay.copy(isApplying = true),
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.applyBlocklistImport(
+                        parsed = overlay.preview.parsed,
+                        mode = overlay.selectedMode,
+                    )
+                }
+            }.onSuccess { result ->
+                invalidateDraftPreviewSnapshot()
+                _uiState.update {
+                    it.copy(
+                        isBlocklistTransferInProgress = false,
+                        activeOverlay = BlockingOverlayState.None,
+                        statusBannerMessage = formatImportSuccessFallback(result),
+                        statusBannerRes = null,
+                        statusBannerTransfer =
+                            BlocklistTransferBanner.ImportSuccess(
+                                mode = result.mode,
+                                appliedRulesCount = result.appliedRulesCount,
+                                appliedTrustedSendersCount = result.appliedTrustedSendersCount,
+                                duplicateCount = result.duplicateCount,
+                                skippedInvalidCount = result.skippedInvalidCount,
+                            ),
+                        statusBannerIsError = false,
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _uiState.update {
+                    it.copy(
+                        isBlocklistTransferInProgress = false,
+                        activeOverlay = BlockingOverlayState.None,
+                        statusBannerMessage = formatTransferErrorFallback(BlocklistTransferErrorReason.APPLY_FAILED),
+                        statusBannerRes = null,
+                        statusBannerTransfer = BlocklistTransferBanner.Error(BlocklistTransferErrorReason.APPLY_FAILED),
+                        statusBannerIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun publishTransferError(reason: BlocklistTransferErrorReason) {
+        _uiState.update {
+            it.copy(
+                isBlocklistTransferInProgress = false,
+                statusBannerMessage = formatTransferErrorFallback(reason),
+                statusBannerRes = null,
+                statusBannerTransfer = BlocklistTransferBanner.Error(reason),
+                statusBannerIsError = true,
+            )
+        }
+    }
+
+    private fun formatExportSuccessFallback(
+        rulesCount: Int,
+        trustedCount: Int,
+    ): String {
+        val rulesLabel = if (rulesCount == 1) "1 block rule" else "$rulesCount block rules"
+        val trustedLabel = if (trustedCount == 1) "1 trusted sender" else "$trustedCount trusted senders"
+        return "Exported $rulesLabel and $trustedLabel."
+    }
+
+    private fun formatImportSuccessFallback(result: BlocklistImportApplyResult): String {
+        val rulesLabel =
+            if (result.appliedRulesCount == 1) "1 block rule" else "${result.appliedRulesCount} block rules"
+        val trustedLabel =
+            if (result.appliedTrustedSendersCount == 1) {
+                "1 trusted sender"
+            } else {
+                "${result.appliedTrustedSendersCount} trusted senders"
+            }
+        val skippedParts =
+            buildList {
+                if (result.duplicateCount > 0) {
+                    add(if (result.duplicateCount == 1) "1 duplicate" else "${result.duplicateCount} duplicates")
+                }
+                if (result.skippedInvalidCount > 0) {
+                    add("${result.skippedInvalidCount} invalid skipped")
+                }
+            }
+        val verb =
+            if (result.mode == BlocklistImportMode.REPLACE) {
+                "Replaced blocklist with"
+            } else {
+                "Merged"
+            }
+        return if (skippedParts.isEmpty()) {
+            "$verb $rulesLabel and $trustedLabel."
+        } else {
+            "$verb $rulesLabel and $trustedLabel (${skippedParts.joinToString(", ")})."
+        }
+    }
+
+    private fun formatTransferErrorFallback(reason: BlocklistTransferErrorReason): String =
+        when (reason) {
+            BlocklistTransferErrorReason.EMPTY_FILE -> "The selected file is empty."
+            BlocklistTransferErrorReason.FILE_TOO_LARGE -> "The selected file is too large (maximum 2 MB)."
+            BlocklistTransferErrorReason.TOO_MANY_ROWS ->
+                "The selected file has too many entries to import at once."
+            BlocklistTransferErrorReason.UNSUPPORTED_SCHEMA_VERSION ->
+                "This blocklist file uses a newer format that this app version cannot read."
+            BlocklistTransferErrorReason.MALFORMED_JSON ->
+                "The selected JSON file is not a valid blocklist export."
+            BlocklistTransferErrorReason.UNREADABLE_STREAM ->
+                "Could not read the selected file. Please try again."
+            BlocklistTransferErrorReason.EXPORT_WRITE_FAILED ->
+                "Could not export blocklist. Please try again."
+            BlocklistTransferErrorReason.APPLY_FAILED ->
+                "Could not import blocklist. Your existing rules were not changed."
+        }
 
     private fun publishFilteredRules() {
         val filter = _uiState.value.effectiveFilterKind

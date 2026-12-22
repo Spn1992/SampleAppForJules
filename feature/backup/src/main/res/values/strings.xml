@@ -471,7 +471,13 @@
     <string name="backup_scope_custom_date_dialog_title">Custom date range</string>
     <string name="backup_scope_custom_date_start_label">Start date (YYYY-MM-DD)</string>
     <string name="backup_scope_custom_date_end_label">End date (YYYY-MM-DD)</string>
-    <string name="backup_scope_custom_date_hint">Leave either field blank for an open-ended range.</string>
+    <string name="backup_scope_custom_date_start_chip">Start: %1$s</string>
+    <string name="backup_scope_custom_date_end_chip">End: %1$s</string>
+    <string name="backup_scope_custom_date_clear_start">Clear start date</string>
+    <string name="backup_scope_custom_date_clear_end">Clear end date</string>
+    <string name="backup_scope_custom_date_hint">Clear either date for an open-ended range.</string>
+    <string name="backup_scope_custom_date_empty_hint">Pick a start date, an end date, or choose All time.</string>
+    <string name="backup_scope_custom_date_inverted_error">Start date must be on or before end date.</string>
     <string name="backup_scope_custom_date_invalid">Enter valid dates in YYYY-MM-DD format.</string>
     <string name="backup_scope_custom_date_apply">Apply</string>
     <string name="backup_scope_conversations_title">Conversations</string>
@@ -509,4 +515,48 @@
     <string name="backup_hub_content_filtered_suffix">Filtered</string>
     <string name="backup_schedule_retention_header">Schedule &amp; retention</string>
     <string name="backup_security_recovery_header">Encryption &amp; recovery</string>
+
+    <!-- Wave N137: On-demand verify, bounded run history, and stale-backup alerts -->
+    <string name="backup_notification_channel_name">Backup alerts</string>
+    <string name="backup_notification_channel_description">Notifications when a scheduled encrypted backup fails</string>
+    <string name="backup_notification_failure_title">Scheduled backup failed</string>
+    <string name="backup_notification_failure_permission_revoked">Backup folder access expired. Open Backup settings to re-authorize your folder.</string>
+    <string name="backup_notification_failure_folder_missing">Backup folder is not ready. Open Backup settings to choose your folder.</string>
+    <string name="backup_notification_failure_transient">Scheduled backup could not complete and will retry automatically.</string>
+
+    <string name="backup_stale_alert_permission_title">Backup folder access expired</string>
+    <string name="backup_stale_alert_permission_message">Re-authorize your backup folder so automatic and manual backups can continue.</string>
+    <string name="backup_stale_alert_scheduled_failed_title">Scheduled backup failed</string>
+    <string name="backup_stale_alert_scheduled_failed_fallback">Your last scheduled backup did not complete</string>
+    <string name="backup_stale_alert_scheduled_failed_reauthorize">%1$s. Re-authorize your backup folder to resume automatic backups.</string>
+    <string name="backup_stale_alert_scheduled_failed_backup_now">%1$s. Run a backup now to keep your messages protected.</string>
+    <string name="backup_stale_alert_overdue_title">Backup overdue</string>
+    <string name="backup_stale_alert_no_folder_message">Choose a backup folder to start your scheduled backups.</string>
+    <string name="backup_stale_alert_never_verified_message">No verified backup has been created yet for your scheduled backup.</string>
+    <string name="backup_stale_alert_overdue_message">Your latest verified backup is older than your scheduled interval. Back up now to stay protected.</string>
+    <string name="backup_stale_alert_action_reauthorize">Re-authorize folder</string>
+    <string name="backup_stale_alert_action_backup_now">Back up now</string>
+
+    <string name="backup_verify_latest_button">Verify Latest Backup</string>
+    <string name="backup_verify_latest_in_progress">Verifying…</string>
+    <string name="backup_verify_latest_success">Latest backup verified · %1$s (.psmsbak)</string>
+    <string name="backup_verify_latest_permission_error">Backup folder access expired. Choose the backup folder again to verify.</string>
+    <string name="backup_verify_latest_failed">Latest backup could not be verified. Run a new backup to ensure your messages are protected.</string>
+
+    <string name="backup_history_title">Recent Backup History</string>
+    <string name="backup_history_empty">No backup runs recorded yet.</string>
+    <string name="backup_history_expand_cd">Expand recent backup history</string>
+    <string name="backup_history_collapse_cd">Collapse recent backup history</string>
+    <plurals name="backup_history_count_summary">
+        <item quantity="one">%1$d recent run</item>
+        <item quantity="other">%1$d recent runs</item>
+    </plurals>
+    <string name="backup_history_trigger_manual">Manual</string>
+    <string name="backup_history_trigger_scheduled">Scheduled</string>
+    <string name="backup_history_trigger_verify">Verify</string>
+    <string name="backup_history_destination_saf">Local folder</string>
+    <string name="backup_history_destination_saf_and_drive">Local + Drive</string>
+    <string name="backup_history_outcome_success">Success</string>
+    <string name="backup_history_outcome_partial">Partial</string>
+    <string name="backup_history_outcome_failed">Failed</string>
 </resources>
