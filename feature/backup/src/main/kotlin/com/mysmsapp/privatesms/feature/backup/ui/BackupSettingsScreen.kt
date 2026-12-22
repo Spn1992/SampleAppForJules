@@ -161,8 +161,9 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupRunHistoryEntry
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunTrigger
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.ceil
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
@@ -3463,7 +3464,10 @@ private fun BackupRunHistoryRow(
     val outcomeColor = backupRunOutcomeColor(entry.outcome)
     val timestampLabel =
         remember(entry.timestampEpochMs, locale) {
-            SimpleDateFormat("MMM d, HH:mm", locale).format(Date(entry.timestampEpochMs))
+            Instant
+                .ofEpochMilli(entry.timestampEpochMs)
+                .atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("MMM d, HH:mm", locale))
         }
     val detailParts =
         buildList {
