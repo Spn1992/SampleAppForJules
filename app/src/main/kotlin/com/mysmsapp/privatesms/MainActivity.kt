@@ -3187,7 +3187,7 @@ class MainActivity : FragmentActivity() {
         super.onDestroy()
     }
 
-    private fun hydrateThreadDraftPreviews(
+    private suspend fun hydrateThreadDraftPreviews(
         threads: List<InboxThreadSummary>,
         draftsByThreadKey: Map<String, ThreadDraftSummary>,
     ): List<InboxThreadSummary> {
@@ -3211,23 +3211,12 @@ class MainActivity : FragmentActivity() {
         )
     }
 
-    private fun loadFallbackReplyDraftsByKey(): Map<String, String> =
+    private suspend fun loadFallbackReplyDraftsByKey(): Map<String, String> =
         runCatching {
-            val db = privateSmsDatabase.get().openHelper.readableDatabase
-            buildMap {
-                db
-                    .query(
-                        "SELECT metadata_key, metadata_value FROM app_metadata WHERE metadata_key LIKE 'reply_draft:%'",
-                    ).use { cursor ->
-                        while (cursor.moveToNext()) {
-                            val key = cursor.getString(0)
-                            val value = cursor.getString(1)
-                            if (!key.isNullOrBlank() && !value.isNullOrBlank()) {
-                                put(key, value)
-                            }
-                        }
-                    }
-            }
+            val rows = privateSmsDatabase.get().appMetadataDao().getByKeyPrefix("reply_draft:")
+            filterFallbackReplyDrafts(rows)
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }.getOrDefault(emptyMap())
 
     private suspend fun autoUnarchiveThreadsWithNewActivity(archivedThreads: List<InboxThreadSummary>) {

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,11 +17,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -128,9 +130,8 @@ private fun ComposeSendSimPickerOptionRow(
         )
     val slotBadge = stringResource(R.string.compose_send_sim_picker_slot_badge, sim.slotNumber)
     val carrierText = sim.carrierName.ifBlank { sim.displayName }.trim()
-    val optionCd = stringResource(R.string.compose_send_sim_picker_option_cd, sim.chipLabel)
+    val optionActionLabel = stringResource(R.string.compose_send_sim_picker_option_cd, sim.chipLabel)
     Surface(
-        onClick = onClick,
         shape = MaterialTheme.shapes.medium,
         color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, simColors.borderColor),
@@ -138,8 +139,12 @@ private fun ComposeSendSimPickerOptionRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .testTag(ComposeTestTags.sendSimPickerOption(sim.subscriptionId))
-                .semantics { contentDescription = optionCd },
+                .clip(MaterialTheme.shapes.medium)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = optionActionLabel,
+                    onClick = onClick,
+                ).testTag(ComposeTestTags.sendSimPickerOption(sim.subscriptionId)),
     ) {
         Row(
             modifier =

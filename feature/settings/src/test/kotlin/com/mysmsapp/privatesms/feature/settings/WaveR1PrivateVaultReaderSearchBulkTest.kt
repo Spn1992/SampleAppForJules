@@ -1,15 +1,20 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -21,6 +26,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w411dp-h891dp-xxhdpi")
@@ -142,6 +153,87 @@ class WaveR1PrivateVaultReaderSearchBulkTest {
         composeRule.onNodeWithTag("private_vault_reader_sheet").assertDoesNotExist()
         composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
         assertTrue(interactionCount > 0)
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w411dp-h891dp-xxhdpi")
+    fun privateVaultMessageReaderSheet_formatsMetadataWith12HourAnd24HourTime() {
+        val originalTimeZone = TimeZone.getDefault()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val originalTime1224 = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
+        val utc = ZoneId.of("UTC")
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val zoned = ZonedDateTime.of(2026, 5, 15, 14, 5, 0, 0, utc)
+            val item = smsVaultItem.copy(timestampMillis = zoned.toInstant().toEpochMilli())
+            val content = buildFakeVaultReaderContent(item)
+            var recomposeTick by mutableStateOf(0)
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "12")
+
+            composeRule.setContent {
+                key(recomposeTick) {
+                    MySmsTheme {
+                        PrivateVaultMessageReaderSheet(
+                            item = item,
+                            content = content,
+                            isLoading = false,
+                            onDismiss = {},
+                            onUnvault = {},
+                            onMoveToTrash = {},
+                        )
+                    }
+                }
+            }
+
+            composeRule.waitForIdle()
+            val expectedUsDate = zoned.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.US))
+            val expectedUs12h = zoned.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+            composeRule.onNodeWithTag("vault_reader_metadata").assertTextEquals("SMS • +15551112222 • $expectedUsDate • $expectedUs12h")
+
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+            recomposeTick += 1
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("vault_reader_metadata").assertTextEquals("SMS • +15551112222 • $expectedUsDate • 14:05")
+        } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalTime1224)
+            TimeZone.setDefault(originalTimeZone)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "fr-rFR-w411dp-h891dp-xxhdpi")
+    fun privateVaultMessageReaderSheet_formatsLocalizedMediumDateInFrenchLocale() {
+        val originalTimeZone = TimeZone.getDefault()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val originalTime1224 = Settings.System.getString(context.contentResolver, Settings.System.TIME_12_24)
+        val utc = ZoneId.of("UTC")
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val zoned = ZonedDateTime.of(2026, 5, 15, 14, 5, 0, 0, utc)
+            val item = smsVaultItem.copy(timestampMillis = zoned.toInstant().toEpochMilli())
+            val content = buildFakeVaultReaderContent(item)
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
+
+            composeRule.setContent {
+                MySmsTheme {
+                    PrivateVaultMessageReaderSheet(
+                        item = item,
+                        content = content,
+                        isLoading = false,
+                        onDismiss = {},
+                        onUnvault = {},
+                        onMoveToTrash = {},
+                    )
+                }
+            }
+
+            composeRule.waitForIdle()
+            val expectedFrDate = zoned.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.FRANCE))
+            composeRule.onNodeWithTag("vault_reader_metadata").assertTextEquals("SMS • +15551112222 • $expectedFrDate • 14:05")
+        } finally {
+            Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, originalTime1224)
+            TimeZone.setDefault(originalTimeZone)
+        }
     }
 
     private fun buildFakeVaultReaderContent(item: MessageMetaRecord): VaultArchivedMessageContent =

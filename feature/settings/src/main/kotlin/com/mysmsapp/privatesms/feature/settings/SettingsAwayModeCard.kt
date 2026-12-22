@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -44,8 +45,31 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
-import java.text.DateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+private val AWAY_MODE_EXPIRY_DATE_TIME_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+private fun formatAwayModeExpiryTimestamp(
+    expiresAtEpochMillis: Long,
+    locale: Locale = Locale.getDefault(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
+    val formatter =
+        AWAY_MODE_EXPIRY_DATE_TIME_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+            DateTimeFormatter
+                .ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.SHORT)
+                .withLocale(targetLocale)
+        }
+    return Instant
+        .ofEpochMilli(expiresAtEpochMillis)
+        .atZone(zoneId)
+        .format(formatter)
+}
 
 object AwayModeTestTags {
     const val CARD = "settings_away_mode_card"
@@ -370,9 +394,10 @@ private fun AwayModeExpirySection(
             )
         }
         if (expiresAtEpochMillis != null) {
+            val locale = LocalLocale.current.platformLocale
             val formattedTime =
-                remember(expiresAtEpochMillis) {
-                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(expiresAtEpochMillis))
+                remember(expiresAtEpochMillis, locale) {
+                    formatAwayModeExpiryTimestamp(expiresAtEpochMillis, locale)
                 }
             Row(
                 modifier = Modifier.fillMaxWidth(),

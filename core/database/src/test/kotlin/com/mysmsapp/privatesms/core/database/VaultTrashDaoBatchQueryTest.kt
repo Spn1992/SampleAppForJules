@@ -162,6 +162,83 @@ class VaultTrashDaoBatchQueryTest {
         }
 
     @Test
+    fun getNonVaultTrashedMessageMetasPage_paginatesOnlyNonVaultTrashRows() =
+        runTest {
+            val providerId =
+                insertSimpleMeta(
+                    threadId = 100L,
+                    protocol = MessageProtocol.SMS,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    providerMessageId = 100L,
+                )
+            val vaultId =
+                insertSimpleMeta(
+                    threadId = 200L,
+                    protocol = MessageProtocol.SMS,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                )
+            val vaultTrashId =
+                insertSimpleMeta(
+                    threadId = 300L,
+                    protocol = MessageProtocol.SMS,
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    originBeforeTrash = MessageStorageState.VAULT_OWNED,
+                )
+            val nullOriginTrashId =
+                insertSimpleMeta(
+                    threadId = 400L,
+                    protocol = MessageProtocol.SMS,
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    originBeforeTrash = null,
+                )
+            val providerTrashId =
+                insertSimpleMeta(
+                    threadId = 500L,
+                    protocol = MessageProtocol.MMS,
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
+                )
+
+            val collected = mutableListOf<Long>()
+            var cursor = 0L
+            while (true) {
+                val page = dao.getNonVaultTrashedMessageMetasPage(afterMessageMetaId = cursor, limit = 1)
+                if (page.isEmpty()) break
+                collected += page.map { it.messageMetaId }
+                cursor = page.last().messageMetaId
+            }
+
+            assertEquals(listOf(nullOriginTrashId, providerTrashId), collected)
+            assertTrue(providerId !in collected)
+            assertTrue(vaultId !in collected)
+            assertTrue(vaultTrashId !in collected)
+        }
+
+    private suspend fun insertSimpleMeta(
+        threadId: Long,
+        protocol: MessageProtocol,
+        storageState: MessageStorageState,
+        originBeforeTrash: MessageStorageState? = null,
+        providerMessageId: Long? = null,
+    ): Long =
+        dao.insertMessageMeta(
+            MessageMetaEntity(
+                threadId = threadId,
+                address = "+919800000$threadId",
+                protocol = protocol,
+                providerMessageId = providerMessageId,
+                storageState = storageState,
+                originBeforeTrash = originBeforeTrash,
+                timestampMillis = 1_750_000_000_000L + threadId,
+                isRead = true,
+                displayTitle = "Thread $threadId",
+                previewSummary = "Thread $threadId",
+                createdAtMillis = 1_750_000_000_000L + threadId,
+                updatedAtMillis = 1_750_000_000_000L + threadId,
+            ),
+        )
+
+    @Test
     fun findExistingProviderMessageIds_handlesEmptyProtocolIsolationMixedMatchesAndOver500Ids() =
         runTest {
             assertTrue(dao.findExistingProviderMessageIds(MessageProtocol.SMS, emptyList()).isEmpty())

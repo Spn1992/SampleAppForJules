@@ -19,6 +19,11 @@ import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -819,6 +824,156 @@ class TelephonySyncReconcilerBatchingTest {
                 "Expected batched duration (${afterElapsedNanos / 1_000_000}ms) < unbatched (${beforeElapsedNanos / 1_000_000}ms)",
                 afterElapsedNanos < beforeElapsedNanos,
             )
+        }
+
+    @Test
+    fun `single-row SMS and MMS reconciliation evicts idle per-row mutexes after 1000 distinct rows`() =
+        runTest {
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+
+            var totalImported = 0
+            for (i in 1..500) {
+                val smsId = provider.seedSms(address = "+91987700${i % 1000}", body = "SMS #$i", subId = 1)
+                totalImported +=
+                    reconciler
+                        .reconcileWithProvider(triggeredUri = "content://sms/$smsId", includeHiddenCounts = false)
+                        .importedProviderMessages
+            }
+            for (i in 1..500) {
+                val mmsId = seedSingleMms(address = "+91987800${i % 1000}", subject = "MMS #$i", text = "Body #$i")
+                totalImported +=
+                    reconciler
+                        .reconcileWithProvider(triggeredUri = "content://mms/$mmsId", includeHiddenCounts = false)
+                        .importedProviderMessages
+            }
+
+            assertEquals(1_000, totalImported)
+            assertEquals(0, reconciler.activePerRowLockCount())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `concurrent single-row reconciliations for same row serialize cleanly and evict lock after last waiter`() =
+        runTest {
+            val smsId = provider.seedSms(address = "+919879000001", body = "Contended SMS", subId = 1)
+            val firstEntered = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            val findCalls = AtomicInteger(0)
+            val activeInCritical = AtomicInteger(0)
+            val maxConcurrent = AtomicInteger(0)
+
+            val gatedDao =
+                object : VaultTrashDao by countingDao {
+                    override suspend fun findByProviderMessage(
+                        protocol: MessageProtocol,
+                        providerMessageId: Long,
+                    ): MessageMetaEntity? {
+                        val callIndex = findCalls.incrementAndGet()
+                        val current = activeInCritical.incrementAndGet()
+                        maxConcurrent.accumulateAndGet(current, ::maxOf)
+                        return try {
+                            if (callIndex == 1) {
+                                firstEntered.complete(Unit)
+                                releaseFirst.await()
+                            }
+                            countingDao.findByProviderMessage(protocol, providerMessageId)
+                        } finally {
+                            activeInCritical.decrementAndGet()
+                        }
+                    }
+                }
+
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = gatedDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+
+            val first = launch { reconciler.reconcileWithProvider("content://sms/$smsId", includeHiddenCounts = false) }
+            runCurrent()
+            assertTrue(firstEntered.isCompleted)
+            assertEquals(1, reconciler.activePerRowLockCount())
+
+            val second = launch { reconciler.reconcileWithProvider("content://sms/$smsId", includeHiddenCounts = false) }
+            runCurrent()
+            assertEquals(1, reconciler.activePerRowLockCount())
+            assertEquals(1, findCalls.get())
+
+            releaseFirst.complete(Unit)
+            first.join()
+            second.join()
+
+            assertEquals(1, maxConcurrent.get())
+            assertEquals(2, findCalls.get())
+            assertEquals(0, reconciler.activePerRowLockCount())
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `single-row reconciliation evicts per-row mutex on exception and coroutine cancellation`() =
+        runTest {
+            val failingSmsId = provider.seedSms(address = "+919879000002", body = "Failing SMS", subId = 1)
+            val cancelledSmsId = provider.seedSms(address = "+919879000003", body = "Cancelled SMS", subId = 1)
+            val holderEntered = CompletableDeferred<Unit>()
+            val neverComplete = CompletableDeferred<Unit>()
+
+            val faultInjectingDao =
+                object : VaultTrashDao by countingDao {
+                    override suspend fun findByProviderMessage(
+                        protocol: MessageProtocol,
+                        providerMessageId: Long,
+                    ): MessageMetaEntity? {
+                        if (providerMessageId == failingSmsId) {
+                            throw IllegalStateException("Simulated lookup failure")
+                        }
+                        if (providerMessageId == cancelledSmsId) {
+                            holderEntered.complete(Unit)
+                            neverComplete.await()
+                        }
+                        return countingDao.findByProviderMessage(protocol, providerMessageId)
+                    }
+                }
+
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = faultInjectingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+
+            try {
+                reconciler.reconcileWithProvider("content://sms/$failingSmsId", includeHiddenCounts = false)
+                fail("Expected IllegalStateException to propagate")
+            } catch (_: IllegalStateException) {
+                // Expected exception path
+            }
+            assertEquals(0, reconciler.activePerRowLockCount())
+
+            val holder =
+                launch { reconciler.reconcileWithProvider("content://sms/$cancelledSmsId", includeHiddenCounts = false) }
+            runCurrent()
+            assertTrue(holderEntered.isCompleted)
+            assertEquals(1, reconciler.activePerRowLockCount())
+
+            val waiter =
+                launch { reconciler.reconcileWithProvider("content://sms/$cancelledSmsId", includeHiddenCounts = false) }
+            runCurrent()
+            assertEquals(1, reconciler.activePerRowLockCount())
+
+            waiter.cancelAndJoin()
+            assertEquals(1, reconciler.activePerRowLockCount())
+
+            holder.cancelAndJoin()
+            assertEquals(0, reconciler.activePerRowLockCount())
         }
 
     private suspend fun seedHiddenRows(count: Int) {

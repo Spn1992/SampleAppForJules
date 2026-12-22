@@ -51,9 +51,14 @@ class TelephonySyncReconciler(
     private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
     private val collectionWatermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
 ) {
+    private class RefCountedMutex {
+        val mutex = Mutex()
+        var refCount = 0
+    }
+
     private val collectionSyncMutex = Mutex()
     private val contactRefreshMutex = Mutex()
-    private val perRowMutexes = ConcurrentHashMap<String, Mutex>()
+    private val perRowMutexes = HashMap<String, RefCountedMutex>()
     private var lastRefreshedContactsPermission: Boolean? = null
     private var lastRefreshedContactsGeneration: Long = -1L
     private var hasHydratedBaseline: Boolean = false
@@ -66,10 +71,31 @@ class TelephonySyncReconciler(
     private var lastDeletionVerificationAtMillis: Long = Long.MIN_VALUE
     private val simMetadataHelper = SimMetadataBackfillHelper(activeSimProvider = activeSimProvider)
 
-    private fun perRowMutex(
+    internal fun activePerRowLockCount(): Int = synchronized(perRowMutexes) { perRowMutexes.size }
+
+    private suspend fun <T> withPerRowLock(
         protocol: MessageProtocol,
         providerId: Long,
-    ): Mutex = perRowMutexes.computeIfAbsent("${protocol.name}:$providerId") { Mutex() }
+        block: suspend () -> T,
+    ): T {
+        val key = "${protocol.name}:$providerId"
+        val entry =
+            synchronized(perRowMutexes) {
+                perRowMutexes.getOrPut(key) { RefCountedMutex() }.also { it.refCount++ }
+            }
+        return try {
+            entry.mutex.withLock {
+                block()
+            }
+        } finally {
+            synchronized(perRowMutexes) {
+                entry.refCount--
+                if (entry.refCount <= 0) {
+                    perRowMutexes.remove(key, entry)
+                }
+            }
+        }
+    }
 
     suspend fun refreshContactDisplayTitlesIfNeeded(force: Boolean = false): Int {
         val dispatcher = ioDispatcher
@@ -454,14 +480,13 @@ class TelephonySyncReconciler(
     ): SingleRowOutcome {
         val sms = providerGateway.readSmsEnvelope(providerId)
         val displayTitle = sms?.let { resolveSmsDisplayTitle(it.address) }
-        val rowLock = perRowMutex(MessageProtocol.SMS, providerId)
-        return rowLock.withLock {
+        return withPerRowLock(MessageProtocol.SMS, providerId) {
             val existingMeta = dao.findByProviderMessage(MessageProtocol.SMS, providerId)
             if (existingMeta != null && existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
-                return@withLock SingleRowOutcome()
+                return@withPerRowLock SingleRowOutcome()
             }
             if (sms == null) {
-                return@withLock pruneExistingMetaIfPresent(existingMeta)
+                return@withPerRowLock pruneExistingMetaIfPresent(existingMeta)
             }
             if (existingMeta == null) {
                 val resolvedTitle = displayTitle ?: sms.address.trim().ifEmpty { "Unknown sender" }
@@ -470,7 +495,7 @@ class TelephonySyncReconciler(
                 if (!shouldAutoVault) {
                     trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
                 }
-                return@withLock SingleRowOutcome(
+                return@withPerRowLock SingleRowOutcome(
                     imported = 1,
                     autoVaulted = if (shouldAutoVault) 1 else 0,
                     pendingAutoVaultId = if (shouldAutoVault) insertedId else null,
@@ -515,14 +540,13 @@ class TelephonySyncReconciler(
     ): SingleRowOutcome {
         val mms = providerGateway.readMmsRecord(providerId)
         val parsed = mms?.let { buildMmsMetaFields(it) }
-        val rowLock = perRowMutex(MessageProtocol.MMS, providerId)
-        return rowLock.withLock {
+        return withPerRowLock(MessageProtocol.MMS, providerId) {
             val existingMeta = dao.findByProviderMessage(MessageProtocol.MMS, providerId)
             if (existingMeta != null && existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
-                return@withLock SingleRowOutcome()
+                return@withPerRowLock SingleRowOutcome()
             }
             if (mms == null || parsed == null) {
-                return@withLock pruneExistingMetaIfPresent(existingMeta)
+                return@withPerRowLock pruneExistingMetaIfPresent(existingMeta)
             }
             if (existingMeta == null) {
                 val (insertedId, shouldAutoVault) =
@@ -530,7 +554,7 @@ class TelephonySyncReconciler(
                 if (!shouldAutoVault) {
                     trackedMmsMetaByProviderId[mms.pdu.originalPduId] = insertedId
                 }
-                return@withLock SingleRowOutcome(
+                return@withPerRowLock SingleRowOutcome(
                     imported = 1,
                     autoVaulted = if (shouldAutoVault) 1 else 0,
                     pendingAutoVaultId = if (shouldAutoVault) insertedId else null,
