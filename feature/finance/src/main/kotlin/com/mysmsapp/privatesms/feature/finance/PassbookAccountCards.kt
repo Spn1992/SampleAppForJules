@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,13 +56,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.CreditCardUtilizationCalculator
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
-import java.math.BigDecimal
-import java.math.RoundingMode
 
 object PassbookAccountCardsTestTags {
     const val MANAGE_ACCOUNTS_BUTTON = "passbook_manage_accounts_button"
@@ -89,7 +89,15 @@ object PassbookAccountCardsTestTags {
 
     fun accountCardSettingsButton(accountId: String): String = "passbook_account_card_settings_$accountId"
 
+    fun accountCardConfigSummary(accountId: String): String = "passbook_account_card_config_summary_$accountId"
+
     fun accountTotalLimitInput(accountId: String): String = "passbook_account_total_limit_input_$accountId"
+
+    fun accountTotalLimitError(accountId: String): String = "passbook_account_total_limit_error_$accountId"
+
+    fun accountTotalLimitRevealButton(accountId: String): String = "passbook_account_total_limit_reveal_$accountId"
+
+    fun accountTotalLimitPrivacyHint(accountId: String): String = "passbook_account_total_limit_privacy_hint_$accountId"
 
     fun accountBillingCycleInput(accountId: String): String = "passbook_account_billing_cycle_input_$accountId"
 
@@ -920,6 +928,7 @@ internal fun PassbookManageAccountsSheet(
     visibleAccounts: List<FinancialAccountRef>,
     hiddenAccounts: List<FinancialAccountRef>,
     accountNicknames: Map<String, String> = emptyMap(),
+    hideBalances: Boolean = false,
     onSetAccountHidden: (String, Boolean) -> Unit,
     onRestoreAllHiddenAccounts: () -> Unit,
     onSetAccountNickname: (String, String) -> Unit = { _, _ -> },
@@ -934,11 +943,20 @@ internal fun PassbookManageAccountsSheet(
     var editingAccountId by remember { mutableStateOf<String?>(null) }
     var nicknameDraft by remember { mutableStateOf("") }
     var editingCardConfigAccountId by remember { mutableStateOf<String?>(null) }
-    var totalLimitDraft by remember { mutableStateOf("") }
+    var cardConfigEditSession by remember { mutableIntStateOf(0) }
     var billingCycleDayDraft by remember { mutableStateOf("") }
     var totalLimitInvalid by remember { mutableStateOf(false) }
     var billingCycleDayInvalid by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val editingCardAccount = editingCardConfigAccountId?.let { accountsById[it] }
+    val totalLimitState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = editingCardAccount?.totalCreditLimitPaise?.takeIf { it > 0L },
+            hideBalances = hideBalances,
+            editingCardConfigAccountId,
+            cardConfigEditSession,
+        )
 
     val hasUnsavedNicknameEdit =
         editingAccountId?.let { activeId ->
@@ -947,9 +965,8 @@ internal fun PassbookManageAccountsSheet(
     val hasUnsavedCardConfigEdit =
         editingCardConfigAccountId?.let { activeId ->
             val current = accountsById[activeId]
-            val initialLimit = formatLimitPaiseForEdit(current?.totalCreditLimitPaise)
             val initialCycle = current?.billingCycleDay?.toString().orEmpty()
-            totalLimitDraft.trim() != initialLimit || billingCycleDayDraft.trim() != initialCycle
+            totalLimitState.isDirty || billingCycleDayDraft.trim() != initialCycle
         } == true
 
     val requestDismiss: () -> Unit = {
@@ -965,9 +982,11 @@ internal fun PassbookManageAccountsSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp)
-                    .verticalScroll(rememberScrollState())
                     .testTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -994,11 +1013,12 @@ internal fun PassbookManageAccountsSheet(
                     account = account,
                     displayLabel = resolveAccountDisplayName(account, accountNicknames),
                     hasCustomNickname = currentNickname.isNotBlank(),
+                    hideBalances = hideBalances,
                     isHidden = isHidden,
                     isEditing = isEditing,
                     nicknameDraft = if (isEditing) nicknameDraft else "",
                     isEditingCardConfig = isEditingCardConfig,
-                    totalLimitDraft = if (isEditingCardConfig) totalLimitDraft else "",
+                    totalLimitState = if (isEditingCardConfig) totalLimitState else null,
                     billingCycleDayDraft = if (isEditingCardConfig) billingCycleDayDraft else "",
                     totalLimitInvalid = isEditingCardConfig && totalLimitInvalid,
                     billingCycleDayInvalid = isEditingCardConfig && billingCycleDayInvalid,
@@ -1021,39 +1041,38 @@ internal fun PassbookManageAccountsSheet(
                     onStartEditCardConfig = {
                         editingAccountId = null
                         editingCardConfigAccountId = account.accountId
-                        totalLimitDraft = formatLimitPaiseForEdit(account.totalCreditLimitPaise)
+                        cardConfigEditSession++
                         billingCycleDayDraft = account.billingCycleDay?.toString().orEmpty()
                         totalLimitInvalid = false
                         billingCycleDayInvalid = false
                     },
-                    onTotalLimitDraftChange = {
-                        totalLimitDraft = it
-                        totalLimitInvalid = false
-                    },
+                    onClearTotalLimitError = { totalLimitInvalid = false },
                     onBillingCycleDayDraftChange = {
                         billingCycleDayDraft = it
                         billingCycleDayInvalid = false
                     },
                     onSaveCardConfig = {
-                        val parsedLimit = parseOptionalRupeesToPaise(totalLimitDraft)
+                        val resolvedLimit = totalLimitState.resolveOptionalPaise()
                         val parsedCycle = parseOptionalBillingCycleDay(billingCycleDayDraft)
-                        totalLimitInvalid = !parsedLimit.isValid
+                        totalLimitInvalid = resolvedLimit is PassbookOptionalAmountResolution.Invalid
                         billingCycleDayInvalid = !parsedCycle.isValid
-                        if (parsedLimit.isValid && parsedCycle.isValid) {
-                            onSetCreditCardConfig(account.accountId, parsedLimit.value, parsedCycle.value)
+                        if (resolvedLimit is PassbookOptionalAmountResolution.Valid && parsedCycle.isValid) {
+                            onSetCreditCardConfig(account.accountId, resolvedLimit.paise, parsedCycle.value)
                             editingCardConfigAccountId = null
+                            cardConfigEditSession++
                         }
                     },
                     onClearCardConfig = {
                         onSetCreditCardConfig(account.accountId, null, null)
-                        totalLimitDraft = ""
                         billingCycleDayDraft = ""
                         totalLimitInvalid = false
                         billingCycleDayInvalid = false
                         editingCardConfigAccountId = null
+                        cardConfigEditSession++
                     },
                     onCancelCardConfigEdit = {
                         editingCardConfigAccountId = null
+                        cardConfigEditSession++
                         totalLimitInvalid = false
                         billingCycleDayInvalid = false
                     },
@@ -1106,11 +1125,12 @@ private fun ManageAccountRow(
     account: FinancialAccountRef,
     displayLabel: String,
     hasCustomNickname: Boolean,
+    hideBalances: Boolean,
     isHidden: Boolean,
     isEditing: Boolean,
     nicknameDraft: String,
     isEditingCardConfig: Boolean,
-    totalLimitDraft: String,
+    totalLimitState: PassbookPrivacyAmountState?,
     billingCycleDayDraft: String,
     totalLimitInvalid: Boolean,
     billingCycleDayInvalid: Boolean,
@@ -1120,26 +1140,39 @@ private fun ManageAccountRow(
     onClearNickname: () -> Unit,
     onCancelEdit: () -> Unit,
     onStartEditCardConfig: () -> Unit,
-    onTotalLimitDraftChange: (String) -> Unit,
+    onClearTotalLimitError: () -> Unit,
     onBillingCycleDayDraftChange: (String) -> Unit,
     onSaveCardConfig: () -> Unit,
     onClearCardConfig: () -> Unit,
     onCancelCardConfigEdit: () -> Unit,
     onToggleHidden: () -> Unit,
 ) {
-    val cardConfigSummary =
+    val limitDisplay =
         if (account.accountKind.isCreditCard) {
-            val limit = account.totalCreditLimitPaise?.let { InrCurrencyFormatter.formatAmount(it) }
-            val cycleDay = account.billingCycleDay
-            when {
-                limit != null && cycleDay != null ->
-                    stringResource(R.string.passbook_accounts_card_config_summary, limit, cycleDay)
-                limit != null -> stringResource(R.string.passbook_accounts_card_limit_only_summary, limit)
-                cycleDay != null -> stringResource(R.string.passbook_accounts_card_cycle_only_summary, cycleDay)
-                else -> null
-            }
+            account.totalCreditLimitPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
         } else {
             null
+        }
+    val cycleDay = if (account.accountKind.isCreditCard) account.billingCycleDay else null
+    val cardConfigVisualSummary =
+        when {
+            limitDisplay != null && cycleDay != null ->
+                stringResource(R.string.passbook_accounts_card_config_summary, limitDisplay.visualText, cycleDay)
+            limitDisplay != null ->
+                stringResource(R.string.passbook_accounts_card_limit_only_summary, limitDisplay.visualText)
+            cycleDay != null ->
+                stringResource(R.string.passbook_accounts_card_cycle_only_summary, cycleDay)
+            else -> null
+        }
+    val cardConfigSpokenSummary =
+        when {
+            limitDisplay != null && cycleDay != null ->
+                stringResource(R.string.passbook_accounts_card_config_summary, limitDisplay.spokenText, cycleDay)
+            limitDisplay != null ->
+                stringResource(R.string.passbook_accounts_card_limit_only_summary, limitDisplay.spokenText)
+            cycleDay != null ->
+                stringResource(R.string.passbook_accounts_card_cycle_only_summary, cycleDay)
+            else -> null
         }
 
     Column(
@@ -1168,11 +1201,14 @@ private fun ManageAccountRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (cardConfigSummary != null) {
-                    Text(
-                        text = cardConfigSummary,
+                if (cardConfigVisualSummary != null && cardConfigSpokenSummary != null) {
+                    PassbookMaskedText(
+                        visualText = cardConfigVisualSummary,
+                        spokenText = cardConfigSpokenSummary,
+                        isMasked = hideBalances && limitDisplay != null,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag(PassbookAccountCardsTestTags.accountCardConfigSummary(account.accountId)),
                     )
                 }
                 Text(
@@ -1249,15 +1285,15 @@ private fun ManageAccountRow(
                 onCancelEdit = onCancelEdit,
             )
         }
-        if (isEditingCardConfig) {
+        if (isEditingCardConfig && totalLimitState != null) {
             CreditCardSettingsEditorRow(
                 accountId = account.accountId,
-                totalLimitDraft = totalLimitDraft,
+                totalLimitState = totalLimitState,
                 billingCycleDayDraft = billingCycleDayDraft,
                 totalLimitInvalid = totalLimitInvalid,
                 billingCycleDayInvalid = billingCycleDayInvalid,
                 hasExistingConfig = account.totalCreditLimitPaise != null || account.billingCycleDay != null,
-                onTotalLimitDraftChange = onTotalLimitDraftChange,
+                onClearTotalLimitError = onClearTotalLimitError,
                 onBillingCycleDayDraftChange = onBillingCycleDayDraftChange,
                 onSaveCardConfig = onSaveCardConfig,
                 onClearCardConfig = onClearCardConfig,
@@ -1271,12 +1307,12 @@ private fun ManageAccountRow(
 @Composable
 private fun CreditCardSettingsEditorRow(
     accountId: String,
-    totalLimitDraft: String,
+    totalLimitState: PassbookPrivacyAmountState,
     billingCycleDayDraft: String,
     totalLimitInvalid: Boolean,
     billingCycleDayInvalid: Boolean,
     hasExistingConfig: Boolean,
-    onTotalLimitDraftChange: (String) -> Unit,
+    onClearTotalLimitError: () -> Unit,
     onBillingCycleDayDraftChange: (String) -> Unit,
     onSaveCardConfig: () -> Unit,
     onClearCardConfig: () -> Unit,
@@ -1286,24 +1322,25 @@ private fun CreditCardSettingsEditorRow(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PrivateSmsLabeledTextField(
-            value = totalLimitDraft,
-            onValueChange = onTotalLimitDraftChange,
+        PassbookPrivacyAmountField(
+            state = totalLimitState,
             label = stringResource(R.string.passbook_accounts_total_limit_label),
             placeholder = stringResource(R.string.passbook_accounts_total_limit_placeholder),
-            singleLine = true,
-            isError = totalLimitInvalid,
-            supportingText =
+            privacyHint = stringResource(R.string.passbook_accounts_total_limit_privacy_preserved_hint),
+            revealContentDescription = stringResource(R.string.passbook_accounts_total_limit_privacy_reveal_cd),
+            hideContentDescription = stringResource(R.string.passbook_accounts_total_limit_privacy_hide_cd),
+            errorMessage =
                 if (totalLimitInvalid) {
                     stringResource(R.string.passbook_accounts_total_limit_error)
                 } else {
                     null
                 },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .testTag(PassbookAccountCardsTestTags.accountTotalLimitInput(accountId)),
+            onUserValueChange = onClearTotalLimitError,
+            inputTestTag = PassbookAccountCardsTestTags.accountTotalLimitInput(accountId),
+            errorTestTag = PassbookAccountCardsTestTags.accountTotalLimitError(accountId),
+            revealButtonTestTag = PassbookAccountCardsTestTags.accountTotalLimitRevealButton(accountId),
+            hintTestTag = PassbookAccountCardsTestTags.accountTotalLimitPrivacyHint(accountId),
+            modifier = Modifier.fillMaxWidth(),
         )
         PrivateSmsLabeledTextField(
             value = billingCycleDayDraft,
@@ -1363,33 +1400,6 @@ private data class ParsedOptionalField<T>(
     val isValid: Boolean,
     val value: T?,
 )
-
-private fun formatLimitPaiseForEdit(paise: Long?): String {
-    if (paise == null || paise <= 0L) return ""
-    val rupees = BigDecimal.valueOf(paise).movePointLeft(2).stripTrailingZeros()
-    return rupees.toPlainString()
-}
-
-private fun parseOptionalRupeesToPaise(raw: String): ParsedOptionalField<Long> {
-    val trimmed = raw.trim().replace(",", "")
-    if (trimmed.isEmpty()) return ParsedOptionalField(isValid = true, value = null)
-    return try {
-        val paise =
-            BigDecimal(trimmed)
-                .movePointRight(2)
-                .setScale(0, RoundingMode.HALF_UP)
-                .longValueExact()
-        if (paise > 0L) {
-            ParsedOptionalField(isValid = true, value = paise)
-        } else {
-            ParsedOptionalField(isValid = false, value = null)
-        }
-    } catch (_: NumberFormatException) {
-        ParsedOptionalField(isValid = false, value = null)
-    } catch (_: ArithmeticException) {
-        ParsedOptionalField(isValid = false, value = null)
-    }
-}
 
 private fun parseOptionalBillingCycleDay(raw: String): ParsedOptionalField<Int> {
     val trimmed = raw.trim()

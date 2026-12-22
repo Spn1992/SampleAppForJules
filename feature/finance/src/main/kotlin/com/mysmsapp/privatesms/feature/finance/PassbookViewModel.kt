@@ -2569,6 +2569,53 @@ class PassbookViewModel(
         localMetadataStore.setAccountNickname(accountId = accountId, nickname = nickname)
     }
 
+    fun setAccountCreditCardConfig(
+        accountId: String,
+        totalCreditLimitPaise: Long?,
+        billingCycleDay: Int?,
+    ) {
+        val normalizedLimit = totalCreditLimitPaise?.takeIf { it > 0L }
+        val normalizedCycleDay =
+            billingCycleDay?.takeIf {
+                it in FinancialAccountRef.MIN_BILLING_CYCLE_DAY..FinancialAccountRef.MAX_BILLING_CYCLE_DAY
+            }
+        val repo = repository
+        if (repo != null) {
+            viewModelScope.launch {
+                withContext(ioDispatcher) {
+                    repo.updateAccountCreditCardConfig(
+                        accountId = accountId,
+                        totalCreditLimitPaise = normalizedLimit,
+                        billingCycleDay = normalizedCycleDay,
+                    )
+                }
+            }
+            return
+        }
+        viewModelScope.launch(defaultDispatcher) {
+            val currentBase = baseSummaryFlow.value
+            val updatedAccounts =
+                currentBase.summary.accounts.map { account ->
+                    if (account.accountId == accountId) {
+                        account.copy(
+                            totalCreditLimitPaise = normalizedLimit,
+                            billingCycleDay = normalizedCycleDay,
+                        )
+                    } else {
+                        account
+                    }
+                }
+            if (updatedAccounts != currentBase.summary.accounts) {
+                publishBaseSummaryWithLocalAdjustments(
+                    baseSummary = currentBase.summary.copy(accounts = updatedAccounts),
+                    referenceTimeMillis = currentBase.referenceTimeMillis,
+                    monthLabelOverride = currentBase.monthLabelOverride,
+                    overrides = currentBase.overrides,
+                )
+            }
+        }
+    }
+
     fun linkRefund(
         refundTransactionId: String,
         debitTransactionId: String,

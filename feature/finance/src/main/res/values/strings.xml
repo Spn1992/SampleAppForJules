@@ -207,6 +207,9 @@
     <string name="passbook_accounts_total_limit_label">Total credit limit (₹)</string>
     <string name="passbook_accounts_total_limit_placeholder">e.g. 150000</string>
     <string name="passbook_accounts_total_limit_error">Enter a valid positive limit in rupees, or leave blank.</string>
+    <string name="passbook_accounts_total_limit_privacy_reveal_cd">Reveal hidden credit limit</string>
+    <string name="passbook_accounts_total_limit_privacy_hide_cd">Hide saved credit limit</string>
+    <string name="passbook_accounts_total_limit_privacy_preserved_hint">Saved credit limit hidden. Leave blank to keep existing limit.</string>
     <string name="passbook_accounts_billing_cycle_label">Billing cycle start day (1–28)</string>
     <string name="passbook_accounts_billing_cycle_placeholder">e.g. 15 (blank for calendar month)</string>
     <string name="passbook_accounts_billing_cycle_error">Enter a day between 1 and 28, or leave blank.</string>
