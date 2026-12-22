@@ -83,6 +83,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.common.SendDelayCountdownCallbacks
 import com.mysmsapp.privatesms.core.common.SendDelayCountdownCoordinator
 import com.mysmsapp.privatesms.core.common.SendDelayExitAction
@@ -1257,6 +1258,18 @@ class ComposeViewModel(
     }
 
     fun buildRequestSmsRoleIntent(): Intent = smsRoleController.createRequestSmsRoleIntent()
+
+    fun onDefaultSmsRoleRequestUnavailable() {
+        refreshRoleState()
+        _uiState.update { current ->
+            current.copy(
+                statusMessage = null,
+                statusText = ComposeUiText.Resource(R.string.compose_default_sms_role_unavailable),
+                isStatusError = true,
+                lastFailedAction = null,
+            )
+        }
+    }
 
     fun onRetryStatusAction() {
         when (_uiState.value.lastFailedAction) {
@@ -3634,7 +3647,13 @@ fun ComposeRoute(
         onSelectScheduleRecurrenceRule = viewModel::onSelectScheduleRecurrenceRule,
         onConfirmScheduleClick = viewModel::onConfirmScheduleClicked,
         onRequestDefaultSmsRoleClick = {
-            runCatching { smsRoleLauncher.launch(viewModel.buildRequestSmsRoleIntent()) }
+            val result =
+                SafeActivityLauncher.launchActivityResult {
+                    smsRoleLauncher.launch(viewModel.buildRequestSmsRoleIntent())
+                }
+            if (!result.isSuccess) {
+                viewModel.onDefaultSmsRoleRequestUnavailable()
+            }
         },
         onRetryStatusActionClick = viewModel::onRetryStatusAction,
         onBackClick = {

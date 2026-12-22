@@ -2,8 +2,6 @@
 
 package com.mysmsapp.privatesms.feature.reminders
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Resources
 import androidx.annotation.StringRes
@@ -104,7 +102,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
@@ -898,14 +898,21 @@ fun RemindersScreen(
                         onShareBillClick = { onShareBillClick(reminder) },
                         onSmartAssistClick = onSmartAssistActionClick,
                         onCopyPnrClick = { pnrCode ->
-                            if (onCopyPnrClick != null) {
-                                onCopyPnrClick(pnrCode)
-                            } else {
-                                copyPnrToClipboard(context, pnrCode)
-                            }
+                            val message =
+                                if (onCopyPnrClick != null) {
+                                    onCopyPnrClick(pnrCode)
+                                    resources.getString(R.string.reminders_pnr_copied_snackbar, pnrCode)
+                                } else {
+                                    val copyResult = copyPnrToClipboard(context, pnrCode)
+                                    if (copyResult.isSuccess) {
+                                        resources.getString(R.string.reminders_pnr_copied_snackbar, pnrCode)
+                                    } else {
+                                        resources.getString(R.string.reminders_pnr_copy_failed_snackbar)
+                                    }
+                                }
                             coroutineScope.launch {
                                 snackbarHostState.showSnackbar(
-                                    message = resources.getString(R.string.reminders_pnr_copied_snackbar, pnrCode),
+                                    message = message,
                                     duration = SnackbarDuration.Short,
                                 )
                             }
@@ -2610,18 +2617,16 @@ private fun smartAssistIconFor(action: SmartAssistAction): ImageVector =
         else -> Icons.AutoMirrored.Outlined.OpenInNew
     }
 
-private fun copyPnrToClipboard(
+internal fun copyPnrToClipboard(
     context: Context,
     pnrCode: String,
-) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    clipboard.setPrimaryClip(
-        ClipData.newPlainText(
-            context.getString(R.string.reminders_copy_pnr_clipboard_label),
-            pnrCode,
-        ),
+): ClipboardCopyResult =
+    SensitiveClipboardCopier.copyTextWithResult(
+        context = context,
+        label = context.getString(R.string.reminders_copy_pnr_clipboard_label),
+        text = pnrCode,
+        isSensitive = false,
     )
-}
 
 @Composable
 private fun resolveReminderSubtitle(item: ReminderCardUiModel): String =

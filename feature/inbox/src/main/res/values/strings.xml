@@ -372,6 +372,7 @@
     <string name="inbox_media_error_no_share_app">No installed app can share this photo.</string>
     <string name="inbox_media_error_no_viewer_app_format">No installed app can open this %1$s attachment.</string>
     <string name="inbox_media_error_external_app_denied">Unable to open this attachment in an external app.</string>
+    <string name="inbox_notif_system_settings_unavailable">Notification settings are not available on this device.</string>
     <string name="inbox_media_type_video">video</string>
     <string name="inbox_media_type_contact_card">contact card</string>
     <string name="inbox_media_type_pdf">PDF</string>

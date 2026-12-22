@@ -108,6 +108,9 @@
     <!-- Inbox feedback & error messages -->
     <string name="inbox_feedback_code_copied">Code copied</string>
     <string name="inbox_feedback_message_copied">Message copied to clipboard.</string>
+    <string name="inbox_feedback_copy_failed">Could not copy to clipboard.</string>
+    <string name="inbox_feedback_notification_settings_unavailable">Notification settings are not available on this device.</string>
+    <string name="bubble_handoff_unavailable_error">Could not open the full screen on this device.</string>
     <string name="inbox_feedback_message_clipboard_label">Message</string>
     <string name="inbox_feedback_moved_to_recycle_bin">Moved to Recycle Bin</string>
     <string name="inbox_feedback_restore_failed">Could not restore from Recycle Bin.</string>

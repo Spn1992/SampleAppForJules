@@ -2382,12 +2382,11 @@ class MainActivity : FragmentActivity() {
                                                     }
                                                 },
                                                 onCopyOtp = { otpCode ->
-                                                    SensitiveClipboardCopier.copyOtp(
+                                                    copyConversationOtpWithFeedback(
                                                         context = this@MainActivity,
                                                         otpCode = otpCode,
-                                                        autoClearDelaySeconds = otpClipboardAutoClearSeconds,
+                                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                                     )
-                                                    getString(R.string.inbox_feedback_code_copied)
                                                 },
                                                 onCopyMessage = { messageBody, isOtp ->
                                                     copyConversationMessageWithFeedback(

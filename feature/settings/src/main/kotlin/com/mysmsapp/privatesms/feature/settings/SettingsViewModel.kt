@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
@@ -866,15 +868,41 @@ class SettingsViewModel private constructor(
             onRestoreDefaultSmsClicked()
             return
         }
-        val message = context.getString(R.string.settings_status_opening_app_info_restricted)
-        _uiState.update {
-            it.copy(
-                awaitingReturnFromAppInfo = true,
-                restrictedUnlockStatusMessage = if (it.showRestrictedUnlockGuide) message else null,
-                snackbarEvent = newSnackbarEvent(message),
-            )
-        }
         _effects.trySend(SettingsEffect.OpenAppInfoSettings)
+    }
+
+    fun onAppInfoSettingsLaunchResult(result: ActivityLaunchResult) {
+        if (result.isSuccess) {
+            val message = context.getString(R.string.settings_status_opening_app_info_restricted)
+            _uiState.update {
+                it.copy(
+                    awaitingReturnFromAppInfo = true,
+                    restrictedUnlockStatusMessage = if (it.showRestrictedUnlockGuide) message else null,
+                    snackbarEvent = newSnackbarEvent(message),
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    awaitingReturnFromAppInfo = false,
+                    snackbarEvent =
+                        newSnackbarEvent(context.getString(R.string.settings_status_app_info_unavailable)),
+                )
+            }
+        }
+    }
+
+    fun onNotificationSettingsLaunchResult(result: ActivityLaunchResult) {
+        if (!result.isSuccess) {
+            _uiState.update {
+                it.copy(
+                    snackbarEvent =
+                        newSnackbarEvent(
+                            context.getString(R.string.settings_status_notification_settings_unavailable),
+                        ),
+                )
+            }
+        }
     }
 
     fun onForegroundResume() {
@@ -1002,13 +1030,19 @@ class SettingsViewModel private constructor(
      * redirects to the default SMS role prompt.
      */
     fun onOpenContactsAppInfoClicked() {
-        _uiState.update {
-            it.copy(
-                snackbarEvent =
-                    newSnackbarEvent(context.getString(R.string.settings_status_opening_app_info_contacts)),
-            )
-        }
         _effects.trySend(SettingsEffect.OpenContactsAppInfoSettings)
+    }
+
+    fun onContactsAppInfoSettingsLaunchResult(result: ActivityLaunchResult) {
+        val messageRes =
+            if (result.isSuccess) {
+                R.string.settings_status_opening_app_info_contacts
+            } else {
+                R.string.settings_status_app_info_unavailable
+            }
+        _uiState.update {
+            it.copy(snackbarEvent = newSnackbarEvent(context.getString(messageRes)))
+        }
     }
 
     fun buildDiagnosticsReport(): String =
@@ -1019,10 +1053,19 @@ class SettingsViewModel private constructor(
 
     fun onCopyDiagnosticsClicked() {
         val report = buildDiagnosticsReport()
-        _uiState.update {
-            it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_diagnostics_copied)))
-        }
         _effects.trySend(SettingsEffect.CopyDiagnosticsReport(report))
+    }
+
+    fun onDiagnosticsCopied(result: ClipboardCopyResult) {
+        val messageRes =
+            if (result.isSuccess) {
+                R.string.settings_status_diagnostics_copied
+            } else {
+                R.string.settings_status_diagnostics_copy_failed
+            }
+        _uiState.update {
+            it.copy(snackbarEvent = newSnackbarEvent(context.getString(messageRes)))
+        }
     }
 
     fun onExportDiagnosticsFileClicked() {

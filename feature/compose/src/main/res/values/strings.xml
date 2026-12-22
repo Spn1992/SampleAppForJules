@@ -67,6 +67,7 @@
     <string name="compose_contact_no_phone_number">Selected contact has no phone number.</string>
     <string name="compose_role_required_schedule_error">Set MySMSApp as your default SMS app to schedule messages.</string>
     <string name="compose_role_required_send_error">Set MySMSApp as your default SMS app to send messages.</string>
+    <string name="compose_default_sms_role_unavailable">Default SMS settings could not be opened on this device.</string>
     <string name="compose_scheduler_unavailable_error">Scheduling messages isn\'t available right now.</string>
     <string name="compose_schedule_future_time_error">Choose a future date and time</string>
     <string name="compose_schedule_updated_confirmation">Updated scheduled SMS for %1$s.</string>
