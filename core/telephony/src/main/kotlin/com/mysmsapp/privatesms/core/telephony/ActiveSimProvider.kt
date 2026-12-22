@@ -8,6 +8,7 @@ import android.os.Build
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
@@ -187,16 +188,7 @@ interface ActiveSimProvider {
             }.getOrDefault(emptyMap())
         }
 
-        fun normalizePhoneKey(address: String): String {
-            val trimmed = address.trim()
-            if (trimmed.isEmpty()) return ""
-            val digitsOnly = trimmed.filter { it.isDigit() }
-            return if (digitsOnly.length >= 10 && trimmed.none { it.isLetter() }) {
-                digitsOnly.takeLast(10)
-            } else {
-                trimmed.uppercase(Locale.ROOT)
-            }
-        }
+        fun normalizePhoneKey(address: String): String = SenderAddressNormalizer.normalizeForGrouping(address, blankFallback = "")
 
         fun filterOutSelfNumbers(
             recipients: List<String>,

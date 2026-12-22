@@ -63,6 +63,49 @@ class SenderAddressNormalizer(
         return normalizePhoneNumber(stripped)
     }
 
+    /**
+     * Builds deterministic candidate thread keys for matching persisted triage or notification
+     * metadata against a Telephony thread or sender address.
+     *
+     * Key ordering is preserved via a linked set:
+     * 1. `thread:<threadId>` when [threadId] is positive.
+     * 2. `sender:<groupingKey>` from [normalizeForGrouping] when sender keys are included.
+     * 3. `sender:<canonicalKey>` from [normalize] when non-empty.
+     * 4. `sender:<lowercase>` when [includeLowercaseRawSender] is enabled.
+     */
+    fun buildCandidateThreadKeys(
+        threadId: Long,
+        senderAddress: String,
+        includeSenderKeysWithThreadId: Boolean = false,
+        includeLowercaseRawSender: Boolean = false,
+    ): List<String> {
+        if (threadId > 0L && !includeSenderKeysWithThreadId) {
+            return listOf("thread:$threadId")
+        }
+        val trimmed = senderAddress.trim()
+        if (threadId <= 0L && trimmed.isEmpty()) {
+            return emptyList()
+        }
+        return buildSet {
+            if (threadId > 0L) {
+                add("thread:$threadId")
+            }
+            if (trimmed.isNotEmpty()) {
+                val groupingKey = normalizeForGrouping(trimmed)
+                if (groupingKey.isNotEmpty() && groupingKey != DEFAULT_GROUPING_BLANK_FALLBACK) {
+                    add("sender:$groupingKey")
+                }
+                val canonicalKey = normalize(trimmed)
+                if (canonicalKey.isNotEmpty()) {
+                    add("sender:$canonicalKey")
+                }
+                if (includeLowercaseRawSender) {
+                    add("sender:${trimmed.lowercase(Locale.ROOT)}")
+                }
+            }
+        }.toList()
+    }
+
     private fun normalizePhoneNumber(input: String): String {
         var cleaned =
             buildString(input.length) {
@@ -238,7 +281,9 @@ class SenderAddressNormalizer(
     companion object {
         /** Default country calling code per `SPEC.md` Section 0 (India first: `+91`). */
         const val DEFAULT_COUNTRY_CALLING_CODE: String = "91"
+        const val GROUPING_PHONE_DIGITS: Int = 10
         val DEFAULT: SenderAddressNormalizer = SenderAddressNormalizer()
+        private const val DEFAULT_GROUPING_BLANK_FALLBACK: String = "unknown"
         private const val AOSP_INSERT_ADDRESS_TOKEN: String = "insert-address-token"
         private const val SHORT_CODE_MAX_DIGITS: Int = 6
         private const val INDIAN_EXTENDED_SHORT_CODE_MIN: Int = 7
@@ -249,5 +294,25 @@ class SenderAddressNormalizer(
         private const val NATIONAL_SUBSCRIBER_LENGTH: Int = 10
         private const val MAX_E164_DIGITS: Int = 15
         private val WHITESPACE_REGEX = Regex("\\s+")
+
+        /**
+         * Normalizes a sender address for conversation grouping and address matching:
+         * trims input, returns [blankFallback] when empty, returns the last [GROUPING_PHONE_DIGITS]
+         * digits when at least [GROUPING_PHONE_DIGITS] digits exist and no letters appear, and
+         * otherwise uppercases with [Locale.ROOT].
+         */
+        fun normalizeForGrouping(
+            sender: String,
+            blankFallback: String = DEFAULT_GROUPING_BLANK_FALLBACK,
+        ): String {
+            val trimmed = sender.trim()
+            if (trimmed.isEmpty()) return blankFallback
+            val digitsOnly = trimmed.filter { it.isDigit() }
+            return if (digitsOnly.length >= GROUPING_PHONE_DIGITS && trimmed.none { it.isLetter() }) {
+                digitsOnly.takeLast(GROUPING_PHONE_DIGITS)
+            } else {
+                trimmed.uppercase(Locale.ROOT)
+            }
+        }
     }
 }
