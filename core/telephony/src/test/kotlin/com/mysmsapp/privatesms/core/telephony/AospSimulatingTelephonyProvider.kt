@@ -50,6 +50,7 @@ class AospSimulatingTelephonyProvider(
         changeListeners += listener
     }
 
+    @Suppress("LongParameterList")
     fun seedSms(
         address: String,
         body: String,
@@ -57,6 +58,7 @@ class AospSimulatingTelephonyProvider(
         smsType: Int = 1,
         subId: Int = 2,
         serviceCenter: String = "+919845087001",
+        read: Boolean = true,
     ): Long {
         val threadId = resolveThread(setOf(address))
         val id = nextSmsId.incrementAndGet()
@@ -69,8 +71,8 @@ class AospSimulatingTelephonyProvider(
                 dateMillis = dateMillis,
                 dateSentMillis = dateMillis - 1000L,
                 smsType = smsType,
-                read = true,
-                seen = true,
+                read = read,
+                seen = read,
                 status = 0,
                 subject = null,
                 serviceCenter = serviceCenter,
@@ -94,6 +96,7 @@ class AospSimulatingTelephonyProvider(
         val binaryBytes: ByteArray? = null,
     )
 
+    @Suppress("LongParameterList")
     fun seedGroupMms(
         subject: String?,
         addresses: List<MmsAddressEntry>,
@@ -101,6 +104,7 @@ class AospSimulatingTelephonyProvider(
         dateSeconds: Long = 1_730_000_500L,
         transactionId: String = "T-GROUP-MMS-001",
         messageIdHeader: String = "<msg-id-001@mms.carrier.in>",
+        read: Boolean = true,
     ): Long {
         if (!providerMediaDir.exists()) providerMediaDir.mkdirs()
         val participants = addresses.map { it.address }.toSet()
@@ -114,8 +118,8 @@ class AospSimulatingTelephonyProvider(
                 msgBox = 1,
                 dateSeconds = dateSeconds,
                 dateSentSeconds = dateSeconds - 2L,
-                read = true,
-                seen = true,
+                read = read,
+                seen = read,
                 messageIdHeader = messageIdHeader,
                 subject = subject,
                 subjectCharset = 106,
@@ -157,6 +161,22 @@ class AospSimulatingTelephonyProvider(
             }
         mmsPartRows[pduId] = descriptors
         return pduId
+    }
+
+    fun setSmsRead(
+        smsId: Long,
+        read: Boolean,
+    ) {
+        val existing = smsRows[smsId] ?: return
+        smsRows[smsId] = existing.copy(read = read, seen = read)
+    }
+
+    fun setMmsRead(
+        pduId: Long,
+        read: Boolean,
+    ) {
+        val existing = mmsPduRows[pduId] ?: return
+        mmsPduRows[pduId] = existing.copy(read = read, seen = read)
     }
 
     fun readPartBytes(partId: Long): ByteArray? = partFilesById[partId]?.takeIf { it.exists() }?.readBytes()

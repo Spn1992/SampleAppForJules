@@ -78,6 +78,7 @@ data class ProviderSyncDelta(
     val newRows: List<ProviderMessageMetadata>,
     val totalProviderRowCount: Int? = null,
     val hasMore: Boolean = false,
+    val unreadProviderIds: Set<Long>? = null,
 )
 
 data class InsertedProviderMessage(
@@ -137,6 +138,12 @@ interface TelephonyProviderGateway {
             newRows = page,
             totalProviderRowCount = all.size,
             hasMore = newer.size > limit,
+            unreadProviderIds =
+                all
+                    .asSequence()
+                    .filter { !it.isRead }
+                    .map { it.providerId }
+                    .toHashSet(),
         )
     }
 
@@ -151,8 +158,28 @@ interface TelephonyProviderGateway {
             newRows = page,
             totalProviderRowCount = all.size,
             hasMore = newer.size > limit,
+            unreadProviderIds =
+                all
+                    .asSequence()
+                    .filter { !it.isRead }
+                    .map { it.providerId }
+                    .toHashSet(),
         )
     }
+
+    fun listUnreadSmsProviderIds(): Set<Long>? =
+        listSmsMetadata()
+            .asSequence()
+            .filter { !it.isRead }
+            .map { it.providerId }
+            .toHashSet()
+
+    fun listUnreadMmsProviderIds(): Set<Long>? =
+        listMmsMetadata()
+            .asSequence()
+            .filter { !it.isRead }
+            .map { it.providerId }
+            .toHashSet()
 
     fun listSmsMetadataByIds(providerSmsIds: Collection<Long>): List<ProviderMessageMetadata> {
         val idSet = providerSmsIds.toHashSet()
@@ -298,6 +325,22 @@ class AndroidTelephonyProviderGateway(
 
     override fun listMmsMetadataByIds(providerPduIds: Collection<Long>): List<ProviderMessageMetadata> =
         ProviderMetadataQueries.queryMmsByIds(resolver, providerPduIds)
+
+    override fun listUnreadSmsProviderIds(): Set<Long>? =
+        ProviderMetadataQueries.queryUnreadIds(
+            resolver = resolver,
+            uri = Telephony.Sms.CONTENT_URI,
+            idColumn = Telephony.Sms._ID,
+            readColumn = Telephony.Sms.READ,
+        )
+
+    override fun listUnreadMmsProviderIds(): Set<Long>? =
+        ProviderMetadataQueries.queryUnreadIds(
+            resolver = resolver,
+            uri = Telephony.Mms.CONTENT_URI,
+            idColumn = Telephony.Mms._ID,
+            readColumn = Telephony.Mms.READ,
+        )
 
     override fun readSmsEnvelopesByIds(providerSmsIds: Collection<Long>): List<SmsEnvelope> {
         val distinctIds = providerSmsIds.distinct()
@@ -1170,6 +1213,23 @@ private object ProviderMetadataQueries {
         resolver: ContentResolver,
         ids: Collection<Long>,
     ): List<ProviderMessageMetadata> = queryByIds(resolver, mmsSpec, ids)
+
+    fun queryUnreadIds(
+        resolver: ContentResolver,
+        uri: Uri,
+        idColumn: String,
+        readColumn: String,
+    ): Set<Long>? =
+        runCatching {
+            resolver.query(uri, arrayOf(idColumn), "$readColumn = 0", null, null)?.use { cursor ->
+                val ids = HashSet<Long>()
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLongOrDefault(idColumn, -1L)
+                    if (id > 0L) ids += id
+                }
+                ids
+            }
+        }.getOrNull()
 
     private fun queryDelta(
         resolver: ContentResolver,

@@ -669,6 +669,99 @@ interface VaultTrashDao {
         updatedAtMillis: Long,
     ): Int
 
+    @Query(
+        """
+        SELECT provider_message_id
+        FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND protocol = :protocol
+          AND is_read = 0
+          AND provider_message_id IS NOT NULL
+        """,
+    )
+    suspend fun getProviderBackedUnreadProviderIds(protocol: MessageProtocol): List<Long>
+
+    @Query(
+        """
+        UPDATE message_meta
+        SET is_read = 1, updated_at_millis = :updatedAtMillis
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND is_read = 0
+          AND thread_id IN (:threadIds)
+        """,
+    )
+    suspend fun markProviderBackedThreadsAsReadChunk(
+        threadIds: List<Long>,
+        updatedAtMillis: Long,
+    ): Int
+
+    suspend fun markProviderBackedThreadsAsRead(
+        threadIds: List<Long>,
+        updatedAtMillis: Long,
+    ): Int =
+        chunkedIdUpdate(threadIds) { chunk ->
+            markProviderBackedThreadsAsReadChunk(chunk, updatedAtMillis)
+        }
+
+    @Query(
+        """
+        UPDATE message_meta
+        SET is_read = 1, updated_at_millis = :updatedAtMillis
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND is_read = 0
+          AND address IN (:addresses)
+        """,
+    )
+    suspend fun markProviderBackedAddressesAsReadChunk(
+        addresses: List<String>,
+        updatedAtMillis: Long,
+    ): Int
+
+    suspend fun markProviderBackedAddressesAsRead(
+        addresses: List<String>,
+        updatedAtMillis: Long,
+    ): Int {
+        if (addresses.isEmpty()) return 0
+        val distinct = addresses.distinct()
+        var total = 0
+        for (chunk in distinct.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            total += markProviderBackedAddressesAsReadChunk(chunk, updatedAtMillis)
+        }
+        return total
+    }
+
+    @Query(
+        """
+        UPDATE message_meta
+        SET is_read = :isRead, updated_at_millis = :updatedAtMillis
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND protocol = :protocol
+          AND provider_message_id IN (:providerMessageIds)
+          AND is_read != :isRead
+        """,
+    )
+    suspend fun updateProviderBackedReadStateByProviderIdsChunk(
+        protocol: MessageProtocol,
+        providerMessageIds: List<Long>,
+        isRead: Boolean,
+        updatedAtMillis: Long,
+    ): Int
+
+    suspend fun updateProviderBackedReadStateByProviderIds(
+        protocol: MessageProtocol,
+        providerMessageIds: List<Long>,
+        isRead: Boolean,
+        updatedAtMillis: Long,
+    ): Int =
+        chunkedIdUpdate(providerMessageIds) { chunk ->
+            updateProviderBackedReadStateByProviderIdsChunk(
+                protocol = protocol,
+                providerMessageIds = chunk,
+                isRead = isRead,
+                updatedAtMillis = updatedAtMillis,
+            )
+        }
+
     @Query("UPDATE message_search_fts SET display_title = :displayTitle WHERE rowid = :messageMetaId")
     suspend fun updateFtsDisplayTitle(
         messageMetaId: Long,
@@ -1132,6 +1225,22 @@ private suspend inline fun <T> chunkedIdQuery(
         return queryChunk(distinctIds)
     }
     return distinctIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).flatMap { chunk -> queryChunk(chunk) }
+}
+
+private suspend inline fun chunkedIdUpdate(
+    ids: List<Long>,
+    updateChunk: suspend (List<Long>) -> Int,
+): Int {
+    if (ids.isEmpty()) return 0
+    val distinctIds = ids.distinct()
+    if (distinctIds.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+        return updateChunk(distinctIds)
+    }
+    var total = 0
+    for (chunk in distinctIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+        total += updateChunk(chunk)
+    }
+    return total
 }
 
 fun MessageMetaEntity.isProtectedVaultItem(): Boolean =

@@ -882,6 +882,76 @@ class RetentionCleanupWorkerTest {
             assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(movedOtpId)!!.storageState)
         }
 
+    @Test
+    fun `keepUnread spares expired message when message_meta is stale read but live TelephonyProvider is unread`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+            retentionStore.setKeepUnread(true)
+
+            // Seed expired OTP as read in message_meta, then flip live provider to unread (READ = 0)
+            val staleReadProtectedId =
+                seedSms(
+                    providerId = 901L,
+                    address = "AD-HDFCBK-S",
+                    body = "OTP 111222",
+                    ageDays = 5,
+                    labelsCsv = MessageLabel.OTP.name,
+                    isRead = true,
+                )
+            provider.smsRows[901L] = provider.smsRows[901L]!!.copy(read = false)
+
+            // Seed expired OTP that is genuinely read in both message_meta and provider -> should move to trash
+            val genuinelyReadId =
+                seedSms(
+                    providerId = 902L,
+                    address = "AD-HDFCBK-S",
+                    body = "OTP 333444",
+                    ageDays = 5,
+                    labelsCsv = MessageLabel.OTP.name,
+                    isRead = true,
+                )
+
+            val coordinator = buildCoordinator(roleHeld = { true })
+            val report = coordinator.runCleanup()
+
+            assertEquals(1, report.movedToTrashCount)
+            assertEquals(1, report.skippedUnreadCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(staleReadProtectedId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(genuinelyReadId)!!.storageState)
+        }
+
+    @Test
+    fun `keepUnread cleans up expired message after read state is updated to read`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setKeepUnread(true)
+
+            val promoMetaId =
+                seedSms(
+                    providerId = 905L,
+                    address = "VM-SALE-P",
+                    body = "Sale 50% off",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    isRead = false,
+                )
+
+            val coordinator = buildCoordinator(roleHeld = { true })
+            val firstReport = coordinator.runCleanup()
+            assertEquals(0, firstReport.movedToTrashCount)
+            assertEquals(1, firstReport.skippedUnreadCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(promoMetaId)!!.storageState)
+
+            // Simulate user reading the message (provider + write-through message_meta update)
+            provider.smsRows[905L] = provider.smsRows[905L]!!.copy(read = true)
+            db.vaultTrashDao().markProviderBackedThreadsAsRead(listOf(905L), nowMillis + 100L)
+
+            val secondReport = coordinator.runCleanup()
+            assertEquals(1, secondReport.movedToTrashCount)
+            assertEquals(0, secondReport.skippedUnreadCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(promoMetaId)!!.storageState)
+        }
+
     private class FakeProviderGateway : TelephonyProviderGateway {
         val smsRows = LinkedHashMap<Long, SmsEnvelope>()
         val anyCallMade = AtomicBoolean(false)
