@@ -26,8 +26,8 @@
 
     <string name="vault_stealth_card_title">Stealth Entry &amp; Decoy PIN</string>
     <string name="vault_stealth_toggle_title">Hide Private Vault entry points</string>
-    <string name="vault_stealth_toggle_subtitle">Hides the inbox lock icon, Privacy settings card, and settings search item. Long-press the app title in your inbox to open Private Vault.</string>
-    <string name="vault_stealth_status_enabled">Stealth Entry enabled. Long-press the app title in your inbox to open Private Vault, or use App Lock settings to recover access.</string>
+    <string name="vault_stealth_toggle_subtitle">Hides the inbox lock icon, Privacy settings card, and settings search item. To open Private Vault, long-press the app title in your inbox, or focus it on a keyboard and press Shift+Enter, Shift+Space, or Menu.</string>
+    <string name="vault_stealth_status_enabled">Stealth Entry enabled. Long-press the app title in your inbox, or focus it on a keyboard and press Shift+Enter, Shift+Space, or Menu to open Private Vault, or use App Lock settings to recover access.</string>
     <string name="vault_stealth_status_disabled">Visible Private Vault entry points restored.</string>
     <string name="vault_stealth_error_requires_real_unlock">Unlock Private Vault with your primary credential before changing Stealth Entry.</string>
     <string name="vault_decoy_pin_title">Decoy Vault PIN</string>
