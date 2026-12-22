@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -366,7 +367,10 @@ class WaveAK5BackupSecurityUxTest {
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_DIALOG).assertIsDisplayed()
-        composeRule.onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_BTN).performClick()
+        composeRule
+            .onNodeWithTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_BTN)
+            .assertContentDescriptionEquals("Delete all: Delete all cloud backups?")
+            .performClick()
         composeRule.waitForIdle()
         assertFalse("Cancelled auth must not delete all cloud backups", deleteAllCalled.get())
 

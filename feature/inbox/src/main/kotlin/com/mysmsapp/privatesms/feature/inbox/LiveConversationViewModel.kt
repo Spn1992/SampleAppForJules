@@ -299,6 +299,7 @@ class LiveConversationViewModel(
     private val actionBridge =
         ConversationActionBridge(
             onToggleMuteChat = { muted -> setChatMuted(muted) },
+            onSelectTimedMuteDuration = { option, customUntil -> muteChatWithDuration(option, customUntil) },
             onSelectNotificationMode = { mode -> setChatNotificationMode(mode) },
             onSnoozeChat = { preset -> snoozeChat(preset) },
             onClearChatSnooze = { clearChatSnooze() },
@@ -5725,7 +5726,7 @@ class LiveConversationViewModel(
         _uiState.update { current ->
             current.copy(
                 isChatMuted = muted,
-                snoozedUntilEpochMillis = if (!muted) null else current.snoozedUntilEpochMillis,
+                snoozedUntilEpochMillis = null,
                 actionFeedbackMessage =
                     if (muted) {
                         resolveText(R.string.inbox_feedback_chat_muted, "Notifications muted for this chat")
@@ -5742,9 +5743,7 @@ class LiveConversationViewModel(
             PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
                 ?: triageKey
         viewModelScope.launch(ioDispatcher) {
-            if (!muted) {
-                snoozeKeys.forEach { key -> appMetadataDao?.deleteByKey(key) }
-            }
+            snoozeKeys.forEach { key -> appMetadataDao?.deleteByKey(key) }
             upsertThreadTriageMuted(triageKey = triageKey, muted = muted, nowMillis = nowMillis)
             val targetAlertLevel = if (muted) ConversationAlertLevel.MUTED else currentMode.toAlertLevel()
             persistConversationNotificationPreference(
@@ -5753,6 +5752,58 @@ class LiveConversationViewModel(
                 canonicalPrefKey = canonicalPrefKey,
                 muted = muted,
                 targetAlertLevel = targetAlertLevel,
+                mutedUntilEpochMillis = null,
+                nowMillis = nowMillis,
+            )
+        }
+    }
+
+    fun muteChatWithDuration(
+        option: TimedMuteDurationOption,
+        customUntilEpochMillis: Long? = null,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val untilMillis =
+            computeTimedMuteUntilEpochMillis(
+                option = option,
+                nowMillis = nowMillis,
+                customUntilEpochMillis = customUntilEpochMillis,
+            )
+        val feedbackMessage =
+            if (untilMillis != null) {
+                val formatted = formatScheduleTargetTime(untilMillis)
+                resolveText(
+                    R.string.inbox_feedback_snoozed_format,
+                    "Notifications muted until $formatted",
+                    formatted,
+                )
+            } else {
+                resolveText(R.string.inbox_feedback_chat_muted, "Notifications muted for this chat")
+            }
+        _uiState.update { current ->
+            current.copy(
+                isChatMuted = true,
+                snoozedUntilEpochMillis = untilMillis,
+                actionFeedbackMessage = feedbackMessage,
+            )
+        }
+        val threadIdOpt = boundThreadId.takeIf { it > 0L }
+        val sender = boundSenderAddress.orEmpty()
+        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val snoozeKeys = PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(threadIdOpt, sender)
+        val canonicalPrefKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
+                ?: triageKey
+        viewModelScope.launch(ioDispatcher) {
+            snoozeKeys.forEach { key -> appMetadataDao?.deleteByKey(key) }
+            upsertThreadTriageMuted(triageKey = triageKey, muted = true, nowMillis = nowMillis)
+            persistConversationNotificationPreference(
+                threadIdOpt = threadIdOpt,
+                sender = sender,
+                canonicalPrefKey = canonicalPrefKey,
+                muted = true,
+                targetAlertLevel = ConversationAlertLevel.MUTED,
+                mutedUntilEpochMillis = untilMillis,
                 nowMillis = nowMillis,
             )
         }
@@ -5773,12 +5824,14 @@ class LiveConversationViewModel(
         )
     }
 
+    @Suppress("LongParameterList")
     private suspend fun persistConversationNotificationPreference(
         threadIdOpt: Long?,
         sender: String,
         canonicalPrefKey: String,
         muted: Boolean,
         targetAlertLevel: ConversationAlertLevel,
+        mutedUntilEpochMillis: Long? = null,
         nowMillis: Long,
     ) {
         val prefDao = conversationNotificationPreferenceDao ?: return
@@ -5792,6 +5845,7 @@ class LiveConversationViewModel(
             (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalPrefKey)).copy(
                 alertLevel = targetAlertLevel.name,
                 isMuted = muted,
+                mutedUntilEpochMillis = if (muted) mutedUntilEpochMillis else null,
                 updatedAtEpochMillis = nowMillis,
             )
         val resolvedChannelId =
@@ -5908,6 +5962,7 @@ class LiveConversationViewModel(
                     (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalPrefKey)).copy(
                         alertLevel = ConversationAlertLevel.MUTED.name,
                         isMuted = true,
+                        mutedUntilEpochMillis = untilMillis,
                         updatedAtEpochMillis = nowMillis,
                     ),
                 )
@@ -5949,11 +6004,12 @@ class LiveConversationViewModel(
                         threadId = threadIdOpt,
                         sender = sender,
                     )
-                if (existing != null && existing.isEffectivelyMuted()) {
+                if (existing != null && (existing.isEffectivelyMuted() || existing.mutedUntilEpochMillis != null)) {
                     prefDao.upsert(
                         existing.copy(
                             alertLevel = currentMode.toAlertLevel().name,
                             isMuted = false,
+                            mutedUntilEpochMillis = null,
                             updatedAtEpochMillis = nowMillis,
                         ),
                     )
@@ -6232,11 +6288,13 @@ class LiveConversationViewModel(
             val effectivePref = effectivePrefDeferred.await()
             val (triageMuted, triageArchived) = triageFlagsDeferred.await()
             val metadataByKey = metadataByKeyDeferred.await()
-            val activeSnoozeUntil = readActiveSnoozeUntil(snoozeStatus, snoozeCandidateKeys, metadataByKey, nowMillis)
+            val prefActiveMutedUntil = effectivePref?.mutedUntilEpochMillis?.takeIf { it > nowMillis }
+            val activeSnoozeUntil =
+                prefActiveMutedUntil ?: readActiveSnoozeUntil(snoozeStatus, snoozeCandidateKeys, metadataByKey, nowMillis)
             val mode =
                 effectivePref?.let { pref ->
                     ChatNotificationMode.fromAlertLevel(
-                        PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref),
+                        PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref, nowMillis),
                     )
                 } ?: ChatNotificationMode.fromStorageValue(metadataByKey[modeKey])
             val themeColor = ChatThemeColor.fromStorageValue(metadataByKey[themeColorKey])
@@ -6250,6 +6308,7 @@ class LiveConversationViewModel(
                 mode = mode,
                 themeColor = themeColor,
                 metadataByKey = metadataByKey,
+                nowMillis = nowMillis,
             )
         }
 
@@ -6314,6 +6373,7 @@ class LiveConversationViewModel(
         mode: ChatNotificationMode,
         themeColor: ChatThemeColor,
         metadataByKey: Map<String, String?>,
+        nowMillis: Long = System.currentTimeMillis(),
     ): RestoredChatSettings {
         val primarySuppression =
             nudgeThreadKey
@@ -6329,7 +6389,7 @@ class LiveConversationViewModel(
                 ?.let { normalizeCustomGroupName(metadataByKey[buildGroupCustomNameMetadataKey(it)]) }
         return RestoredChatSettings(
             snoozedUntilEpochMillis = activeSnoozeUntil,
-            isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMuted() == true) || triageMuted,
+            isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMutedAt(nowMillis) == true) || triageMuted,
             notificationMode = mode,
             themeColor = themeColor,
             showIphoneReactionsAsEmoji = parseShowIphoneReactionsPreference(metadataByKey[PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI]),

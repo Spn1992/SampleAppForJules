@@ -148,6 +148,8 @@ class PassbookDerivedCache {
         val manualCategories: Map<String, PassbookExpenseCategory>,
         val merchantRules: Map<String, PassbookCategoryKey>,
         val customCategories: List<PassbookCustomCategory>,
+        val customCategoriesById: Map<String, PassbookCustomCategory> =
+            customCategories.associateBy { it.id },
         val categoriesByTxnId: ConcurrentHashMap<String, PassbookResolvedCategory> = ConcurrentHashMap(),
     )
 
@@ -470,9 +472,9 @@ class PassbookDerivedCache {
                     txn = txn,
                     categoryOverrideKey = effectiveOverrideKey,
                     merchantRules = merchantCategoryRules,
-                    validCustomCategoryIds = customCategories.mapTo(hashSetOf()) { it.id },
+                    validCustomCategoryIds = entry.customCategoriesById.keys,
                 )
-            resolvePassbookCategory(resolvedKey, customCategories)
+            resolvePassbookCategory(resolvedKey, entry.customCategoriesById)
         }
     }
 
