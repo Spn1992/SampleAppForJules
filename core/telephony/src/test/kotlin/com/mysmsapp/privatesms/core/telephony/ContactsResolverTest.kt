@@ -51,7 +51,74 @@ class ContactsResolverTest {
         assertFalse(resolver.hasReadContactsPermission())
         assertNull(resolver.lookupByPhoneNumber("+91 98201 44510"))
         assertTrue(resolver.searchContacts("Anan").isEmpty())
+        assertTrue(resolver.queryContactLabels().isEmpty())
         assertEquals(0, contactsProvider.queryCount)
+    }
+
+    @Test
+    fun `queryContactLabels returns non-empty Android labels sorted by title with deduplicated members`() {
+        shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+        seedContactLabelFixtures()
+
+        val labels = resolver.queryContactLabels()
+        assertEquals(2, labels.size)
+        assertEquals("Family", labels[0].title)
+        assertEquals(11L, labels[0].groupId)
+        assertEquals(2, labels[0].memberCount)
+        assertEquals(listOf("+91 98201 44510", "+91 98112 77320"), labels[0].members.map { it.phoneNumber })
+
+        assertEquals("Work Team", labels[1].title)
+        assertEquals(10L, labels[1].groupId)
+        assertEquals(2, labels[1].memberCount)
+        assertEquals(listOf("+91 98112 77320", "+91 99001 99887"), labels[1].members.map { it.phoneNumber })
+    }
+
+    private fun seedContactLabelFixtures() {
+        contactsProvider.groupRows +=
+            listOf(
+                FakeGroupRow(groupId = 10L, title = "Work Team"),
+                FakeGroupRow(groupId = 11L, title = "Family"),
+                FakeGroupRow(groupId = 12L, title = "Empty Label"),
+                FakeGroupRow(groupId = 13L, title = "Deleted Label", deleted = 1),
+                FakeGroupRow(groupId = 14L, title = "My Contacts", autoAdd = 1),
+            )
+        contactsProvider.groupMemberships +=
+            listOf(
+                FakeGroupMembership(groupId = 11L, contactId = "101"),
+                FakeGroupMembership(groupId = 11L, contactId = "102"),
+                FakeGroupMembership(groupId = 10L, contactId = "102"),
+                FakeGroupMembership(groupId = 10L, contactId = "103"),
+                FakeGroupMembership(groupId = 13L, contactId = "101"),
+                FakeGroupMembership(groupId = 14L, contactId = "101"),
+            )
+        contactsProvider.phoneRows +=
+            listOf(
+                FakeContactRow(
+                    "101",
+                    "Ananya Sharma",
+                    "+91 98201 44510",
+                    null,
+                    ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE,
+                    "k-101",
+                ),
+                FakeContactRow(
+                    "102",
+                    "Anand Verma",
+                    "+91 98112 77320",
+                    "content://photo/102",
+                    ContactsContract.CommonDataKinds.Phone.TYPE_WORK,
+                    "k-102",
+                ),
+                FakeContactRow(
+                    "102",
+                    "Anand Verma",
+                    "9811277320",
+                    "content://photo/102",
+                    ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE,
+                    "k-102",
+                ),
+                FakeContactRow("103", "Rohan Kulkarni", "+91 99001 99887", null, ContactsContract.CommonDataKinds.Phone.TYPE_HOME, "k-103"),
+            )
     }
 
     @Test
@@ -294,10 +361,24 @@ class ContactsResolverTest {
         val lookupKey: String,
     )
 
+    data class FakeGroupRow(
+        val groupId: Long,
+        val title: String,
+        val deleted: Int = 0,
+        val autoAdd: Int = 0,
+    )
+
+    data class FakeGroupMembership(
+        val groupId: Long,
+        val contactId: String,
+    )
+
     class FakeContactsProvider : ContentProvider() {
         var queryCount: Int = 0
         val phoneLookupEntries = LinkedHashMap<String, FakeContactRow>()
         val phoneRows = ArrayList<FakeContactRow>()
+        val groupRows = ArrayList<FakeGroupRow>()
+        val groupMemberships = ArrayList<FakeGroupMembership>()
 
         override fun onCreate(): Boolean = true
 
@@ -314,11 +395,15 @@ class ContactsResolverTest {
             return when {
                 uriStr.startsWith(ContactsContract.PhoneLookup.CONTENT_FILTER_URI.toString()) ->
                     queryPhoneLookup(uri)
+                uriStr.startsWith(ContactsContract.Groups.CONTENT_URI.toString()) ->
+                    queryGroups()
                 uriStr.startsWith(
                     ContactsContract.CommonDataKinds.Phone.CONTENT_URI
                         .toString(),
                 ) ->
                     queryPhoneData(selection, selectionArgs)
+                uriStr.startsWith(ContactsContract.Data.CONTENT_URI.toString()) ->
+                    queryGroupMembershipData(selectionArgs)
                 uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) ->
                     if (selection?.contains(ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP) == true) {
                         null
@@ -327,6 +412,44 @@ class ContactsResolverTest {
                     }
                 else -> MatrixCursor(projection ?: arrayOf("_id"))
             }
+        }
+
+        private fun queryGroups(): Cursor {
+            val cursor =
+                MatrixCursor(
+                    arrayOf(
+                        ContactsContract.Groups._ID,
+                        ContactsContract.Groups.TITLE,
+                        ContactsContract.Groups.DELETED,
+                        ContactsContract.Groups.AUTO_ADD,
+                    ),
+                )
+            for (row in groupRows) {
+                cursor.addRow(arrayOf(row.groupId, row.title, row.deleted, row.autoAdd))
+            }
+            return cursor
+        }
+
+        private fun queryGroupMembershipData(selectionArgs: Array<out String>?): Cursor {
+            val cursor =
+                MatrixCursor(
+                    arrayOf(
+                        ContactsContract.Data.CONTACT_ID,
+                        ContactsContract.CommonDataKinds.GroupMembership.GROUP_ROW_ID,
+                    ),
+                )
+            val wantedGroupIds =
+                selectionArgs
+                    ?.drop(1)
+                    ?.mapNotNull { it.toLongOrNull() }
+                    ?.toSet()
+                    .orEmpty()
+            for (row in groupMemberships) {
+                if (wantedGroupIds.isEmpty() || row.groupId in wantedGroupIds) {
+                    cursor.addRow(arrayOf(row.contactId, row.groupId))
+                }
+            }
+            return cursor
         }
 
         private fun queryPhoneLookup(uri: Uri): Cursor {
@@ -356,6 +479,7 @@ class ContactsResolverTest {
             val cursor =
                 MatrixCursor(
                     arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                         ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                         ContactsContract.CommonDataKinds.Phone.NUMBER,
                         ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
@@ -368,8 +492,8 @@ class ContactsResolverTest {
                 when {
                     selection?.contains(ContactsContract.CommonDataKinds.Phone.CONTACT_ID) == true &&
                         !selectionArgs.isNullOrEmpty() -> {
-                        val targetId = selectionArgs[0]
-                        phoneRows.filter { it.contactId == targetId }
+                        val targetIds = selectionArgs.toSet()
+                        phoneRows.filter { it.contactId in targetIds }
                     }
                     selection?.contains(" IN (") == true && !selectionArgs.isNullOrEmpty() -> {
                         val argDigits =
@@ -390,7 +514,17 @@ class ContactsResolverTest {
                     else -> phoneRows
                 }
             for (row in filtered) {
-                cursor.addRow(arrayOf(row.displayName, row.number, row.photoUri, row.type, null, row.lookupKey))
+                cursor.addRow(
+                    arrayOf(
+                        row.contactId,
+                        row.displayName,
+                        row.number,
+                        row.photoUri,
+                        row.type,
+                        null,
+                        row.lookupKey,
+                    ),
+                )
             }
             return cursor
         }

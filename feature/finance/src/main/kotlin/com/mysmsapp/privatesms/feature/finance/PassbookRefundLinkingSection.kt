@@ -142,6 +142,7 @@ internal fun PassbookRefundLinkingSection(
             InrCurrencyFormatter.formatMaskedOrValue(
                 paise = candidate.suggestedApplyAmountPaise,
                 hideBalances = isEffectivelyMasked,
+                currencyCode = transaction.currencyCode,
             )
         statusAnnouncement =
             resources.getString(
@@ -206,6 +207,7 @@ internal fun PassbookRefundLinkingSection(
                     isCredit = isCredit,
                     currentLinks = currentLinks,
                     txnsById = txnsById,
+                    fallbackCurrencyCode = transaction.currencyCode,
                     isEffectivelyMasked = isEffectivelyMasked,
                     onOpenPairedTransaction = onOpenPairedTransaction,
                     onUnlink = handleUnlink,
@@ -250,9 +252,21 @@ private fun DebitRefundNetSummaryText(
         text =
             stringResource(
                 R.string.passbook_refund_debit_net_summary,
-                InrCurrencyFormatter.formatMaskedOrValue(debit.amountPaise, isEffectivelyMasked),
-                InrCurrencyFormatter.formatMaskedOrValue(cappedRefund, isEffectivelyMasked),
-                InrCurrencyFormatter.formatMaskedOrValue(netSpend, isEffectivelyMasked),
+                InrCurrencyFormatter.formatMaskedOrValue(
+                    paise = debit.amountPaise,
+                    hideBalances = isEffectivelyMasked,
+                    currencyCode = debit.currencyCode,
+                ),
+                InrCurrencyFormatter.formatMaskedOrValue(
+                    paise = cappedRefund,
+                    hideBalances = isEffectivelyMasked,
+                    currencyCode = debit.currencyCode,
+                ),
+                InrCurrencyFormatter.formatMaskedOrValue(
+                    paise = netSpend,
+                    hideBalances = isEffectivelyMasked,
+                    currencyCode = debit.currencyCode,
+                ),
             ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -260,11 +274,13 @@ private fun DebitRefundNetSummaryText(
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun LinkedRefundItemsBlock(
     isCredit: Boolean,
     currentLinks: List<RefundLink>,
     txnsById: Map<String, FinancialTransaction>,
+    fallbackCurrencyCode: String,
     isEffectivelyMasked: Boolean,
     onOpenPairedTransaction: (String) -> Unit,
     onUnlink: (RefundLink, FinancialTransaction?) -> Unit,
@@ -287,6 +303,7 @@ private fun LinkedRefundItemsBlock(
         LinkedRefundItemCard(
             link = link,
             pairedTxn = pairedTxn,
+            currencyCode = pairedTxn?.currencyCode ?: fallbackCurrencyCode,
             isEffectivelyMasked = isEffectivelyMasked,
             onOpenPaired = pairedTxn?.let { { onOpenPairedTransaction(it.id) } },
             onUnlink = { onUnlink(link, pairedTxn) },
@@ -294,10 +311,12 @@ private fun LinkedRefundItemsBlock(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun LinkedRefundItemCard(
     link: RefundLink,
     pairedTxn: FinancialTransaction?,
+    currencyCode: String,
     isEffectivelyMasked: Boolean,
     onOpenPaired: (() -> Unit)?,
     onUnlink: () -> Unit,
@@ -325,7 +344,11 @@ private fun LinkedRefundItemCard(
             val appliedLabel =
                 stringResource(
                     R.string.passbook_refund_applied_amount,
-                    InrCurrencyFormatter.formatMaskedOrValue(link.appliedAmountPaise, isEffectivelyMasked),
+                    InrCurrencyFormatter.formatMaskedOrValue(
+                        paise = link.appliedAmountPaise,
+                        hideBalances = isEffectivelyMasked,
+                        currencyCode = currencyCode,
+                    ),
                 )
             val metaLine =
                 if (pairedTxn != null) {
@@ -515,7 +538,11 @@ private fun RefundCandidateRowCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val amountLabel =
-                    InrCurrencyFormatter.formatMaskedOrValue(txn.amountPaise, isEffectivelyMasked)
+                    InrCurrencyFormatter.formatMaskedOrValue(
+                        paise = txn.amountPaise,
+                        hideBalances = isEffectivelyMasked,
+                        currencyCode = txn.currencyCode,
+                    )
                 Text(
                     text = "${formatRefundCandidateMeta(txn)} · $amountLabel",
                     style = MaterialTheme.typography.bodySmall,

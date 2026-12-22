@@ -45,6 +45,8 @@ data class FinancePinRecord(
     val pbkdf2Iterations: Int = FinanceAuthSessionManager.DEFAULT_PBKDF2_ITERATIONS,
     val failedAttempts: Int = 0,
     val throttledUntilMillis: Long = 0L,
+    val unacknowledgedFailedAttempts: Int = 0,
+    val intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
 ) {
     val isPinConfigured: Boolean
         get() = !saltBase64.isNullOrBlank() && !pinHashBase64.isNullOrBlank()

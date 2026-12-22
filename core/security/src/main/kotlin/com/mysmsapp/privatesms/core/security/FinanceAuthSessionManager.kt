@@ -60,7 +60,17 @@ class FinanceAuthSessionManager(
     val hasPinStorageReadError: StateFlow<Boolean> = sessionCore.hasPinStorageReadError
     val failedAttempts: StateFlow<Int> = sessionCore.failedAttempts
     val throttledUntilMillis: StateFlow<Long> = sessionCore.throttledUntilMillis
+    val unacknowledgedFailedAttempts: StateFlow<Int> = sessionCore.unacknowledgedFailedAttempts
+    val intrusionAuditEntries: StateFlow<List<PinIntrusionAuditEntry>> = sessionCore.intrusionAuditEntries
     val isAuthStateHydrated: StateFlow<Boolean> = sessionCore.isAuthStateHydrated
+
+    fun acknowledgeIntrusionAlerts() {
+        sessionCore.acknowledgeIntrusionAlerts()
+    }
+
+    fun clearIntrusionAuditLog() {
+        sessionCore.clearIntrusionAuditLog()
+    }
 
     suspend fun awaitHydration() {
         sessionCore.awaitHydration()
@@ -115,7 +125,10 @@ class FinanceAuthSessionManager(
     }
 
     fun unlockWithPin(pin: CharArray): Boolean =
-        sessionCore.verifyPin(pin) { matched, postNow ->
+        sessionCore.verifyPin(
+            pin = pin,
+            surface = PinIntrusionSurface.FINANCE,
+        ) { matched, postNow ->
             if (!sessionCore.isHydratedOnceLocked && matched) {
                 sessionUnlockedBeforeHydration = true
             }
@@ -199,6 +212,8 @@ class FinanceAuthSessionManager(
                 pbkdf2Iterations = record.pbkdf2Iterations,
                 failedAttempts = record.failedAttempts,
                 throttledUntilMillis = record.throttledUntilMillis,
+                unacknowledgedFailedAttempts = record.unacknowledgedFailedAttempts,
+                intrusionAuditEntries = record.intrusionAuditEntries,
             )
 
         override fun buildRecord(snapshot: PinCredentialSnapshot): FinancePinRecord =
@@ -209,6 +224,8 @@ class FinanceAuthSessionManager(
                 pbkdf2Iterations = snapshot.pbkdf2Iterations,
                 failedAttempts = snapshot.failedAttempts,
                 throttledUntilMillis = snapshot.throttledUntilMillis,
+                unacknowledgedFailedAttempts = snapshot.unacknowledgedFailedAttempts,
+                intrusionAuditEntries = snapshot.intrusionAuditEntries,
             )
 
         override fun onHydratedFailureLocked() {

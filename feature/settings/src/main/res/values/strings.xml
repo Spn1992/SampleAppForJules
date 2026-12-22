@@ -1070,4 +1070,29 @@
     <string name="settings_quiet_hours_allow_vip_title">Allow VIP &amp; priority conversations</string>
     <string name="settings_quiet_hours_allow_vip_subtitle">Let priority conversations alert normally during Quiet Hours</string>
     <string name="settings_status_quiet_hours_updated">Quiet Hours schedule updated.</string>
+
+    <string name="vault_intrusion_alert_title">Failed PIN attempts detected</string>
+    <plurals name="vault_intrusion_alert_message">
+        <item quantity="one">%1$d failed PIN attempt was recorded before your unlock. Review the local log below.</item>
+        <item quantity="other">%1$d failed PIN attempts were recorded before your unlock. Review the local log below.</item>
+    </plurals>
+    <string name="vault_intrusion_alert_dismiss_cd">Dismiss failed PIN attempt alert</string>
+    <string name="vault_intrusion_history_title">Local PIN intrusion log</string>
+    <plurals name="vault_intrusion_history_subtitle">
+        <item quantity="one">%1$d failed attempt recorded on this device (latest 20 kept). No PIN digits are stored.</item>
+        <item quantity="other">%1$d failed attempts recorded on this device (latest 20 kept). No PIN digits are stored.</item>
+    </plurals>
+    <string name="vault_intrusion_surface_vault">Private Vault</string>
+    <string name="vault_intrusion_surface_app_lock">App Lock</string>
+    <string name="vault_intrusion_surface_action_only">Protected Action</string>
+    <string name="vault_intrusion_surface_finance">Finance Passbook</string>
+    <string name="vault_intrusion_history_entry_cd_format">Failed PIN attempt on %1$s at %2$s</string>
+    <string name="vault_intrusion_history_clear_cta">Clear history</string>
+    <string name="vault_intrusion_history_clear_confirm_title">Clear intrusion log?</string>
+    <plurals name="vault_intrusion_history_clear_confirm_body">
+        <item quantity="one">Permanently remove %1$d recorded failed PIN attempt from encrypted local storage?</item>
+        <item quantity="other">Permanently remove %1$d recorded failed PIN attempts from encrypted local storage?</item>
+    </plurals>
+    <string name="vault_intrusion_history_clear_confirm_cta">Clear log</string>
+    <string name="vault_intrusion_history_clear_cancel_cta">Cancel</string>
 </resources>

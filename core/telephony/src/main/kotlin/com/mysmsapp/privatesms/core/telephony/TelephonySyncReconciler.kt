@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -130,6 +131,13 @@ class TelephonySyncReconciler(
                     limit = PROJECTION_PAGE_SIZE,
                 )
             if (page.isEmpty()) break
+
+            if (hasPermission) {
+                preWarmContactCache(
+                    candidateAddresses = collectDisplayTitlePageAddresses(page),
+                    perPassCache = perPassCache,
+                )
+            }
 
             updatedCount +=
                 processDisplayTitlesPage(
@@ -266,6 +274,49 @@ class TelephonySyncReconciler(
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
         }.getOrNull() ?: raw
+    }
+
+    private fun collectDisplayTitlePageAddresses(page: List<ProviderBackedDisplayTitleProjection>): List<String> =
+        page.flatMap { row ->
+            when (row.protocol) {
+                MessageProtocol.SMS -> listOf(row.address.trim()).filter { it.isNotEmpty() }
+                MessageProtocol.MMS ->
+                    row.address
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+            }
+        }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun preWarmContactCache(
+        candidateAddresses: Collection<String>,
+        perPassCache: MutableMap<String, String?>,
+    ) {
+        if (candidateAddresses.isEmpty()) return
+        val uncached = LinkedHashSet<String>()
+        for (address in candidateAddresses) {
+            val trimmed = address.trim()
+            if (trimmed.isNotEmpty() && !perPassCache.containsKey(trimmed)) {
+                uncached += trimmed
+            }
+        }
+        if (uncached.isEmpty()) return
+        val resolvedByAddress =
+            try {
+                contactsResolver.lookupBatchByPhoneNumbers(uncached)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                emptyMap()
+            }
+        for (trimmed in uncached) {
+            perPassCache[trimmed] =
+                resolvedByAddress[trimmed]
+                    ?.displayName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+        }
     }
 
     private fun lookupContactNameCached(
@@ -438,8 +489,9 @@ class TelephonySyncReconciler(
                 return@withPerRowLock pruneExistingMetaIfPresent(existingMeta)
             }
             if (existingMeta == null) {
+                val resolvedTitle = displayTitle ?: sms.address.trim().ifEmpty { "Unknown sender" }
                 val (insertedId, shouldAutoVault) =
-                    insertSingleSmsEnvelope(sms, now, vaultedThreadsById, vaultedAddresses)
+                    insertSingleSmsEnvelope(sms, resolvedTitle, now, vaultedThreadsById, vaultedAddresses)
                 if (!shouldAutoVault) {
                     trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
                 }
@@ -972,44 +1024,79 @@ class TelephonySyncReconciler(
         for (smsIdChunk in newSmsIds.chunked(IMPORT_BATCH_SIZE)) {
             val envelopes = providerGateway.readSmsEnvelopesByIds(smsIdChunk)
             for (writeChunk in envelopes.chunked(WRITE_BATCH_CHUNK_SIZE)) {
-                runInTransaction {
-                    val untrackedProviderIds =
-                        writeChunk
-                            .map { it.originalProviderId }
-                            .filterNot { trackedSmsMetaByProviderId.containsKey(it) }
-                    if (untrackedProviderIds.isEmpty()) {
-                        return@runInTransaction
-                    }
-                    val existingProviderIds =
-                        dao
-                            .findExistingProviderMessageIds(
-                                protocol = MessageProtocol.SMS,
-                                providerMessageIds = untrackedProviderIds,
-                            ).toHashSet()
-                    for (sms in writeChunk) {
-                        if (
-                            trackedSmsMetaByProviderId.containsKey(sms.originalProviderId) ||
-                            existingProviderIds.contains(sms.originalProviderId)
-                        ) {
-                            continue
-                        }
-                        val insertedId =
-                            insertSmsMetaAndFts(
-                                sms = sms,
-                                now = now,
-                                slotBySubId = slotBySubId,
-                                hasContactsPermission = hasContactsPermission,
-                                perPassContactCache = perPassContactCache,
-                            )
-                        existingProviderIds += sms.originalProviderId
-                        importedCount += 1
-                        if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
-                            pendingAutoVaultIds += insertedId
-                            autoVaultedCount += 1
-                        } else {
-                            trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
-                        }
-                    }
+                val untrackedEnvelopes =
+                    writeChunk.filterNot { trackedSmsMetaByProviderId.containsKey(it.originalProviderId) }
+                if (untrackedEnvelopes.isEmpty()) continue
+                if (hasContactsPermission) {
+                    preWarmContactCache(untrackedEnvelopes.map { it.address }, perPassContactCache)
+                }
+                val (chunkImported, chunkAutoVaulted) =
+                    importSmsWriteChunk(
+                        untrackedEnvelopes = untrackedEnvelopes,
+                        now = now,
+                        vaultedThreadsById = vaultedThreadsById,
+                        vaultedAddresses = vaultedAddresses,
+                        slotBySubId = slotBySubId,
+                        hasContactsPermission = hasContactsPermission,
+                        perPassContactCache = perPassContactCache,
+                        pendingAutoVaultIds = pendingAutoVaultIds,
+                    )
+                importedCount += chunkImported
+                autoVaultedCount += chunkAutoVaulted
+            }
+        }
+        return importedCount to autoVaultedCount
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun importSmsWriteChunk(
+        untrackedEnvelopes: List<com.mysmsapp.privatesms.core.model.SmsEnvelope>,
+        now: Long,
+        vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
+        vaultedAddresses: Set<String>,
+        slotBySubId: Map<Int, Int>,
+        hasContactsPermission: Boolean,
+        perPassContactCache: MutableMap<String, String?>,
+        pendingAutoVaultIds: MutableList<Long>,
+    ): Pair<Int, Int> {
+        var importedCount = 0
+        var autoVaultedCount = 0
+        runInTransaction {
+            val untrackedProviderIds =
+                untrackedEnvelopes
+                    .map { it.originalProviderId }
+                    .filterNot { trackedSmsMetaByProviderId.containsKey(it) }
+            if (untrackedProviderIds.isEmpty()) {
+                return@runInTransaction
+            }
+            val existingProviderIds =
+                dao
+                    .findExistingProviderMessageIds(
+                        protocol = MessageProtocol.SMS,
+                        providerMessageIds = untrackedProviderIds,
+                    ).toHashSet()
+            for (sms in untrackedEnvelopes) {
+                if (
+                    trackedSmsMetaByProviderId.containsKey(sms.originalProviderId) ||
+                    existingProviderIds.contains(sms.originalProviderId)
+                ) {
+                    continue
+                }
+                val insertedId =
+                    insertSmsMetaAndFts(
+                        sms = sms,
+                        now = now,
+                        slotBySubId = slotBySubId,
+                        hasContactsPermission = hasContactsPermission,
+                        perPassContactCache = perPassContactCache,
+                    )
+                existingProviderIds += sms.originalProviderId
+                importedCount += 1
+                if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
+                    pendingAutoVaultIds += insertedId
+                    autoVaultedCount += 1
+                } else {
+                    trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
                 }
             }
         }
@@ -1032,58 +1119,118 @@ class TelephonySyncReconciler(
         for (mmsIdChunk in newMmsIds.chunked(IMPORT_BATCH_SIZE)) {
             val records = providerGateway.readMmsRecordsByIds(mmsIdChunk)
             for (writeChunk in records.chunked(WRITE_BATCH_CHUNK_SIZE)) {
-                runInTransaction {
-                    val untrackedProviderIds =
-                        writeChunk
-                            .map { it.pdu.originalPduId }
-                            .filterNot { trackedMmsMetaByProviderId.containsKey(it) }
-                    if (untrackedProviderIds.isEmpty()) {
-                        return@runInTransaction
-                    }
-                    val existingProviderIds =
-                        dao
-                            .findExistingProviderMessageIds(
-                                protocol = MessageProtocol.MMS,
-                                providerMessageIds = untrackedProviderIds,
-                            ).toHashSet()
-                    for (mms in writeChunk) {
-                        if (
-                            trackedMmsMetaByProviderId.containsKey(mms.pdu.originalPduId) ||
-                            existingProviderIds.contains(mms.pdu.originalPduId)
-                        ) {
-                            continue
-                        }
-                        val parsed = buildMmsMetaFields(mms, hasContactsPermission, perPassContactCache)
-                        val insertedId =
-                            insertMmsMetaAndFts(
-                                mms = mms,
-                                parsed = parsed,
-                                now = now,
-                                slotBySubId = slotBySubId,
-                            )
-                        existingProviderIds += mms.pdu.originalPduId
-                        importedCount += 1
-                        if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
-                            pendingAutoVaultIds += insertedId
-                            autoVaultedCount += 1
-                        } else {
-                            trackedMmsMetaByProviderId[mms.pdu.originalPduId] = insertedId
-                        }
-                    }
+                val untrackedRecords =
+                    writeChunk.filterNot { trackedMmsMetaByProviderId.containsKey(it.pdu.originalPduId) }
+                if (untrackedRecords.isEmpty()) continue
+                if (hasContactsPermission) {
+                    preWarmContactCache(
+                        untrackedRecords.flatMap(::collectMmsCandidateAddresses),
+                        perPassContactCache,
+                    )
+                }
+                val (chunkImported, chunkAutoVaulted) =
+                    importMmsWriteChunk(
+                        untrackedRecords = untrackedRecords,
+                        now = now,
+                        vaultedThreadsById = vaultedThreadsById,
+                        vaultedAddresses = vaultedAddresses,
+                        slotBySubId = slotBySubId,
+                        hasContactsPermission = hasContactsPermission,
+                        perPassContactCache = perPassContactCache,
+                        pendingAutoVaultIds = pendingAutoVaultIds,
+                    )
+                importedCount += chunkImported
+                autoVaultedCount += chunkAutoVaulted
+            }
+        }
+        return importedCount to autoVaultedCount
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun importMmsWriteChunk(
+        untrackedRecords: List<ProviderMmsRecord>,
+        now: Long,
+        vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
+        vaultedAddresses: Set<String>,
+        slotBySubId: Map<Int, Int>,
+        hasContactsPermission: Boolean,
+        perPassContactCache: MutableMap<String, String?>,
+        pendingAutoVaultIds: MutableList<Long>,
+    ): Pair<Int, Int> {
+        var importedCount = 0
+        var autoVaultedCount = 0
+        runInTransaction {
+            val untrackedProviderIds =
+                untrackedRecords
+                    .map { it.pdu.originalPduId }
+                    .filterNot { trackedMmsMetaByProviderId.containsKey(it) }
+            if (untrackedProviderIds.isEmpty()) {
+                return@runInTransaction
+            }
+            val existingProviderIds =
+                dao
+                    .findExistingProviderMessageIds(
+                        protocol = MessageProtocol.MMS,
+                        providerMessageIds = untrackedProviderIds,
+                    ).toHashSet()
+            for (mms in untrackedRecords) {
+                if (
+                    trackedMmsMetaByProviderId.containsKey(mms.pdu.originalPduId) ||
+                    existingProviderIds.contains(mms.pdu.originalPduId)
+                ) {
+                    continue
+                }
+                val parsed = buildMmsMetaFields(mms, hasContactsPermission, perPassContactCache)
+                val insertedId =
+                    insertMmsMetaAndFts(
+                        mms = mms,
+                        parsed = parsed,
+                        now = now,
+                        slotBySubId = slotBySubId,
+                    )
+                existingProviderIds += mms.pdu.originalPduId
+                importedCount += 1
+                if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
+                    pendingAutoVaultIds += insertedId
+                    autoVaultedCount += 1
+                } else {
+                    trackedMmsMetaByProviderId[mms.pdu.originalPduId] = insertedId
                 }
             }
         }
         return importedCount to autoVaultedCount
     }
 
+    private fun collectMmsCandidateAddresses(mms: ProviderMmsRecord): List<String> {
+        val rawParticipants =
+            mms.addresses
+                .map { it.address }
+                .filter { it.isNotBlank() && !it.equals("insert-address-token", ignoreCase = true) }
+                .distinct()
+        if (rawParticipants.isNotEmpty()) {
+            return rawParticipants
+        }
+        val primarySender =
+            mms.addresses
+                .firstOrNull { it.addrType == MmsAddressEntry.PDU_HEADER_FROM }
+                ?.address
+                ?: mms.addresses.firstOrNull()?.address
+                ?: "Group MMS"
+        return listOf(primarySender)
+    }
+
+    @Suppress("LongParameterList")
     private suspend fun insertSmsMetaAndFts(
         sms: com.mysmsapp.privatesms.core.model.SmsEnvelope,
         now: Long,
         slotBySubId: Map<Int, Int>,
         hasContactsPermission: Boolean,
         perPassContactCache: MutableMap<String, String?>?,
+        displayTitleOverride: String? = null,
     ): Long {
         val (subscriptionId, simSlot) = simMetadataHelper.resolveSimMetadata(sms.subId, slotBySubId)
+        val resolvedDisplayTitle =
+            displayTitleOverride ?: resolveSmsDisplayTitle(sms.address, hasContactsPermission, perPassContactCache)
         val meta =
             MessageMetaEntity(
                 threadId = sms.originalThreadId,
@@ -1093,7 +1240,7 @@ class TelephonySyncReconciler(
                 storageState = MessageStorageState.PROVIDER_BACKED,
                 timestampMillis = sms.dateMillis,
                 isRead = sms.read,
-                displayTitle = resolveSmsDisplayTitle(sms.address, hasContactsPermission, perPassContactCache),
+                displayTitle = resolvedDisplayTitle,
                 previewSummary = sms.body.take(120),
                 attachmentCount = 0,
                 mmsPhotoCount = 0,
@@ -1153,13 +1300,12 @@ class TelephonySyncReconciler(
 
     private suspend fun insertSingleSmsEnvelope(
         sms: com.mysmsapp.privatesms.core.model.SmsEnvelope,
+        displayTitle: String,
         now: Long,
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
     ): Pair<Long, Boolean> {
         val slotBySubId = simMetadataHelper.activeSimSlotMap()
-        val hasContactsPermission =
-            isUserUnlocked() && runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
         var insertedId = 0L
         runInTransaction {
             insertedId =
@@ -1167,8 +1313,9 @@ class TelephonySyncReconciler(
                     sms = sms,
                     now = now,
                     slotBySubId = slotBySubId,
-                    hasContactsPermission = hasContactsPermission,
+                    hasContactsPermission = false,
                     perPassContactCache = null,
+                    displayTitleOverride = displayTitle,
                 )
         }
         return insertedId to isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)
@@ -1266,10 +1413,19 @@ class TelephonySyncReconciler(
         perPassContactCache: MutableMap<String, String?>?,
     ): String {
         if (!hasContactsPermission) return fallbackDisplay
+        val effectiveCache =
+            perPassContactCache
+                ?: if (rawParticipants.size > 1) {
+                    HashMap<String, String?>(rawParticipants.size).also { localCache ->
+                        preWarmContactCache(rawParticipants, localCache)
+                    }
+                } else {
+                    null
+                }
         return rawParticipants
             .map { participant ->
-                if (perPassContactCache != null) {
-                    lookupContactNameCached(participant, perPassContactCache) ?: participant
+                if (effectiveCache != null) {
+                    lookupContactNameCached(participant, effectiveCache) ?: participant
                 } else {
                     runCatching {
                         contactsResolver
@@ -1280,7 +1436,7 @@ class TelephonySyncReconciler(
                     }.getOrNull() ?: participant
                 }
             }.joinToString(", ")
-            .ifBlank { resolveSmsDisplayTitle(primarySender, hasContactsPermission, perPassContactCache) }
+            .ifBlank { resolveSmsDisplayTitle(primarySender, hasContactsPermission, effectiveCache) }
     }
 
     private fun normalizeVaultedAddresses(vaultedThreads: List<com.mysmsapp.privatesms.core.database.VaultedThreadEntity>): Set<String> =
