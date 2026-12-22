@@ -156,7 +156,7 @@ class WaveN48MultiCurrencyPassbookTest {
 
     @Test
     fun `PassbookScreen shows foreign spend summary strip, filters by currency tap, and respects hideBalances masking`() {
-        val state = buildMixedCurrencyState(hideBalances = false)
+        var state by mutableStateOf(buildMixedCurrencyState(hideBalances = false))
 
         composeRule.setContent {
             MySmsTheme {
@@ -169,6 +169,13 @@ class WaveN48MultiCurrencyPassbookTest {
                     onSelectTransaction = {},
                     onApplyOverride = { _, _, _ -> },
                     onOpenSourceSms = {},
+                    onToggleCurrencyFilter = { code ->
+                        val next = if (state.selectedCurrencyCode.equals(code, ignoreCase = true)) null else code
+                        state = state.copy(selectedCurrencyCode = next)
+                    },
+                    onClearAllFilters = {
+                        state = state.copy(selectedCurrencyCode = null)
+                    },
                 )
             }
         }

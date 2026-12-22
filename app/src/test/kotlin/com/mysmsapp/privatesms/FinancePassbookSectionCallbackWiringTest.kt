@@ -1,0 +1,551 @@
+package com.mysmsapp.privatesms
+
+import android.app.Activity
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.fragment.app.FragmentActivity
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
+import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookBudgetStore
+import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCategoryOverrideStore
+import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCustomCategoryStore
+import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookLocalMetadataStore
+import com.mysmsapp.privatesms.feature.finance.PassbookActiveFiltersTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookAnalyticsTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportScope
+import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryCreateResult
+import com.mysmsapp.privatesms.feature.finance.PassbookPeriodScope
+import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import java.io.ByteArrayOutputStream
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
+class FinancePassbookSectionCallbackWiringTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = FragmentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<FragmentActivity>()
+
+    private val istZone: ZoneId = ZoneId.of("Asia/Kolkata")
+
+    private fun istEpoch(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int = 12,
+    ): Long =
+        LocalDateTime
+            .of(year, month, day, hour, 0)
+            .atZone(istZone)
+            .toInstant()
+            .toEpochMilli()
+
+    private fun fakeBiometricAuthenticator(): VaultBiometricAuthenticator =
+        object : VaultBiometricAuthenticator {
+            override fun checkAvailability(
+                context: Context,
+                allowDeviceCredentialFallback: Boolean,
+            ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+            override fun authenticate(
+                activity: Activity,
+                request: VaultBiometricPromptRequest,
+                onResult: (VaultBiometricAuthResult) -> Unit,
+            ) {
+                onResult(VaultBiometricAuthResult.Succeeded)
+            }
+        }
+
+    private fun debitSms(
+        id: String,
+        merchant: String,
+        rupees: Int,
+        epochMillis: Long,
+    ): PassbookSmsRecord =
+        PassbookSmsRecord(
+            smsId = id,
+            senderAddress = "AX-HDFCBK",
+            body = "Rs.$rupees.00 spent on HDFC Bank A/c XX4321 at $merchant via UPI. Avl Bal Rs.50000.00",
+            timestampEpochMillis = epochMillis,
+        )
+
+    private fun createInMemoryViewModel(referenceTimeMillis: Long): PassbookViewModel =
+        PassbookViewModel(
+            initialReferenceTimeMillis = referenceTimeMillis,
+            engine = PassbookLedgerEngine(),
+            repository = null,
+            financeAuthSessionManager = FinanceAuthSessionManager(),
+            localMetadataStore = InMemoryPassbookLocalMetadataStore(),
+            categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+            customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+            budgetStore = InMemoryPassbookBudgetStore(),
+            defaultDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_routesAllNinePeriodAndFilterCallbacks_andPreservesStateAcrossTabSwitch() {
+        val now = istEpoch(2026, 12, 20)
+        val viewModel = createInMemoryViewModel(now)
+        val corpus =
+            listOf(
+                debitSms("sms-2026-07-netflix", "Netflix", 649, istEpoch(2026, 7, 5)),
+                debitSms("sms-2026-08-netflix", "Netflix", 649, istEpoch(2026, 8, 5)),
+                debitSms("sms-2026-09-netflix", "Netflix", 649, istEpoch(2026, 9, 5)),
+                debitSms("sms-2026-10-netflix", "Netflix", 649, istEpoch(2026, 10, 5)),
+                debitSms("sms-2026-11-netflix", "Netflix", 649, istEpoch(2026, 11, 5)),
+                debitSms("sms-2026-12-netflix", "Netflix", 649, istEpoch(2026, 12, 5)),
+                debitSms("sms-2026-12-petcare", "PetCare Clinic", 900, istEpoch(2026, 12, 10)),
+                debitSms("sms-2026-12-swiggy", "Swiggy", 1200, istEpoch(2026, 12, 12)),
+                PassbookSmsRecord(
+                    smsId = "sms-2026-12-usd",
+                    senderAddress = "AD-HDFCBK-T",
+                    body = "USD 20.00 spent on HDFC Bank Card XX1234 at OPENAI on 15-12-26.",
+                    timestampEpochMillis = istEpoch(2026, 12, 15),
+                ),
+            )
+        runBlocking { viewModel.ingestMessages(corpus, referenceTimeMillis = now) }
+        val pets = (viewModel.addCustomCategory("Pets") as PassbookCustomCategoryCreateResult.Created).category
+        val petTxn =
+            viewModel.uiState.value.summary.settledActivity
+                .first { it.sourceSmsId == "sms-2026-12-petcare" }
+        viewModel.setCategoryKeyOverride(petTxn.id, pets.key)
+
+        val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+        var showFinanceTab by mutableStateOf(true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                if (showFinanceTab) {
+                    FinancePassbookSection(
+                        activity = composeRule.activity,
+                        financeAuthSessionManager = financeAuth,
+                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                        onOpenSourceSms = {},
+                        passbookViewModel = viewModel,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. onSelectPeriodScope -> Quarter
+        composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(PassbookPeriodScope.Quarter(2026, 4), viewModel.uiState.value.periodScope)
+
+        // 2. onPreviousPeriodClick -> Q3 2026
+        composeRule.onNodeWithTag("passbook_prev_month_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(PassbookPeriodScope.Quarter(2026, 3), viewModel.uiState.value.periodScope)
+
+        // 3. onNextPeriodClick -> Q4 2026
+        composeRule.onNodeWithTag("passbook_next_month_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(PassbookPeriodScope.Quarter(2026, 4), viewModel.uiState.value.periodScope)
+
+        // Switch to Year 2026
+        composeRule.onNodeWithTag("passbook_period_scope_YEAR").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(PassbookPeriodScope.Year(2026), viewModel.uiState.value.periodScope)
+
+        // 4. onToggleCurrencyFilter -> USD
+        composeRule.onNodeWithTag("foreign_currency_spend_pill_USD").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("USD", viewModel.uiState.value.selectedCurrencyCode)
+
+        // 5. onToggleCategoryKeyFilter -> custom "Pets" category
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("passbook_category_${pets.key.rawKey}"))
+        composeRule.onNodeWithTag("passbook_category_${pets.key.rawKey}").performClick()
+        composeRule.waitForIdle()
+        assertEquals(pets.key, viewModel.uiState.value.selectedCategoryKey)
+
+        // 6. onSetAmountRangeFilter -> [₹500, ₹1500]
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("passbook_amount_filter_chip"))
+        composeRule.onNodeWithTag("passbook_amount_filter_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_amount_min_input").performScrollTo().performTextInput("500")
+        composeRule.onNodeWithTag("passbook_amount_max_input").performScrollTo().performTextInput("1500")
+        composeRule.onNodeWithTag("passbook_amount_filter_apply_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(50_000L, viewModel.uiState.value.minAmountPaise)
+        assertEquals(150_000L, viewModel.uiState.value.maxAmountPaise)
+
+        // 7. onToggleMerchantFilter
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("top_merchants_card")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.merchantRow(0)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertNotNull(viewModel.uiState.value.selectedMerchantKey)
+
+        // 8. onToggleTrendMonthFilter
+        val trendMonth =
+            viewModel.uiState.value.spendTrendComparison.points
+                .first()
+                .yearMonth
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("spend_trends_card")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAnalyticsTestTags.trendMonthRow(trendMonth.toString()))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(trendMonth, viewModel.uiState.value.selectedTrendYearMonth)
+
+        // 9. onToggleRecurringBillFilter
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("recurring_bills_card")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAnalyticsTestTags.recurringBillRow(0)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertNotNull(viewModel.uiState.value.selectedRecurringMerchantKey)
+
+        val expectedMerchantKey = viewModel.uiState.value.selectedMerchantKey
+        val expectedRecurringKey = viewModel.uiState.value.selectedRecurringMerchantKey
+
+        // Simulate tab switch away and back -> ViewModel preserves period scope & all active filters
+        showFinanceTab = false
+        composeRule.waitForIdle()
+        showFinanceTab = true
+        composeRule.waitForIdle()
+
+        val restored = viewModel.uiState.value
+        assertEquals(PassbookPeriodScope.Year(2026), restored.periodScope)
+        assertEquals("USD", restored.selectedCurrencyCode)
+        assertEquals(pets.key, restored.selectedCategoryKey)
+        assertEquals(50_000L, restored.minAmountPaise)
+        assertEquals(150_000L, restored.maxAmountPaise)
+        assertEquals(expectedMerchantKey, restored.selectedMerchantKey)
+        assertEquals(trendMonth, restored.selectedTrendYearMonth)
+        assertEquals(expectedRecurringKey, restored.selectedRecurringMerchantKey)
+
+        // Clear all filters resets ViewModel filter state without relying on local variables
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookActiveFiltersTestTags.CLEAR_ALL_BUTTON))
+        composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.CLEAR_ALL_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        val cleared = viewModel.uiState.value
+        assertFalse(cleared.hasActiveActivityFilters)
+        assertNull(cleared.selectedCurrencyCode)
+        assertNull(cleared.selectedCategoryKey)
+        assertNull(cleared.minAmountPaise)
+        assertNull(cleared.maxAmountPaise)
+        assertNull(cleared.selectedMerchantKey)
+        assertNull(cleared.selectedTrendYearMonth)
+        assertNull(cleared.selectedRecurringMerchantKey)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_quarterAndYearScope_expandRoomWindowBoundsBeyondSixMonths() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val dao = database.passbookDao()
+            runBlocking {
+                val accountTs = istEpoch(2025, 11, 20)
+                val anchorYm = YearMonth.of(2025, 11)
+                val smsRows =
+                    (0 until 15).map { monthsBack ->
+                        val ym = anchorYm.minusMonths(monthsBack.toLong())
+                        val ts =
+                            LocalDate
+                                .of(ym.year, ym.monthValue, 10)
+                                .atTime(12, 0)
+                                .atZone(istZone)
+                                .toInstant()
+                                .toEpochMilli()
+                        SmsMessageMetaEntity(
+                            smsId = "sms_${ym}_0",
+                            senderAddress = "AD-HDFCBK-T",
+                            previewBody = "Rs.500.00 debited at Merchant $ym",
+                            timestampEpochMillis = ts,
+                            simSlot = 0,
+                            category = "Transactions",
+                            createdAt = ts,
+                            updatedAt = ts,
+                        )
+                    }
+                dao.upsertSmsMessages(smsRows)
+                dao.upsertAccounts(
+                    listOf(
+                        FinancialAccountEntity(
+                            accountId = "acct_hdfc_4321",
+                            institution = "HDFC Bank",
+                            displayName = "HDFC Savings",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "4321",
+                            reportedBalancePaise = 5_000_000L,
+                            availableCreditLimitPaise = null,
+                            cycleUpiSpendPaise = 0L,
+                            lastSmsTimestampMillis = accountTs,
+                            lastSmsId = "sms_2025-11_0",
+                            createdAt = accountTs,
+                            updatedAt = accountTs,
+                        ),
+                    ),
+                )
+                val entities =
+                    (0 until 15).map { monthsBack ->
+                        val ym = anchorYm.minusMonths(monthsBack.toLong())
+                        val ts =
+                            LocalDate
+                                .of(ym.year, ym.monthValue, 10)
+                                .atTime(12, 0)
+                                .atZone(istZone)
+                                .toInstant()
+                                .toEpochMilli()
+                        FinancialTransactionEntity(
+                            id = "txn_${ym}_0",
+                            sourceSmsId = "sms_${ym}_0",
+                            pairedSourceSmsId = null,
+                            accountId = "acct_hdfc_4321",
+                            counterpartyAccountId = null,
+                            institution = "HDFC Bank",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "4321",
+                            counterpartyLast4 = null,
+                            state = FinancialTransactionState.POSTED_EXPENSE,
+                            mandateStatus = MandateLifecycleStatus.NONE,
+                            supersededByTransactionId = null,
+                            matchedMandateId = null,
+                            umnOrMandateRef = null,
+                            rrn = "rrn_${ym}_0",
+                            merchantRaw = "MERCHANT $ym",
+                            merchantNormalized = "merchant $ym",
+                            merchantDisplayName = "Merchant $ym",
+                            amountPaise = 50_000L,
+                            currencyCode = FinancialTransaction.DEFAULT_CURRENCY_CODE,
+                            maxMandateCapPaise = null,
+                            scheduledDebitEpochMillis = null,
+                            occurredAtEpochMillis = ts,
+                            paymentRail = PaymentRail.UPI,
+                            direction = TransactionDirection.DEBIT,
+                            reportedBalanceAfterPaise = 5_000_000L,
+                            availableLimitAfterPaise = null,
+                            confidence = 0.95f,
+                            userOverridden = false,
+                            createdAt = ts,
+                            updatedAt = ts,
+                        )
+                    }
+                dao.upsertTransactions(entities)
+            }
+
+            val now = istEpoch(2025, 11, 20)
+            val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = now,
+                    engine = PassbookLedgerEngine(),
+                    repository = OfflinePassbookRepository(dao),
+                    financeAuthSessionManager = financeAuth,
+                    localMetadataStore = InMemoryPassbookLocalMetadataStore(),
+                    categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+                    customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+                    budgetStore = InMemoryPassbookBudgetStore(),
+                    defaultDispatcher = Dispatchers.Unconfined,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    ledgerDebounceMillis = 0L,
+                )
+            ShadowLooper.idleMainLooper()
+
+            // Initial Month scope (Nov 2025) is capped at 6 months (Jun..Nov 2025) -> Jan 2025 is outside window
+            assertFalse(
+                "Jan 2025 txn should be outside initial 6-month Room window",
+                viewModel.uiState.value.summary.allTransactions
+                    .any { it.id == "txn_2025-01_0" },
+            )
+
+            composeRule.setContent {
+                MySmsTheme {
+                    FinancePassbookSection(
+                        activity = composeRule.activity,
+                        financeAuthSessionManager = financeAuth,
+                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                        onOpenSourceSms = {},
+                        passbookViewModel = viewModel,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // Select Quarter -> step back to Q1 2025 (> 6 months before Nov 2025)
+            composeRule.onNodeWithTag("passbook_period_scope_QUARTER").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            ShadowLooper.idleMainLooper()
+            assertEquals(PassbookPeriodScope.Quarter(2025, 4), viewModel.uiState.value.periodScope)
+
+            repeat(3) {
+                composeRule.onNodeWithTag("passbook_prev_month_btn").performScrollTo().performClick()
+                composeRule.waitForIdle()
+                ShadowLooper.idleMainLooper()
+            }
+            assertEquals(PassbookPeriodScope.Quarter(2025, 1), viewModel.uiState.value.periodScope)
+            assertTrue(
+                "Q1 2025 must expand Room window bounds beyond 6 months",
+                viewModel.uiState.value.filteredSettledActivity
+                    .any { it.id == "txn_2025-01_0" },
+            )
+
+            // Select Year 2025 -> loads all 11 months of 2025 including Jan 2025
+            composeRule.onNodeWithTag("passbook_period_scope_YEAR").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            ShadowLooper.idleMainLooper()
+            assertEquals(PassbookPeriodScope.Year(2025), viewModel.uiState.value.periodScope)
+            assertEquals(11, viewModel.uiState.value.filteredSettledActivity.size)
+            assertTrue(
+                viewModel.uiState.value.filteredSettledActivity
+                    .any { it.id == "txn_2025-01_0" },
+            )
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_filteredCsvExportDialogCountMatchesExportedCsvStreamRows() {
+        val now = istEpoch(2026, 12, 20)
+        val viewModel = createInMemoryViewModel(now)
+        val corpus =
+            listOf(
+                debitSms("sms-1", "PetCare Clinic", 900, istEpoch(2026, 12, 10)),
+                debitSms("sms-2", "PetCare Clinic", 2500, istEpoch(2026, 12, 11)),
+                debitSms("sms-3", "Swiggy", 800, istEpoch(2026, 12, 12)),
+            )
+        runBlocking { viewModel.ingestMessages(corpus, referenceTimeMillis = now) }
+        val pets = (viewModel.addCustomCategory("Pets") as PassbookCustomCategoryCreateResult.Created).category
+        viewModel.uiState.value.summary.settledActivity
+            .filter { it.sourceSmsId == "sms-1" || it.sourceSmsId == "sms-2" }
+            .forEach { viewModel.setCategoryKeyOverride(it.id, pets.key) }
+
+        val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+
+        composeRule.setContent {
+            MySmsTheme {
+                FinancePassbookSection(
+                    activity = composeRule.activity,
+                    financeAuthSessionManager = financeAuth,
+                    vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                    onOpenSourceSms = {},
+                    passbookViewModel = viewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Filter by custom category "Pets" (2 rows) and amount <= ₹1,000 (1 row: sms-1)
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("passbook_category_${pets.key.rawKey}"))
+        composeRule.onNodeWithTag("passbook_category_${pets.key.rawKey}").performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("passbook_amount_filter_chip"))
+        composeRule.onNodeWithTag("passbook_amount_filter_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_amount_max_input").performScrollTo().performTextInput("1000")
+        composeRule.onNodeWithTag("passbook_amount_filter_apply_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, viewModel.uiState.value.filteredSettledActivity.size)
+
+        // Open CSV export dialog and verify dialog filtered count matches ViewModel
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag("passbook_export_csv_btn"))
+        composeRule.onNodeWithTag("passbook_export_csv_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("passbook_export_csv_dialog").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("passbook_export_scope_active_filtered")
+            .assertTextContains("(1", substring = true)
+
+        // Verify exportCsvToStream writes the exact same 1 filtered row (header + 1 data row)
+        val out = ByteArrayOutputStream()
+        viewModel.exportCsvToStream(PassbookCsvExportScope.ACTIVE_FILTERED) { out }
+        ShadowLooper.idleMainLooper()
+
+        val csvLines =
+            out
+                .toString(Charsets.UTF_8.name())
+                .trim()
+                .lines()
+                .filter { it.isNotBlank() }
+        assertEquals(2, csvLines.size)
+        assertTrue(csvLines[1].contains("900.00"))
+        assertFalse(csvLines[1].contains("2500.00"))
+    }
+}
