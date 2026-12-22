@@ -57,6 +57,10 @@ object PassbookLocalMetadataJsonCodec {
     const val METADATA_KEY_ANNOTATIONS: String = "passbook_local_transaction_annotations_json"
     const val METADATA_KEY_HIDDEN_ACCOUNTS: String = "passbook_local_hidden_account_ids_json"
     const val METADATA_KEY_ACCOUNT_NICKNAMES: String = "passbook_local_account_nicknames_json"
+    const val METADATA_KEY_FINANCIAL_MONTH_START_DAY: String = "passbook_local_financial_month_start_day"
+    const val DEFAULT_FINANCIAL_MONTH_START_DAY: Int = 1
+    const val MIN_FINANCIAL_MONTH_START_DAY: Int = 1
+    const val MAX_FINANCIAL_MONTH_START_DAY: Int = 28
     const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
     const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
 
@@ -181,6 +185,22 @@ object PassbookLocalMetadataJsonCodec {
     }
 
     fun normalizeAccountNickname(rawNickname: String): String = rawNickname.trim().take(MAX_ACCOUNT_NICKNAME_LENGTH).trim()
+
+    fun normalizeFinancialMonthStartDay(startDay: Int): Int =
+        startDay.coerceIn(MIN_FINANCIAL_MONTH_START_DAY, MAX_FINANCIAL_MONTH_START_DAY)
+
+    fun encodeFinancialMonthStartDay(startDay: Int): String = normalizeFinancialMonthStartDay(startDay).toString()
+
+    fun decodeFinancialMonthStartDay(rawValue: String?): Int {
+        val trimmed = rawValue?.trim().orEmpty()
+        if (trimmed.isEmpty()) return DEFAULT_FINANCIAL_MONTH_START_DAY
+        val parsed = trimmed.toIntOrNull() ?: return DEFAULT_FINANCIAL_MONTH_START_DAY
+        return if (parsed in MIN_FINANCIAL_MONTH_START_DAY..MAX_FINANCIAL_MONTH_START_DAY) {
+            parsed
+        } else {
+            DEFAULT_FINANCIAL_MONTH_START_DAY
+        }
+    }
 
     fun decodeAccountNicknames(rawJson: String?): Map<String, String> {
         val obj = parseJsonObjectOrNull(rawJson) ?: return emptyMap()

@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import dagger.Module
@@ -140,6 +141,7 @@ interface PassbookLocalMetadataStore {
     val hiddenAccountIds: StateFlow<Set<String>>
     val accountNicknames: StateFlow<Map<String, String>>
     val refundLinks: StateFlow<List<RefundLink>>
+    val financialMonthStartDay: StateFlow<Int>
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -178,16 +180,19 @@ interface PassbookLocalMetadataStore {
 
     fun unlinkAllForTransaction(transactionId: String)
 
+    fun setFinancialMonthStartDay(startDay: Int)
+
     fun clearAll()
 }
 
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 class InMemoryPassbookLocalMetadataStore(
     initialManualExpenses: List<ManualCashExpense> = emptyList(),
     initialAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     initialHiddenAccountIds: Set<String> = emptySet(),
     initialAccountNicknames: Map<String, String> = emptyMap(),
     initialRefundLinks: List<RefundLink> = emptyList(),
+    initialFinancialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -207,6 +212,10 @@ class InMemoryPassbookLocalMetadataStore(
     private val _refundLinks: MutableStateFlow<List<RefundLink>> =
         MutableStateFlow(normalizeRefundLinks(initialRefundLinks))
     override val refundLinks: StateFlow<List<RefundLink>> = _refundLinks.asStateFlow()
+
+    private val _financialMonthStartDay: MutableStateFlow<Int> =
+        MutableStateFlow(PassbookLocalMetadataJsonCodec.normalizeFinancialMonthStartDay(initialFinancialMonthStartDay))
+    override val financialMonthStartDay: StateFlow<Int> = _financialMonthStartDay.asStateFlow()
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
@@ -333,12 +342,17 @@ class InMemoryPassbookLocalMetadataStore(
         }
     }
 
+    override fun setFinancialMonthStartDay(startDay: Int) {
+        _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.normalizeFinancialMonthStartDay(startDay)
+    }
+
     override fun clearAll() {
         _manualCashExpenses.value = emptyList()
         _annotations.value = emptyMap()
         _hiddenAccountIds.value = emptySet()
         _accountNicknames.value = emptyMap()
         _refundLinks.value = emptyList()
+        _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -400,6 +414,10 @@ class RoomPassbookLocalMetadataStore(
 
     private val _refundLinks = MutableStateFlow<List<RefundLink>>(emptyList())
     override val refundLinks: StateFlow<List<RefundLink>> = _refundLinks.asStateFlow()
+
+    private val _financialMonthStartDay =
+        MutableStateFlow(PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY)
+    override val financialMonthStartDay: StateFlow<Int> = _financialMonthStartDay.asStateFlow()
 
     private val erasureListener: () -> Unit = {
         clearAll()
@@ -463,7 +481,14 @@ class RoomPassbookLocalMetadataStore(
                 }
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value, _refundLinks.value)
+            schedulePersist(
+                nextExpenses,
+                nextAnnotations,
+                _hiddenAccountIds.value,
+                _accountNicknames.value,
+                _refundLinks.value,
+                _financialMonthStartDay.value,
+            )
         }
     }
 
@@ -478,7 +503,14 @@ class RoomPassbookLocalMetadataStore(
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
             _refundLinks.value = nextRefundLinks
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value, nextRefundLinks)
+            schedulePersist(
+                nextExpenses,
+                nextAnnotations,
+                _hiddenAccountIds.value,
+                _accountNicknames.value,
+                nextRefundLinks,
+                _financialMonthStartDay.value,
+            )
         }
     }
 
@@ -529,7 +561,14 @@ class RoomPassbookLocalMetadataStore(
                 }
             _annotations.value = nextAnnotations
             _manualCashExpenses.value = nextExpenses
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value, _refundLinks.value)
+            schedulePersist(
+                nextExpenses,
+                nextAnnotations,
+                _hiddenAccountIds.value,
+                _accountNicknames.value,
+                _refundLinks.value,
+                _financialMonthStartDay.value,
+            )
         }
     }
 
@@ -544,7 +583,14 @@ class RoomPassbookLocalMetadataStore(
             if (nextHidden == _hiddenAccountIds.value) return
             hasLocalMutation = true
             _hiddenAccountIds.value = nextHidden
-            schedulePersist(_manualCashExpenses.value, _annotations.value, nextHidden, _accountNicknames.value, _refundLinks.value)
+            schedulePersist(
+                _manualCashExpenses.value,
+                _annotations.value,
+                nextHidden,
+                _accountNicknames.value,
+                _refundLinks.value,
+                _financialMonthStartDay.value,
+            )
         }
     }
 
@@ -553,7 +599,14 @@ class RoomPassbookLocalMetadataStore(
             if (_hiddenAccountIds.value.isEmpty()) return
             hasLocalMutation = true
             _hiddenAccountIds.value = emptySet()
-            schedulePersist(_manualCashExpenses.value, _annotations.value, emptySet(), _accountNicknames.value, _refundLinks.value)
+            schedulePersist(
+                _manualCashExpenses.value,
+                _annotations.value,
+                emptySet(),
+                _accountNicknames.value,
+                _refundLinks.value,
+                _financialMonthStartDay.value,
+            )
         }
     }
 
@@ -574,7 +627,14 @@ class RoomPassbookLocalMetadataStore(
             if (nextNicknames == _accountNicknames.value) return
             hasLocalMutation = true
             _accountNicknames.value = nextNicknames
-            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, nextNicknames, _refundLinks.value)
+            schedulePersist(
+                _manualCashExpenses.value,
+                _annotations.value,
+                _hiddenAccountIds.value,
+                nextNicknames,
+                _refundLinks.value,
+                _financialMonthStartDay.value,
+            )
         }
     }
 
@@ -591,7 +651,14 @@ class RoomPassbookLocalMetadataStore(
                 )
             hasLocalMutation = true
             _refundLinks.value = nextLinks
-            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, _accountNicknames.value, nextLinks)
+            schedulePersist(
+                _manualCashExpenses.value,
+                _annotations.value,
+                _hiddenAccountIds.value,
+                _accountNicknames.value,
+                nextLinks,
+                _financialMonthStartDay.value,
+            )
         }
     }
 
@@ -610,7 +677,14 @@ class RoomPassbookLocalMetadataStore(
             if (nextLinks.size == _refundLinks.value.size) return
             hasLocalMutation = true
             _refundLinks.value = nextLinks
-            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, _accountNicknames.value, nextLinks)
+            schedulePersist(
+                _manualCashExpenses.value,
+                _annotations.value,
+                _hiddenAccountIds.value,
+                _accountNicknames.value,
+                nextLinks,
+                _financialMonthStartDay.value,
+            )
         }
     }
 
@@ -625,7 +699,31 @@ class RoomPassbookLocalMetadataStore(
             if (nextLinks.size == _refundLinks.value.size) return
             hasLocalMutation = true
             _refundLinks.value = nextLinks
-            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, _accountNicknames.value, nextLinks)
+            schedulePersist(
+                _manualCashExpenses.value,
+                _annotations.value,
+                _hiddenAccountIds.value,
+                _accountNicknames.value,
+                nextLinks,
+                _financialMonthStartDay.value,
+            )
+        }
+    }
+
+    override fun setFinancialMonthStartDay(startDay: Int) {
+        val normalized = PassbookLocalMetadataJsonCodec.normalizeFinancialMonthStartDay(startDay)
+        synchronized(lock) {
+            if (_financialMonthStartDay.value == normalized) return
+            hasLocalMutation = true
+            _financialMonthStartDay.value = normalized
+            schedulePersist(
+                _manualCashExpenses.value,
+                _annotations.value,
+                _hiddenAccountIds.value,
+                _accountNicknames.value,
+                _refundLinks.value,
+                normalized,
+            )
         }
     }
 
@@ -637,6 +735,7 @@ class RoomPassbookLocalMetadataStore(
             _hiddenAccountIds.value = emptySet()
             _accountNicknames.value = emptyMap()
             _refundLinks.value = emptyList()
+            _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
             val previousJob = lastPersistJob
             lastPersistJob =
                 persistScope.launch {
@@ -648,6 +747,7 @@ class RoomPassbookLocalMetadataStore(
                             appMetadataDao.deleteByKey(METADATA_KEY_HIDDEN_ACCOUNTS)
                             appMetadataDao.deleteByKey(METADATA_KEY_ACCOUNT_NICKNAMES)
                             appMetadataDao.deleteByKey(METADATA_KEY_REFUND_LINKS)
+                            appMetadataDao.deleteByKey(METADATA_KEY_FINANCIAL_MONTH_START_DAY)
                         }
                     }
                 }
@@ -680,16 +780,19 @@ class RoomPassbookLocalMetadataStore(
                 _hiddenAccountIds.value = persisted.hiddenAccountIds
                 _accountNicknames.value = persisted.accountNicknames
                 _refundLinks.value = persisted.refundLinks
+                _financialMonthStartDay.value = persisted.financialMonthStartDay
             }
         }
     }
 
+    @Suppress("LongParameterList")
     private fun schedulePersist(
         expenses: List<ManualCashExpense>,
         annotations: Map<String, TransactionAnnotation>,
         hiddenAccounts: Set<String>,
         accountNicknames: Map<String, String>,
         refundLinks: List<RefundLink>,
+        financialMonthStartDay: Int,
     ) {
         val previousJob = lastPersistJob
         lastPersistJob =
@@ -703,6 +806,7 @@ class RoomPassbookLocalMetadataStore(
                         hiddenAccounts = hiddenAccounts,
                         accountNicknames = accountNicknames,
                         refundLinks = refundLinks,
+                        financialMonthStartDay = financialMonthStartDay,
                         nowMillis = clockMillis(),
                     )
                 }
@@ -716,12 +820,14 @@ class RoomPassbookLocalMetadataStore(
         internal const val LEGACY_KEY_HIDDEN_ACCOUNTS: String = "hidden_account_ids_json"
 
         internal const val METADATA_KEY_MANUAL_EXPENSES: String =
-            com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES
         internal const val METADATA_KEY_ANNOTATIONS: String =
-            com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS
         internal const val METADATA_KEY_HIDDEN_ACCOUNTS: String = "passbook_local_hidden_account_ids_json"
         internal const val METADATA_KEY_ACCOUNT_NICKNAMES: String = "passbook_local_account_nicknames_json"
         internal const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
+        internal const val METADATA_KEY_FINANCIAL_MONTH_START_DAY: String =
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
     }
 }
 

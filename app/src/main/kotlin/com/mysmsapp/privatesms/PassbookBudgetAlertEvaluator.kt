@@ -55,8 +55,19 @@ class PassbookBudgetAlertEvaluator(
         dirtySmsIds: Collection<String>,
     ): Int {
         if (updatedTransactions.isEmpty() || dirtySmsIds.isEmpty()) return 0
-        val currentYearMonth = PassbookBudgetAlertEvaluationSupport.yearMonthOf(nowEpochMillis, zoneId)
-        val bounds = PassbookBudgetAlertEvaluationSupport.monthEpochBounds(currentYearMonth, zoneId)
+        val financialMonthStartDay = PassbookBudgetAlertEvaluationSupport.readFinancialMonthStartDay(appMetadataDao)
+        val currentYearMonth =
+            PassbookBudgetAlertEvaluationSupport.yearMonthOf(
+                epochMillis = nowEpochMillis,
+                zoneId = zoneId,
+                financialMonthStartDay = financialMonthStartDay,
+            )
+        val bounds =
+            PassbookBudgetAlertEvaluationSupport.monthEpochBounds(
+                yearMonth = currentYearMonth,
+                zoneId = zoneId,
+                financialMonthStartDay = financialMonthStartDay,
+            )
         if (!hasNewCurrentMonthSpendDebit(updatedTransactions, dirtySmsIds, bounds)) return 0
 
         val enabledRaw = appMetadataDao.getByKey(PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED)?.metadataValue
@@ -85,7 +96,7 @@ class PassbookBudgetAlertEvaluator(
         val yearMonthString = currentYearMonth.toString()
         var postedCount = 0
         for (alert in summary.activeAlerts) {
-            if (dispatchAlertIfNeeded(alert, yearMonthString, nowEpochMillis)) {
+            if (dispatchAlertIfNeeded(alert, yearMonthString, nowEpochMillis, financialMonthStartDay)) {
                 postedCount += 1
             }
         }
@@ -112,8 +123,14 @@ class PassbookBudgetAlertEvaluator(
         alert: com.mysmsapp.privatesms.feature.finance.PassbookBudgetAlertBanner,
         yearMonthString: String,
         nowEpochMillis: Long,
+        financialMonthStartDay: Int,
     ): Boolean {
-        val notifiedKey = PassbookBudgetAlertKeys.notifiedLevelKey(yearMonthString, alert.scopeKey)
+        val notifiedKey =
+            PassbookBudgetAlertKeys.notifiedLevelKey(
+                yearMonth = yearMonthString,
+                scopeKey = alert.scopeKey,
+                financialMonthStartDay = financialMonthStartDay,
+            )
         val lastNotified =
             BudgetAlertLevel.fromPersistedNameOrNull(
                 appMetadataDao.getByKey(notifiedKey)?.metadataValue,

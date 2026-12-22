@@ -1,10 +1,10 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetDao
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
-import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 
@@ -21,36 +21,36 @@ data class PassbookBudgetEvaluationDaos(
  * [PassbookBudgetCalculator.computeSummaryByCategoryKey].
  */
 object PassbookBudgetAlertEvaluationSupport {
+    suspend fun readFinancialMonthStartDay(appMetadataDao: AppMetadataDao): Int =
+        PassbookLocalMetadataCodec.readFinancialMonthStartDay(appMetadataDao)
+
     fun yearMonthOf(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): YearMonth = YearMonth.from(Instant.ofEpochMilli(epochMillis).atZone(zoneId))
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    ): YearMonth =
+        SmsDateFormatter.financialCycleYearMonthOf(
+            epochMillis = epochMillis,
+            startDay = financialMonthStartDay,
+            zoneId = zoneId,
+        )
 
     fun monthEpochBounds(
         yearMonth: YearMonth,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Pair<Long, Long> {
-        val startMs =
-            yearMonth
-                .atDay(1)
-                .atStartOfDay(zoneId)
-                .toInstant()
-                .toEpochMilli()
-        val endMs =
-            yearMonth
-                .plusMonths(1)
-                .atDay(1)
-                .atStartOfDay(zoneId)
-                .toInstant()
-                .toEpochMilli()
-        return startMs to endMs
-    }
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    ): Pair<Long, Long> =
+        SmsDateFormatter.financialCycleEpochBounds(
+            cycleYearMonth = yearMonth,
+            startDay = financialMonthStartDay,
+            zoneId = zoneId,
+        )
 
     suspend fun evaluateCurrentMonthSummary(
         yearMonth: YearMonth,
         monthTransactions: List<FinancialTransaction>,
         daos: PassbookBudgetEvaluationDaos,
-        monthBounds: Pair<Long, Long> = monthEpochBounds(yearMonth),
+        monthBounds: Pair<Long, Long>? = null,
     ): PassbookBudgetSummary {
         val budgets = loadBudgetConfigs(daos.budgetDao)
         if (budgets.isEmpty()) {
@@ -58,12 +58,18 @@ object PassbookBudgetAlertEvaluationSupport {
         }
         val customMeta = PassbookCustomCategoryCodec.readSnapshot(daos.appMetadataDao)
         val localMeta = PassbookLocalMetadataCodec.readSnapshot(daos.appMetadataDao)
+        val effectiveBounds =
+            monthBounds
+                ?: monthEpochBounds(
+                    yearMonth = yearMonth,
+                    financialMonthStartDay = localMeta.financialMonthStartDay,
+                )
         val validCustomIds = customMeta.customCategories.mapTo(HashSet(customMeta.customCategories.size)) { it.id }
         val categoryKeyOverrides = loadCategoryKeyOverrides(daos.categoryOverrideDao, validCustomIds)
         val (netSpendPaise, categoryTotalsByKeyPaise) =
             aggregateMonthlySpend(
                 monthTransactions = monthTransactions,
-                monthBounds = monthBounds,
+                monthBounds = effectiveBounds,
                 customMeta = customMeta,
                 localMeta = localMeta,
                 categoryKeyOverrides = categoryKeyOverrides,

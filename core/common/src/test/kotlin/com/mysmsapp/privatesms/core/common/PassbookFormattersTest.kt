@@ -166,4 +166,85 @@ class PassbookFormattersTest {
         assertEquals("1500", InrCurrencyFormatter.formatDecimalForCsv(1_500L, "JPY"))
         assertEquals("-1500", InrCurrencyFormatter.formatDecimalForCsv(-1_500L, "JPY"))
     }
+
+    @Suppress("LongMethod")
+    @Test
+    fun `financialCycle helpers preserve exact calendar parity for day 1 and partition time without gaps for days 15 and 28`() {
+        assertEquals(1, SmsDateFormatter.normalizeFinancialMonthStartDay(0))
+        assertEquals(1, SmsDateFormatter.normalizeFinancialMonthStartDay(-10))
+        assertEquals(1, SmsDateFormatter.normalizeFinancialMonthStartDay(1))
+        assertEquals(15, SmsDateFormatter.normalizeFinancialMonthStartDay(15))
+        assertEquals(28, SmsDateFormatter.normalizeFinancialMonthStartDay(28))
+        assertEquals(28, SmsDateFormatter.normalizeFinancialMonthStartDay(31))
+
+        // Day 1 == exact calendar month parity
+        val dec2026 = YearMonth.of(2026, 12)
+        assertEquals(
+            SmsDateFormatter.monthEpochBounds(dec2026),
+            SmsDateFormatter.financialCycleEpochBounds(dec2026, startDay = 1),
+        )
+        assertEquals(
+            LocalDate.of(2026, 12, 1) to LocalDate.of(2026, 12, 31),
+            SmsDateFormatter.financialCycleDateRange(dec2026, startDay = 1),
+        )
+
+        // Day 25: 25 Nov and 5 Dec map to cycle 2026-11; 24 Nov maps to 2026-10; 25 Dec maps to 2026-12
+        assertEquals(
+            YearMonth.of(2026, 10),
+            SmsDateFormatter.financialCycleYearMonthOf(expectedIst9Am(2026, 11, 24), startDay = 25),
+        )
+        assertEquals(
+            YearMonth.of(2026, 11),
+            SmsDateFormatter.financialCycleYearMonthOf(expectedIst9Am(2026, 11, 25), startDay = 25),
+        )
+        assertEquals(
+            YearMonth.of(2026, 11),
+            SmsDateFormatter.financialCycleYearMonthOf(expectedIst9Am(2026, 12, 5), startDay = 25),
+        )
+        assertEquals(
+            YearMonth.of(2026, 12),
+            SmsDateFormatter.financialCycleYearMonthOf(expectedIst9Am(2026, 12, 25), startDay = 25),
+        )
+        assertEquals(
+            LocalDate.of(2026, 11, 25) to LocalDate.of(2026, 12, 24),
+            SmsDateFormatter.financialCycleDateRange(YearMonth.of(2026, 11), startDay = 25),
+        )
+
+        // Day 15 & Day 28 across non-leap (2026) and leap (2028) February transitions in Asia/Kolkata
+        for (startDay in listOf(1, 15, 28)) {
+            for (year in listOf(2026, 2028)) {
+                val jan = YearMonth.of(year, 1)
+                val feb = YearMonth.of(year, 2)
+                val mar = YearMonth.of(year, 3)
+
+                val janBounds = SmsDateFormatter.financialCycleEpochBounds(jan, startDay, indiaZone)
+                val febBounds = SmsDateFormatter.financialCycleEpochBounds(feb, startDay, indiaZone)
+                val marBounds = SmsDateFormatter.financialCycleEpochBounds(mar, startDay, indiaZone)
+
+                assertEquals(janBounds.second, febBounds.first)
+                assertEquals(febBounds.second, marBounds.first)
+
+                // Exact millisecond boundary checks (no gap, no overlap)
+                assertEquals(jan, SmsDateFormatter.financialCycleYearMonthOf(janBounds.first, startDay, indiaZone))
+                assertEquals(jan, SmsDateFormatter.financialCycleYearMonthOf(janBounds.second - 1L, startDay, indiaZone))
+                assertEquals(feb, SmsDateFormatter.financialCycleYearMonthOf(febBounds.first, startDay, indiaZone))
+                assertEquals(feb, SmsDateFormatter.financialCycleYearMonthOf(febBounds.second - 1L, startDay, indiaZone))
+                assertEquals(mar, SmsDateFormatter.financialCycleYearMonthOf(marBounds.first, startDay, indiaZone))
+            }
+        }
+
+        // Leap day 29 Feb 2028 belongs to Feb 2028 cycle for startDay = 28
+        assertEquals(
+            YearMonth.of(2028, 2),
+            SmsDateFormatter.financialCycleYearMonthOf(expectedIst9Am(2028, 2, 29), startDay = 28, zoneId = indiaZone),
+        )
+        assertEquals(
+            LocalDate.of(2028, 2, 28) to LocalDate.of(2028, 3, 27),
+            SmsDateFormatter.financialCycleDateRange(YearMonth.of(2028, 2), startDay = 28),
+        )
+        assertEquals(
+            LocalDate.of(2026, 1, 28) to LocalDate.of(2026, 2, 27),
+            SmsDateFormatter.financialCycleDateRange(YearMonth.of(2026, 1), startDay = 28),
+        )
+    }
 }
