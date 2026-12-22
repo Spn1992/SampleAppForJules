@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.KeywordRematerializationMatchMode
+import com.mysmsapp.privatesms.core.database.KeywordRematerializationSpec
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -70,6 +72,7 @@ class KeywordSortingRulesStore private constructor(
     suspend fun upsertRule(
         rule: SavedKeywordRuleSummary,
         nowMillis: Long = System.currentTimeMillis(),
+        rematerialize: Boolean = true,
     ): List<SavedKeywordRuleSummary> {
         migrateLegacyMetadataIfNeeded()
         val existing = keywordSortingRuleDao.getById(rule.ruleId)
@@ -79,14 +82,31 @@ class KeywordSortingRulesStore private constructor(
                 updatedAtEpochMs = nowMillis,
             ),
         )
-        scopedInboxRepository?.rematerializeEffectiveCategories(nowEpochMs = nowMillis)
-        return keywordSortingRuleDao.getAllSnapshot().map { it.toSummary() }
+        val updated = keywordSortingRuleDao.getAllSnapshot().map { it.toSummary() }
+        if (rematerialize) {
+            val keywordSpecs =
+                buildList {
+                    if (rule.isEnabled) {
+                        add(rule.toRematerializationSpec())
+                    }
+                    if (existing != null && existing.isEnabled) {
+                        add(existing.toSummary().toRematerializationSpec())
+                    }
+                }.takeIf { it.isNotEmpty() }
+            scopedInboxRepository?.rematerializeEffectiveCategories(
+                targetWinningRuleId = rule.ruleId,
+                targetKeywordSpecs = keywordSpecs,
+                nowEpochMs = nowMillis,
+            )
+        }
+        return updated
     }
 
     suspend fun setRuleEnabled(
         ruleId: String,
         isEnabled: Boolean,
         nowMillis: Long = System.currentTimeMillis(),
+        rematerialize: Boolean = true,
     ): List<SavedKeywordRuleSummary> {
         migrateLegacyMetadataIfNeeded()
         keywordSortingRuleDao.setEnabled(
@@ -94,21 +114,51 @@ class KeywordSortingRulesStore private constructor(
             isEnabled = isEnabled,
             updatedAtEpochMs = nowMillis,
         )
-        scopedInboxRepository?.rematerializeEffectiveCategories(nowEpochMs = nowMillis)
-        return keywordSortingRuleDao.getAllSnapshot().map { it.toSummary() }
+        val updated = keywordSortingRuleDao.getAllSnapshot().map { it.toSummary() }
+        if (rematerialize) {
+            val enabledSpecs =
+                if (isEnabled) {
+                    updated.firstOrNull { it.ruleId == ruleId }?.let { listOf(it.toRematerializationSpec()) }
+                } else {
+                    null
+                }
+            scopedInboxRepository?.rematerializeEffectiveCategories(
+                targetWinningRuleId = ruleId,
+                targetKeywordSpecs = enabledSpecs,
+                nowEpochMs = nowMillis,
+            )
+        }
+        return updated
     }
 
     suspend fun deleteRule(
         ruleId: String,
         nowMillis: Long = System.currentTimeMillis(),
+        rematerialize: Boolean = true,
     ): List<SavedKeywordRuleSummary> {
         migrateLegacyMetadataIfNeeded()
         keywordSortingRuleDao.deleteById(ruleId)
-        scopedInboxRepository?.rematerializeEffectiveCategories(
-            targetWinningRuleId = ruleId,
+        val updated = keywordSortingRuleDao.getAllSnapshot().map { it.toSummary() }
+        if (rematerialize) {
+            scopedInboxRepository?.rematerializeEffectiveCategories(
+                targetWinningRuleId = ruleId,
+                nowEpochMs = nowMillis,
+            )
+        }
+        return updated
+    }
+
+    suspend fun rematerializeKeywordMutations(
+        targetWinningRuleIds: Set<String>,
+        targetKeywordSpecs: List<KeywordRematerializationSpec>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        if (targetWinningRuleIds.isEmpty() && targetKeywordSpecs.isEmpty()) return 0
+        return scopedInboxRepository?.rematerializeEffectiveCategories(
+            targetWinningRuleIds = targetWinningRuleIds.takeIf { it.isNotEmpty() },
+            targetKeywordSpecs = targetKeywordSpecs.takeIf { it.isNotEmpty() },
             nowEpochMs = nowMillis,
-        )
-        return keywordSortingRuleDao.getAllSnapshot().map { it.toSummary() }
+        ) ?: 0
     }
 
     suspend fun deleteRulesByCustomFolderName(
@@ -178,6 +228,17 @@ class KeywordSortingRulesStore private constructor(
         private const val MATCH_MODE_CONTAINS = "CONTAINS"
 
         fun isValidKeyword(rawKeyword: String): Boolean = rawKeyword.trim().length >= MIN_KEYWORD_LENGTH
+
+        internal fun SavedKeywordRuleSummary.toRematerializationSpec(): KeywordRematerializationSpec =
+            KeywordRematerializationSpec(
+                ruleId = ruleId,
+                keyword = keyword.trim(),
+                matchMode =
+                    when (matchStrategy) {
+                        KeywordRuleMatchStrategy.WHOLE_WORD -> KeywordRematerializationMatchMode.WHOLE_WORD
+                        KeywordRuleMatchStrategy.CONTAINS -> KeywordRematerializationMatchMode.CONTAINS
+                    },
+            )
 
         internal fun KeywordSortingRuleEntity.toSummary(): SavedKeywordRuleSummary {
             val strategy =
