@@ -870,12 +870,15 @@ class TelephonySyncReconciler(
                     MessageProtocol.SMS -> providerGateway.listSmsMetadataByIds(chunk)
                     MessageProtocol.MMS -> providerGateway.listMmsMetadataByIds(chunk)
                 }.associateBy { it.providerId }
+            val chunkMetaIds = chunk.mapNotNull { trackedMap[it] }
+            val existingMetaById = dao.getMessageMetasByIds(chunkMetaIds).associateBy { it.messageMetaId }
 
             for (pid in chunk) {
                 val metaId = trackedMap[pid] ?: continue
                 reconcileVerifiedTrackedRow(
                     pid = pid,
                     metaId = metaId,
+                    existingMeta = existingMetaById[metaId],
                     providerMeta = presentById[pid],
                     trackedMap = trackedMap,
                     suppressedIds = suppressedIds,
@@ -907,9 +910,10 @@ class TelephonySyncReconciler(
     }
 
     @Suppress("LongParameterList")
-    private suspend fun reconcileVerifiedTrackedRow(
+    private fun reconcileVerifiedTrackedRow(
         pid: Long,
         metaId: Long,
+        existingMeta: MessageMetaEntity?,
         providerMeta: ProviderMessageMetadata?,
         trackedMap: MutableMap<Long, Long>,
         suppressedIds: Set<Long>,
@@ -917,7 +921,6 @@ class TelephonySyncReconciler(
         slotBySubId: Map<Int, Int>,
         diffState: CollectionDiffState,
     ) {
-        val existingMeta = dao.getMessageMetaById(metaId)
         if (existingMeta == null || existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
             trackedMap.remove(pid)
             return
