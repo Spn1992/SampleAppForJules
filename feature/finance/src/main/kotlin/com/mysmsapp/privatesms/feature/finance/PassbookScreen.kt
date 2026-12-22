@@ -2873,6 +2873,49 @@ private fun TransactionDetailOverlay(
                 }
             }
 
+            if (
+                transaction.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                transaction.counterpartyLast4 != null
+            ) {
+                val validatedCounterpartyLast4 = AccountMaskValidator.requireMaskedLast4(transaction.counterpartyLast4!!)
+                val routeText =
+                    if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                        "${transaction.institution} to ··$validatedCounterpartyLast4"
+                    } else {
+                        val validatedSourceLast4 = AccountMaskValidator.requireMaskedLast4(transaction.last4)
+                        stringResource(
+                            R.string.passbook_subtitle_transfer_to,
+                            transaction.institution,
+                            validatedSourceLast4,
+                            validatedCounterpartyLast4,
+                        )
+                    }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_paired_transfer_route"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_badge_internal_transfer),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = routeText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
             if (manualCashExpense != null) {
                 Surface(
                     shape = MaterialTheme.shapes.small,

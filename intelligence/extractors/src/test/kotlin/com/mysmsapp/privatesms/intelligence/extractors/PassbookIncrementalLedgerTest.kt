@@ -236,12 +236,25 @@ class PassbookIncrementalLedgerTest {
             } else {
                 emptyList()
             }
+        val bankSelfTransferCandidates =
+            if (extraction.bankSelfTransferTimestampsMillis.isNotEmpty()) {
+                persisted.filter { txn ->
+                    txn.state == FinancialTransactionState.POSTED_EXPENSE &&
+                        txn.accountKind == AccountKind.BANK_ACCOUNT &&
+                        txn.pairedSourceSmsId == null &&
+                        extraction.bankSelfTransferTimestampsMillis.any { ts ->
+                            kotlin.math.abs(txn.occurredAtEpochMillis - ts) <= PassbookLedgerEngine.TWENTY_FOUR_HOURS_MS
+                        }
+                }
+            } else {
+                emptyList()
+            }
         val openMandates =
             persisted.filter {
                 it.state == FinancialTransactionState.UPCOMING_MANDATE &&
                     it.mandateStatus == com.mysmsapp.privatesms.core.model.MandateLifecycleStatus.OPEN
             }
-        return (rrnCandidates + transferCandidates + openMandates).distinctBy { it.id }
+        return (rrnCandidates + transferCandidates + bankSelfTransferCandidates + openMandates).distinctBy { it.id }
     }
 
     private fun applyLedgerDeltaToMaps(
@@ -462,6 +475,104 @@ class PassbookIncrementalLedgerTest {
                 referenceTimeEpochMillis = baseTime + 120 * hourMs,
             )
         assertTrue("Unmatched expired mandate must not emit spurious delta writes", noOpDelta.isEmpty)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `reconcileIncrementalDelta pairs bank self-transfers across batches in both forward and out-of-order delivery`() {
+        val baseTime = 1_793_600_000_000L
+        val minuteMs = 60L * 1000L
+        val debitSms =
+            PassbookSmsRecord(
+                smsId = "sms:self-debit-1",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "INR 15,000.00 debited from HDFC Bank A/c XX1234 to SBI Self via UPI. " +
+                        "UPI Ref 631500112233. Avl Bal: INR 85,000.00.",
+                timestampEpochMillis = baseTime,
+            )
+        val creditSms =
+            PassbookSmsRecord(
+                smsId = "sms:self-credit-1",
+                senderAddress = "VM-SBIINB-T",
+                body =
+                    "INR 15,000.00 credited to SBI A/c XX5678 via UPI. " +
+                        "UPI Ref 631500112233. Avl Bal: INR 55,000.00.",
+                timestampEpochMillis = baseTime + 2 * minuteMs,
+            )
+
+        val fullEngine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+        val expected =
+            fullEngine.processCorpus(
+                messages = listOf(debitSms, creditSms),
+                referenceTimeEpochMillis = baseTime + 10 * minuteMs,
+                alreadyGated = true,
+            )
+
+        // Order A: Debit arrives in Batch 1, Credit arrives in Batch 2
+        run {
+            val deltaEngine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+            val initial =
+                deltaEngine.processCorpus(
+                    messages = listOf(debitSms),
+                    referenceTimeEpochMillis = debitSms.timestampEpochMillis,
+                    alreadyGated = true,
+                )
+            val persistedTxns = LinkedHashMap(initial.allTransactions.associateBy { it.id })
+            val persistedAccounts = LinkedHashMap(initial.accounts.associateBy { it.accountId })
+            val persistedReminders = LinkedHashMap(initial.syncedReminders.associateBy { it.reminderId })
+
+            val extraction = deltaEngine.extractDeltaCandidates(listOf(creditSms), alreadyGated = true)
+            val candidates = selectIncrementalCandidates(persistedTxns.values, extraction)
+            val affectedIds = (extraction.affectedAccountIds + candidates.map { it.accountId }).toSet()
+            val delta =
+                deltaEngine.reconcileIncrementalDelta(
+                    extractedTransactions = extraction.extractedTransactions,
+                    reconciliationCandidates = candidates,
+                    existingAccountTransactions = persistedTxns.values.filter { it.accountId in affectedIds },
+                    existingAccounts = persistedAccounts.values.toList(),
+                    referenceTimeEpochMillis = baseTime + 10 * minuteMs,
+                )
+            applyLedgerDeltaToMaps(delta, persistedTxns, persistedAccounts, persistedReminders)
+
+            assertEquals(expected.allTransactions.associateBy { it.id }, persistedTxns)
+            assertEquals(expected.accounts.associateBy { it.accountId }, persistedAccounts)
+        }
+
+        // Order B (out-of-order): Credit arrives in Batch 1, earlier-timestamp Debit arrives in Batch 2
+        run {
+            val deltaEngine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+            val initial =
+                deltaEngine.processCorpus(
+                    messages = listOf(creditSms),
+                    referenceTimeEpochMillis = creditSms.timestampEpochMillis,
+                    alreadyGated = true,
+                )
+            val persistedTxns = LinkedHashMap(initial.allTransactions.associateBy { it.id })
+            val persistedAccounts = LinkedHashMap(initial.accounts.associateBy { it.accountId })
+            val persistedReminders = LinkedHashMap(initial.syncedReminders.associateBy { it.reminderId })
+            val persistedCreditId = initial.allTransactions.single().id
+
+            val extraction = deltaEngine.extractDeltaCandidates(listOf(debitSms), alreadyGated = true)
+            val candidates = selectIncrementalCandidates(persistedTxns.values, extraction)
+            val affectedIds = (extraction.affectedAccountIds + candidates.map { it.accountId }).toSet()
+            val delta =
+                deltaEngine.reconcileIncrementalDelta(
+                    extractedTransactions = extraction.extractedTransactions,
+                    reconciliationCandidates = candidates,
+                    existingAccountTransactions = persistedTxns.values.filter { it.accountId in affectedIds },
+                    existingAccounts = persistedAccounts.values.toList(),
+                    referenceTimeEpochMillis = baseTime + 10 * minuteMs,
+                )
+            assertTrue(
+                "Previously persisted credit row must be hidden via deletedTransactionIds",
+                persistedCreditId in delta.deletedTransactionIds,
+            )
+            applyLedgerDeltaToMaps(delta, persistedTxns, persistedAccounts, persistedReminders)
+
+            assertEquals(expected.allTransactions.associateBy { it.id }, persistedTxns)
+            assertEquals(expected.accounts.associateBy { it.accountId }, persistedAccounts)
+        }
     }
 
     private fun upiSmsTime(txn: com.mysmsapp.privatesms.core.model.FinancialTransaction): Long = txn.occurredAtEpochMillis
