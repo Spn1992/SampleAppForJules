@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
@@ -16,6 +17,7 @@ import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
@@ -142,9 +144,12 @@ class BlockingRepository internal constructor(
     private val reconcileProviderUri: (suspend (String) -> Unit)? = null,
     private val database: PrivateSmsDatabase? = null,
     private val classificationAuditDao: ClassificationAuditDao? = null,
+    private val inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
 ) {
     private val resolvedClassificationAuditDao: ClassificationAuditDao?
         get() = classificationAuditDao ?: database?.classificationAuditDao()
+    private val resolvedInboxThreadSummaryDao: InboxThreadSummaryDao?
+        get() = inboxThreadSummaryDao ?: database?.inboxThreadSummaryDao()
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
     private val restoredOverrideVersion = MutableStateFlow(0L)
 
@@ -317,10 +322,10 @@ class BlockingRepository internal constructor(
                             .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
                             .conflate(),
                         blockRuleDao.observeAllRules().conflate(),
-                        observeQuarantineUnknownSenders().conflate(),
+                        observeUnknownSenderContext(),
                         observeTrustedSenders().conflate(),
                         restoredOverrideVersion,
-                    ) { messages, rules, quarantineUnknownSenders, trustedSenders, _ ->
+                    ) { messages, rules, (quarantineUnknownSenders, outboundParticipatedSenders), trustedSenders, _ ->
                         if (trustedSenders != cachedTrustedSendersSource) {
                             cachedTrustedSendersSource = trustedSenders.toList()
                             compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
@@ -334,6 +339,7 @@ class BlockingRepository internal constructor(
                             buildUnknownSenderPredicate(
                                 quarantineUnknownSenders = quarantineUnknownSenders,
                                 messages = messages,
+                                outboundParticipatedSenders = outboundParticipatedSenders,
                             )
                         val matched =
                             matchCache.evaluateCandidates(
@@ -356,20 +362,42 @@ class BlockingRepository internal constructor(
         }.flowOn(scanConfig.computeDispatcher)
     }
 
+    private fun observeUnknownSenderContext(): Flow<Pair<Boolean, List<String>>> =
+        observeQuarantineUnknownSenders()
+            .conflate()
+            .combine(observeOutboundParticipatedSenders().conflate()) { enabled, outboundSenders ->
+                enabled to outboundSenders
+            }
+
+    private fun observeOutboundParticipatedSenders(): Flow<List<String>> =
+        resolvedInboxThreadSummaryDao
+            ?.observeOutboundParticipatedSenderAddresses()
+            ?: flowOf(emptyList())
+
     private fun buildUnknownSenderPredicate(
         quarantineUnknownSenders: Boolean,
         messages: List<QuarantineCandidateMessageProjection>,
+        outboundParticipatedSenders: List<String> = emptyList(),
     ): (String) -> Boolean {
         if (!quarantineUnknownSenders || !contactsResolver.hasReadContactsPermission()) {
             return { false }
         }
+        val normalizedOutboundSenders =
+            outboundParticipatedSenders
+                .asSequence()
+                .map { SenderAddressNormalizer.DEFAULT.normalize(it) }
+                .filter { it.isNotBlank() }
+                .toSet()
         val phoneSenders =
             messages
                 .asSequence()
                 .take(scanConfig.maxMessagesToScan)
                 .map { it.senderAddress }
                 .filter { AndroidContactsResolver.isPhoneLookupCandidate(it) }
-                .distinct()
+                .filterNot { sender ->
+                    val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
+                    normalized.isNotBlank() && normalized in normalizedOutboundSenders
+                }.distinct()
                 .toList()
         if (phoneSenders.isEmpty()) {
             return { false }
@@ -379,7 +407,11 @@ class BlockingRepository internal constructor(
                 .getOrNull()
                 ?: return { false }
         return { sender ->
-            AndroidContactsResolver.isPhoneLookupCandidate(sender) &&
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
+            val hasOutboundParticipation =
+                normalized.isNotBlank() && normalized in normalizedOutboundSenders
+            !hasOutboundParticipation &&
+                AndroidContactsResolver.isPhoneLookupCandidate(sender) &&
                 savedStatusBySender[sender] == false
         }
     }

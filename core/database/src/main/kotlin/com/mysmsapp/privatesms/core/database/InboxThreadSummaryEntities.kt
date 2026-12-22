@@ -8,6 +8,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /**
  * Encrypted per-conversation thread summary persisted in `PrivateSmsDatabase` (SQLCipher)
@@ -60,6 +62,8 @@ data class InboxThreadSummaryEntity(
     val customFolderName: String? = null,
     @ColumnInfo(name = "latest_message_is_outbound")
     val latestMessageIsOutbound: Boolean? = null,
+    @ColumnInfo(name = "has_outbound_message")
+    val hasOutboundMessage: Boolean? = null,
 )
 
 /**
@@ -148,6 +152,18 @@ interface InboxThreadSummaryDao {
 
     @Query("SELECT COUNT(*) FROM inbox_thread_summaries")
     suspend fun countAll(): Int
+
+    suspend fun getOutboundParticipatedSenderAddresses(): List<String> =
+        getAll()
+            .asSequence()
+            .filter {
+                (it.hasOutboundMessage == true || it.latestMessageIsOutbound == true) &&
+                    it.senderAddress.isNotBlank()
+            }.map { it.senderAddress }
+            .distinct()
+            .toList()
+
+    fun observeOutboundParticipatedSenderAddresses(): Flow<List<String>> = flow { emit(getOutboundParticipatedSenderAddresses()) }
 
     @Upsert
     suspend fun upsertAll(summaries: List<InboxThreadSummaryEntity>)
@@ -251,4 +267,24 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
         """,
     )
     abstract override suspend fun findUnreadStatusBySenderAddress(senderAddress: String): ThreadUnreadStatusProjection?
+
+    @Query(
+        """
+        SELECT DISTINCT sender_address
+        FROM inbox_thread_summaries
+        WHERE (has_outbound_message = 1 OR latest_message_is_outbound = 1)
+          AND TRIM(sender_address) != ''
+        """,
+    )
+    abstract override suspend fun getOutboundParticipatedSenderAddresses(): List<String>
+
+    @Query(
+        """
+        SELECT DISTINCT sender_address
+        FROM inbox_thread_summaries
+        WHERE (has_outbound_message = 1 OR latest_message_is_outbound = 1)
+          AND TRIM(sender_address) != ''
+        """,
+    )
+    abstract override fun observeOutboundParticipatedSenderAddresses(): Flow<List<String>>
 }
