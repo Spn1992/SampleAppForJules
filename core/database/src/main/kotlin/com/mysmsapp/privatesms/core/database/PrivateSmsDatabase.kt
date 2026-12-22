@@ -2331,6 +2331,108 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v36 to v37: rebuilds `classification_audit_records` with
+     * `COLLATE NOCASE` on `customFolderName` and adds covering indexes on
+     * `(customFolderName, messageId)` and `(winningRuleId, messageId)` so custom-folder and
+     * rule-scoped rematerialization use indexed seeks instead of full-table scans.
+     */
+    val MIGRATION_36_37: Migration =
+        object : Migration(36, 37) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `classification_audit_records_new`")
+                db.execSQL(
+                    """
+                    CREATE TABLE `classification_audit_records_new` (
+                        `messageId` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `customFolderName` TEXT COLLATE NOCASE,
+                        `labelsCsv` TEXT NOT NULL,
+                        `transactionScore` REAL NOT NULL,
+                        `promotionScore` REAL NOT NULL,
+                        `confidence` REAL NOT NULL,
+                        `traiSuffix` TEXT NOT NULL,
+                        `traiPriorWeight` REAL NOT NULL,
+                        `winningRuleId` TEXT NOT NULL,
+                        `rulePackVersion` TEXT NOT NULL,
+                        `normalizedTemplateHash` TEXT NOT NULL,
+                        `phishingFlagged` INTEGER NOT NULL,
+                        `passbookEligible` INTEGER NOT NULL,
+                        `visibleInAllMessages` INTEGER NOT NULL,
+                        `evaluatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`messageId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `classification_audit_records_new` (
+                        `messageId`,
+                        `category`,
+                        `customFolderName`,
+                        `labelsCsv`,
+                        `transactionScore`,
+                        `promotionScore`,
+                        `confidence`,
+                        `traiSuffix`,
+                        `traiPriorWeight`,
+                        `winningRuleId`,
+                        `rulePackVersion`,
+                        `normalizedTemplateHash`,
+                        `phishingFlagged`,
+                        `passbookEligible`,
+                        `visibleInAllMessages`,
+                        `evaluatedAtEpochMs`
+                    )
+                    SELECT
+                        `messageId`,
+                        `category`,
+                        `customFolderName`,
+                        `labelsCsv`,
+                        `transactionScore`,
+                        `promotionScore`,
+                        `confidence`,
+                        `traiSuffix`,
+                        `traiPriorWeight`,
+                        `winningRuleId`,
+                        `rulePackVersion`,
+                        `normalizedTemplateHash`,
+                        `phishingFlagged`,
+                        `passbookEligible`,
+                        `visibleInAllMessages`,
+                        `evaluatedAtEpochMs`
+                    FROM `classification_audit_records`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `classification_audit_records`")
+                db.execSQL("ALTER TABLE `classification_audit_records_new` RENAME TO `classification_audit_records`")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_category` " +
+                        "ON `classification_audit_records` (`category`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_normalizedTemplateHash` " +
+                        "ON `classification_audit_records` (`normalizedTemplateHash`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_visibleInAllMessages_evaluatedAtEpochMs` " +
+                        "ON `classification_audit_records` (`visibleInAllMessages`, `evaluatedAtEpochMs`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_passbookEligible_phishingFlagged_messageId` " +
+                        "ON `classification_audit_records` (`passbookEligible`, `phishingFlagged`, `messageId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_customFolderName_messageId` " +
+                        "ON `classification_audit_records` (`customFolderName`, `messageId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_classification_audit_records_winningRuleId_messageId` " +
+                        "ON `classification_audit_records` (`winningRuleId`, `messageId`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2368,6 +2470,7 @@ object DatabaseMigrations {
             MIGRATION_33_34,
             MIGRATION_34_35,
             MIGRATION_35_36,
+            MIGRATION_36_37,
         )
 }
 
@@ -2410,7 +2513,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 36,
+    version = 37,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

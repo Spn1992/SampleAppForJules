@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SingleMessageOverride
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.intelligence.extractors.CouponExtractionInput
@@ -866,10 +867,17 @@ class ScopedInboxRepository(
                 suppressedSmsIds = suppressedSmsIds,
                 nowEpochMs = nowEpochMs,
                 passbookDirty = initialPassbookDirty,
+                processedMessageIds = if (filter.isBroad) null else HashSet(),
             )
-        if (filter.isKeywordOrRuleScopedOnly) {
+        if (!filter.isBroad) {
             filter.targetWinningRuleIds?.let { winningIds ->
                 rematerializeByWinningRuleIds(winningIds, state)
+            }
+            filter.targetCustomFolderName?.let { customFolderName ->
+                rematerializeByCustomFolderName(customFolderName, state)
+            }
+            filter.targetNormalizedSenders?.let { normalizedSenders ->
+                rematerializeByNormalizedSenders(normalizedSenders, state)
             }
             filter.targetKeywordSpecs?.let { specs ->
                 rematerializeByKeywordSpecs(specs, state)
@@ -1089,6 +1097,111 @@ class ScopedInboxRepository(
         }
     }
 
+    private suspend fun rematerializeByCustomFolderName(
+        customFolderName: String,
+        state: RematerializationState,
+    ) {
+        val boundedDao = database.boundedMessageQueryDao()
+        val passbookDao = database.passbookDao()
+        var afterMessageId = ""
+        while (true) {
+            val idPage =
+                boundedDao.getAuditMessageIdsByCustomFolderNamePage(
+                    customFolderName = customFolderName,
+                    afterMessageId = afterMessageId,
+                    limit = REMATERIALIZATION_BATCH_SIZE,
+                )
+            if (idPage.isEmpty()) break
+            afterMessageId = idPage.last()
+            val batch = loadMessagesByCanonicalIds(idPage, passbookDao, boundedDao)
+            rematerializeBatch(batch, filter = null, state = state)
+            yield()
+            if (idPage.size < REMATERIALIZATION_BATCH_SIZE) break
+        }
+    }
+
+    private suspend fun rematerializeByNormalizedSenders(
+        targetNormalizedSenders: Set<String>,
+        state: RematerializationState,
+    ) {
+        val candidateAddresses = expandNormalizedSenderCandidates(targetNormalizedSenders)
+        if (candidateAddresses.isEmpty()) return
+        rematerializePassbookByNormalizedSenders(
+            targetNormalizedSenders = targetNormalizedSenders,
+            candidateAddresses = candidateAddresses,
+            state = state,
+        )
+        rematerializeProviderBackedByNormalizedSenders(
+            targetNormalizedSenders = targetNormalizedSenders,
+            candidateAddresses = candidateAddresses,
+            state = state,
+        )
+    }
+
+    private suspend fun rematerializePassbookByNormalizedSenders(
+        targetNormalizedSenders: Set<String>,
+        candidateAddresses: List<String>,
+        state: RematerializationState,
+    ) {
+        val boundedDao = database.boundedMessageQueryDao()
+        for (addressChunk in candidateAddresses.chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
+            var afterSmsId = ""
+            while (true) {
+                val rows =
+                    boundedDao.getPassbookSmsBySenderAddressesPage(
+                        senderAddresses = addressChunk,
+                        afterSmsId = afterSmsId,
+                        limit = REMATERIALIZATION_BATCH_SIZE,
+                    )
+                if (rows.isEmpty()) break
+                afterSmsId = rows.last().smsId
+                val matchedBatch =
+                    rows.mapNotNull { row ->
+                        val sms = row.toIncomingSms()
+                        if (matchesTargetNormalizedSender(sms, targetNormalizedSenders)) sms else null
+                    }
+                rematerializeBatch(matchedBatch, filter = null, state = state)
+                yield()
+                if (rows.size < REMATERIALIZATION_BATCH_SIZE) break
+            }
+        }
+    }
+
+    private suspend fun rematerializeProviderBackedByNormalizedSenders(
+        targetNormalizedSenders: Set<String>,
+        candidateAddresses: List<String>,
+        state: RematerializationState,
+    ) {
+        val boundedDao = database.boundedMessageQueryDao()
+        for (addressChunk in candidateAddresses.chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
+            var afterMetaId = 0L
+            while (true) {
+                val rows =
+                    boundedDao.getProviderBackedSmsByNormalizedAddressesPage(
+                        normalizedAddresses = addressChunk,
+                        afterMessageMetaId = afterMetaId,
+                        limit = REMATERIALIZATION_BATCH_SIZE,
+                    )
+                if (rows.isEmpty()) break
+                afterMetaId = rows.last().meta.messageMetaId
+                val matchedBatch =
+                    rows
+                        .mapNotNull { row ->
+                            val sms = row.toIncomingSmsOrNull() ?: return@mapNotNull null
+                            if (matchesTargetNormalizedSender(sms, targetNormalizedSenders)) sms else null
+                        }.distinctBy { it.messageId }
+                rematerializeBatch(matchedBatch, filter = null, state = state)
+                yield()
+                if (rows.size < REMATERIALIZATION_BATCH_SIZE) break
+            }
+        }
+    }
+
+    private fun matchesTargetNormalizedSender(
+        sms: IncomingSms,
+        targetNormalizedSenders: Set<String>,
+    ): Boolean = TraiHeaderParser.parse(sms.sender).normalizedSender.uppercase(Locale.ROOT) in targetNormalizedSenders
+
     private suspend fun loadMessagesByCanonicalIds(
         canonicalIds: List<String>,
         passbookDao: PassbookDao,
@@ -1268,12 +1381,19 @@ class ScopedInboxRepository(
         state: RematerializationState,
     ) {
         if (batch.isEmpty()) return
-        val existingAudits = loadAuditRecordsForMessages(batch)
+        val unseenBatch =
+            if (filter == null && state.processedMessageIds != null) {
+                batch.filter { state.processedMessageIds.add(it.messageId) }
+            } else {
+                batch
+            }
+        if (unseenBatch.isEmpty()) return
+        val existingAudits = loadAuditRecordsForMessages(unseenBatch)
         val candidates =
             if (filter == null || filter.isBroad) {
-                batch
+                unseenBatch
             } else {
-                batch.filter { sms -> filter.matches(sms, existingAudits[sms.messageId]) }
+                unseenBatch.filter { sms -> filter.matches(sms, existingAudits[sms.messageId]) }
             }
         if (candidates.isEmpty()) return
         val overrides = loadOverridesForMessages(candidates)
@@ -1305,6 +1425,20 @@ class ScopedInboxRepository(
             }
         }
         if (auditsToUpsert.isEmpty()) return
+        persistRematerializedBatchChanges(
+            auditsToUpsert = auditsToUpsert,
+            changedDecisions = changedDecisions,
+            nonEligibleChangedIds = nonEligibleChangedIds,
+            state = state,
+        )
+    }
+
+    private suspend fun persistRematerializedBatchChanges(
+        auditsToUpsert: List<ClassificationAuditEntity>,
+        changedDecisions: List<Pair<IncomingSms, ClassificationDecision>>,
+        nonEligibleChangedIds: List<String>,
+        state: RematerializationState,
+    ) {
         if (!state.passbookDirty && nonEligibleChangedIds.isNotEmpty()) {
             if (findPersistedPassbookDerivedSmsIds(nonEligibleChangedIds).isNotEmpty()) {
                 state.passbookDirty = true
@@ -1359,6 +1493,7 @@ class ScopedInboxRepository(
         val nowEpochMs: Long,
         var updatedCount: Int = 0,
         var passbookDirty: Boolean = false,
+        val processedMessageIds: MutableSet<String>? = null,
     )
 
     private suspend fun loadAuditRecordsForMessages(messages: List<IncomingSms>): Map<String, ClassificationAuditEntity> {
@@ -1434,12 +1569,6 @@ class ScopedInboxRepository(
                     targetCustomFolderName == null &&
                     targetWinningRuleIds == null &&
                     targetKeywordSpecs == null
-
-        val isKeywordOrRuleScopedOnly: Boolean
-            get() =
-                targetNormalizedSenders == null &&
-                    targetCustomFolderName == null &&
-                    (targetWinningRuleIds != null || targetKeywordSpecs != null)
 
         fun matches(
             sms: IncomingSms,
@@ -1518,6 +1647,69 @@ class ScopedInboxRepository(
         private const val MMS_CANONICAL_PREFIX = "mms:"
         internal const val SYNTHETIC_THREAD_ANCHOR_PREFIX = "thread_anchor:"
         private const val ASCII_MAX_CODE = 0x7F
+        private val DLT_WITH_SUFFIX_NORMALIZED_REGEX = Regex("^([A-Z]{2})-([A-Z0-9]{3,9})-([PSTG])$")
+        private val PROMO_140_NORMALIZED_REGEX = Regex("^140\\d{7}$")
+        private val INDIA_E164_NORMALIZED_REGEX = Regex("^\\+91(\\d{10})$")
+        private val INTL_E164_NORMALIZED_REGEX = Regex("^\\+([1-9]\\d{6,14})$")
+
+        /**
+         * Expands canonical [TraiHeaderParser] normalized sender strings into a deterministic set
+         * of candidate keys matching both `message_meta.normalized_address` (populated via
+         * [SenderAddressNormalizer.DEFAULT]) and `sms_message_meta.senderAddress` (`COLLATE NOCASE`).
+         *
+         * Callers must still apply `TraiHeaderParser.parse(sms.sender)` as a post-filter on
+         * fetched candidates to guarantee exact parity.
+         */
+        internal fun expandNormalizedSenderCandidates(normalizedSenders: Set<String>): List<String> =
+            buildSet {
+                for (rawSender in normalizedSenders) {
+                    addExpandedSenderCandidates(rawSender, this)
+                }
+            }.toList()
+
+        private fun addExpandedSenderCandidates(
+            rawSender: String,
+            out: MutableSet<String>,
+        ) {
+            val trimmed = rawSender.trim()
+            if (trimmed.isEmpty()) return
+            val upper = trimmed.uppercase(Locale.ROOT)
+            out += upper
+            val normalizedByAddress = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
+            if (normalizedByAddress.isNotEmpty()) {
+                out += normalizedByAddress
+            }
+            DLT_WITH_SUFFIX_NORMALIZED_REGEX.matchEntire(upper)?.let { match ->
+                val (prefix, entity, suffix) = match.destructured
+                out += "$prefix-$entity-$suffix"
+                out += "$prefix $entity-$suffix"
+                out += "$prefix$entity-$suffix"
+                return
+            }
+            if (PROMO_140_NORMALIZED_REGEX.matches(upper)) {
+                out += "+91$upper"
+                out += "91$upper"
+                out += "+91 $upper"
+                out += "+91-$upper"
+                out += "91 $upper"
+                out += "91-$upper"
+                return
+            }
+            INDIA_E164_NORMALIZED_REGEX.matchEntire(upper)?.let { match ->
+                val subscriber = match.groupValues[1]
+                out += subscriber
+                out += "0$subscriber"
+                out += "91$subscriber"
+                out += "+91 $subscriber"
+                out += "+91-$subscriber"
+                return
+            }
+            INTL_E164_NORMALIZED_REGEX.matchEntire(upper)?.let { match ->
+                val digits = match.groupValues[1]
+                out += "00$digits"
+                out += digits
+            }
+        }
 
         internal fun isSyntheticOrBlankMessageId(messageId: String): Boolean {
             val trimmed = messageId.trim()

@@ -5,8 +5,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -706,6 +709,183 @@ class ScopedInboxRepositoryTest {
             assertEquals(baseTime, accountAfterDemotion.lastSmsTimestampMillis)
             assertEquals("sms:survive-1", accountAfterDemotion.lastSmsId)
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `targeted rematerialization preserves parity across moves, deletes, and folder edits for DLT, 140-series, and passbook`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val fullScanDb = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val now = 1_796_000_000_000L
+                val scopedRepo = ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined)
+                val fullRepo = ScopedInboxRepository(fullScanDb, ioDispatcher = Dispatchers.Unconfined)
+
+                val passbookSeed =
+                    listOf(
+                        IncomingSms("sms:1", "AX-SHOP-S", "Order dispatch update #1", now - 10_000L),
+                        IncomingSms("sms:2", "ax shop-s", "Order dispatch update #2", now - 9_000L),
+                        IncomingSms("sms:3", "1401234567", "Special weekend promo #1", now - 8_000L),
+                        IncomingSms("sms:4", "+911401234567", "Special weekend promo #2", now - 7_000L),
+                        IncomingSms("sms:5", "+919876543210", "Hey, are we meeting at 6pm?", now - 6_000L),
+                        IncomingSms("sms:6", "AX-UNRELATED-S", "Unrelated brand newsletter", now - 5_000L),
+                    )
+                scopedRepo.evaluateAndPersistBatch(passbookSeed, nowEpochMs = now)
+                fullRepo.evaluateAndPersistBatch(passbookSeed, nowEpochMs = now)
+
+                val providerOnlySeed =
+                    listOf(
+                        Triple(101L, "AXSHOP-S", "Provider DLT no-separator order update"),
+                        Triple(102L, "AX SHOP-S", "Provider DLT spaced order update"),
+                        Triple(103L, "911401234567", "Provider 140-series promo offer"),
+                        Triple(104L, "9876543210", "Provider personal follow-up message"),
+                        Triple(105L, "AX-OTHER-S", "Provider unrelated status update"),
+                    )
+                for ((providerId, sender, body) in providerOnlySeed) {
+                    seedProviderSmsForParity(db, providerId, sender, body, now - providerId * 100L)
+                    seedProviderSmsForParity(fullScanDb, providerId, sender, body, now - providerId * 100L)
+                }
+                scopedRepo.rematerializeEffectiveCategories(nowEpochMs = now)
+                fullRepo.rematerializeEffectiveCategories(nowEpochMs = now)
+                assertAuditParityWithFullScan(db, fullScanDb)
+
+                val dealsFolder =
+                    CustomFolderEntity(
+                        folderId = "folder_deals",
+                        displayName = "Deals",
+                        normalizedName = "deals",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    )
+                db.customFolderDao().upsertFolder(dealsFolder)
+                fullScanDb.customFolderDao().upsertFolder(dealsFolder)
+
+                // 1. applyMoveDecision on DLT sender ("AX-SHOP-S") -> must match spaced & unseparated variants
+                val shopRule =
+                    scopedRepo.applyMoveDecision(
+                        anchorSms = passbookSeed[0],
+                        targetCategory = SmsCategory.PROMOTIONS,
+                        scope = RuleScope.ALL_NON_OTP,
+                        customFolderName = "Deals",
+                        existingRuleIdToUpdate = "rule_shop_parity",
+                        nowEpochMs = now + 1_000L,
+                    )!!
+                fullRepo.applyMoveDecision(
+                    anchorSms = passbookSeed[0],
+                    targetCategory = SmsCategory.PROMOTIONS,
+                    scope = RuleScope.ALL_NON_OTP,
+                    customFolderName = "Deals",
+                    existingRuleIdToUpdate = "rule_shop_parity",
+                    nowEpochMs = now + 1_000L,
+                )
+                fullRepo.rematerializeEffectiveCategories(nowEpochMs = now + 1_000L)
+                assertAuditParityWithFullScan(db, fullScanDb)
+                assertEquals("Deals", db.classificationAuditDao().getByMessageId("sms:2")?.customFolderName)
+                assertEquals("Deals", db.classificationAuditDao().getByMessageId("sms:101")?.customFolderName)
+                assertEquals("Deals", db.classificationAuditDao().getByMessageId("sms:102")?.customFolderName)
+
+                // 2. applyMoveDecisions across 140-series + personal number into custom folder
+                val bulkRules =
+                    scopedRepo.applyMoveDecisions(
+                        anchorMessages = listOf(passbookSeed[2], passbookSeed[4]),
+                        targetCategory = SmsCategory.PERSONAL,
+                        scope = RuleScope.ALL_NON_OTP,
+                        customFolderName = "Deals",
+                        nowEpochMs = now + 2_000L,
+                    )
+                fullRepo.applyMoveDecisions(
+                    anchorMessages = listOf(passbookSeed[2], passbookSeed[4]),
+                    targetCategory = SmsCategory.PERSONAL,
+                    scope = RuleScope.ALL_NON_OTP,
+                    customFolderName = "Deals",
+                    nowEpochMs = now + 2_000L,
+                )
+                fullRepo.rematerializeEffectiveCategories(nowEpochMs = now + 2_000L)
+                assertAuditParityWithFullScan(db, fullScanDb)
+                // 140-series promotional numbers remain hard-capped in PROMOTIONS by JointSmsScorer (parity with full scan).
+                assertEquals(SmsCategory.PROMOTIONS.name, db.classificationAuditDao().getByMessageId("sms:4")?.category)
+                assertEquals(SmsCategory.PROMOTIONS.name, db.classificationAuditDao().getByMessageId("sms:103")?.category)
+                assertNull(db.classificationAuditDao().getByMessageId("sms:4")?.customFolderName)
+                assertNull(db.classificationAuditDao().getByMessageId("sms:103")?.customFolderName)
+                assertEquals("Deals", db.classificationAuditDao().getByMessageId("sms:104")?.customFolderName)
+
+                // 3. renameCustomFolderAndRules ("Deals" -> "Saved Offers")
+                val renamedFolder = scopedRepo.renameCustomFolderAndRules(dealsFolder, "Saved Offers", nowEpochMs = now + 3_000L)
+                fullRepo.renameCustomFolderAndRules(dealsFolder, "Saved Offers", nowEpochMs = now + 3_000L)
+                fullRepo.rematerializeEffectiveCategories(nowEpochMs = now + 3_000L)
+                assertAuditParityWithFullScan(db, fullScanDb)
+                assertEquals("Saved Offers", db.classificationAuditDao().getByMessageId("sms:101")?.customFolderName)
+                assertEquals("Saved Offers", db.classificationAuditDao().getByMessageId("sms:104")?.customFolderName)
+
+                // 4. deleteScopedRule on shopRule -> only shop messages revert
+                scopedRepo.deleteScopedRule(shopRule.ruleId, nowEpochMs = now + 4_000L)
+                fullRepo.deleteScopedRule(shopRule.ruleId, nowEpochMs = now + 4_000L)
+                fullRepo.rematerializeEffectiveCategories(nowEpochMs = now + 4_000L)
+                assertAuditParityWithFullScan(db, fullScanDb)
+                assertNull(db.classificationAuditDao().getByMessageId("sms:101")?.customFolderName)
+                assertEquals("Saved Offers", db.classificationAuditDao().getByMessageId("sms:104")?.customFolderName)
+
+                // 5. deleteCustomFolderAndRules -> remaining "Saved Offers" rules & overrides cleared
+                scopedRepo.deleteCustomFolderAndRules(renamedFolder.folderId, renamedFolder.displayName, nowEpochMs = now + 5_000L)
+                fullRepo.deleteCustomFolderAndRules(renamedFolder.folderId, renamedFolder.displayName, nowEpochMs = now + 5_000L)
+                fullRepo.rematerializeEffectiveCategories(nowEpochMs = now + 5_000L)
+                assertAuditParityWithFullScan(db, fullScanDb)
+                assertTrue(bulkRules.size == 2)
+                assertNull(db.classificationAuditDao().getByMessageId("sms:104")?.customFolderName)
+            } finally {
+                fullScanDb.close()
+            }
+        }
+}
+
+private suspend fun seedProviderSmsForParity(
+    db: PrivateSmsDatabase,
+    providerId: Long,
+    sender: String,
+    body: String,
+    timestampMillis: Long,
+) {
+    val metaId =
+        db.vaultTrashDao().insertMessageMeta(
+            MessageMetaEntity(
+                threadId = providerId,
+                address = sender,
+                protocol = MessageProtocol.SMS,
+                providerMessageId = providerId,
+                storageState = MessageStorageState.PROVIDER_BACKED,
+                timestampMillis = timestampMillis,
+                isRead = true,
+                displayTitle = sender,
+                previewSummary = body.take(80),
+                createdAtMillis = timestampMillis,
+                updatedAtMillis = timestampMillis,
+            ),
+        )
+    db.vaultTrashDao().upsertFtsEntry(
+        MessageSearchFtsEntity(
+            rowId = metaId,
+            senderAddress = sender,
+            displayTitle = sender,
+            searchableBody = body,
+        ),
+    )
+}
+
+private suspend fun assertAuditParityWithFullScan(
+    scopedDb: PrivateSmsDatabase,
+    fullScanDb: PrivateSmsDatabase,
+) {
+    val scopedAudits =
+        scopedDb
+            .classificationAuditDao()
+            .getAllReachableInAllMessages()
+            .associate { it.messageId to listOf(it.category, it.customFolderName, it.phishingFlagged, it.passbookEligible) }
+    val fullAudits =
+        fullScanDb
+            .classificationAuditDao()
+            .getAllReachableInAllMessages()
+            .associate { it.messageId to listOf(it.category, it.customFolderName, it.phishingFlagged, it.passbookEligible) }
+    assertEquals(fullAudits, scopedAudits)
 }
 
 private suspend fun PrivateSmsDatabase.getAllPassbookTransactions(): List<FinancialTransaction> =
