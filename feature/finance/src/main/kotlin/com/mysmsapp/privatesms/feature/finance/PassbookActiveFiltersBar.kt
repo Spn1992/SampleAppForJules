@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import java.time.YearMonth
 
@@ -167,28 +166,49 @@ internal fun ActiveFiltersSummaryRow(
             )
         }
         if (minAmountPaise != null || maxAmountPaise != null) {
-            val amountLabel =
+            val minDisplay = minAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+            val maxDisplay = maxAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+            val visualAmountLabel =
                 when {
-                    minAmountPaise != null && maxAmountPaise != null ->
+                    minDisplay != null && maxDisplay != null ->
                         stringResource(
                             R.string.passbook_amount_filter_chip_range,
-                            InrCurrencyFormatter.formatMaskedOrValue(minAmountPaise, hideBalances),
-                            InrCurrencyFormatter.formatMaskedOrValue(maxAmountPaise, hideBalances),
+                            minDisplay.visualText,
+                            maxDisplay.visualText,
                         )
-                    minAmountPaise != null ->
+                    minDisplay != null ->
                         stringResource(
                             R.string.passbook_amount_filter_chip_min,
-                            InrCurrencyFormatter.formatMaskedOrValue(minAmountPaise, hideBalances),
+                            minDisplay.visualText,
                         )
                     else ->
                         stringResource(
                             R.string.passbook_amount_filter_chip_max,
-                            InrCurrencyFormatter.formatMaskedOrValue(maxAmountPaise ?: 0L, hideBalances),
+                            maxDisplay?.visualText ?: passbookMaskedAmountDisplay(0L, hideBalances).visualText,
+                        )
+                }
+            val spokenAmountLabel =
+                when {
+                    minDisplay != null && maxDisplay != null ->
+                        stringResource(
+                            R.string.passbook_amount_filter_chip_range,
+                            minDisplay.spokenText,
+                            maxDisplay.spokenText,
+                        )
+                    minDisplay != null ->
+                        stringResource(
+                            R.string.passbook_amount_filter_chip_min,
+                            minDisplay.spokenText,
+                        )
+                    else ->
+                        stringResource(
+                            R.string.passbook_amount_filter_chip_max,
+                            maxDisplay?.spokenText ?: passbookMaskedAmountDisplay(0L, hideBalances).spokenText,
                         )
                 }
             ActiveFilterDismissChip(
-                label = amountLabel,
-                contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, amountLabel),
+                label = visualAmountLabel,
+                contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, spokenAmountLabel),
                 testTag = PassbookActiveFiltersTestTags.AMOUNT_CHIP,
                 onClick = onClearAmountFilter,
             )

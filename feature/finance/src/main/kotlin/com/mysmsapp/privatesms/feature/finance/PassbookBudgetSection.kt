@@ -51,7 +51,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
@@ -108,22 +107,24 @@ internal fun PassbookBudgetHeroStrip(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (overallProgress != null) {
-            val spentLabel = InrCurrencyFormatter.formatMaskedOrValue(overallProgress.spentPaise, hideBalances)
-            val limitLabel = InrCurrencyFormatter.formatMaskedOrValue(overallProgress.limitPaise, hideBalances)
+            val spentDisplay = passbookMaskedAmountDisplay(overallProgress.spentPaise, hideBalances)
+            val limitDisplay = passbookMaskedAmountDisplay(overallProgress.limitPaise, hideBalances)
             val statusLabel =
                 if (overallProgress.overspentPaise > 0L) {
+                    val overspentDisplay = passbookMaskedAmountDisplay(overallProgress.overspentPaise, hideBalances)
                     stringResource(
                         R.string.passbook_budget_progress_overspent,
-                        spentLabel,
-                        limitLabel,
-                        InrCurrencyFormatter.formatMaskedOrValue(overallProgress.overspentPaise, hideBalances),
+                        spentDisplay.visualText,
+                        limitDisplay.visualText,
+                        overspentDisplay.visualText,
                     )
                 } else {
+                    val remainingDisplay = passbookMaskedAmountDisplay(overallProgress.remainingPaise, hideBalances)
                     stringResource(
                         R.string.passbook_budget_progress_remaining,
-                        spentLabel,
-                        limitLabel,
-                        InrCurrencyFormatter.formatMaskedOrValue(overallProgress.remainingPaise, hideBalances),
+                        spentDisplay.visualText,
+                        limitDisplay.visualText,
+                        remainingDisplay.visualText,
                     )
                 }
             val scopeTitle = stringResource(R.string.passbook_budget_overall_label)
@@ -132,8 +133,8 @@ internal fun PassbookBudgetHeroStrip(
                     R.string.passbook_budget_progress_cd,
                     scopeTitle,
                     overallProgress.utilizationPercent,
-                    spentLabel,
-                    limitLabel,
+                    spentDisplay.spokenText,
+                    limitDisplay.spokenText,
                 )
             Column(
                 modifier =
@@ -237,24 +238,41 @@ internal fun PassbookBudgetAlertBannerItem(
         } else {
             MaterialTheme.colorScheme.onTertiaryContainer
         }
-    val spentLabel = InrCurrencyFormatter.formatMaskedOrValue(alert.spentPaise, hideBalances)
-    val limitLabel = InrCurrencyFormatter.formatMaskedOrValue(alert.limitPaise, hideBalances)
+    val spentDisplay = passbookMaskedAmountDisplay(alert.spentPaise, hideBalances)
+    val limitDisplay = passbookMaskedAmountDisplay(alert.limitPaise, hideBalances)
+    val overspentDisplay =
+        if (isExceeded) {
+            passbookMaskedAmountDisplay(alert.overspentPaise, hideBalances)
+        } else {
+            null
+        }
     val title =
         if (isExceeded) {
             stringResource(R.string.passbook_budget_alert_exceeded_title, scopeLabel, alert.utilizationPercent)
         } else {
             stringResource(R.string.passbook_budget_alert_warning_title, scopeLabel, alert.utilizationPercent)
         }
-    val body =
-        if (isExceeded) {
+    val visualBody =
+        if (isExceeded && overspentDisplay != null) {
             stringResource(
                 R.string.passbook_budget_alert_exceeded_body,
-                InrCurrencyFormatter.formatMaskedOrValue(alert.overspentPaise, hideBalances),
-                spentLabel,
-                limitLabel,
+                overspentDisplay.visualText,
+                spentDisplay.visualText,
+                limitDisplay.visualText,
             )
         } else {
-            stringResource(R.string.passbook_budget_alert_warning_body, spentLabel, limitLabel)
+            stringResource(R.string.passbook_budget_alert_warning_body, spentDisplay.visualText, limitDisplay.visualText)
+        }
+    val spokenBody =
+        if (isExceeded && overspentDisplay != null) {
+            stringResource(
+                R.string.passbook_budget_alert_exceeded_body,
+                overspentDisplay.spokenText,
+                spentDisplay.spokenText,
+                limitDisplay.spokenText,
+            )
+        } else {
+            stringResource(R.string.passbook_budget_alert_warning_body, spentDisplay.spokenText, limitDisplay.spokenText)
         }
 
     Surface(
@@ -289,8 +307,10 @@ internal fun PassbookBudgetAlertBannerItem(
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = contentColor,
                 )
-                Text(
-                    text = body,
+                PassbookMaskedText(
+                    visualText = visualBody,
+                    spokenText = spokenBody,
+                    isMasked = hideBalances,
                     style = MaterialTheme.typography.bodySmall,
                     color = contentColor,
                 )
@@ -342,22 +362,24 @@ internal fun PassbookCategoryBudgetsCard(
             categoryProgresses.forEach { progress ->
                 val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: return@forEach
                 val builtIn = progress.category
-                val spentLabel = InrCurrencyFormatter.formatMaskedOrValue(progress.spentPaise, hideBalances)
-                val limitLabel = InrCurrencyFormatter.formatMaskedOrValue(progress.limitPaise, hideBalances)
+                val spentDisplay = passbookMaskedAmountDisplay(progress.spentPaise, hideBalances)
+                val limitDisplay = passbookMaskedAmountDisplay(progress.limitPaise, hideBalances)
                 val statusLabel =
                     if (progress.overspentPaise > 0L) {
+                        val overspentDisplay = passbookMaskedAmountDisplay(progress.overspentPaise, hideBalances)
                         stringResource(
                             R.string.passbook_budget_progress_overspent,
-                            spentLabel,
-                            limitLabel,
-                            InrCurrencyFormatter.formatMaskedOrValue(progress.overspentPaise, hideBalances),
+                            spentDisplay.visualText,
+                            limitDisplay.visualText,
+                            overspentDisplay.visualText,
                         )
                     } else {
+                        val remainingDisplay = passbookMaskedAmountDisplay(progress.remainingPaise, hideBalances)
                         stringResource(
                             R.string.passbook_budget_progress_remaining,
-                            spentLabel,
-                            limitLabel,
-                            InrCurrencyFormatter.formatMaskedOrValue(progress.remainingPaise, hideBalances),
+                            spentDisplay.visualText,
+                            limitDisplay.visualText,
+                            remainingDisplay.visualText,
                         )
                     }
                 val categoryLabel =
@@ -375,8 +397,8 @@ internal fun PassbookCategoryBudgetsCard(
                         R.string.passbook_budget_progress_cd,
                         categoryLabel,
                         progress.utilizationPercent,
-                        spentLabel,
-                        limitLabel,
+                        spentDisplay.spokenText,
+                        limitDisplay.spokenText,
                     )
                 Column(
                     modifier =

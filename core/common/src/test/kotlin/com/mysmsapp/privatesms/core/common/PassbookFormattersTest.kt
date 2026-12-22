@@ -167,6 +167,93 @@ class PassbookFormattersTest {
         assertEquals("-1500", InrCurrencyFormatter.formatDecimalForCsv(-1_500L, "JPY"))
     }
 
+    @Test
+    fun `InrCurrencyFormatter formatMaskedOrValueForSpeech returns spoken label when hidden`() {
+        assertEquals(
+            "Amount hidden",
+            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
+                paise = 12_345_678L,
+                hideBalances = true,
+                hiddenAmountLabel = "Amount hidden",
+            ),
+        )
+        assertEquals(
+            "₹1,23,456.78",
+            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
+                paise = 12_345_678L,
+                hideBalances = false,
+                hiddenAmountLabel = "Amount hidden",
+            ),
+        )
+        assertEquals(
+            "-₹500",
+            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
+                paise = 50_000L,
+                hideBalances = false,
+                hiddenAmountLabel = "Amount hidden",
+                showNegativeSign = true,
+            ),
+        )
+        assertEquals(
+            "Montant masqué",
+            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
+                paise = 2_000L,
+                hideBalances = true,
+                hiddenAmountLabel = "Montant masqué",
+                currencyCode = "USD",
+            ),
+        )
+        assertEquals(
+            "$20.00",
+            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
+                paise = 2_000L,
+                hideBalances = false,
+                hiddenAmountLabel = "Montant masqué",
+                currencyCode = "USD",
+            ),
+        )
+    }
+
+    @Test
+    fun `InrCurrencyFormatter formatMaskedAmountDisplay pairs visual mask with spoken label`() {
+        assertEquals(
+            MaskedAmountDisplay(visualText = "₹•••••", spokenText = "Amount hidden"),
+            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                paise = 50_000L,
+                hideBalances = true,
+                hiddenAmountLabel = "Amount hidden",
+                showNegativeSign = true,
+            ),
+        )
+        assertEquals(
+            MaskedAmountDisplay(visualText = "-₹500", spokenText = "-₹500"),
+            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                paise = 50_000L,
+                hideBalances = false,
+                hiddenAmountLabel = "Amount hidden",
+                showNegativeSign = true,
+            ),
+        )
+        assertEquals(
+            MaskedAmountDisplay(visualText = "AED •••••", spokenText = "Amount hidden"),
+            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                paise = 12_500L,
+                hideBalances = true,
+                hiddenAmountLabel = "Amount hidden",
+                currencyCode = "AED",
+            ),
+        )
+        assertEquals(
+            MaskedAmountDisplay(visualText = "¥1,500", spokenText = "¥1,500"),
+            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                paise = 1_500L,
+                hideBalances = false,
+                hiddenAmountLabel = "Amount hidden",
+                currencyCode = "JPY",
+            ),
+        )
+    }
+
     @Suppress("LongMethod")
     @Test
     fun `financialCycle helpers preserve exact calendar parity for day 1 and partition time without gaps for days 15 and 28`() {

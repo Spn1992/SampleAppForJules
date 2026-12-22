@@ -27,7 +27,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -62,7 +61,7 @@ internal fun PassbookRecurringCommitmentSheet(
         item.merchantDisplayName.ifBlank {
             stringResource(R.string.passbook_unknown_merchant)
         }
-    val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
+    val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
     val cadenceLabel = stringResource(item.cadence.labelResId)
 
     MySmsModalBottomSheet(
@@ -82,8 +81,10 @@ internal fun PassbookRecurringCommitmentSheet(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = "$merchantName · $amountText · $cadenceLabel",
+            PassbookMaskedText(
+                visualText = "$merchantName · ${amountDisplay.visualText} · $cadenceLabel",
+                spokenText = "$merchantName · ${amountDisplay.spokenText} · $cadenceLabel",
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

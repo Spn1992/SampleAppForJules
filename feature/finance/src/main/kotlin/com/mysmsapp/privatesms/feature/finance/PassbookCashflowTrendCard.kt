@@ -32,7 +32,7 @@ internal fun formatSignedCashflowDisplay(
     netCashflowPaise: Long,
     hideBalances: Boolean,
 ): String {
-    if (hideBalances) return InrCurrencyFormatter.formatMaskedOrValue(netCashflowPaise, hideBalances = true)
+    if (hideBalances) return passbookMaskedAmountDisplay(netCashflowPaise, hideBalances = true).visualText
     return when {
         netCashflowPaise > 0L -> "+${InrCurrencyFormatter.formatRupeesFromPaise(netCashflowPaise)}"
         netCashflowPaise < 0L -> InrCurrencyFormatter.formatRupeesFromPaise(netCashflowPaise)
@@ -45,7 +45,7 @@ internal fun formatSignedCashflowContentDescription(
     netCashflowPaise: Long,
     hideBalances: Boolean,
 ): String {
-    if (hideBalances) return InrCurrencyFormatter.formatMaskedOrValue(netCashflowPaise, hideBalances = true)
+    if (hideBalances) return passbookHiddenAmountLabel()
     val absFormatted = InrCurrencyFormatter.formatRupeesFromPaise(abs(netCashflowPaise))
     return when {
         netCashflowPaise > 0L -> stringResource(R.string.passbook_cashflow_net_positive_cd, absFormatted)
@@ -106,16 +106,16 @@ private fun CashflowTrendMonthRow(
     maxFlowPaise: Long,
     hideBalances: Boolean,
 ) {
-    val incomeText = InrCurrencyFormatter.formatMaskedOrValue(point.incomePaise, hideBalances)
-    val spendText = InrCurrencyFormatter.formatMaskedOrValue(point.spendPaise, hideBalances)
+    val incomeDisplay = passbookMaskedAmountDisplay(point.incomePaise, hideBalances)
+    val spendDisplay = passbookMaskedAmountDisplay(point.spendPaise, hideBalances)
     val netText = formatSignedCashflowDisplay(point.netCashflowPaise, hideBalances)
     val netCd = formatSignedCashflowContentDescription(point.netCashflowPaise, hideBalances)
     val rowCd =
         stringResource(
             R.string.passbook_insights_cashflow_row_cd,
             point.monthLabel,
-            incomeText,
-            spendText,
+            incomeDisplay.spokenText,
+            spendDisplay.spokenText,
             netCd,
         )
     val incomeFraction = (point.incomePaise.toDouble() / maxFlowPaise.toDouble()).toFloat().coerceIn(0f, 1f)
@@ -164,12 +164,12 @@ private fun CashflowTrendMonthRow(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = stringResource(R.string.passbook_insights_cashflow_in_short, incomeText),
+                text = stringResource(R.string.passbook_insights_cashflow_in_short, incomeDisplay.visualText),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = stringResource(R.string.passbook_insights_cashflow_out_short, spendText),
+                text = stringResource(R.string.passbook_insights_cashflow_out_short, spendDisplay.visualText),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

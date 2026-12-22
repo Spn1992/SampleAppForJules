@@ -28,7 +28,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -134,13 +134,13 @@ private fun CategoryBreakdownRow(
         } else {
             PassbookAnalyticsTestTags.categoryRowByKey(item.categoryKey)
         }
-    val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
+    val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
     val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
     val rowCd =
         stringResource(
             R.string.passbook_insights_category_row_cd,
             categoryLabel,
-            amountText,
+            amountDisplay.spokenText,
             item.sharePercent,
             item.transactionCount,
         )
@@ -192,7 +192,7 @@ private fun CategoryBreakdownRow(
                         },
                 )
                 Text(
-                    text = "$amountText (${item.sharePercent}%)",
+                    text = "${amountDisplay.visualText} (${item.sharePercent}%)",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -271,7 +271,7 @@ private fun TopMerchantRow(
     isSelected: Boolean,
     onClick: (() -> Unit)?,
 ) {
-    val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
+    val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
     val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
     val barFraction =
         if (maxMerchantSpend > 0L) {
@@ -287,7 +287,7 @@ private fun TopMerchantRow(
         stringResource(
             R.string.passbook_insights_merchant_row_cd,
             merchantName,
-            amountText,
+            amountDisplay.spokenText,
             item.sharePercent,
             item.transactionCount,
         )
@@ -347,7 +347,7 @@ private fun TopMerchantRow(
                     modifier = Modifier.padding(end = 8.dp),
                 )
                 Text(
-                    text = "$amountText (${item.sharePercent}%)",
+                    text = "${amountDisplay.visualText} (${item.sharePercent}%)",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                 )
@@ -400,9 +400,11 @@ internal fun PassbookSpendTrendsCard(
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.SPEND_TRENDS_EMPTY),
                 )
             } else {
-                val deltaText = formatSpendTrendDeltaText(trend = trend, hideBalances = hideBalances)
-                Text(
-                    text = deltaText,
+                val deltaDisplay = formatSpendTrendDeltaDisplay(trend = trend, hideBalances = hideBalances)
+                PassbookMaskedText(
+                    visualText = deltaDisplay.visualText,
+                    spokenText = deltaDisplay.spokenText,
+                    isMasked = hideBalances && deltaDisplay.visualText != deltaDisplay.spokenText,
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color =
                         when {
@@ -439,13 +441,13 @@ private fun SpendTrendMonthRow(
     isEmphasized: Boolean,
     onClick: (() -> Unit)?,
 ) {
-    val amountText = InrCurrencyFormatter.formatMaskedOrValue(point.spendPaise, hideBalances)
+    val amountDisplay = passbookMaskedAmountDisplay(point.spendPaise, hideBalances)
     val fraction = (point.spendPaise.toDouble() / maxSpend.toDouble()).toFloat().coerceIn(0f, 1f)
     val barCd =
         stringResource(
             R.string.passbook_insights_trends_bar_cd,
             point.monthLabel,
-            amountText,
+            amountDisplay.spokenText,
         )
     AnalyticsSelectableRowContainer(
         isSelected = isSelected,
@@ -483,7 +485,7 @@ private fun SpendTrendMonthRow(
                     modifier = Modifier.padding(end = 8.dp),
                 )
                 Text(
-                    text = amountText,
+                    text = amountDisplay.visualText,
                     style =
                         MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (isEmphasized) FontWeight.SemiBold else FontWeight.Normal,
@@ -555,26 +557,41 @@ internal fun AnalyticsSelectableRowContainer(
 }
 
 @Composable
-private fun formatSpendTrendDeltaText(
+private fun formatSpendTrendDeltaDisplay(
     trend: PassbookSpendTrendComparison,
     hideBalances: Boolean,
-): String {
+): MaskedAmountDisplay {
     val prevLabel = trend.previousMonthLabel
     val deltaPaise = trend.deltaPaise
     if (!trend.hasMultiPeriodData || prevLabel == null || deltaPaise == null) {
-        return stringResource(R.string.passbook_insights_trends_single_month)
+        val singleMonth = stringResource(R.string.passbook_insights_trends_single_month)
+        return MaskedAmountDisplay(visualText = singleMonth, spokenText = singleMonth)
     }
-    val absDeltaLabel = InrCurrencyFormatter.formatMaskedOrValue(abs(deltaPaise), hideBalances)
+    val absDeltaDisplay = passbookMaskedAmountDisplay(abs(deltaPaise), hideBalances)
     val pct = trend.deltaPercent
     return when {
-        deltaPaise == 0L -> stringResource(R.string.passbook_insights_trends_flat, prevLabel)
+        deltaPaise == 0L -> {
+            val flat = stringResource(R.string.passbook_insights_trends_flat, prevLabel)
+            MaskedAmountDisplay(visualText = flat, spokenText = flat)
+        }
         deltaPaise > 0L && pct != null ->
-            stringResource(R.string.passbook_insights_trends_up, absDeltaLabel, abs(pct), prevLabel)
+            MaskedAmountDisplay(
+                visualText = stringResource(R.string.passbook_insights_trends_up, absDeltaDisplay.visualText, abs(pct), prevLabel),
+                spokenText = stringResource(R.string.passbook_insights_trends_up, absDeltaDisplay.spokenText, abs(pct), prevLabel),
+            )
         deltaPaise > 0L ->
-            stringResource(R.string.passbook_insights_trends_up_no_pct, absDeltaLabel, prevLabel)
+            MaskedAmountDisplay(
+                visualText = stringResource(R.string.passbook_insights_trends_up_no_pct, absDeltaDisplay.visualText, prevLabel),
+                spokenText = stringResource(R.string.passbook_insights_trends_up_no_pct, absDeltaDisplay.spokenText, prevLabel),
+            )
         pct != null ->
-            stringResource(R.string.passbook_insights_trends_down, absDeltaLabel, abs(pct), prevLabel)
-        else ->
-            stringResource(R.string.passbook_insights_trends_flat, prevLabel)
+            MaskedAmountDisplay(
+                visualText = stringResource(R.string.passbook_insights_trends_down, absDeltaDisplay.visualText, abs(pct), prevLabel),
+                spokenText = stringResource(R.string.passbook_insights_trends_down, absDeltaDisplay.spokenText, abs(pct), prevLabel),
+            )
+        else -> {
+            val flat = stringResource(R.string.passbook_insights_trends_flat, prevLabel)
+            MaskedAmountDisplay(visualText = flat, spokenText = flat)
+        }
     }
 }
