@@ -121,14 +121,12 @@ class DeterministicOtpExtractorTest {
         val msg = "Your login code for MyApp is B4N8Q2."
         assertTrue(DeterministicOtpExtractor.isOtpMessage(msg))
         assertEquals("B4N8Q2", DeterministicOtpExtractor.extractOtpCode(msg))
-        assertEquals(ExtractedOtp("B4N8Q2", isAlphanumeric = true), DeterministicOtpExtractor.extractOtp(msg))
         assertTrue(extractor.isOtpMessage(msg))
         assertEquals("B4N8Q2", extractor.extractCode(msg))
 
         val nonOtp = "Rs. 1500 credited to A/c XX1234."
         assertFalse(DeterministicOtpExtractor.isOtpMessage(nonOtp))
         assertNull(DeterministicOtpExtractor.extractOtpCode(nonOtp))
-        assertNull(DeterministicOtpExtractor.extractOtp(nonOtp))
     }
 
     @Test

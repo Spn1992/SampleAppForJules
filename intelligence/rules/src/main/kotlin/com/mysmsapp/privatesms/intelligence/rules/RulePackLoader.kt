@@ -91,8 +91,6 @@ object RulePackLoader {
         }
     }
 
-    fun fromJsonString(rawJson: String): CompiledRulePack = CompiledRulePack.fromConfig(json.decodeFromString<RulePackConfig>(rawJson))
-
     private fun readJsonText(
         path: String,
         context: Context?,

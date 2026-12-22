@@ -202,15 +202,6 @@ open class PassbookLedgerEngine(
     internal fun extractionCacheSize(): Int = synchronized(extractionCacheLock) { extractionCache.size }
 
     /**
-     * Evaluates a single [IncomingSms] through [JointSmsScorer] and extracts a
-     * [FinancialTransaction] only when gated by a verified Transactions classification.
-     */
-    fun evaluateAndExtract(sms: IncomingSms): FinancialTransaction? {
-        val decision = scorer.classify(sms, includeTemplateHash = false)
-        return extractGated(sms, decision)
-    }
-
-    /**
      * Strictly gates Passbook extraction on BOTH `SmsCategory.TRANSACTIONS` placement,
      * absence of phishing banners, and a verified financial anchor (`decision.passbookEligible`).
      */
