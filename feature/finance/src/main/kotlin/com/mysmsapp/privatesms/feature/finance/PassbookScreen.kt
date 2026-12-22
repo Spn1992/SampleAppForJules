@@ -1323,9 +1323,20 @@ fun PassbookScreen(
 
         val recurringTarget = managingRecurringCommitment
         if (recurringTarget != null && !state.isFinanceLocked) {
+            val activeOverride = effectiveState.recurringCommitmentOverrides[recurringTarget.merchantKey]
+            val hasRecurringOverride =
+                recurringTarget.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
+                    recurringTarget.remainingInstallments != null ||
+                    activeOverride?.let {
+                        it.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
+                            it.remainingInstallments != null ||
+                            it.cadenceOverride != null ||
+                            it.commitmentKindOverride != null
+                    } == true
             PassbookRecurringCommitmentSheet(
                 item = recurringTarget,
                 hideBalances = hideBalances,
+                hasOverride = hasRecurringOverride,
                 onDismiss = { managingRecurringCommitment = null },
                 onSave = { lifecycleState, remainingInstallments ->
                     effectiveOnSetRecurringLifecycleState(recurringTarget.merchantKey, lifecycleState)
