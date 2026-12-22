@@ -177,7 +177,8 @@ class MmsAttachmentComponentsTest {
 
         items.forEachIndexed { index, item ->
             val node = composeRule.onNodeWithTag("readonly_item_$index")
-            node.performScrollTo()
+            node
+                .performScrollTo()
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(56.dp)
                 .assertTextContains(item.displayName)

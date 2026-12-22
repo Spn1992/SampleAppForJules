@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -89,15 +90,13 @@ data class StagedAttachmentItem(
 @Composable
 fun StagedAttachmentStrip(
     attachments: List<StagedAttachmentItem>,
-    onRemoveAttachment: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onRemoveAttachment: ((String) -> Unit)? = null,
     stripTestTag: String? = null,
     removeButtonTestTag: (Int) -> String = { index -> "remove_attachment_$index" },
     itemTestTag: ((Int) -> String)? = null,
     showImageThumbnails: Boolean = true,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val isRemovable = onRemoveAttachment != null
     val rowModifier =
         modifier
             .fillMaxWidth()
@@ -113,122 +112,160 @@ fun StagedAttachmentStrip(
         attachments.forEachIndexed { index, attachment ->
             val itemTagModifier =
                 if (itemTestTag != null) Modifier.testTag(itemTestTag(index)) else Modifier
-            if (showImageThumbnails && attachment.kind == StagedAttachmentKind.IMAGE && attachment.uri.isNotBlank()) {
-                Box(modifier = Modifier.size(56.dp).then(itemTagModifier)) {
-                    SampledLocalImageThumbnail(
-                        uriString = attachment.uri,
-                        contentDescription = attachment.displayName,
-                        maxDimensionPx = 192,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .clip(MaterialTheme.shapes.medium),
-                    )
-                    if (onRemoveAttachment != null) {
-                        IconButton(
-                            onClick = { onRemoveAttachment(attachment.uri) },
-                            modifier =
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 12.dp, y = (-12).dp)
-                                    .size(48.dp)
-                                    .testTag(removeButtonTestTag(index)),
-                        ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.inverseSurface.copy(alpha = 0.85f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription =
-                                        stringResource(
-                                            R.string.mms_attachment_remove_cd_format,
-                                            attachment.displayName,
-                                        ),
-                                    tint = colors.inverseOnSurface,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        }
-                    }
+            val onRemove =
+                onRemoveAttachment?.let { callback ->
+                    { callback(attachment.uri) }
                 }
+            if (showImageThumbnails && attachment.kind == StagedAttachmentKind.IMAGE && attachment.uri.isNotBlank()) {
+                StagedImageAttachmentTile(
+                    attachment = attachment,
+                    removeButtonTag = removeButtonTestTag(index),
+                    onRemove = onRemove,
+                    modifier = itemTagModifier,
+                )
             } else {
-                val chipIcon =
-                    when (attachment.kind) {
-                        StagedAttachmentKind.IMAGE -> Icons.Outlined.Image
-                        StagedAttachmentKind.VCARD -> Icons.Outlined.ContactPage
-                        StagedAttachmentKind.AUDIO -> Icons.Outlined.AudioFile
-                        StagedAttachmentKind.VIDEO -> Icons.Outlined.Videocam
-                        StagedAttachmentKind.FILE -> Icons.Outlined.Description
-                    }
-                val surfaceModifier =
+                StagedAttachmentChip(
+                    attachment = attachment,
+                    removeButtonTag = removeButtonTestTag(index),
+                    onRemove = onRemove,
+                    modifier = itemTagModifier,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StagedImageAttachmentTile(
+    attachment: StagedAttachmentItem,
+    removeButtonTag: String,
+    onRemove: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(modifier = Modifier.size(56.dp).then(modifier)) {
+        SampledLocalImageThumbnail(
+            uriString = attachment.uri,
+            contentDescription = attachment.displayName,
+            maxDimensionPx = 192,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .clip(MaterialTheme.shapes.medium),
+        )
+        if (onRemove != null) {
+            IconButton(
+                onClick = onRemove,
+                modifier =
                     Modifier
-                        .heightIn(min = 56.dp)
-                        .let { base -> if (!isRemovable) base.semantics(mergeDescendants = true) {} else base }
-                        .then(itemTagModifier)
-                val rowPaddingModifier =
-                    if (isRemovable) {
-                        Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
-                    } else {
-                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    }
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                    modifier = surfaceModifier,
+                        .align(Alignment.TopEnd)
+                        .offset(x = 12.dp, y = (-12).dp)
+                        .size(48.dp)
+                        .testTag(removeButtonTag),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(colors.inverseSurface.copy(alpha = 0.85f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        modifier = rowPaddingModifier,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = chipIcon,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        val fontScale = LocalDensity.current.fontScale
-                        val chipTextMaxWidth = (140f * fontScale.coerceAtLeast(1f)).dp.coerceAtMost(240.dp)
-                        Text(
-                            text = attachment.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurface,
-                            maxLines = if (fontScale >= 1.5f) 2 else 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = chipTextMaxWidth),
-                        )
-                        if (onRemoveAttachment != null) {
-                            IconButton(
-                                onClick = { onRemoveAttachment(attachment.uri) },
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .testTag(removeButtonTestTag(index)),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription =
-                                        stringResource(
-                                            R.string.mms_attachment_remove_cd_format,
-                                            attachment.displayName,
-                                        ),
-                                    tint = colors.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription =
+                            stringResource(
+                                R.string.mms_attachment_remove_cd_format,
+                                attachment.displayName,
+                            ),
+                        tint = colors.inverseOnSurface,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
         }
     }
 }
+
+@Composable
+private fun StagedAttachmentChip(
+    attachment: StagedAttachmentItem,
+    removeButtonTag: String,
+    onRemove: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isRemovable = onRemove != null
+    val surfaceModifier =
+        Modifier
+            .heightIn(min = 56.dp)
+            .let { base -> if (!isRemovable) base.semantics(mergeDescendants = true) {} else base }
+            .then(modifier)
+    val rowPaddingModifier =
+        if (isRemovable) {
+            Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+        } else {
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        }
+    Surface(
+        color = colors.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier = surfaceModifier,
+    ) {
+        Row(
+            modifier = rowPaddingModifier,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = attachment.kind.chipIcon(),
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            val fontScale = LocalDensity.current.fontScale
+            val chipTextMaxWidth = (140f * fontScale.coerceAtLeast(1f)).dp.coerceAtMost(240.dp)
+            Text(
+                text = attachment.displayName,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurface,
+                maxLines = if (fontScale >= 1.5f) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = chipTextMaxWidth),
+            )
+            if (onRemove != null) {
+                IconButton(
+                    onClick = onRemove,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag(removeButtonTag),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription =
+                            stringResource(
+                                R.string.mms_attachment_remove_cd_format,
+                                attachment.displayName,
+                            ),
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun StagedAttachmentKind.chipIcon(): ImageVector =
+    when (this) {
+        StagedAttachmentKind.IMAGE -> Icons.Outlined.Image
+        StagedAttachmentKind.VCARD -> Icons.Outlined.ContactPage
+        StagedAttachmentKind.AUDIO -> Icons.Outlined.AudioFile
+        StagedAttachmentKind.VIDEO -> Icons.Outlined.Videocam
+        StagedAttachmentKind.FILE -> Icons.Outlined.Description
+    }
 
 /**
  * Decodes and renders a local image URI off the main thread using two-pass [BitmapFactory]
