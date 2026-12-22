@@ -913,7 +913,12 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "Only prune-stale-caches in ci.yml may declare actions: write permission",
         )
         val pruneJob = ciJobs.getValue("prune-stale-caches")
+        val quickChecksJob = ciJobs.getValue("quick-checks")
         assertTrue(pruneJob.contains("needs: [build-and-verify]"), "prune-stale-caches must run after build-and-verify")
+        assertTrue(
+            pruneJob.contains("contents: read") && pruneJob.contains("actions: write"),
+            "prune-stale-caches must declare contents: read alongside actions: write",
+        )
         assertTrue(
             pruneJob.contains("github.event_name == 'push'") &&
                 pruneJob.contains("github.event_name == 'schedule'") &&
@@ -922,24 +927,45 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "prune-stale-caches must run only on default-branch push, schedule, and workflow_dispatch events",
         )
         assertFalse(pruneJob.contains("pull_request"), "prune-stale-caches must not run on pull_request events")
-        assertFalse(pruneJob.contains("uses:"), "prune-stale-caches must use preinstalled gh CLI instead of third-party actions")
-        assertTrue(pruneJob.contains("gh api"), "prune-stale-caches must call GitHub Actions Cache REST API via gh api")
-        assertTrue(pruneJob.contains("404"), "prune-stale-caches must handle HTTP 404 races gracefully")
-        assertFalse(
-            pruneJob.contains("| python3 -"),
-            "prune-stale-caches must not pipe into python3 - alongside a heredoc (stdin conflict)",
-        )
-        assertFalse(
-            pruneJob.contains("json.load(sys.stdin)"),
-            "prune-stale-caches must read cached JSON from a file argument rather than heredoc-occupied sys.stdin",
+        val usesLines = Regex("""(?m)^\s*uses:\s*(.+)$""").findAll(pruneJob).map { it.groupValues[1].trim() }.toList()
+        val pinnedCheckoutRegex = Regex("""^actions/checkout@[0-9a-f]{40}(?:\s+#.*)?$""")
+        assertTrue(
+            usesLines.isNotEmpty() && usesLines.all { pinnedCheckoutRegex.matches(it) },
+            "prune-stale-caches may only use pinned actions/checkout@<sha> (found: $usesLines)",
         )
         assertTrue(
-            pruneJob.contains("if ! gh api --paginate --slurp"),
-            "prune-stale-caches must handle gh api list failures cleanly instead of crashing",
+            pruneJob.contains("./scripts/ci/prune_stale_caches.sh"),
+            "prune-stale-caches must delegate to ./scripts/ci/prune_stale_caches.sh",
         )
         assertTrue(
-            pruneJob.contains("empty response") && pruneJob.contains("json.JSONDecodeError"),
-            "prune-stale-caches must handle empty and malformed gh api cache payloads cleanly",
+            quickChecksJob.contains("./scripts/ci/prune_stale_caches.sh --self-test"),
+            "quick-checks must run ./scripts/ci/prune_stale_caches.sh --self-test",
+        )
+
+        assertPruneStaleCachesScriptGuardrails()
+    }
+
+    private fun assertPruneStaleCachesScriptGuardrails() {
+        val pruneScriptFile = File(repoRoot, "scripts/ci/prune_stale_caches.sh")
+        assertTrue(pruneScriptFile.isFile, "scripts/ci/prune_stale_caches.sh must exist")
+        val pruneScript = pruneScriptFile.readText()
+        assertTrue(pruneScript.contains("gh api"), "prune_stale_caches.sh must call GitHub Actions Cache REST API via gh api")
+        assertTrue(pruneScript.contains("404"), "prune_stale_caches.sh must handle HTTP 404 races gracefully")
+        assertFalse(
+            pruneScript.contains("| python3 -"),
+            "prune_stale_caches.sh must not pipe into python3 - alongside a heredoc (stdin conflict)",
+        )
+        assertFalse(
+            pruneScript.contains("json.load(sys.stdin)"),
+            "prune_stale_caches.sh must read cached JSON from a file argument rather than heredoc-occupied sys.stdin",
+        )
+        assertTrue(
+            pruneScript.contains("if ! gh api --paginate --slurp"),
+            "prune_stale_caches.sh must handle gh api list failures cleanly instead of crashing",
+        )
+        assertTrue(
+            pruneScript.contains("empty response") && pruneScript.contains("json.JSONDecodeError"),
+            "prune_stale_caches.sh must handle empty and malformed gh api cache payloads cleanly",
         )
     }
 

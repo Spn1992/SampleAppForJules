@@ -68,6 +68,11 @@ jobs:
           chmod +x scripts/ci/publish_junit_summary.sh
           ./scripts/ci/publish_junit_summary.sh --self-test
 
+      - name: Self-test CI cache pruning script
+        run: |
+          chmod +x scripts/ci/prune_stale_caches.sh
+          ./scripts/ci/prune_stale_caches.sh --self-test
+
   build-debug-apks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -605,133 +610,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       actions: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Prune stale Gradle, AVD, and duplicate PR security scanner caches
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/actions/cache/usage" || true
-
-          CACHES_FILE="$(mktemp)"
-          API_ERR_FILE="$(mktemp)"
-          trap 'rm -f "$CACHES_FILE" "$API_ERR_FILE"' EXIT
-
-          if ! gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" >"$CACHES_FILE" 2>"$API_ERR_FILE"; then
-            API_ERR="$(cat "$API_ERR_FILE" 2>/dev/null || true)"
-            echo "Warning: Failed to list Actions caches via gh api; skipping cache pruning. ${API_ERR}" >&2
-            exit 0
-          fi
-
-          if [[ ! -s "$CACHES_FILE" ]] || ! grep -q '[^[:space:]]' "$CACHES_FILE"; then
-            echo "No Actions caches returned (empty response); skipping cache pruning."
-            exit 0
-          fi
-
-          DELETE_TARGETS="$(
-            python3 - "$DEFAULT_BRANCH" "$CACHES_FILE" <<'PY'
-          import json
-          import re
-          import sys
-
-          default_branch = sys.argv[1]
-          caches_path = sys.argv[2]
-          default_ref = f"refs/heads/{default_branch}"
-
-          with open(caches_path, "r", encoding="utf-8") as fh:
-              raw = fh.read().strip()
-
-          if not raw:
-              sys.exit(0)
-
-          try:
-              payload = json.loads(raw)
-          except json.JSONDecodeError as exc:
-              print(f"Warning: Unable to parse Actions caches JSON ({exc}); skipping cache pruning.", file=sys.stderr)
-              sys.exit(0)
-
-          if isinstance(payload, dict):
-              pages = [payload]
-          elif isinstance(payload, list):
-              pages = [page for page in payload if isinstance(page, dict)]
-          else:
-              print(
-                  f"Warning: Unexpected Actions caches JSON payload type ({type(payload).__name__}); skipping cache pruning.",
-                  file=sys.stderr,
-              )
-              sys.exit(0)
-
-          caches = [
-              c
-              for page in pages
-              for c in (page.get("actions_caches") or [])
-              if isinstance(c, dict) and "id" in c
-          ]
-
-          writer_re = re.compile(r"^gradle-home-v2\|[^|]+\|static-analysis-and-sbom(?:\[|-|$)")
-          sha_re = re.compile(r"-([0-9a-f]{40})$")
-          avd_re = re.compile(r"^avd-.*-google_apis-x86_64$")
-
-          default_scanner_keys = {
-              c["key"]
-              for c in caches
-              if c.get("ref") == default_ref and c.get("key", "").startswith("security-scanners-")
-          }
-
-          writer_default_generations = {}
-          to_delete = {}
-
-          for cache in caches:
-              cid = cache["id"]
-              key = cache.get("key", "")
-              ref = cache.get("ref", "")
-              created = cache.get("created_at", "")
-
-              if avd_re.match(key):
-                  to_delete[cid] = (key, ref, "lingering-avd")
-              elif key.startswith("gradle-home-v2|"):
-                  if not writer_re.match(key):
-                      to_delete[cid] = (key, ref, "non-writer-gradle")
-                  elif ref != default_ref:
-                      to_delete[cid] = (key, ref, "non-default-writer-gradle")
-                  else:
-                      sha_match = sha_re.search(key)
-                      gen_key = sha_match.group(1) if sha_match else key
-                      writer_default_generations.setdefault(gen_key, []).append(cache)
-              elif key.startswith("security-scanners-") and ref.startswith("refs/pull/") and key in default_scanner_keys:
-                  to_delete[cid] = (key, ref, "duplicate-pr-scanner")
-
-          sorted_gens = sorted(
-              writer_default_generations.items(),
-              key=lambda item: max(c.get("created_at", "") for c in item[1]),
-              reverse=True,
-          )
-          for _, gen_caches in sorted_gens[2:]:
-              for cache in gen_caches:
-                  to_delete[cache["id"]] = (cache.get("key", ""), cache.get("ref", ""), "old-gradle-generation")
-
-          for cid, (key, ref, reason) in sorted(to_delete.items()):
-              print(f"{cid}\t{reason}\t{ref}\t{key}")
-          PY
-          )"
-
-          if [[ -z "$DELETE_TARGETS" ]]; then
-            echo "No stale caches to prune."
-            exit 0
-          fi
-
-          while IFS=$'\t' read -r cache_id reason cache_ref cache_key; do
-            [[ -z "$cache_id" ]] && continue
-            if output="$(gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${cache_id}" 2>&1)"; then
-              echo "Deleted cache ${cache_id} [${reason}] (${cache_ref}: ${cache_key})"
-            elif printf '%s' "$output" | grep -Eq "HTTP 404|404 Not Found"; then
-              echo "Cache ${cache_id} already deleted (HTTP 404); skipping."
-            else
-              echo "Failed to delete cache ${cache_id}: ${output}" >&2
-              exit 1
-            fi
-          done <<< "$DELETE_TARGETS"
-
-          gh api "repos/${GITHUB_REPOSITORY}/actions/cache/usage" || true
+          chmod +x scripts/ci/prune_stale_caches.sh
+          ./scripts/ci/prune_stale_caches.sh
