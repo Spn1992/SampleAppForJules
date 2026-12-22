@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
@@ -52,7 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -220,7 +222,7 @@ internal fun LazyListScope.settledActivityItems(
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun PassbookActivityFiltersBar(
     searchQuery: String,
@@ -305,25 +307,48 @@ private fun PassbookActivityFiltersBar(
             }
             if (onOpenAmountFilterClick != null) {
                 val hasAmountFilter = minAmountPaise != null || maxAmountPaise != null
+                val minDisplay = minAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+                val maxDisplay = maxAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+                val defaultChipLabel = stringResource(R.string.passbook_amount_filter_chip)
                 val amountChipLabel =
                     when {
-                        minAmountPaise != null && maxAmountPaise != null ->
+                        minDisplay != null && maxDisplay != null ->
                             stringResource(
                                 R.string.passbook_amount_filter_chip_range,
-                                InrCurrencyFormatter.formatMaskedOrValue(minAmountPaise, hideBalances),
-                                InrCurrencyFormatter.formatMaskedOrValue(maxAmountPaise, hideBalances),
+                                minDisplay.visualText,
+                                maxDisplay.visualText,
                             )
-                        minAmountPaise != null ->
+                        minDisplay != null ->
                             stringResource(
                                 R.string.passbook_amount_filter_chip_min,
-                                InrCurrencyFormatter.formatMaskedOrValue(minAmountPaise, hideBalances),
+                                minDisplay.visualText,
                             )
-                        maxAmountPaise != null ->
+                        maxDisplay != null ->
                             stringResource(
                                 R.string.passbook_amount_filter_chip_max,
-                                InrCurrencyFormatter.formatMaskedOrValue(maxAmountPaise, hideBalances),
+                                maxDisplay.visualText,
                             )
-                        else -> stringResource(R.string.passbook_amount_filter_chip)
+                        else -> defaultChipLabel
+                    }
+                val spokenAmountChipLabel =
+                    when {
+                        minDisplay != null && maxDisplay != null ->
+                            stringResource(
+                                R.string.passbook_amount_filter_chip_range,
+                                minDisplay.spokenText,
+                                maxDisplay.spokenText,
+                            )
+                        minDisplay != null ->
+                            stringResource(
+                                R.string.passbook_amount_filter_chip_min,
+                                minDisplay.spokenText,
+                            )
+                        maxDisplay != null ->
+                            stringResource(
+                                R.string.passbook_amount_filter_chip_max,
+                                maxDisplay.spokenText,
+                            )
+                        else -> defaultChipLabel
                     }
                 val amountChipCd = stringResource(R.string.passbook_amount_filter_chip_cd)
                 PrivateSmsFilterChip(
@@ -333,7 +358,7 @@ private fun PassbookActivityFiltersBar(
                     modifier =
                         Modifier
                             .semantics {
-                                contentDescription = "$amountChipCd: $amountChipLabel"
+                                contentDescription = "$amountChipCd: $spokenAmountChipLabel"
                             }.testTag("passbook_amount_filter_chip"),
                 )
             }
@@ -785,12 +810,20 @@ private fun bottomSegmentBorderPath(
 internal fun formatActivityTransactionSubtitle(
     txn: FinancialTransaction,
     hideBalances: Boolean,
-): String {
+): String = formatActivityTransactionSubtitleDisplay(txn = txn, hideBalances = hideBalances).visualText
+
+@Composable
+internal fun formatActivityTransactionSubtitleDisplay(
+    txn: FinancialTransaction,
+    hideBalances: Boolean,
+): MaskedAmountDisplay {
     if (isManualCashTransaction(txn)) {
-        return stringResource(
-            R.string.passbook_subtitle_manual_cash,
-            PassbookDateFormatters.formatDayMonth(txn.occurredAtEpochMillis),
-        )
+        val text =
+            stringResource(
+                R.string.passbook_subtitle_manual_cash,
+                PassbookDateFormatters.formatDayMonth(txn.occurredAtEpochMillis),
+            )
+        return MaskedAmountDisplay(visualText = text, spokenText = text)
     }
     val shortInst =
         txn.institution
@@ -800,57 +833,75 @@ internal fun formatActivityTransactionSubtitle(
 
     return when (txn.state) {
         FinancialTransactionState.INTERNAL_TRANSFER -> {
-            if (txn.counterpartyLast4 != null) {
-                stringResource(
-                    R.string.passbook_subtitle_transfer_to,
-                    shortInst,
-                    txn.last4,
-                    txn.counterpartyLast4!!,
-                )
-            } else {
-                stringResource(
-                    R.string.passbook_subtitle_excluded_from_spend,
-                    shortInst,
-                    txn.last4,
-                )
-            }
+            val text =
+                if (txn.counterpartyLast4 != null) {
+                    stringResource(
+                        R.string.passbook_subtitle_transfer_to,
+                        shortInst,
+                        txn.last4,
+                        txn.counterpartyLast4!!,
+                    )
+                } else {
+                    stringResource(
+                        R.string.passbook_subtitle_excluded_from_spend,
+                        shortInst,
+                        txn.last4,
+                    )
+                }
+            MaskedAmountDisplay(visualText = text, spokenText = text)
         }
         FinancialTransactionState.MANDATE_REGISTRATION -> {
-            stringResource(
-                R.string.passbook_subtitle_mandate_cap,
-                shortInst,
-                txn.last4,
-                InrCurrencyFormatter.formatMaskedOrValue(
+            val capDisplay =
+                passbookMaskedAmountDisplay(
                     paise = txn.maxMandateCapPaise ?: txn.amountPaise,
                     hideBalances = hideBalances,
                     currencyCode = txn.currencyCode,
-                ),
+                )
+            MaskedAmountDisplay(
+                visualText =
+                    stringResource(
+                        R.string.passbook_subtitle_mandate_cap,
+                        shortInst,
+                        txn.last4,
+                        capDisplay.visualText,
+                    ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_subtitle_mandate_cap,
+                        shortInst,
+                        txn.last4,
+                        capDisplay.spokenText,
+                    ),
             )
         }
         FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
-            if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) shortInst else "$shortInst ··${txn.last4}"
+            val text =
+                if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) shortInst else "$shortInst ··${txn.last4}"
+            MaskedAmountDisplay(visualText = text, spokenText = text)
         }
         else -> {
             val instLabel =
                 if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) shortInst else "$shortInst ··${txn.last4}"
-            if (txn.rrn != null && !txn.isAutoPayMatched) {
-                if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
-                    stringResource(
-                        R.string.passbook_subtitle_upi_ref_unknown_last4,
-                        instLabel,
-                        txn.rrn!!,
-                    )
+            val text =
+                if (txn.rrn != null && !txn.isAutoPayMatched) {
+                    if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                        stringResource(
+                            R.string.passbook_subtitle_upi_ref_unknown_last4,
+                            instLabel,
+                            txn.rrn!!,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.passbook_subtitle_upi_ref,
+                            shortInst,
+                            txn.last4,
+                            txn.rrn!!,
+                        )
+                    }
                 } else {
-                    stringResource(
-                        R.string.passbook_subtitle_upi_ref,
-                        shortInst,
-                        txn.last4,
-                        txn.rrn!!,
-                    )
+                    instLabel
                 }
-            } else {
-                instLabel
-            }
+            MaskedAmountDisplay(visualText = text, spokenText = text)
         }
     }
 }

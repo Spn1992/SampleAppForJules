@@ -43,7 +43,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -531,19 +530,28 @@ internal fun ManualCashDeleteConfirmDialog(
     onDismiss: () -> Unit,
     onConfirmDelete: () -> Unit,
 ) {
-    val formattedAmount = InrCurrencyFormatter.formatMaskedOrValue(expense.amountPaise, hideBalances)
+    val amountDisplay = passbookMaskedAmountDisplay(expense.amountPaise, hideBalances)
+    val visualBody =
+        stringResource(
+            R.string.passbook_cash_delete_confirm_body,
+            expense.merchantName,
+            amountDisplay.visualText,
+        )
+    val spokenBody =
+        stringResource(
+            R.string.passbook_cash_delete_confirm_body,
+            expense.merchantName,
+            amountDisplay.spokenText,
+        )
     PrivateSmsAlertDialog(
         modifier = Modifier.testTag(PassbookManualCashTestTags.DELETE_CONFIRM_DIALOG),
         onDismissRequest = onDismiss,
         title = stringResource(R.string.passbook_cash_delete_confirm_title),
         text = {
-            Text(
-                text =
-                    stringResource(
-                        R.string.passbook_cash_delete_confirm_body,
-                        expense.merchantName,
-                        formattedAmount,
-                    ),
+            PassbookMaskedText(
+                visualText = visualBody,
+                spokenText = spokenBody,
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

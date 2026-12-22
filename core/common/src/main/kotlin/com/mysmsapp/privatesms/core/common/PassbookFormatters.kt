@@ -135,6 +135,12 @@ object MerchantNormalizer {
     }
 }
 
+data class MaskedAmountDisplay(
+    val visualText: String,
+    val spokenText: String,
+)
+
+@Suppress("TooManyFunctions")
 object InrCurrencyFormatter {
     const val DEFAULT_CURRENCY_CODE: String = "INR"
 
@@ -228,6 +234,50 @@ object InrCurrencyFormatter {
             currencyCode = code,
             showNegativeSign = showNegativeSign,
         )
+    }
+
+    fun formatMaskedOrValueForSpeech(
+        paise: Long,
+        hideBalances: Boolean,
+        hiddenAmountLabel: String,
+        showNegativeSign: Boolean = false,
+        currencyCode: String = DEFAULT_CURRENCY_CODE,
+    ): String {
+        if (hideBalances) {
+            return hiddenAmountLabel
+        }
+        return formatAmount(
+            amountMinorUnits = paise,
+            currencyCode = normalizeCurrencyCode(currencyCode),
+            showNegativeSign = showNegativeSign,
+        )
+    }
+
+    fun formatMaskedAmountDisplay(
+        paise: Long,
+        hideBalances: Boolean,
+        hiddenAmountLabel: String,
+        showNegativeSign: Boolean = false,
+        currencyCode: String = DEFAULT_CURRENCY_CODE,
+    ): MaskedAmountDisplay {
+        val code = normalizeCurrencyCode(currencyCode)
+        return if (hideBalances) {
+            MaskedAmountDisplay(
+                visualText = "${currencySymbolOrPrefix(code)}•••••",
+                spokenText = hiddenAmountLabel,
+            )
+        } else {
+            val formatted =
+                formatAmount(
+                    amountMinorUnits = paise,
+                    currencyCode = code,
+                    showNegativeSign = showNegativeSign,
+                )
+            MaskedAmountDisplay(
+                visualText = formatted,
+                spokenText = formatted,
+            )
+        }
     }
 
     /**

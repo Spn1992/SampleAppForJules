@@ -2246,8 +2246,9 @@ private fun NetSpendHeroCard(
                     )
                 }
             }
-            Text(
-                text = InrCurrencyFormatter.formatMaskedOrValue(netSpendPaise, hideBalances),
+            PassbookMaskedAmountText(
+                paise = netSpendPaise,
+                hideBalances = hideBalances,
                 style = TabularDisplayStyle,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag("net_spend_value"),
@@ -2260,13 +2261,22 @@ private fun NetSpendHeroCard(
                     hideBalances = hideBalances,
                 )
             }
-            Text(
-                text =
+            val excludedTransfersDisplay = passbookMaskedAmountDisplay(excludedTransfersPaise, hideBalances)
+            val excludedMandateCapsDisplay = passbookMaskedAmountDisplay(excludedMandateCapsPaise, hideBalances)
+            PassbookMaskedText(
+                visualText =
                     stringResource(
                         R.string.passbook_net_spend_excludes,
-                        InrCurrencyFormatter.formatMaskedOrValue(excludedTransfersPaise, hideBalances),
-                        InrCurrencyFormatter.formatMaskedOrValue(excludedMandateCapsPaise, hideBalances),
+                        excludedTransfersDisplay.visualText,
+                        excludedMandateCapsDisplay.visualText,
                     ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_net_spend_excludes,
+                        excludedTransfersDisplay.spokenText,
+                        excludedMandateCapsDisplay.spokenText,
+                    ),
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2324,18 +2334,18 @@ private fun ForeignCurrencySpendStrip(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             foreignCurrencySpendByCode.forEach { (code, minorUnits) ->
-                val formatted =
-                    InrCurrencyFormatter.formatMaskedOrValue(
+                val amountDisplay =
+                    passbookMaskedAmountDisplay(
                         paise = minorUnits,
                         hideBalances = hideBalances,
                         currencyCode = code,
                     )
                 val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
-                val pillCd = stringResource(R.string.passbook_foreign_spend_pill_cd, code, formatted)
+                val pillCd = stringResource(R.string.passbook_foreign_spend_pill_cd, code, amountDisplay.spokenText)
                 PrivateSmsFilterChip(
                     selected = isSelected,
                     onClick = { onToggleCurrencyFilter(code) },
-                    label = { Text("$code · $formatted") },
+                    label = { Text("$code · ${amountDisplay.visualText}") },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -2491,6 +2501,21 @@ private fun UpcomingAutoPayBanner(
                 val statusDetail =
                     stringResource(R.string.passbook_mandate_open_detail, scheduledText, umnLabel)
 
+                val accountText =
+                    if (notice.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                        shortBank
+                    } else {
+                        "$shortBank ··${notice.last4}"
+                    }
+                val amountDisplay =
+                    passbookMaskedAmountDisplay(
+                        paise = notice.amountPaise,
+                        hideBalances = hideBalances,
+                        currencyCode = notice.currencyCode,
+                    )
+                val maskedMandateRowCd =
+                    "${notice.merchantDisplayName}, $accountText, $statusDetail, ${amountDisplay.spokenText}"
+
                 Row(
                     modifier =
                         Modifier
@@ -2500,6 +2525,12 @@ private fun UpcomingAutoPayBanner(
                                 role = Role.Button,
                                 onClickLabel = inspectMandateLabel,
                                 onClick = { onRowClick(notice) },
+                            ).then(
+                                if (hideBalances) {
+                                    Modifier.semantics { contentDescription = maskedMandateRowCd }
+                                } else {
+                                    Modifier
+                                },
                             ).testTag("mandate_row_${notice.sourceSmsId}"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
@@ -2508,12 +2539,6 @@ private fun UpcomingAutoPayBanner(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        val accountText =
-                            if (notice.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
-                                shortBank
-                            } else {
-                                "$shortBank ··${notice.last4}"
-                            }
                         Text(
                             text = "${notice.merchantDisplayName} · $accountText",
                             style = MaterialTheme.typography.titleMedium,
@@ -2527,12 +2552,7 @@ private fun UpcomingAutoPayBanner(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text =
-                            InrCurrencyFormatter.formatMaskedOrValue(
-                                paise = notice.amountPaise,
-                                hideBalances = hideBalances,
-                                currencyCode = notice.currencyCode,
-                            ),
+                        text = amountDisplay.visualText,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
@@ -2542,7 +2562,7 @@ private fun UpcomingAutoPayBanner(
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun ActivityTransactionRow(
     txn: FinancialTransaction,
@@ -2553,10 +2573,39 @@ internal fun ActivityTransactionRow(
     annotation: TransactionAnnotation? = null,
     refundDisplayInfo: TransactionRefundDisplayInfo? = null,
 ) {
-    val subtitle = formatActivityTransactionSubtitle(txn = txn, hideBalances = hideBalances)
+    val subtitleDisplay = formatActivityTransactionSubtitleDisplay(txn = txn, hideBalances = hideBalances)
 
     val isExpense = txn.countsTowardMonthlySpend
     val amountColor = if (isExpense) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    val rawAmountDisplay =
+        passbookMaskedAmountDisplay(
+            paise = txn.amountPaise,
+            hideBalances = hideBalances,
+            showNegativeSign = isExpense && txn.state != FinancialTransactionState.MANDATE_REGISTRATION,
+            currencyCode = txn.currencyCode,
+        )
+    val visualAmountText =
+        if (txn.state == FinancialTransactionState.MANDATE_REGISTRATION) {
+            stringResource(R.string.passbook_cap_amount, rawAmountDisplay.visualText)
+        } else {
+            rawAmountDisplay.visualText
+        }
+    val spokenAmountText =
+        if (txn.state == FinancialTransactionState.MANDATE_REGISTRATION) {
+            stringResource(R.string.passbook_cap_amount, rawAmountDisplay.spokenText)
+        } else {
+            rawAmountDisplay.spokenText
+        }
+    val maskedRowCd =
+        if (hideBalances) {
+            buildList {
+                add(txn.merchantDisplayName)
+                add(subtitleDisplay.spokenText)
+                add(spokenAmountText)
+            }.joinToString(", ")
+        } else {
+            null
+        }
 
     val inspectTxnLabel = stringResource(R.string.passbook_txn_inspect_action)
     Row(
@@ -2568,6 +2617,12 @@ internal fun ActivityTransactionRow(
                     role = Role.Button,
                     onClickLabel = inspectTxnLabel,
                     onClick = onClick,
+                ).then(
+                    if (maskedRowCd != null) {
+                        Modifier.semantics { contentDescription = maskedRowCd }
+                    } else {
+                        Modifier
+                    },
                 ).padding(horizontal = 16.dp, vertical = 12.dp)
                 .testTag("txn_row_${txn.sourceSmsId}"),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2662,7 +2717,7 @@ internal fun ActivityTransactionRow(
             }
 
             Text(
-                text = subtitle,
+                text = subtitleDisplay.visualText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -2678,24 +2733,7 @@ internal fun ActivityTransactionRow(
         Spacer(modifier = Modifier.width(10.dp))
 
         Text(
-            text =
-                if (txn.state == FinancialTransactionState.MANDATE_REGISTRATION) {
-                    stringResource(
-                        R.string.passbook_cap_amount,
-                        InrCurrencyFormatter.formatMaskedOrValue(
-                            paise = txn.amountPaise,
-                            hideBalances = hideBalances,
-                            currencyCode = txn.currencyCode,
-                        ),
-                    )
-                } else {
-                    InrCurrencyFormatter.formatMaskedOrValue(
-                        paise = txn.amountPaise,
-                        hideBalances = hideBalances,
-                        showNegativeSign = isExpense,
-                        currencyCode = txn.currencyCode,
-                    )
-                },
+            text = visualAmountText,
             style = MaterialTheme.typography.titleMedium,
             color = amountColor,
         )
@@ -2718,16 +2756,14 @@ private fun SpendAdjustmentBadge(
         )
     } else if (annotation.personalSharePaise != null && annotation.personalSharePaise > 0L) {
         val effectiveShare = effectiveSpendPaise(txn, annotation)
+        val shareDisplay =
+            passbookMaskedAmountDisplay(
+                paise = effectiveShare,
+                hideBalances = hideBalances,
+                currencyCode = txn.currencyCode,
+            )
         StateBadgePill(
-            text =
-                stringResource(
-                    R.string.passbook_badge_split_share,
-                    InrCurrencyFormatter.formatMaskedOrValue(
-                        paise = effectiveShare,
-                        hideBalances = hideBalances,
-                        currencyCode = txn.currencyCode,
-                    ),
-                ),
+            text = stringResource(R.string.passbook_badge_split_share, shareDisplay.visualText),
             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
             textColor = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.testTag("txn_split_share_badge_${txn.id}"),
@@ -2772,18 +2808,22 @@ private fun RefundStatusBadge(
                 if (netSpend == 0L) {
                     stringResource(R.string.passbook_badge_refunded_full)
                 } else {
-                    stringResource(
-                        R.string.passbook_badge_refunded_partial,
-                        InrCurrencyFormatter.formatMaskedOrValue(
+                    val refundedDisplay =
+                        passbookMaskedAmountDisplay(
                             paise = info.cappedRefundedPaise,
                             hideBalances = hideBalances,
                             currencyCode = txn.currencyCode,
-                        ),
-                        InrCurrencyFormatter.formatMaskedOrValue(
+                        )
+                    val netDisplay =
+                        passbookMaskedAmountDisplay(
                             paise = netSpend,
                             hideBalances = hideBalances,
                             currencyCode = txn.currencyCode,
-                        ),
+                        )
+                    stringResource(
+                        R.string.passbook_badge_refunded_partial,
+                        refundedDisplay.visualText,
+                        netDisplay.visualText,
                     )
                 }
             StateBadgePill(
@@ -2910,6 +2950,12 @@ private fun TransactionDetailOverlay(
         }
     val parsedPersonalSharePaise: Long? =
         (personalShareResolution as? PassbookOptionalAmountResolution.Valid)?.paise
+    val transactionAmountDisplay =
+        passbookMaskedAmountDisplay(
+            paise = transaction.amountPaise,
+            hideBalances = isEffectivelyMasked,
+            currencyCode = transaction.currencyCode,
+        )
     val personalShareError: String? =
         when (personalShareResolution) {
             PassbookOptionalAmountResolution.Invalid ->
@@ -2922,11 +2968,22 @@ private fun TransactionDetailOverlay(
                 if (resolvedPaise != null && resolvedPaise > transaction.amountPaise) {
                     stringResource(
                         R.string.passbook_detail_personal_share_error_exceeds,
-                        InrCurrencyFormatter.formatMaskedOrValue(
-                            paise = transaction.amountPaise,
-                            hideBalances = isEffectivelyMasked,
-                            currencyCode = transaction.currencyCode,
-                        ),
+                        transactionAmountDisplay.visualText,
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+    val personalShareSpokenError: String? =
+        when (personalShareResolution) {
+            PassbookOptionalAmountResolution.Invalid -> personalShareError
+            is PassbookOptionalAmountResolution.Valid -> {
+                val resolvedPaise = personalShareResolution.paise
+                if (resolvedPaise != null && resolvedPaise > transaction.amountPaise) {
+                    stringResource(
+                        R.string.passbook_detail_personal_share_error_exceeds,
+                        transactionAmountDisplay.spokenText,
                     )
                 } else {
                     null
@@ -3031,12 +3088,6 @@ private fun TransactionDetailOverlay(
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    val formattedAmount =
-                        InrCurrencyFormatter.formatMaskedOrValue(
-                            paise = transaction.amountPaise,
-                            hideBalances = isEffectivelyMasked,
-                            currencyCode = transaction.currencyCode,
-                        )
                     val headerPrefix =
                         if (isManualCashTransaction(transaction)) {
                             stringResource(
@@ -3048,21 +3099,13 @@ private fun TransactionDetailOverlay(
                         } else {
                             "${transaction.institution} ··${transaction.last4}"
                         }
-                    val headerSubtitle = "$headerPrefix · $formattedAmount"
-                    val hiddenAmountCd = stringResource(R.string.passbook_detail_amount_hidden_cd, headerPrefix)
-                    Text(
-                        text = headerSubtitle,
+                    PassbookMaskedText(
+                        visualText = "$headerPrefix · ${transactionAmountDisplay.visualText}",
+                        spokenText = "$headerPrefix · ${transactionAmountDisplay.spokenText}",
+                        isMasked = isEffectivelyMasked,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier =
-                            Modifier
-                                .then(
-                                    if (isEffectivelyMasked) {
-                                        Modifier.semantics { contentDescription = hiddenAmountCd }
-                                    } else {
-                                        Modifier
-                                    },
-                                ).testTag("detail_header_subtitle"),
+                        modifier = Modifier.testTag("detail_header_subtitle"),
                     )
                 }
                 if (hideBalances) {
@@ -3455,6 +3498,7 @@ private fun TransactionDetailOverlay(
                     excludedFromSpend = excludedFromSpendInput,
                     personalShareState = personalShareState,
                     personalShareError = personalShareError,
+                    personalShareSpokenError = personalShareSpokenError,
                     onExcludedFromSpendChange = { excluded ->
                         excludedFromSpendInput = excluded
                         if (excluded) {
@@ -4061,11 +4105,17 @@ private fun CashflowSummaryRow(
     netCashflowPaise: Long,
     hideBalances: Boolean,
 ) {
-    val incomeText = InrCurrencyFormatter.formatMaskedOrValue(totalIncomePaise, hideBalances)
-    val spendText = InrCurrencyFormatter.formatMaskedOrValue(totalSpendPaise, hideBalances)
+    val incomeDisplay = passbookMaskedAmountDisplay(totalIncomePaise, hideBalances)
+    val spendDisplay = passbookMaskedAmountDisplay(totalSpendPaise, hideBalances)
     val netText = formatSignedCashflowDisplay(netCashflowPaise, hideBalances)
     val netCd = formatSignedCashflowContentDescription(netCashflowPaise, hideBalances)
-    val heroCd = stringResource(R.string.passbook_cashflow_hero_cd, incomeText, spendText, netCd)
+    val heroCd =
+        stringResource(
+            R.string.passbook_cashflow_hero_cd,
+            incomeDisplay.spokenText,
+            spendDisplay.spokenText,
+            netCd,
+        )
     val netColor =
         when {
             hideBalances -> MaterialTheme.colorScheme.onSurface
@@ -4094,13 +4144,13 @@ private fun CashflowSummaryRow(
         ) {
             CashflowMetricColumn(
                 label = stringResource(R.string.passbook_cashflow_income_label),
-                value = incomeText,
+                value = incomeDisplay.visualText,
                 valueColor = if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
                 valueTestTag = "passbook_cashflow_income_value",
             )
             CashflowMetricColumn(
                 label = stringResource(R.string.passbook_cashflow_spend_label),
-                value = spendText,
+                value = spendDisplay.visualText,
                 valueColor = MaterialTheme.colorScheme.onSurface,
                 valueTestTag = "passbook_cashflow_spend_value",
             )
@@ -4145,6 +4195,7 @@ private fun DebitSpendAdjustmentControls(
     excludedFromSpend: Boolean,
     personalShareState: PassbookPrivacyAmountState,
     personalShareError: String?,
+    personalShareSpokenError: String?,
     onExcludedFromSpendChange: (Boolean) -> Unit,
 ) {
     Column(
@@ -4196,8 +4247,8 @@ private fun DebitSpendAdjustmentControls(
         }
 
         val currencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(currencyCode).trim()
-        val formattedPlaceholderAmount =
-            InrCurrencyFormatter.formatMaskedOrValue(
+        val placeholderAmountDisplay =
+            passbookMaskedAmountDisplay(
                 paise = transactionAmountPaise,
                 hideBalances = isEffectivelyMasked,
                 currencyCode = currencyCode,
@@ -4208,13 +4259,19 @@ private fun DebitSpendAdjustmentControls(
             placeholder =
                 stringResource(
                     R.string.passbook_detail_personal_share_placeholder,
-                    formattedPlaceholderAmount,
+                    placeholderAmountDisplay.visualText,
+                ),
+            placeholderSpokenText =
+                stringResource(
+                    R.string.passbook_detail_personal_share_placeholder,
+                    placeholderAmountDisplay.spokenText,
                 ),
             privacyHint = stringResource(R.string.passbook_detail_personal_share_privacy_preserved_hint),
             revealContentDescription = stringResource(R.string.passbook_detail_personal_share_privacy_reveal_cd),
             hideContentDescription = stringResource(R.string.passbook_detail_personal_share_privacy_hide_cd),
             enabled = !excludedFromSpend,
             errorMessage = personalShareError,
+            errorSpokenMessage = personalShareSpokenError,
             inputTestTag = "detail_personal_share_input",
             errorTestTag = "detail_personal_share_error",
             revealButtonTestTag = "detail_personal_share_reveal_button",

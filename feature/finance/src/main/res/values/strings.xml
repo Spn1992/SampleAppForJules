@@ -286,7 +286,7 @@
     <string name="passbook_detail_privacy_hide_cd">Hide transaction amount and source SMS in this sheet</string>
     <string name="passbook_detail_privacy_state_hidden">Hidden</string>
     <string name="passbook_detail_privacy_state_visible">Revealed in this sheet</string>
-    <string name="passbook_detail_amount_hidden_cd">Amount hidden for %1$s</string>
+    <string name="passbook_amount_hidden_cd">Amount hidden</string>
     <string name="passbook_detail_sms_hidden_placeholder">Source SMS hidden while balances are hidden.</string>
     <string name="passbook_detail_sms_show_preview">Show SMS preview</string>
     <string name="passbook_detail_sms_hide_preview">Hide SMS preview</string>

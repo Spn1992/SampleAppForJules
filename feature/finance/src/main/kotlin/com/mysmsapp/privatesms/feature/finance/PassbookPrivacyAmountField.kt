@@ -9,6 +9,9 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -18,12 +21,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
 
 internal sealed interface PassbookOptionalAmountResolution {
     data class Valid(
@@ -131,7 +138,7 @@ internal fun rememberPassbookPrivacyAmountState(
         )
     }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookPrivacyAmountField(
     state: PassbookPrivacyAmountState,
@@ -143,6 +150,8 @@ internal fun PassbookPrivacyAmountField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     errorMessage: String? = null,
+    placeholderSpokenText: String? = null,
+    errorSpokenMessage: String? = null,
     onUserValueChange: (() -> Unit)? = null,
     inputTestTag: String? = null,
     errorTestTag: String? = null,
@@ -192,28 +201,97 @@ internal fun PassbookPrivacyAmountField(
             null
         }
 
+    val hasSpokenPlaceholderOverride =
+        placeholderSpokenText != null && placeholderSpokenText != placeholder
+    val hasSpokenErrorOverride =
+        errorSpokenMessage != null && errorMessage != null && errorSpokenMessage != errorMessage
+
     Box(modifier = containerModifier) {
-        PrivateSmsLabeledTextField(
-            value = state.text,
-            onValueChange = { next ->
-                state.onValueChange(next)
-                onUserValueChange?.invoke()
-            },
-            label = label,
-            placeholder = placeholder,
-            enabled = enabled,
-            supportingText = if (showPrivacyHint) privacyHint else null,
-            errorMessage = errorMessage,
-            errorTestTag = errorTestTag,
-            trailingIcon = trailingIcon,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier =
+        if (hasSpokenPlaceholderOverride || hasSpokenErrorOverride) {
+            val normalizedError = errorMessage?.takeIf { it.isNotBlank() }
+            val resolvedSpokenError = errorSpokenMessage?.takeIf { it.isNotBlank() } ?: normalizedError
+            val fieldModifier =
                 Modifier
                     .fillMaxWidth()
                     .let { base ->
                         if (inputTestTag != null) base.testTag(inputTestTag) else base
-                    },
-        )
+                    }.let { base ->
+                        if (resolvedSpokenError != null) {
+                            base.semantics { error(resolvedSpokenError) }
+                        } else {
+                            base
+                        }
+                    }
+            val supporting: (@Composable () -> Unit)? =
+                when {
+                    normalizedError != null -> {
+                        {
+                            val errorModifier =
+                                Modifier
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .let { base ->
+                                        if (errorTestTag != null) base.testTag(errorTestTag) else base
+                                    }
+                            PassbookMaskedText(
+                                visualText = normalizedError,
+                                spokenText = resolvedSpokenError ?: normalizedError,
+                                isMasked = hasSpokenErrorOverride,
+                                modifier = errorModifier,
+                            )
+                        }
+                    }
+                    showPrivacyHint -> {
+                        { Text(text = privacyHint) }
+                    }
+                    else -> null
+                }
+            OutlinedTextField(
+                value = state.text,
+                onValueChange = { next ->
+                    state.onValueChange(next)
+                    onUserValueChange?.invoke()
+                },
+                modifier = fieldModifier,
+                enabled = enabled,
+                label = { Text(text = label) },
+                placeholder = {
+                    PassbookMaskedText(
+                        visualText = placeholder,
+                        spokenText = placeholderSpokenText ?: placeholder,
+                        isMasked = hasSpokenPlaceholderOverride,
+                    )
+                },
+                trailingIcon = trailingIcon,
+                supportingText = supporting,
+                isError = normalizedError != null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                shape = MaterialTheme.shapes.medium,
+                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
+            )
+        } else {
+            PrivateSmsLabeledTextField(
+                value = state.text,
+                onValueChange = { next ->
+                    state.onValueChange(next)
+                    onUserValueChange?.invoke()
+                },
+                label = label,
+                placeholder = placeholder,
+                enabled = enabled,
+                supportingText = if (showPrivacyHint) privacyHint else null,
+                errorMessage = errorMessage,
+                errorTestTag = errorTestTag,
+                trailingIcon = trailingIcon,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .let { base ->
+                            if (inputTestTag != null) base.testTag(inputTestTag) else base
+                        },
+            )
+        }
     }
 }

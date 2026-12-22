@@ -158,8 +158,8 @@ private fun RecurringOutflowHeader(
     summary: PassbookRecurringBillsSummary,
     hideBalances: Boolean,
 ) {
-    val monthlyAmount = InrCurrencyFormatter.formatMaskedOrValue(summary.totalMonthlyPaise, hideBalances)
-    val annualAmount = InrCurrencyFormatter.formatMaskedOrValue(summary.totalAnnualizedPaise, hideBalances)
+    val monthlyDisplay = passbookMaskedAmountDisplay(summary.totalMonthlyPaise, hideBalances)
+    val annualDisplay = passbookMaskedAmountDisplay(summary.totalAnnualizedPaise, hideBalances)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -167,19 +167,28 @@ private fun RecurringOutflowHeader(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text =
+            PassbookMaskedText(
+                visualText =
                     stringResource(
                         R.string.passbook_insights_recurring_total_summary,
-                        monthlyAmount,
+                        monthlyDisplay.visualText,
                         summary.activeCount,
                     ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_insights_recurring_total_summary,
+                        monthlyDisplay.spokenText,
+                        summary.activeCount,
+                    ),
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_TOTAL),
             )
-            Text(
-                text = stringResource(R.string.passbook_insights_recurring_annual_summary, annualAmount),
+            PassbookMaskedText(
+                visualText = stringResource(R.string.passbook_insights_recurring_annual_summary, annualDisplay.visualText),
+                spokenText = stringResource(R.string.passbook_insights_recurring_annual_summary, annualDisplay.spokenText),
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_ANNUAL_TOTAL),
@@ -260,15 +269,24 @@ private fun RecurringGroupedList(
             if (groupIdx > 0) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            val groupMonthly = InrCurrencyFormatter.formatMaskedOrValue(group.activeMonthlyPaise, hideBalances)
-            Text(
-                text =
+            val groupMonthlyDisplay = passbookMaskedAmountDisplay(group.activeMonthlyPaise, hideBalances)
+            val groupKindLabel = stringResource(group.kind.labelResId)
+            PassbookMaskedText(
+                visualText =
                     stringResource(
                         R.string.passbook_recurring_group_header,
-                        stringResource(group.kind.labelResId),
+                        groupKindLabel,
                         group.items.size,
-                        groupMonthly,
+                        groupMonthlyDisplay.visualText,
                     ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_recurring_group_header,
+                        groupKindLabel,
+                        group.items.size,
+                        groupMonthlyDisplay.spokenText,
+                    ),
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag(PassbookRecurringCommitmentsTestTags.recurringGroupHeader(group.kind)),
@@ -297,7 +315,7 @@ private fun RecurringCommitmentRow(
     onClick: (() -> Unit)?,
     onManage: (() -> Unit)?,
 ) {
-    val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
+    val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
     val statusLabel = resolveStatusBadgeText(item)
     val detailText = buildCommitmentDetailText(item)
     val merchantName =
@@ -308,7 +326,7 @@ private fun RecurringCommitmentRow(
         stringResource(
             R.string.passbook_insights_recurring_row_cd,
             merchantName,
-            amountText,
+            amountDisplay.spokenText,
             statusLabel,
             detailText,
         )
@@ -354,8 +372,10 @@ private fun RecurringCommitmentRow(
                     },
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
             )
-            Text(
-                text = amountText,
+            PassbookMaskedText(
+                visualText = amountDisplay.visualText,
+                spokenText = amountDisplay.spokenText,
+                isMasked = hideBalances && onClick == null,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color =
                     if (isSelected) {
@@ -477,7 +497,7 @@ private fun RecurringPriceChangePill(
                 stringResource(R.string.passbook_recurring_price_down_masked)
             }
         } else {
-            val formattedDelta = InrCurrencyFormatter.formatMaskedOrValue(abs(priceChange.deltaPaise), hideBalances = false)
+            val formattedDelta = InrCurrencyFormatter.formatAmount(abs(priceChange.deltaPaise))
             val pct = abs(priceChange.deltaPercent)
             if (priceChange.isIncrease) {
                 stringResource(R.string.passbook_recurring_price_up, formattedDelta, pct)

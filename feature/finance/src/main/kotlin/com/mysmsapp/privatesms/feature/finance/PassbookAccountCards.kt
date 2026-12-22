@@ -342,10 +342,13 @@ private fun BankAccountCarouselCard(
             R.string.passbook_as_per_last_sms,
             PassbookDateFormatters.formatDayMonth(account.lastSmsTimestampMillis),
         )
-    val balanceText =
+    val unavailableBalance = stringResource(R.string.passbook_account_balance_unavailable)
+    val balanceDisplay =
         account.reportedBalancePaise?.let { paise ->
-            InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
-        } ?: stringResource(R.string.passbook_account_balance_unavailable)
+            passbookMaskedAmountDisplay(paise, hideBalances)
+        }
+    val balanceText = balanceDisplay?.visualText ?: unavailableBalance
+    val balanceSpokenText = balanceDisplay?.spokenText ?: unavailableBalance
     val filterActionHint =
         if (isSelected) {
             stringResource(R.string.passbook_account_selected_hint)
@@ -356,7 +359,7 @@ private fun BankAccountCarouselCard(
         stringResource(
             R.string.passbook_account_bank_cd,
             displayLabel,
-            balanceText,
+            balanceSpokenText,
             dateDisclosure,
             filterActionHint,
         )
@@ -472,16 +475,21 @@ private fun CreditCardCarouselCard(
         } else {
             effectiveTotalSpendPaise
         }
-    val primarySpendText = InrCurrencyFormatter.formatMaskedOrValue(primarySpendValuePaise, hideBalances)
-    val upiSpendText = InrCurrencyFormatter.formatMaskedOrValue(account.cycleUpiSpendPaise, hideBalances)
-    val limitText =
+    val primarySpendDisplay = passbookMaskedAmountDisplay(primarySpendValuePaise, hideBalances)
+    val primarySpendText = primarySpendDisplay.visualText
+    val upiSpendText = passbookMaskedAmountDisplay(account.cycleUpiSpendPaise, hideBalances).visualText
+    val unavailableLimit = stringResource(R.string.passbook_account_limit_unavailable)
+    val limitDisplay =
         account.availableCreditLimitPaise?.let { paise ->
-            InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
-        } ?: stringResource(R.string.passbook_account_limit_unavailable)
-    val totalLimitText =
-        account.totalCreditLimitPaise?.let { paise ->
-            InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
+            passbookMaskedAmountDisplay(paise, hideBalances)
         }
+    val limitText = limitDisplay?.visualText ?: unavailableLimit
+    val limitSpokenText = limitDisplay?.spokenText ?: unavailableLimit
+    val totalLimitDisplay =
+        account.totalCreditLimitPaise?.let { paise ->
+            passbookMaskedAmountDisplay(paise, hideBalances)
+        }
+    val totalLimitText = totalLimitDisplay?.visualText
     val utilization =
         remember(
             account.totalCreditLimitPaise,
@@ -527,9 +535,9 @@ private fun CreditCardCarouselCard(
         }
     val extraCdDetails =
         buildString {
-            if (totalLimitText != null) {
+            if (totalLimitDisplay != null) {
                 append(", ")
-                append(stringResource(R.string.passbook_account_total_limit, totalLimitText))
+                append(stringResource(R.string.passbook_account_total_limit, totalLimitDisplay.spokenText))
             }
             if (utilizationText != null) {
                 append(", ")
@@ -544,8 +552,8 @@ private fun CreditCardCarouselCard(
         stringResource(
             R.string.passbook_account_credit_card_cd,
             displayLabel,
-            "$primarySpendLabelPrefix$primarySpendText",
-            limitText,
+            "$primarySpendLabelPrefix${primarySpendDisplay.spokenText}",
+            limitSpokenText,
             extraCdDetails,
             dateDisclosure,
             filterActionHint,
@@ -758,12 +766,11 @@ private fun CardBillDueSection(
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         billDue.totalDuePaise?.let { totalDue ->
-            Text(
-                text =
-                    stringResource(
-                        R.string.passbook_card_bill_total_due,
-                        InrCurrencyFormatter.formatMaskedOrValue(totalDue, hideBalances),
-                    ),
+            val totalDueDisplay = passbookMaskedAmountDisplay(totalDue, hideBalances)
+            PassbookMaskedText(
+                visualText = stringResource(R.string.passbook_card_bill_total_due, totalDueDisplay.visualText),
+                spokenText = stringResource(R.string.passbook_card_bill_total_due, totalDueDisplay.spokenText),
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -771,12 +778,11 @@ private fun CardBillDueSection(
             )
         }
         billDue.minimumDuePaise?.let { minDue ->
-            Text(
-                text =
-                    stringResource(
-                        R.string.passbook_card_bill_min_due,
-                        InrCurrencyFormatter.formatMaskedOrValue(minDue, hideBalances),
-                    ),
+            val minDueDisplay = passbookMaskedAmountDisplay(minDue, hideBalances)
+            PassbookMaskedText(
+                visualText = stringResource(R.string.passbook_card_bill_min_due, minDueDisplay.visualText),
+                spokenText = stringResource(R.string.passbook_card_bill_min_due, minDueDisplay.spokenText),
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -836,10 +842,13 @@ private fun WalletAccountStrip(
             R.string.passbook_as_per_last_sms,
             PassbookDateFormatters.formatDayMonth(wallet.lastSmsTimestampMillis),
         )
-    val balanceText =
+    val unavailableBalance = stringResource(R.string.passbook_account_balance_unavailable)
+    val balanceDisplay =
         wallet.reportedBalancePaise?.let { paise ->
-            InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
-        } ?: stringResource(R.string.passbook_account_balance_unavailable)
+            passbookMaskedAmountDisplay(paise, hideBalances)
+        }
+    val balanceText = balanceDisplay?.visualText ?: unavailableBalance
+    val balanceSpokenText = balanceDisplay?.spokenText ?: unavailableBalance
     val filterActionHint =
         if (isSelected) {
             stringResource(R.string.passbook_account_selected_hint)
@@ -850,7 +859,7 @@ private fun WalletAccountStrip(
         stringResource(
             R.string.passbook_account_wallet_cd,
             displayLabel,
-            balanceText,
+            balanceSpokenText,
             dateDisclosure,
             filterActionHint,
         )
@@ -1120,7 +1129,7 @@ private fun ManageAccountRow(
 ) {
     val cardConfigSummary =
         if (account.accountKind.isCreditCard) {
-            val limit = account.totalCreditLimitPaise?.let { InrCurrencyFormatter.formatMaskedOrValue(it, false) }
+            val limit = account.totalCreditLimitPaise?.let { InrCurrencyFormatter.formatAmount(it) }
             val cycleDay = account.billingCycleDay
             when {
                 limit != null && cycleDay != null ->
