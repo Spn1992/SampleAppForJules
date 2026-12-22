@@ -1,9 +1,14 @@
+import com.android.Version
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.AttributeCompatibilityRule
 import org.gradle.api.attributes.AttributeDisambiguationRule
+import org.gradle.api.attributes.Bundling
+import org.gradle.api.attributes.Category
 import org.gradle.api.attributes.CompatibilityCheckDetails
+import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.MultipleCandidatesDetails
 import org.gradle.api.attributes.Usage
 import org.gradle.api.attributes.java.TargetJvmEnvironment
@@ -130,6 +135,67 @@ dependencies {
     nativeAlignmentAudit(libs.sqlcipher.android)
     nativeAlignmentAudit(libs.argon2kt)
     nativeAlignmentAudit(libs.litert)
+}
+
+val androidLintVerificationAudit: Configuration =
+    configurations.create("androidLintVerificationAudit") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        attributes {
+            attribute(
+                Usage.USAGE_ATTRIBUTE,
+                objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+            )
+            attribute(
+                Category.CATEGORY_ATTRIBUTE,
+                objects.named(Category::class.java, Category.LIBRARY),
+            )
+            attribute(
+                Bundling.BUNDLING_ATTRIBUTE,
+                objects.named(Bundling::class.java, Bundling.EXTERNAL),
+            )
+            attribute(
+                LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                objects.named(LibraryElements::class.java, LibraryElements.JAR),
+            )
+            attribute(
+                TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                objects.named(TargetJvmEnvironment::class.java, TargetJvmEnvironment.STANDARD_JVM),
+            )
+        }
+    }
+
+val spotlessKtlintVerificationAudit: Configuration =
+    configurations.create("spotlessKtlintVerificationAudit") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        attributes {
+            attribute(
+                Usage.USAGE_ATTRIBUTE,
+                objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+            )
+            attribute(
+                Category.CATEGORY_ATTRIBUTE,
+                objects.named(Category::class.java, Category.LIBRARY),
+            )
+            attribute(
+                Bundling.BUNDLING_ATTRIBUTE,
+                objects.named(Bundling::class.java, Bundling.EXTERNAL),
+            )
+            attribute(
+                LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                objects.named(LibraryElements::class.java, LibraryElements.JAR),
+            )
+            attribute(
+                TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                objects.named(TargetJvmEnvironment::class.java, TargetJvmEnvironment.STANDARD_JVM),
+            )
+        }
+    }
+
+dependencies {
+    androidLintVerificationAudit("com.android.tools.lint:lint-gradle:${Version.ANDROID_TOOLS_BASE_VERSION}")
+    spotlessKtlintVerificationAudit("com.pinterest.ktlint:ktlint-cli:${libs.versions.ktlint.get()}")
 }
 
 @CacheableTask
@@ -1268,6 +1334,59 @@ val installGitHooks =
         preCommitHookFile.set(layout.projectDirectory.file(".githooks/pre-commit"))
         repoRootDirectory.set(layout.projectDirectory)
     }
+
+abstract class ResolveVerificationDependenciesTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val resolvedArtifacts: ConfigurableFileCollection
+
+    @get:Input
+    abstract val resolvedConfigurationNames: ListProperty<String>
+
+    @get:Input
+    abstract val projectPathLabel: Property<String>
+
+    @TaskAction
+    fun resolve() {
+        val artifactCount = resolvedArtifacts.files.size
+        val configCount = resolvedConfigurationNames.get().size
+        logger.lifecycle(
+            "Resolved $artifactCount external dependency artifact file(s) across $configCount configuration(s) in ${projectPathLabel.get()}.",
+        )
+    }
+}
+
+allprojects {
+    tasks.register<ResolveVerificationDependenciesTask>("resolveVerificationDependencies") {
+        group = "verification"
+        description =
+            "Resolves all resolvable external dependency configurations for dependency verification metadata capture and strict checks."
+        projectPathLabel.set(project.path)
+
+        val resolvableConfigs =
+            configurations
+                .filter { cfg ->
+                    cfg.isCanBeResolved &&
+                        !cfg.name.endsWith("DependenciesMetadata") &&
+                        !cfg.name.startsWith("hiltCompileOnly")
+                }.sortedBy { it.name }
+
+        resolvedConfigurationNames.set(resolvableConfigs.map { it.name })
+        resolvableConfigs.forEach { cfg ->
+            resolvedArtifacts.from(
+                cfg.incoming
+                    .artifactView {
+                        componentFilter { it is ModuleComponentIdentifier }
+                    }.files,
+            )
+        }
+    }
+}
+
+tasks.named("resolveVerificationDependencies") {
+    dependsOn(subprojects.map { "${it.path}:resolveVerificationDependencies" })
+    dependsOn(gradle.includedBuild("build-logic").task(":convention:resolveVerificationDependencies"))
+}
 
 tasks.named("check") {
     dependsOn(

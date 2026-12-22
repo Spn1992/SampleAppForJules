@@ -1,3 +1,12 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -34,6 +43,45 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+}
+
+abstract class ResolveVerificationDependenciesTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val resolvedArtifacts: ConfigurableFileCollection
+
+    @get:Input
+    abstract val resolvedConfigurationNames: ListProperty<String>
+
+    @TaskAction
+    fun resolve() {
+        val artifactCount = resolvedArtifacts.files.size
+        val configCount = resolvedConfigurationNames.get().size
+        logger.lifecycle(
+            "Resolved $artifactCount external dependency artifact file(s) across $configCount configuration(s) in :build-logic:convention.",
+        )
+    }
+}
+
+tasks.register<ResolveVerificationDependenciesTask>("resolveVerificationDependencies") {
+    group = "verification"
+    description =
+        "Resolves all resolvable external dependency configurations in build-logic:convention for dependency verification metadata capture."
+
+    val resolvableConfigs =
+        configurations
+            .filter { it.isCanBeResolved }
+            .sortedBy { it.name }
+
+    resolvedConfigurationNames.set(resolvableConfigs.map { it.name })
+    resolvableConfigs.forEach { cfg ->
+        resolvedArtifacts.from(
+            cfg.incoming
+                .artifactView {
+                    componentFilter { it is ModuleComponentIdentifier }
+                }.files,
+        )
+    }
 }
 
 gradlePlugin {

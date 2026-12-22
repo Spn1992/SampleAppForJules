@@ -91,31 +91,11 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Refresh build and isolation verification checksums
+      - name: Refresh and strictly verify Gradle verification checksums
         run: |
           set -euo pipefail
           chmod +x scripts/ci/refresh_verification_metadata.sh
-          ./scripts/ci/refresh_verification_metadata.sh --stage build --max-workers=2
-
-      - name: Refresh release assembly and 16 KB alignment verification checksums
-        run: |
-          set -euo pipefail
-          ./scripts/ci/refresh_verification_metadata.sh --stage release-build --max-workers=2
-
-      - name: Refresh build-logic and unit test verification checksums
-        run: |
-          set -euo pipefail
-          ./scripts/ci/refresh_verification_metadata.sh --stage test --max-workers=2
-
-      - name: Refresh Roborazzi verification checksums
-        run: |
-          set -euo pipefail
-          ./scripts/ci/refresh_verification_metadata.sh --stage roborazzi --max-workers=2
-
-      - name: Refresh static analysis, Licensee, and SBOM verification checksums
-        run: |
-          set -euo pipefail
-          ./scripts/ci/refresh_verification_metadata.sh --stage static --max-workers=2
+          ./scripts/ci/refresh_verification_metadata.sh --stage all --max-workers=2
 
       - name: Commit and push updated verification-metadata.xml
         env:
