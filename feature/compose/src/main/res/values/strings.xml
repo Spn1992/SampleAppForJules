@@ -96,7 +96,6 @@
         <item quantity="one">Couldn\'t open %2$s. Remove or re-select it before sending.</item>
         <item quantity="other">Couldn\'t open %1$d attachments (%2$s). Remove or re-select them before sending.</item>
     </plurals>
-    <string name="compose_sim_ask_every_time_label">Ask every time</string>
     <string name="compose_send_sim_picker_title">Choose SIM to send</string>
     <string name="compose_send_sim_picker_subtitle">Pick which SIM card to use for this message.</string>
     <string name="compose_send_sim_picker_slot_badge">SIM %1$d</string>
