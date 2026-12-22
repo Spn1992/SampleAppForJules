@@ -25,7 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -60,6 +59,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.CreditCardUtilizationCalculator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
@@ -726,10 +727,17 @@ private fun CreditCardCarouselCard(
                                     color = if (hideBalances) MaterialTheme.colorScheme.onSurfaceVariant else barColor,
                                 )
                                 if (!hideBalances) {
-                                    LinearProgressIndicator(
+                                    val utilizationProgressCd =
+                                        stringResource(
+                                            R.string.passbook_account_utilization_progress_cd,
+                                            displayLabel,
+                                            utilization.utilizationPercent,
+                                        )
+                                    AccessibleProgressIndicator(
+                                        contentDescription = utilizationProgressCd,
+                                        variant = AccessibleProgressIndicatorVariant.Linear,
                                         progress = { utilization.utilizationFraction },
                                         color = barColor,
-                                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()

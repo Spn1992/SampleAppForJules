@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBubbleActionChipDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
@@ -870,25 +871,10 @@ internal fun MessageEntityActionChipsRow(
     modifier: Modifier = Modifier,
 ) {
     if (candidates.isEmpty) return
-    val colors = MaterialTheme.colorScheme
-    val containerColor =
-        if (isOutbound) {
-            colors.surfaceContainerLowest.copy(alpha = 0.92f)
-        } else {
-            colors.secondaryContainer
-        }
-    val contentColor =
-        if (isOutbound) {
-            colors.primary
-        } else {
-            colors.onSecondaryContainer
-        }
-    val borderStroke =
-        if (isOutbound) {
-            BorderStroke(1.dp, colors.outlineVariant)
-        } else {
-            null
-        }
+    val chipColors = PrivateSmsBubbleActionChipDefaults.colors(isOutbound = isOutbound)
+    val containerColor = chipColors.containerColor
+    val contentColor = chipColors.contentColor
+    val borderStroke = chipColors.borderStroke()
 
     FlowRow(
         modifier = modifier.fillMaxWidth(),
