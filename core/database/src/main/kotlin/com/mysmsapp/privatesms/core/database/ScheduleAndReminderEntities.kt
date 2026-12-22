@@ -486,7 +486,7 @@ interface ReminderScheduleDao {
     @Query(
         """
         SELECT r.* FROM reminders r
-        WHERE r.status IN ('SUGGESTED', 'ACTIVE', 'COMPLETED')
+        WHERE r.status = 'SUGGESTED'
           AND (
             r.source_message_id IS NULL
             OR (
@@ -504,7 +504,47 @@ interface ReminderScheduleDao {
                 )
             )
           )
-        ORDER BY r.event_epoch_millis ASC
+        UNION ALL
+        SELECT r.* FROM reminders r
+        WHERE r.status = 'ACTIVE'
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
+        UNION ALL
+        SELECT r.* FROM reminders r
+        WHERE r.status = 'COMPLETED'
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
+        ORDER BY event_epoch_millis ASC
         """,
     )
     fun observeNonDismissedRemindersWithSchedules(): Flow<List<ReminderWithSchedules>>
@@ -692,8 +732,8 @@ interface ReminderScheduleDao {
     @Query(
         """
         SELECT r.* FROM reminders r
-        WHERE r.reminder_type = 'BILL'
-          AND r.status IN ('ACTIVE', 'SUGGESTED')
+        WHERE r.status = 'ACTIVE'
+          AND r.reminder_type = 'BILL'
           AND r.amount_paise IS NOT NULL
           AND r.amount_paise > 0
           AND (
@@ -713,7 +753,30 @@ interface ReminderScheduleDao {
                 )
             )
           )
-        ORDER BY r.event_epoch_millis ASC
+        UNION ALL
+        SELECT r.* FROM reminders r
+        WHERE r.status = 'SUGGESTED'
+          AND r.reminder_type = 'BILL'
+          AND r.amount_paise IS NOT NULL
+          AND r.amount_paise > 0
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
+        ORDER BY event_epoch_millis ASC
         """,
     )
     suspend fun getOpenBillReminders(): List<ReminderEntity>

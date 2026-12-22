@@ -1948,6 +1948,29 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v29 -> v30 migration adding aligned composite indexes for
+     * `inbox_thread_summaries(timestamp_epoch_ms DESC, thread_key ASC)` and
+     * `financial_transactions(state, mandateStatus, occurredAtEpochMillis)` to eliminate
+     * SQLite temporary B-tree sorts on secondary DAO queries.
+     */
+    val MIGRATION_29_30: Migration =
+        object : Migration(29, 30) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_timestamp_epoch_ms_thread_key` " +
+                        "ON `inbox_thread_summaries` (`timestamp_epoch_ms` DESC, `thread_key` ASC)",
+                )
+                db.execSQL(
+                    "DROP INDEX IF EXISTS `index_financial_transactions_state_mandateStatus`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_mandateStatus_occurredAtEpochMillis` " +
+                        "ON `financial_transactions` (`state`, `mandateStatus`, `occurredAtEpochMillis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1978,6 +2001,7 @@ object DatabaseMigrations {
             MIGRATION_26_27,
             MIGRATION_27_28,
             MIGRATION_28_29,
+            MIGRATION_29_30,
         )
 }
 
@@ -2018,7 +2042,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 29,
+    version = 30,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
