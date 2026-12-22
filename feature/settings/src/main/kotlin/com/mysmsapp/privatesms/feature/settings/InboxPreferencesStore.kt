@@ -14,14 +14,10 @@ import javax.inject.Singleton
  */
 enum class InboxPreviewLineDensityOption(
     val maxLines: Int,
-    @Deprecated(
-        message = "Use labelRes() or localizedLabel() for localized UI text.",
-    )
-    val label: String,
 ) {
-    COMPACT(maxLines = 1, label = "Compact"),
-    BALANCED(maxLines = 2, label = "Balanced"),
-    COMFORTABLE(maxLines = 3, label = "Comfortable"),
+    COMPACT(maxLines = 1),
+    BALANCED(maxLines = 2),
+    COMFORTABLE(maxLines = 3),
     ;
 
     companion object {

@@ -166,8 +166,6 @@ class CoreModelsTest {
 
     @Test
     fun `InboxSwipeAction supports OFF and PIN storage round-trips and role requirements`() {
-        assertEquals("Off", InboxSwipeAction.OFF.label)
-        assertEquals("Pin / Unpin", InboxSwipeAction.PIN.label)
         assertFalse(InboxSwipeAction.OFF.requiresDefaultSmsRole)
         assertFalse(InboxSwipeAction.PIN.requiresDefaultSmsRole)
         assertTrue(InboxSwipeAction.MARK_READ_UNREAD.requiresDefaultSmsRole)
