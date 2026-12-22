@@ -13,12 +13,19 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertTrue
@@ -220,5 +227,48 @@ class ComposeSemanticsInvariantsTest {
         val failure = runCatching { mergedRoot.assertClickableNodesHaveRole() }.exceptionOrNull()
         assertTrue("Expected AssertionError for missing Role violation, got $failure", failure is AssertionError)
         assertTrue(failure?.message.orEmpty().contains("4.1.2"))
+    }
+
+    @Test
+    fun privateSmsToggleRow_exposesSingleSwitchNodeWithTitleSubtitleAndDisabledState() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    PrivateSmsToggleRow(
+                        title = "Discreet vault alerts",
+                        subtitle = "Hide sender and preview text",
+                        checked = true,
+                        onCheckedChange = {},
+                        modifier = Modifier.testTag("toggle_row_enabled"),
+                    )
+                    PrivateSmsToggleRow(
+                        title = "Disabled toggle",
+                        checked = false,
+                        onCheckedChange = {},
+                        enabled = false,
+                        modifier = Modifier.testTag("toggle_row_disabled"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("toggle_row_enabled")
+            .assertHeightIsAtLeast(48.dp)
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        val enabledNode = composeRule.onNodeWithTag("toggle_row_enabled").fetchSemanticsNode()
+        val mergedText = enabledNode.config[SemanticsProperties.Text].joinToString(" ") { it.text }
+        assertTrue(mergedText.contains("Discreet vault alerts"))
+        assertTrue(mergedText.contains("Hide sender and preview text"))
+        enabledNode.assertVoiceLabelAndToggleSemantics()
+
+        composeRule
+            .onNodeWithTag("toggle_row_disabled")
+            .assertIsNotEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+
+        composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode().assertNoNestedInteractiveNodes()
     }
 }

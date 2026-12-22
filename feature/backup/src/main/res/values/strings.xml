@@ -20,6 +20,7 @@
     <string name="backup_choose_folder">Choose folder</string>
     <string name="backup_change_folder">Change folder</string>
     <string name="backup_drive_sync_title">Optional Google Drive Sync</string>
+    <string name="backup_drive_sync_toggle_title">Enable Google Drive sync</string>
     <string name="backup_drive_sync_subtitle">Encrypted copy of your local backups</string>
     <string name="backup_drive_scope_visible_title">Visible Google Drive folder</string>
     <string name="backup_drive_scope_visible_subtitle">Encrypted backups you can see and download in Google Drive</string>

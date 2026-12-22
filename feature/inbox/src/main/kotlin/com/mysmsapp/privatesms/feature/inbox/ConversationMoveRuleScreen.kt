@@ -182,6 +182,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
@@ -7300,7 +7301,6 @@ internal fun CustomFolderPickerOverlay(
     var newFolderName by remember(selectedFolderName) { mutableStateOf("") }
     var hasAttemptedSave by remember(selectedFolderName) { mutableStateOf(false) }
     val errorText = resolveCustomFolderErrorText(validateCustomFolderName(newFolderName), hasAttemptedSave)
-    val inputContentDescription = stringResource(R.string.inbox_custom_folder_name_input_cd)
     val helperText = stringResource(R.string.inbox_custom_folder_name_helper)
 
     MySmsModalDialog(
@@ -7346,7 +7346,7 @@ internal fun CustomFolderPickerOverlay(
                 )
             }
 
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = newFolderName,
                 onValueChange = { updated ->
                     newFolderName = updated
@@ -7354,39 +7354,18 @@ internal fun CustomFolderPickerOverlay(
                         hasAttemptedSave = false
                     }
                 },
-                label = { Text(stringResource(R.string.inbox_custom_folder_name_label)) },
-                placeholder = { Text(stringResource(R.string.inbox_custom_folder_name_placeholder)) },
-                isError = errorText != null,
-                supportingText = {
-                    if (errorText != null) {
-                        Text(
-                            text = errorText,
-                            color = colors.error,
-                            modifier =
-                                Modifier
-                                    .semantics { liveRegion = LiveRegionMode.Polite }
-                                    .testTag("custom_folder_name_error"),
-                        )
-                    } else {
-                        Text(
-                            text = helperText,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.testTag("custom_folder_name_helper"),
-                        )
-                    }
-                },
+                label = stringResource(R.string.inbox_custom_folder_name_label),
+                placeholder = stringResource(R.string.inbox_custom_folder_name_placeholder),
+                supportingText = helperText,
+                errorMessage = errorText,
+                errorTestTag = "custom_folder_name_error",
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium,
                 colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .semantics {
-                            contentDescription = inputContentDescription
-                            if (errorText != null) {
-                                error(errorText)
-                            }
-                        }.testTag("custom_folder_name_input"),
+                        .testTag("custom_folder_name_input"),
             )
 
             FlowRow(

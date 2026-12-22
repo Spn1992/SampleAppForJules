@@ -9,6 +9,7 @@ import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -82,6 +83,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -615,6 +618,8 @@ fun RemindersScreen(
             upcomingFilteredActive = upcomingFilteredActive,
         )
 
+    var pendingDeepLinkFocusId by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(
         focusedReminderId,
         state.isLoading,
@@ -648,6 +653,7 @@ fun RemindersScreen(
         val targetIndex = computeFocusedReminderListIndex(targetId, focusListLayout)
         if (targetIndex != null) {
             listState.animateScrollToItem(targetIndex)
+            pendingDeepLinkFocusId = targetId
         }
         onFocusedReminderConsumed()
     }
@@ -752,6 +758,16 @@ fun RemindersScreen(
                         items = filteredSuggested,
                         key = { "suggested_${it.reminderId}" },
                     ) { suggestion ->
+                        val cardFocusRequester = remember(suggestion.reminderId) { FocusRequester() }
+                        val shouldRequestFocus = pendingDeepLinkFocusId == suggestion.reminderId
+                        LaunchedEffect(shouldRequestFocus) {
+                            if (shouldRequestFocus) {
+                                runCatching { cardFocusRequester.requestFocus() }
+                                if (pendingDeepLinkFocusId == suggestion.reminderId) {
+                                    pendingDeepLinkFocusId = null
+                                }
+                            }
+                        }
                         SuggestedReminderCard(
                             item = suggestion,
                             onConfirmClick = { onConfirmSuggestedReminderClick(suggestion.reminderId) },
@@ -777,6 +793,10 @@ fun RemindersScreen(
                                 suggestion.sourceMessageId?.let { id ->
                                     { onOpenSourceSms("sms:$id") }
                                 },
+                            modifier =
+                                Modifier
+                                    .focusRequester(cardFocusRequester)
+                                    .focusable(),
                         )
                     }
                 }
@@ -821,6 +841,16 @@ fun RemindersScreen(
                 }
 
                 val renderActiveReminderCard: @Composable (ReminderCardUiModel) -> Unit = { reminder ->
+                    val cardFocusRequester = remember(reminder.reminderId) { FocusRequester() }
+                    val shouldRequestFocus = pendingDeepLinkFocusId == reminder.reminderId
+                    LaunchedEffect(shouldRequestFocus) {
+                        if (shouldRequestFocus) {
+                            runCatching { cardFocusRequester.requestFocus() }
+                            if (pendingDeepLinkFocusId == reminder.reminderId) {
+                                pendingDeepLinkFocusId = null
+                            }
+                        }
+                    }
                     ReminderDetailCard(
                         item = reminder,
                         onMarkDoneClick = {
@@ -880,6 +910,10 @@ fun RemindersScreen(
                                 )
                             }
                         },
+                        modifier =
+                            Modifier
+                                .focusRequester(cardFocusRequester)
+                                .focusable(),
                     )
                 }
 

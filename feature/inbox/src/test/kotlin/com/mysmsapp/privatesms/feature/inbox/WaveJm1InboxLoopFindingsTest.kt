@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -347,9 +348,17 @@ class WaveJm1InboxLoopFindingsTest {
                 )
             }
         }
-        composeRule
-            .onNodeWithTag("custom_folder_name_input")
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription))
+        val folderInputNode =
+            composeRule
+                .onNodeWithTag("custom_folder_name_input")
+                .fetchSemanticsNode()
+        val folderInputText =
+            folderInputNode.config[SemanticsProperties.Text].joinToString(" ") { it.text }
+        assertTrue(
+            "Expected visible label 'New folder name' in accessible name, got '$folderInputText'",
+            folderInputText.contains("New folder name"),
+        )
+        folderInputNode.assertVoiceLabelAndToggleSemantics()
         composeRule.onNodeWithTag("custom_folder_save_button").performClick()
         composeRule.onNodeWithTag("custom_folder_name_error", useUnmergedTree = true).assertIsDisplayed()
         composeRule

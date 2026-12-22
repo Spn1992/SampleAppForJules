@@ -4,12 +4,16 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
@@ -163,6 +167,47 @@ class WaveJm1InboxScheduleNotifyPerfA11yTest {
         composeRule.onNodeWithTag("inline_scheduled_edit_save_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(scheduledUuid to "Happy birthday!", editedPair)
+    }
+
+    @Test
+    fun `EditScheduledMessageDialog exposes error semantics and inline_scheduled_edit_error on empty body`() {
+        val futureMillis = System.currentTimeMillis() + 3_600_000L
+        val scheduledUuid = "uuid-inline-edit-error"
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144120"),
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                pendingScheduledMessages =
+                    listOf(
+                        InlineScheduledMessageUiModel(
+                            scheduleUuid = scheduledUuid,
+                            bodyText = "Initial body",
+                            scheduledForEpochMillis = futureMillis,
+                        ),
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("inline_scheduled_edit_$scheduledUuid").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inline_scheduled_edit_body_field").performTextClearance()
+        composeRule.onNodeWithTag("inline_scheduled_edit_save_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("inline_scheduled_edit_body_field")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+        composeRule
+            .onNodeWithTag("inline_scheduled_edit_error", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 
     @Test

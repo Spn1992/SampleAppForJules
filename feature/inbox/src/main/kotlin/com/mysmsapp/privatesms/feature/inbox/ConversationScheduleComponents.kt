@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +52,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DateTimePickerMath
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
@@ -451,15 +451,18 @@ internal fun EditScheduledMessageDialog(
                     color = colors.onSurface,
                     modifier = Modifier.semantics { heading() },
                 )
-                OutlinedTextField(
+                val bodyValidationError = validationError?.takeIf { it == emptyBodyError }
+                PrivateSmsLabeledTextField(
                     value = bodyText,
                     onValueChange = {
                         bodyText = it
                         validationError = null
                     },
-                    label = { Text(stringResource(R.string.inbox_inline_scheduled_edit_message_label)) },
+                    label = stringResource(R.string.inbox_inline_scheduled_edit_message_label),
                     minLines = 2,
                     maxLines = 4,
+                    errorMessage = bodyValidationError,
+                    errorTestTag = "inline_scheduled_edit_error",
                     colors =
                         OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = colors.primary,
@@ -546,7 +549,7 @@ internal fun EditScheduledMessageDialog(
                     },
                     testTags = InboxScheduleSendTestTags,
                 )
-                if (!validationError.isNullOrBlank()) {
+                if (!validationError.isNullOrBlank() && bodyValidationError == null) {
                     Text(
                         text = validationError.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
