@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -14,15 +15,15 @@ import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeResult
 import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeSuppression
 import com.mysmsapp.privatesms.feature.inbox.normalizeCustomGroupName
 import com.mysmsapp.privatesms.feature.inbox.parseUnansweredNudgesPreference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
-private const val APP_METADATA_TABLE = "app_metadata"
 private const val GROUP_CUSTOM_NAME_PREFIX = "group_custom_name:"
 private const val LEGACY_CUSTOM_GROUP_NAME_PREFIX = "custom_group_name:"
 private const val UNANSWERED_NUDGE_STATE_PREFIX = "unanswered_nudge_state:"
@@ -65,52 +66,64 @@ internal fun computeInboxTabUnreadCounts(
 }
 
 /**
- * Reads all custom group chat names stored in `app_metadata` in a single query.
- * Supports both `group_custom_name:<threadKey>` (authoritative key written by
+ * Maps custom group name rows from `group_custom_name:` (authoritative) and `custom_group_name:`
+ * (legacy alias) into a thread-key lookup map, trimming whitespace, dropping invalid names, and
+ * ensuring `group_custom_name:<threadKey>` overrides `custom_group_name:<threadKey>`.
+ */
+internal fun mapCustomGroupNamesByThreadKey(
+    primaryRows: List<AppMetadataEntity>,
+    legacyRows: List<AppMetadataEntity>,
+): Map<String, String> {
+    if (primaryRows.isEmpty() && legacyRows.isEmpty()) return emptyMap()
+    return buildMap(legacyRows.size + primaryRows.size) {
+        putCustomGroupNames(rows = legacyRows, prefix = LEGACY_CUSTOM_GROUP_NAME_PREFIX)
+        putCustomGroupNames(rows = primaryRows, prefix = GROUP_CUSTOM_NAME_PREFIX)
+    }
+}
+
+private fun MutableMap<String, String>.putCustomGroupNames(
+    rows: List<AppMetadataEntity>,
+    prefix: String,
+) {
+    for (entity in rows) {
+        val key = entity.metadataKey.trim()
+        if (!key.startsWith(prefix)) continue
+        val normalizedName = normalizeCustomGroupName(entity.metadataValue) ?: continue
+        val threadKey = key.removePrefix(prefix).trim()
+        if (threadKey.isNotEmpty()) {
+            put(threadKey, normalizedName)
+        }
+    }
+}
+
+/**
+ * Reads all custom group chat names stored in `app_metadata` using indexed primary-key prefix
+ * queries. Supports both `group_custom_name:<threadKey>` (authoritative key written by
  * `feature/inbox`'s `saveCustomGroupName`) and `custom_group_name:<threadKey>` alias.
  */
-internal fun loadCustomGroupNamesByThreadKey(database: PrivateSmsDatabase): Map<String, String> =
+internal suspend fun loadCustomGroupNamesByThreadKey(database: PrivateSmsDatabase): Map<String, String> =
     runCatching {
-        val db = database.openHelper.readableDatabase
-        val primary = LinkedHashMap<String, String>()
-        val fallback = LinkedHashMap<String, String>()
-        db
-            .query(
-                "SELECT metadata_key, metadata_value FROM $APP_METADATA_TABLE " +
-                    "WHERE metadata_key LIKE '$GROUP_CUSTOM_NAME_PREFIX%' " +
-                    "OR metadata_key LIKE '$LEGACY_CUSTOM_GROUP_NAME_PREFIX%'",
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val key = cursor.getString(0)?.trim().orEmpty()
-                    val normalizedName = normalizeCustomGroupName(cursor.getString(1)) ?: continue
-                    when {
-                        key.startsWith(GROUP_CUSTOM_NAME_PREFIX) -> {
-                            val threadKey = key.removePrefix(GROUP_CUSTOM_NAME_PREFIX).trim()
-                            if (threadKey.isNotEmpty()) primary[threadKey] = normalizedName
-                        }
-                        key.startsWith(LEGACY_CUSTOM_GROUP_NAME_PREFIX) -> {
-                            val threadKey = key.removePrefix(LEGACY_CUSTOM_GROUP_NAME_PREFIX).trim()
-                            if (threadKey.isNotEmpty()) fallback[threadKey] = normalizedName
-                        }
-                    }
-                }
-            }
-        buildMap {
-            putAll(fallback)
-            putAll(primary)
-        }
+        val dao = database.appMetadataDao()
+        val primaryRows = dao.getByKeyPrefix(GROUP_CUSTOM_NAME_PREFIX)
+        val legacyRows = dao.getByKeyPrefix(LEGACY_CUSTOM_GROUP_NAME_PREFIX)
+        mapCustomGroupNamesByThreadKey(primaryRows = primaryRows, legacyRows = legacyRows)
+    }.onFailure { throwable ->
+        if (throwable is CancellationException) throw throwable
     }.getOrDefault(emptyMap())
 
 internal fun observeCustomGroupNamesByThreadKey(
     database: PrivateSmsDatabase,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-): Flow<Map<String, String>> =
-    database.invalidationTracker
-        .createFlow(APP_METADATA_TABLE, emitInitialState = true)
-        .conflate()
-        .map { loadCustomGroupNamesByThreadKey(database) }
-        .distinctUntilChanged()
+): Flow<Map<String, String>> {
+    val dao = database.appMetadataDao()
+    return combine(
+        dao.observeByKeyPrefixIndexed(GROUP_CUSTOM_NAME_PREFIX),
+        dao.observeByKeyPrefixIndexed(LEGACY_CUSTOM_GROUP_NAME_PREFIX),
+    ) { primaryRows, legacyRows ->
+        mapCustomGroupNamesByThreadKey(primaryRows = primaryRows, legacyRows = legacyRows)
+    }.distinctUntilChanged()
         .flowOn(ioDispatcher)
+}
 
 internal fun applyCustomGroupNames(
     threads: List<InboxThreadSummary>,
