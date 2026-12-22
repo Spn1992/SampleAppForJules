@@ -17,6 +17,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,9 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import kotlin.math.abs
 
 object PassbookRecurringCommitmentsTestTags {
+    const val FILTER_EMPTY_STATE = "passbook_recurring_filter_empty"
+    const val FILTER_SHOW_ALL_BUTTON = "passbook_recurring_filter_show_all"
+
     fun recurringGroupHeader(kind: PassbookCommitmentKind): String = "passbook_recurring_group_${kind.name}"
 
     fun recurringGroupFilterChip(kind: PassbookCommitmentKind?): String = "passbook_recurring_filter_${kind?.name ?: "ALL"}"
@@ -70,9 +74,16 @@ internal fun PassbookRecurringBillsCard(
         remember(summary) {
             summary.groupedSections.ifEmpty { PassbookRecurringCommitmentsEngine.groupItems(summary.items) }
         }
+    val availableKinds = remember(allGroups) { allGroups.map { it.kind } }
+    LaunchedEffect(availableKinds, selectedKindFilter) {
+        if (selectedKindFilter != null && selectedKindFilter !in availableKinds) {
+            selectedKindFilter = null
+        }
+    }
+    val effectiveKindFilter = selectedKindFilter?.takeIf { it in availableKinds }
     val filteredItems =
-        remember(summary.items, selectedKindFilter) {
-            val targetKind = selectedKindFilter
+        remember(summary.items, effectiveKindFilter) {
+            val targetKind = effectiveKindFilter
             if (targetKind == null) summary.items else summary.items.filter { it.commitmentKind == targetKind }
         }
     val previewLimit = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS
@@ -118,17 +129,23 @@ internal fun PassbookRecurringBillsCard(
                 if (allGroups.size > 1) {
                     RecurringGroupFilterRow(
                         groups = allGroups,
-                        selectedKind = selectedKindFilter,
+                        selectedKind = effectiveKindFilter,
                         onSelectKind = { selectedKindFilter = it },
                     )
                 }
-                RecurringGroupedList(
-                    groups = visibleGroups,
-                    hideBalances = hideBalances,
-                    selectedRecurringMerchantKey = selectedRecurringMerchantKey,
-                    onSelectRecurringBill = onSelectRecurringBill,
-                    onManageRecurringCommitment = onManageRecurringCommitment,
-                )
+                if (filteredItems.isEmpty()) {
+                    RecurringFilterEmptyState(
+                        onShowAll = { selectedKindFilter = null },
+                    )
+                } else {
+                    RecurringGroupedList(
+                        groups = visibleGroups,
+                        hideBalances = hideBalances,
+                        selectedRecurringMerchantKey = selectedRecurringMerchantKey,
+                        onSelectRecurringBill = onSelectRecurringBill,
+                        onManageRecurringCommitment = onManageRecurringCommitment,
+                    )
+                }
                 if (canExpand) {
                     TextButton(
                         onClick = { isExpanded = !isExpanded },
@@ -251,6 +268,35 @@ private fun RecurringGroupFilterRow(
                 label = { Text(text = groupLabel) },
                 modifier = Modifier.testTag(PassbookRecurringCommitmentsTestTags.recurringGroupFilterChip(group.kind)),
             )
+        }
+    }
+}
+
+@Composable
+private fun RecurringFilterEmptyState(
+    onShowAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookRecurringCommitmentsTestTags.FILTER_EMPTY_STATE),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.passbook_recurring_filter_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(
+            onClick = onShowAll,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(PassbookRecurringCommitmentsTestTags.FILTER_SHOW_ALL_BUTTON),
+        ) {
+            Text(text = stringResource(R.string.passbook_recurring_filter_show_all))
         }
     }
 }

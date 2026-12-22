@@ -236,6 +236,8 @@
     <string name="passbook_recurring_cadence_annual">Annual</string>
     <string name="passbook_recurring_cadence_irregular">Irregular</string>
     <string name="passbook_recurring_group_all">All</string>
+    <string name="passbook_recurring_filter_empty">No recurring commitments match this filter.</string>
+    <string name="passbook_recurring_filter_show_all">Show all</string>
     <string name="passbook_recurring_group_subscriptions">Subscriptions</string>
     <string name="passbook_recurring_group_emis">EMIs</string>
     <string name="passbook_recurring_group_sips">SIPs</string>
@@ -262,9 +264,13 @@
     <string name="passbook_recurring_sheet_status_hint">Paused and cancelled commitments are excluded from monthly and annual totals.</string>
     <string name="passbook_recurring_sheet_emi_label">Remaining EMI installments (optional)</string>
     <string name="passbook_recurring_sheet_emi_placeholder">e.g. 12</string>
-    <string name="passbook_recurring_sheet_emi_error">Enter a whole number 0 or higher, or leave blank.</string>
+    <string name="passbook_recurring_sheet_emi_hint">Enter a whole number from 0 to 600</string>
+    <string name="passbook_recurring_sheet_emi_error">Enter a whole number from 0 to 600, or leave blank.</string>
     <string name="passbook_recurring_sheet_save">Save</string>
-    <string name="passbook_recurring_sheet_reset">Reset</string>
+    <string name="passbook_recurring_sheet_reset">Reset to defaults</string>
+    <string name="passbook_recurring_sheet_reset_confirm_title">Reset commitment overrides?</string>
+    <string name="passbook_recurring_sheet_reset_confirm_body">This will restore default tracking status and clear any custom EMI count for %1$s.</string>
+    <string name="passbook_recurring_sheet_reset_confirm_action">Reset</string>
     <string name="passbook_recurring_sheet_cancel">Cancel</string>
     <string name="passbook_as_per_last_sms">as per last SMS on %1$s</string>
     <string name="passbook_as_per_sms_compact">as per SMS on %1$s</string>
