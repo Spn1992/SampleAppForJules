@@ -15,9 +15,10 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
-    fun `refresh_verification_metadata script refreshes dependencies and covers build-logic check`() {
+    fun `refresh_verification_metadata script uses resolution-only tasks and trailing strict verification`() {
         val script = File(repoRoot, "scripts/ci/refresh_verification_metadata.sh").readText()
         val runRefreshBody = extractShellFunctionBody(script, "run_refresh")
+        val runStrictVerifyBody = extractShellFunctionBody(script, "run_strict_verify")
 
         assertTrue(
             runRefreshBody.contains("--refresh-dependencies"),
@@ -32,48 +33,122 @@ class CiVerificationAndSbomGuardrailsTest {
             "run_refresh() must forward extra caller GRADLE_ARGS (such as --max-workers=2 or --dry-run)",
         )
         assertTrue(
-            Regex("""(?m)^\s*run_refresh\s+:build-logic:convention:check\s*$""").containsMatchIn(script),
-            "refresh_verification_metadata.sh must invoke `run_refresh :build-logic:convention:check` in its own call",
+            runStrictVerifyBody.contains("--dependency-verification=strict"),
+            "run_strict_verify() must enforce --dependency-verification=strict after metadata capture",
         )
         assertTrue(
-            Regex("""(?m)^\s*run_refresh\b.*\bverifyNative16KbAlignment\b""").containsMatchIn(script),
-            "refresh_verification_metadata.sh must invoke verifyNative16KbAlignment so nativeAlignmentAudit checksums are refreshed",
+            runStrictVerifyBody.contains("GRADLE_ARGS"),
+            "run_strict_verify() must forward extra caller GRADLE_ARGS (such as --max-workers=2 or --dry-run)",
         )
+
+        val allTasksBody = extractShellArrayBody(script, "ALL_RESOLUTION_TASKS")
+        listOf(
+            ":build-logic:convention:resolveVerificationDependencies",
+            "resolveVerificationDependencies",
+            ":spotlessInternalRegisterDependencies",
+            ":app:licensee",
+        ).forEach { expectedTask ->
+            assertTrue(
+                allTasksBody.contains(expectedTask),
+                "ALL_RESOLUTION_TASKS in refresh_verification_metadata.sh must include $expectedTask",
+            )
+        }
+
+        val roborazziTasksBody = extractShellArrayBody(script, "ROBORAZZI_RESOLUTION_TASKS")
+        listOf(
+            ":feature:inbox:resolveVerificationDependencies",
+            ":feature:finance:resolveVerificationDependencies",
+            ":feature:settings:resolveVerificationDependencies",
+        ).forEach { expectedTask ->
+            assertTrue(
+                roborazziTasksBody.contains(expectedTask),
+                "ROBORAZZI_RESOLUTION_TASKS must include $expectedTask",
+            )
+        }
+
+        val runAllBody = extractShellFunctionBody(script, "run_all_refresh")
+        assertTrue(
+            runAllBody.contains("run_refresh") && runAllBody.contains("run_strict_verify"),
+            "run_all_refresh() must invoke run_refresh followed by trailing run_strict_verify",
+        )
+        assertTrue(
+            runAllBody.indexOf("run_refresh") < runAllBody.indexOf("run_strict_verify"),
+            "run_all_refresh() must execute run_strict_verify after run_refresh",
+        )
+
+        assertRefreshScriptExcludesAssertionTasks(script)
     }
 
-    @Test
-    fun `refresh_verification_metadata separates unit tests from Roborazzi and workflow raises timeout`() {
-        val script = File(repoRoot, "scripts/ci/refresh_verification_metadata.sh").readText()
+    private fun assertRefreshScriptExcludesAssertionTasks(script: String) {
         val logicalLines = script.replace(Regex("""\\\r?\n\s*"""), " ").lines()
         val refreshInvocations =
             logicalLines
                 .map { it.trim() }
                 .filter { it.startsWith("run_refresh ") }
-
         assertTrue(refreshInvocations.isNotEmpty(), "Expected run_refresh invocations in refresh_verification_metadata.sh")
+
+        val forbiddenAssertionPatterns =
+            listOf(
+                Regex("""\btest\b"""),
+                Regex("""\bverifyRoborazzi\w*\b"""),
+                Regex("""\blintRelease\b"""),
+                Regex("""\blintStandardRelease\b"""),
+                Regex("""\blintOfflineRelease\b"""),
+                Regex("""\bdetekt\b"""),
+                Regex("""\bspotlessCheck\b"""),
+                Regex("""\bassembleStandardRelease\b"""),
+                Regex("""\bassembleOfflineRelease\b"""),
+                Regex(""":build-logic:convention:check\b"""),
+            )
         refreshInvocations.forEach { invocation ->
-            val hasUnitTest = Regex("""\btest\b""").containsMatchIn(invocation)
-            val hasRoborazzi = invocation.contains("verifyRoborazzi")
-            assertFalse(
-                hasUnitTest && hasRoborazzi,
-                "refresh_verification_metadata.sh must never combine test and verifyRoborazzi* in one Gradle call: $invocation",
+            forbiddenAssertionPatterns.forEach { pattern ->
+                assertFalse(
+                    pattern.containsMatchIn(invocation),
+                    "refresh_verification_metadata.sh must stay resolution-only and never run '${pattern.pattern}': $invocation",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `resolution tasks cover all 25 modules, build-logic, nativeAlignmentAudit, Roborazzi, static tools, and workflow`() {
+        val activeModules = parseActiveModules()
+        assertEquals(25, activeModules.size, "Expected 25 active modules in settings.gradle.kts")
+
+        val rootGradle = File(repoRoot, "build.gradle.kts").readText()
+        assertTrue(
+            rootGradle.contains("abstract class ResolveVerificationDependenciesTask : DefaultTask()"),
+            "build.gradle.kts must define a typed DefaultTask subclass ResolveVerificationDependenciesTask",
+        )
+        assertTrue(
+            rootGradle.contains("@get:InputFiles") &&
+                rootGradle.contains("tasks.register<ResolveVerificationDependenciesTask>(\"resolveVerificationDependencies\")"),
+            "build.gradle.kts must wire ResolveVerificationDependenciesTask using @get:InputFiles for configuration-cache safety",
+        )
+        assertTrue(
+            rootGradle.contains("dependsOn(subprojects.map { \"\${it.path}:resolveVerificationDependencies\" })") &&
+                rootGradle.contains(
+                    "dependsOn(gradle.includedBuild(\"build-logic\").task(\":convention:resolveVerificationDependencies\"))",
+                ),
+            "Root resolveVerificationDependencies must cover all 25 subprojects and the build-logic included build",
+        )
+        listOf(
+            "nativeAlignmentAudit",
+            "androidLintVerificationAudit",
+            "spotlessKtlintVerificationAudit",
+        ).forEach { configName ->
+            assertTrue(
+                rootGradle.contains("configurations.create(\"$configName\")"),
+                "build.gradle.kts must declare resolvable audit configuration '$configName'",
             )
         }
 
+        val buildLogicGradle = File(repoRoot, "build-logic/convention/build.gradle.kts").readText()
         assertTrue(
-            refreshInvocations.any {
-                it.contains("-PskipRoborazzi=true") && Regex("""\btest\b""").containsMatchIn(it)
-            },
-            "refresh_verification_metadata.sh must run root test with -PskipRoborazzi=true",
-        )
-        assertTrue(
-            refreshInvocations.any { invocation ->
-                invocation.contains("-ProborazziOnly=true") &&
-                    invocation.contains(":feature:inbox:verifyRoborazziDebug") &&
-                    invocation.contains(":feature:finance:verifyRoborazziDebug") &&
-                    invocation.contains(":feature:settings:verifyRoborazziStandardDebug")
-            },
-            "refresh_verification_metadata.sh must run verifyRoborazzi* tasks with -ProborazziOnly=true",
+            buildLogicGradle.contains("abstract class ResolveVerificationDependenciesTask : DefaultTask()") &&
+                buildLogicGradle.contains("@get:InputFiles") &&
+                buildLogicGradle.contains("tasks.register<ResolveVerificationDependenciesTask>(\"resolveVerificationDependencies\")"),
+            "build-logic/convention/build.gradle.kts must register a configuration-cache-safe resolveVerificationDependencies task",
         )
 
         val workflow = File(repoRoot, ".github/workflows/refresh-gradle-verification.yml").readText()
@@ -81,14 +156,16 @@ class CiVerificationAndSbomGuardrailsTest {
         val timeoutMinutes = timeoutMatch?.groupValues?.get(1)?.toInt() ?: 0
         assertTrue(
             timeoutMinutes in 46..90,
-            "refresh-gradle-verification.yml timeout-minutes must be in 46..90 for full --refresh-dependencies stages (got $timeoutMinutes)",
+            "refresh-gradle-verification.yml timeout-minutes must be in 46..90 (got $timeoutMinutes)",
         )
-        listOf("build", "release-build", "test", "roborazzi", "static").forEach { stage ->
-            assertTrue(
-                workflow.contains("./scripts/ci/refresh_verification_metadata.sh --stage $stage"),
-                "refresh-gradle-verification.yml must invoke --stage $stage",
-            )
-        }
+        assertTrue(
+            workflow.contains("./scripts/ci/refresh_verification_metadata.sh --stage all"),
+            "refresh-gradle-verification.yml must invoke ./scripts/ci/refresh_verification_metadata.sh --stage all",
+        )
+        assertTrue(
+            workflow.contains("dependabot[bot]") && workflow.contains("gradle/libs.versions.toml"),
+            "refresh-gradle-verification.yml must preserve Dependabot PR author and file allowlist validations",
+        )
     }
 
     @Test

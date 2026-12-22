@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # Deterministically refreshes SHA-256 checksums in gradle/verification-metadata.xml
-# across all Gradle configurations used in CI (build, test, Roborazzi, static, and
-# the build-logic included build).
+# using resolution-only Gradle tasks across the root project, all 25 active modules,
+# the build-logic included build, nativeAlignmentAudit, Roborazzi, Detekt, Spotless
+# ktlint, Android Lint, and :app:licensee, followed by a strict verification pass.
 #
 # Usage:
 #   ./scripts/ci/refresh_verification_metadata.sh [--stage build|release-build|test|roborazzi|static|all] [GRADLE_ARGS...]
@@ -23,17 +24,18 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/ci/refresh_verification_metadata.sh [--stage build|release-build|test|roborazzi|static|all] [GRADLE_ARGS...]
 
-Refreshes SHA-256 checksums in gradle/verification-metadata.xml across all CI
-Gradle configurations (build-logic, build, release-build, test, Roborazzi, and
-static stages).
+Refreshes SHA-256 checksums in gradle/verification-metadata.xml using
+resolution-only Gradle tasks (without running unit tests, Roborazzi golden
+diffs, R8 release minification, or Lint/Detekt/Spotless failure gates), then
+verifies the resulting metadata with --dependency-verification=strict.
 
 Stages:
-  build          Refresh build-logic, isolation, and debug/androidTest configurations.
-  release-build  Refresh serialized release assembly and 16 KB alignment configurations.
-  test           Refresh :build-logic:convention:check and root unit tests (-PskipRoborazzi=true).
-  roborazzi      Refresh Roborazzi golden screenshot verification (-ProborazziOnly=true).
-  static         Refresh Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM configurations.
-  all            Run all stages in order (default).
+  build          Resolve build-logic and all 25 modules' build/debug/androidTest configurations.
+  release-build  Resolve release build and nativeAlignmentAudit configurations (no R8).
+  test           Resolve build-logic and all 25 modules' unit-test classpaths (no JUnit/Robolectric execution).
+  roborazzi      Resolve Roborazzi module test/tool classpaths (no screenshot diffs).
+  static         Resolve Detekt, Spotless ktlint, Android Lint, nativeAlignmentAudit, and :app:licensee.
+  all            Run one consolidated resolution pass across all stages + trailing strict verification (default).
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.
@@ -76,50 +78,69 @@ run_refresh() {
   ./gradlew --refresh-dependencies --write-verification-metadata sha256 "$@" ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
 }
 
+run_strict_verify() {
+  ./gradlew --dependency-verification=strict "$@" ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
+}
+
+ALL_RESOLUTION_TASKS=(
+  :build-logic:convention:resolveVerificationDependencies
+  resolveVerificationDependencies
+  :spotlessInternalRegisterDependencies
+  :app:licensee
+)
+
+ROBORAZZI_RESOLUTION_TASKS=(
+  :feature:inbox:resolveVerificationDependencies
+  :feature:finance:resolveVerificationDependencies
+  :feature:settings:resolveVerificationDependencies
+)
+
+STATIC_RESOLUTION_TASKS=(
+  :resolveVerificationDependencies
+  :spotlessInternalRegisterDependencies
+  :app:licensee
+)
+
 run_build_refresh() {
-  # 1. Included build-logic + build & isolation configurations
   run_refresh \
-    help \
-    verifyArchitectureBoundaries \
-    verifyResolvedDependencies \
-    verifyBytecodeIsolation \
-    :app:assembleStandardDebug \
-    :app:assembleOfflineDebug \
-    :app:assembleOfflineDebugAndroidTest \
-    :app:assembleStandardDebugAndroidTest
+    :build-logic:convention:resolveVerificationDependencies \
+    resolveVerificationDependencies
+  run_strict_verify \
+    :build-logic:convention:resolveVerificationDependencies \
+    resolveVerificationDependencies
 }
 
 run_release_build_refresh() {
-  # 2. Release build configurations (serialized for 7 GB runner heap safety)
-  run_refresh :app:assembleStandardRelease
-  run_refresh :app:assembleOfflineRelease verifyNative16KbAlignment
+  run_refresh \
+    :resolveVerificationDependencies \
+    :app:resolveVerificationDependencies
+  run_strict_verify \
+    :resolveVerificationDependencies \
+    :app:resolveVerificationDependencies
 }
 
 run_test_refresh() {
-  # 3. Build-logic and unit test configurations (separated from Roborazzi for 2560m CI heap safety)
-  run_refresh :build-logic:convention:check
-  run_refresh -PskipRoborazzi=true test
+  run_refresh \
+    :build-logic:convention:resolveVerificationDependencies \
+    resolveVerificationDependencies
+  run_strict_verify \
+    :build-logic:convention:resolveVerificationDependencies \
+    resolveVerificationDependencies
 }
 
 run_roborazzi_refresh() {
-  # 4. Roborazzi golden screenshot verification (isolated with -ProborazziOnly=true for 2560m CI heap safety)
-  run_refresh \
-    -ProborazziOnly=true \
-    :feature:inbox:verifyRoborazziDebug \
-    :feature:finance:verifyRoborazziDebug \
-    :feature:settings:verifyRoborazziStandardDebug
+  run_refresh "${ROBORAZZI_RESOLUTION_TASKS[@]}"
+  run_strict_verify "${ROBORAZZI_RESOLUTION_TASKS[@]}"
 }
 
 run_static_refresh() {
-  # 5. Static analysis, Lint, Detekt, Spotless, Licensee, and SBOM configurations
-  run_refresh \
-    lintRelease \
-    lintStandardRelease \
-    lintOfflineRelease \
-    detekt \
-    spotlessCheck \
-    :app:licensee \
-    generateReleaseCycloneDxSbom
+  run_refresh "${STATIC_RESOLUTION_TASKS[@]}"
+  run_strict_verify "${STATIC_RESOLUTION_TASKS[@]}"
+}
+
+run_all_refresh() {
+  run_refresh "${ALL_RESOLUTION_TASKS[@]}"
+  run_strict_verify "${ALL_RESOLUTION_TASKS[@]}"
 }
 
 case "$STAGE" in
@@ -139,11 +160,7 @@ case "$STAGE" in
     run_static_refresh
     ;;
   all)
-    run_build_refresh
-    run_release_build_refresh
-    run_test_refresh
-    run_roborazzi_refresh
-    run_static_refresh
+    run_all_refresh
     ;;
   *)
     echo "Invalid --stage '$STAGE' (expected build, release-build, test, roborazzi, static, or all)" >&2
@@ -151,4 +168,4 @@ case "$STAGE" in
     ;;
 esac
 
-echo "Refreshed gradle/verification-metadata.xml for stage '${STAGE}'."
+echo "Refreshed and strictly verified gradle/verification-metadata.xml for stage '${STAGE}'."
