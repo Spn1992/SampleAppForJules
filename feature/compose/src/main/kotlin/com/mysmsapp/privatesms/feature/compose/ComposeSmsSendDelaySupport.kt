@@ -13,24 +13,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenu
+import com.mysmsapp.privatesms.core.designsystem.component.SendDelayCountdownBanner
+import com.mysmsapp.privatesms.core.designsystem.component.SendDelayCountdownBannerTestTags
 import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS as SHARED_DEFAULT_SMS_SEND_DELAY_TICK_MS
 import com.mysmsapp.privatesms.core.common.KEY_SMS_SEND_DELAY_SECONDS as SHARED_KEY_SMS_SEND_DELAY_SECONDS
 import com.mysmsapp.privatesms.core.common.MAX_SMS_SEND_DELAY_SECONDS as SHARED_MAX_SMS_SEND_DELAY_SECONDS
@@ -47,6 +38,15 @@ const val KEY_SMS_SEND_DELAY_SECONDS: String = SHARED_KEY_SMS_SEND_DELAY_SECONDS
 internal const val DEFAULT_SMS_SEND_DELAY_TICK_MS: Long = SHARED_DEFAULT_SMS_SEND_DELAY_TICK_MS
 internal const val SEND_DELAY_EXTEND_SECONDS: Int = SHARED_SEND_DELAY_EXTEND_SECONDS
 internal const val MAX_SMS_SEND_DELAY_SECONDS: Int = SHARED_MAX_SMS_SEND_DELAY_SECONDS
+
+private val ComposeSendDelayBannerTestTags =
+    SendDelayCountdownBannerTestTags(
+        banner = ComposeTestTags.SEND_DELAY_COUNTDOWN_BANNER,
+        cancelButton = ComposeTestTags.SEND_DELAY_CANCEL_BUTTON,
+        pauseResumeButton = ComposeTestTags.SEND_DELAY_PAUSE_RESUME_BUTTON,
+        extendButton = ComposeTestTags.SEND_DELAY_EXTEND_BUTTON,
+        sendNowButton = ComposeTestTags.SEND_DELAY_SEND_NOW_BUTTON,
+    )
 
 /**
  * Frozen plain-SMS payload captured when a cancelable send-delay countdown begins so that
@@ -95,61 +95,6 @@ internal fun shouldAnnounceSendDelayCountdown(
         isPaused = isPaused,
     )
 
-@Composable
-private fun rememberSendDelayAnnouncement(
-    displaySeconds: Int,
-    isPaused: Boolean,
-    visibleMessage: String,
-): String {
-    val runningMessage =
-        pluralStringResource(
-            R.plurals.compose_send_delay_countdown_message,
-            displaySeconds,
-            displaySeconds,
-        )
-    val pausedMessage =
-        pluralStringResource(
-            R.plurals.compose_send_delay_paused_message,
-            displaySeconds,
-            displaySeconds,
-        )
-    val resumedAnnouncement =
-        pluralStringResource(
-            R.plurals.compose_send_delay_resumed_announcement,
-            displaySeconds,
-            displaySeconds,
-        )
-    val extendedAnnouncement =
-        pluralStringResource(
-            R.plurals.compose_send_delay_extended_announcement,
-            displaySeconds,
-            displaySeconds,
-        )
-    var previousRemaining by remember { mutableStateOf<Int?>(null) }
-    var previousPaused by remember { mutableStateOf(isPaused) }
-    var announcementMessage by remember { mutableStateOf(visibleMessage) }
-    if (
-        shouldAnnounceSendDelayCountdown(
-            previousRemainingSeconds = previousRemaining,
-            currentRemainingSeconds = displaySeconds,
-            wasPaused = previousPaused,
-            isPaused = isPaused,
-        )
-    ) {
-        announcementMessage =
-            when {
-                previousRemaining == null -> visibleMessage
-                !previousPaused && isPaused -> pausedMessage
-                previousPaused && !isPaused -> resumedAnnouncement
-                displaySeconds > (previousRemaining ?: displaySeconds) -> extendedAnnouncement
-                else -> runningMessage
-            }
-    }
-    previousRemaining = displaySeconds
-    previousPaused = isPaused
-    return announcementMessage
-}
-
 @Suppress("LongParameterList")
 @Composable
 internal fun ComposeSendDelayCountdownBanner(
@@ -162,92 +107,24 @@ internal fun ComposeSendDelayCountdownBanner(
     modifier: Modifier = Modifier,
 ) {
     val displaySeconds = remainingSeconds.coerceAtLeast(1)
-    val cancelCd = stringResource(R.string.compose_send_delay_cancel_cd)
-    val extendCd = stringResource(R.string.compose_send_delay_extend_cd)
-    val visibleMessage =
-        if (isPaused) {
-            pluralStringResource(R.plurals.compose_send_delay_paused_message, displaySeconds, displaySeconds)
-        } else {
-            pluralStringResource(R.plurals.compose_send_delay_countdown_message, displaySeconds, displaySeconds)
-        }
-    val announcementMessage =
-        rememberSendDelayAnnouncement(
-            displaySeconds = displaySeconds,
-            isPaused = isPaused,
-            visibleMessage = visibleMessage,
-        )
-
-    AccessibleStatusBanner(
-        message = visibleMessage,
-        severity = AccessibleStatusBannerSeverity.Info,
-        liveRegionMode = null,
-        modifier =
-            modifier
-                .testTag(ComposeTestTags.SEND_DELAY_COUNTDOWN_BANNER)
-                .semantics {
-                    liveRegion = LiveRegionMode.Polite
-                    contentDescription = announcementMessage
-                },
-        actionsContent = {
-            OutlinedButton(
-                onClick = onCancelClick,
-                shape = CircleShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = cancelCd }
-                        .testTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON),
-            ) {
-                Text(stringResource(R.string.compose_send_delay_undo_cta))
-            }
-            if (onTogglePauseClick != null) {
-                OutlinedButton(
-                    onClick = onTogglePauseClick,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.SEND_DELAY_PAUSE_RESUME_BUTTON),
-                ) {
-                    Text(
-                        stringResource(
-                            if (isPaused) {
-                                R.string.compose_send_delay_resume_cta
-                            } else {
-                                R.string.compose_send_delay_pause_cta
-                            },
-                        ),
-                    )
-                }
-            }
-            if (onExtendClick != null) {
-                OutlinedButton(
-                    onClick = onExtendClick,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics { contentDescription = extendCd }
-                            .testTag(ComposeTestTags.SEND_DELAY_EXTEND_BUTTON),
-                ) {
-                    Text(stringResource(R.string.compose_send_delay_extend_cta))
-                }
-            }
-            if (onSendNowClick != null) {
-                TextButton(
-                    onClick = onSendNowClick,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.SEND_DELAY_SEND_NOW_BUTTON),
-                ) {
-                    Text(stringResource(R.string.compose_send_delay_send_now_cta))
-                }
-            }
-        },
+    SendDelayCountdownBanner(
+        remainingSeconds = displaySeconds,
+        onCancelClick = onCancelClick,
+        modifier = modifier,
+        onSendNowClick = onSendNowClick,
+        isPaused = isPaused,
+        onTogglePauseClick = onTogglePauseClick,
+        onExtendClick = onExtendClick,
+        testTags = ComposeSendDelayBannerTestTags,
+        runningMessage =
+            pluralStringResource(
+                R.plurals.compose_send_delay_countdown_message,
+                displaySeconds,
+                displaySeconds,
+            ),
+        cancelLabel = stringResource(R.string.compose_send_delay_undo_cta),
+        cancelContentDescription = stringResource(R.string.compose_send_delay_cancel_cd),
+        sendNowLabel = stringResource(R.string.compose_send_delay_send_now_cta),
     )
 }
 
