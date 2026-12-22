@@ -305,9 +305,11 @@ private fun SavedSearchPresetRow(
                     Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
-                        .clickable(role = Role.Button, onClick = onApply)
-                        .semantics { contentDescription = applyDescription }
-                        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = applyDescription,
+                            onClick = onApply,
+                        ).padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
                         .testTag("saved_search_item_$index"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

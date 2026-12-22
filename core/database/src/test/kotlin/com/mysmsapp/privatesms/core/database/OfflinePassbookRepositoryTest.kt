@@ -22,6 +22,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Suppress("LargeClass")
@@ -789,4 +790,68 @@ class OfflinePassbookRepositoryTest {
             syncedReminders = listOf(reminder),
             spendChartBuckets = emptyList(),
         )
+
+    @Test
+    fun `getSmsByIds returns empty list and skips DAO for empty or blank-only inputs`() =
+        runTest {
+            val countingDao = CountingPassbookDao(database.passbookDao())
+            val countingRepo = OfflinePassbookRepository(countingDao)
+
+            assertEquals(emptyList<PassbookSmsRecord>(), countingRepo.getSmsByIds(emptyList()))
+            assertEquals(emptyList<PassbookSmsRecord>(), countingRepo.getSmsByIds(listOf("", "   ", "\t")))
+            assertEquals(0, countingDao.getSmsByIdsChunkCalls.get())
+        }
+
+    @Test
+    fun `getSmsByIds filters blanks, deduplicates, ignores missing rows, and chunks inputs over 500 IDs`() =
+        runTest {
+            val now = 1_763_100_000_000L
+            val messages =
+                (1..600).map { index ->
+                    SmsMessageMetaEntity(
+                        smsId = "sms:$index",
+                        senderAddress = "AD-HDFCBK-T",
+                        previewBody = "Bill message $index",
+                        timestampEpochMillis = now + index * 1_000L,
+                        simSlot = 0,
+                        category = "TRANSACTIONS",
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                }
+            database.passbookDao().upsertSmsMessages(messages)
+
+            val countingDao = CountingPassbookDao(database.passbookDao())
+            val countingRepo = OfflinePassbookRepository(countingDao)
+
+            val smallResult =
+                countingRepo.getSmsByIds(
+                    listOf("", " ", "sms:1", "sms:1", "sms:2", "sms:999999", "sms:2"),
+                )
+            assertEquals(setOf("sms:1", "sms:2"), smallResult.map { it.smsId }.toSet())
+            assertEquals(2, smallResult.size)
+            assertEquals(1, countingDao.getSmsByIdsChunkCalls.get())
+
+            countingDao.getSmsByIdsChunkCalls.set(0)
+            val largeQuery =
+                (1..600).map { "sms:$it" } +
+                    listOf("sms:1", "sms:600", "", "  ", "sms:999998")
+            val largeResult = countingRepo.getSmsByIds(largeQuery)
+            assertEquals(600, largeResult.size)
+            assertEquals(now + 600_000L, largeResult.first { it.smsId == "sms:600" }.timestampEpochMillis)
+            assertEquals(2, countingDao.getSmsByIdsChunkCalls.get())
+        }
+
+    private class CountingPassbookDao(
+        private val delegate: PassbookDao,
+    ) : PassbookDao by delegate {
+        val getSmsByIdsChunkCalls = AtomicInteger(0)
+
+        override suspend fun getSmsByIds(smsIds: List<String>): List<SmsMessageMetaEntity> = super.getSmsByIds(smsIds)
+
+        override suspend fun getSmsByIdsChunk(smsIds: List<String>): List<SmsMessageMetaEntity> {
+            getSmsByIdsChunkCalls.incrementAndGet()
+            return delegate.getSmsByIdsChunk(smsIds)
+        }
+    }
 }

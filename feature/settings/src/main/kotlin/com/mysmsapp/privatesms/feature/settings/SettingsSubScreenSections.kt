@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 
 internal fun settingsSubScreenItemKeys(
     subScreen: SettingsSubScreen,
@@ -307,6 +308,7 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
     onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
+    onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenBatteryOptimizationSettingsClick: () -> Unit,
     onRequestContactsPermissionClick: () -> Unit,
@@ -333,6 +335,8 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             perSimNotificationChannelsEnabled = uiState.perSimNotificationChannelsEnabled,
             simNotificationChannels = uiState.simNotificationChannels,
             onTogglePerSimNotificationChannels = onTogglePerSimNotificationChannels,
+            quietHoursConfig = uiState.quietHoursConfig,
+            onUpdateQuietHours = onUpdateQuietHours,
         )
     }
     item(key = "np_battery_exemption") {

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -72,7 +73,7 @@ class WaveJm1BlockingAccessibilityFixesTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
 
-        // Dedicated content region exposes combinedClickable + Role.Checkbox in selection mode + Selected=true
+        // Dedicated content region exposes combinedClickable + Role.Checkbox + ToggleableState.On without conflicting Selected
         val contentNode =
             composeRule
                 .onNodeWithTag("quarantined_message_content_sms:501")
@@ -80,7 +81,8 @@ class WaveJm1BlockingAccessibilityFixesTest {
                 .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
                 .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+                .assertIsOn()
                 .fetchSemanticsNode()
 
         val nestedClickableChildren =
