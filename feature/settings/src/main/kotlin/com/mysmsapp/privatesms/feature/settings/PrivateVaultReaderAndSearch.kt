@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -48,7 +49,12 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 data class VaultAttachmentMetadata(
     val displayName: String?,
@@ -68,6 +74,33 @@ data class VaultArchivedMessageContent(
 private val VAULT_TOKEN_SPLIT = Regex("\\s+")
 private const val BYTES_PER_KB = 1024L
 private const val BYTES_PER_MB = 1024L * 1024L
+private val VAULT_MEDIUM_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private val VAULT_TIME_24H_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private val VAULT_TIME_12H_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+private fun formatVaultReaderTimestamp(
+    timestampMillis: Long,
+    is24Hour: Boolean,
+    locale: Locale = Locale.getDefault(),
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
+    val zonedDateTime = Instant.ofEpochMilli(timestampMillis).atZone(zoneId)
+    val dateFormatter =
+        VAULT_MEDIUM_DATE_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+            DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(targetLocale)
+        }
+    val timeFormatter =
+        if (is24Hour) {
+            VAULT_TIME_24H_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+                DateTimeFormatter.ofPattern("HH:mm", targetLocale)
+            }
+        } else {
+            VAULT_TIME_12H_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+                DateTimeFormatter.ofPattern("h:mm a", targetLocale)
+            }
+        }
+    return "${zonedDateTime.format(dateFormatter)} • ${zonedDateTime.format(timeFormatter)}"
+}
 
 /**
  * Loads full archived SMS or MMS content directly from SQLCipher via [VaultTrashDao]
@@ -368,10 +401,13 @@ internal fun PrivateVaultMessageReaderSheet(
                     )
                     val senderAddress = content?.senderAddress ?: item.address
                     val timestampMillis = content?.timestampMillis ?: item.timestampMillis
+                    val locale = LocalLocale.current.platformLocale
                     val formattedTime =
-                        DateFormat.getMediumDateFormat(context).format(Date(timestampMillis)) +
-                            " • " +
-                            DateFormat.getTimeFormat(context).format(Date(timestampMillis))
+                        formatVaultReaderTimestamp(
+                            timestampMillis = timestampMillis,
+                            is24Hour = DateFormat.is24HourFormat(context),
+                            locale = locale,
+                        )
                     Text(
                         text = "${item.protocol.name} • $senderAddress • $formattedTime",
                         style = MaterialTheme.typography.bodySmall,

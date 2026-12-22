@@ -229,6 +229,21 @@ class PerThreadNotificationChannelManager
                     parseAlertLevel(preference.alertLevel)
                 }
 
+            fun resolveEffectiveAlertLevel(
+                preference: ConversationNotificationPreferenceEntity,
+                nowMillis: Long,
+            ): ConversationAlertLevel {
+                if (preference.isEffectivelyMutedAt(nowMillis)) {
+                    return ConversationAlertLevel.MUTED
+                }
+                val parsed = parseAlertLevel(preference.alertLevel)
+                return if (parsed == ConversationAlertLevel.MUTED) {
+                    ConversationAlertLevel.DEFAULT
+                } else {
+                    parsed
+                }
+            }
+
             fun hasEffectiveCustomChannelOverrides(preference: ConversationNotificationPreferenceEntity): Boolean {
                 val alertLevel = resolveEffectiveAlertLevel(preference)
                 return alertLevel != ConversationAlertLevel.MUTED &&
@@ -351,38 +366,46 @@ class PerThreadNotificationChannelManager
                 sender: String?,
                 nowMillis: Long = System.currentTimeMillis(),
             ): ChatSnoozeStatus {
-                val metadataDao = appMetadataDao ?: return ChatSnoozeStatus.NONE
                 val snoozeKeys = candidateSnoozeMetadataKeys(threadId = threadId, sender = sender)
-                if (snoozeKeys.isEmpty()) return ChatSnoozeStatus.NONE
+                val candidateKeys = candidateThreadKeys(threadId = threadId, sender = sender)
+                if (snoozeKeys.isEmpty() && candidateKeys.isEmpty()) return ChatSnoozeStatus.NONE
 
                 var hasActiveSnooze = false
                 val expiredKeys = mutableListOf<String>()
-                for (key in snoozeKeys) {
-                    val storedUntil =
-                        runCatching {
-                            metadataDao
-                                .getByKey(key)
-                                ?.metadataValue
-                                ?.trim()
-                                ?.toLongOrNull()
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrNull() ?: continue
-                    if (storedUntil > nowMillis) {
-                        hasActiveSnooze = true
-                    } else {
-                        expiredKeys.add(key)
+                if (appMetadataDao != null) {
+                    for (key in snoozeKeys) {
+                        val storedUntil =
+                            runCatching {
+                                appMetadataDao
+                                    .getByKey(key)
+                                    ?.metadataValue
+                                    ?.trim()
+                                    ?.toLongOrNull()
+                            }.onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrNull() ?: continue
+                        if (storedUntil > nowMillis) {
+                            hasActiveSnooze = true
+                        } else {
+                            expiredKeys.add(key)
+                        }
                     }
                 }
-                if (hasActiveSnooze) {
+                val (hasActiveTimedPref, hasExpiredTimedPref) =
+                    inspectTimedPreferenceState(
+                        dao = conversationNotificationPreferenceDao,
+                        candidateKeys = candidateKeys,
+                        nowMillis = nowMillis,
+                    )
+                if (hasActiveSnooze || hasActiveTimedPref) {
                     return ChatSnoozeStatus.ACTIVE
                 }
-                if (expiredKeys.isEmpty()) {
+                if (expiredKeys.isEmpty() && !hasExpiredTimedPref) {
                     return ChatSnoozeStatus.NONE
                 }
 
                 for (expiredKey in expiredKeys) {
-                    runCatching { metadataDao.deleteByKey(expiredKey) }
+                    runCatching { appMetadataDao?.deleteByKey(expiredKey) }
                         .onFailure { throwable ->
                             if (throwable is CancellationException) throw throwable
                         }
@@ -395,6 +418,26 @@ class PerThreadNotificationChannelManager
                     nowMillis = nowMillis,
                 )
                 return ChatSnoozeStatus.EXPIRED_AND_CLEARED
+            }
+
+            private suspend fun inspectTimedPreferenceState(
+                dao: ConversationNotificationPreferenceDao?,
+                candidateKeys: List<String>,
+                nowMillis: Long,
+            ): Pair<Boolean, Boolean> {
+                if (dao == null || candidateKeys.isEmpty()) return false to false
+                val prefs =
+                    runCatching { dao.getByThreadKeys(candidateKeys) }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrDefault(emptyList())
+                var hasActive = false
+                var hasExpired = false
+                for (pref in prefs) {
+                    val until = pref.mutedUntilEpochMillis ?: continue
+                    if (until > nowMillis) hasActive = true else hasExpired = true
+                }
+                return hasActive to hasExpired
             }
 
             private suspend fun clearLeakedSnoozeMuteState(
@@ -476,7 +519,10 @@ class PerThreadNotificationChannelManager
                             if (throwable is CancellationException) throw throwable
                         }.getOrDefault(emptyList())
                 for (pref in prefs) {
-                    if (resolveEffectiveAlertLevel(pref) != ConversationAlertLevel.MUTED && !pref.isMuted) continue
+                    val hasExpiredTimedMute = pref.isTimedMuteExpired(nowMillis)
+                    if (!hasExpiredTimedMute && resolveEffectiveAlertLevel(pref) != ConversationAlertLevel.MUTED && !pref.isMuted) {
+                        continue
+                    }
                     val updatedAlertLevel =
                         if (parseAlertLevel(pref.alertLevel) == ConversationAlertLevel.MUTED) {
                             ConversationAlertLevel.DEFAULT.name
@@ -488,6 +534,7 @@ class PerThreadNotificationChannelManager
                             pref.copy(
                                 isMuted = false,
                                 alertLevel = updatedAlertLevel,
+                                mutedUntilEpochMillis = null,
                                 updatedAtEpochMillis = nowMillis,
                             ),
                         )
