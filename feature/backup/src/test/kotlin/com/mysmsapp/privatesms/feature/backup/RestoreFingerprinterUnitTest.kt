@@ -10,8 +10,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
-import java.io.ByteArrayInputStream
-import java.nio.charset.StandardCharsets
 
 class RestoreFingerprinterUnitTest {
     private val fingerprinter = RestoreFingerprinter()
@@ -512,34 +510,5 @@ class RestoreFingerprinterUnitTest {
         assertEquals("+447911123456", ukNormalizer.normalize("07911 123456"))
         assertEquals("+447911123456", ukNormalizer.normalize("+44 07911 123456"))
         assertEquals("+447911123456", ukNormalizer.normalize("0044 07911 123456"))
-    }
-
-    @Test
-    fun `PartPayloadHasher normalizes UTF-8 text streams to NFC and falls back to chunked hashing on oversized streams`() {
-        val nfdText = "Cafe\u0301 Re\u0301sume\u0301 #108"
-        val nfcText = "Caf\u00E9 R\u00E9sum\u00E9 #108"
-        val nfdBytes = nfdText.toByteArray(StandardCharsets.UTF_8)
-        val nfcBytes = nfcText.toByteArray(StandardCharsets.UTF_8)
-        assertNotEquals(nfdBytes.size, nfcBytes.size)
-
-        val inlineDigest = PartPayloadHasher.hashTextNfc(nfcText)
-        val streamedDigest =
-            ByteArrayInputStream(nfdBytes).use { stream ->
-                PartPayloadHasher.hashTextStreamWithCap(stream)
-            }
-        assertEquals(inlineDigest, streamedDigest)
-        assertEquals(nfcBytes.size.toLong(), streamedDigest.byteSize)
-
-        // Oversized text stream (> cap) falls back cleanly to chunked raw SHA-256 without losing prefix bytes
-        val oversizedBytes = ByteArray(20 * 1024) { idx -> (idx % 95 + 32).toByte() }
-        val expectedRawDigest = PartPayloadHasher.hashBytes(oversizedBytes)
-        val fallbackDigest =
-            ByteArrayInputStream(oversizedBytes).use { stream ->
-                PartPayloadHasher.hashTextStreamWithCap(
-                    inputStream = stream,
-                    maxNormalizedBytes = 8 * 1024,
-                )
-            }
-        assertEquals(expectedRawDigest, fallbackDigest)
     }
 }

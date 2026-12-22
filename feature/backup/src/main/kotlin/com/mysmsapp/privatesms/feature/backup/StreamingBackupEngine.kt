@@ -1122,7 +1122,6 @@ class StreamingBackupEngine(
     companion object {
         const val STREAM_BUFFER_SIZE_BYTES = 1_048_576 // 1 MiB matching AES256_GCM_HKDF_1MB
         const val DEFAULT_KEEP_LAST_N = 3
-        const val LEGACY_VERIFIED_RESTORE_PREFIX = "verified-restore-"
         const val CIPHERTEXT_CACHE_PREFIX = "ciphertext-cache-"
         const val TMP_SUFFIX = ".tmp"
         private const val SHA256_ALGORITHM = "SHA-256"

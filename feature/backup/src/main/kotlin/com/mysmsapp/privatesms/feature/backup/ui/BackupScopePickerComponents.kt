@@ -92,8 +92,6 @@ object BackupScopeTestTags {
     const val CONVERSATION_APPLY_BTN = "backup_conversation_apply_btn"
     const val CUSTOM_DATE_DIALOG = "backup_custom_date_dialog"
     const val CUSTOM_DATE_RANGE_PICKER = "backup_custom_date_range_picker"
-    const val CUSTOM_DATE_START_INPUT = "backup_custom_date_start_input"
-    const val CUSTOM_DATE_END_INPUT = "backup_custom_date_end_input"
     const val CUSTOM_DATE_START_CHIP = "backup_custom_date_start_chip"
     const val CUSTOM_DATE_END_CHIP = "backup_custom_date_end_chip"
     const val CUSTOM_DATE_ERROR_TEXT = "backup_custom_date_error_text"
