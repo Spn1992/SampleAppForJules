@@ -8,8 +8,10 @@ import android.content.ContentProviderResult
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.OperationApplicationException
+import android.content.SharedPreferences
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -28,6 +30,7 @@ import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.BackupPayload
+import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -1793,6 +1796,44 @@ class BackupProductionWiringTest {
         assertEquals(1, smsProvider.queryCallCount())
         assertEquals(2, smsProvider.applyBatchCallCount())
         assertEquals(0, smsProvider.directInsertCallCount())
+    }
+
+    @Test
+    fun sharedPrefsBackupConfigRepository_defersSharedPreferencesLookupUntilFirstAccess() {
+        val getPrefsCalls = AtomicInteger(0)
+        val spyContext =
+            object : ContextWrapper(application) {
+                override fun getSharedPreferences(
+                    name: String?,
+                    mode: Int,
+                ): SharedPreferences {
+                    getPrefsCalls.incrementAndGet()
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val encryptedStore =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempFolder.newFolder("lazy_prefs_secrets"),
+                wrappingKeyProvider = { wrappingKey },
+            )
+
+        val repo =
+            SharedPrefsBackupConfigRepository(
+                context = spyContext,
+                credentialStore = encryptedStore,
+                registerErasureHook = false,
+            )
+        assertEquals("Constructor must not call getSharedPreferences synchronously", 0, getPrefsCalls.get())
+
+        val initialSchedule = repo.getScheduleConfig()
+        assertEquals(1, getPrefsCalls.get())
+        assertEquals(BackupScheduleConfig(), initialSchedule)
+
+        val updatedSchedule = BackupScheduleConfig(hourOfDay = 3, minute = 15)
+        repo.updateScheduleConfig(updatedSchedule)
+        assertEquals(updatedSchedule, repo.getScheduleConfig())
+        assertEquals("Subsequent accesses must reuse cached SharedPreferences", 1, getPrefsCalls.get())
     }
 }
 
