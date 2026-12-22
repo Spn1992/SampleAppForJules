@@ -14,7 +14,16 @@ import androidx.room.Upsert
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.util.UUID
 
 private const val REMINDER_SQLITE_IN_CHUNK_SIZE = 500
 
@@ -1467,4 +1476,53 @@ object ScheduledMessageVaultMatcher {
             )
         }
     }
+}
+
+/**
+ * Shared fail-closed Private Vault isolation guard for scheduled-message screens
+ * (e.g. Reminders and Scheduler).
+ */
+class ScheduledMessageVaultGuard(
+    private val ledgerDao: ScheduledMessageLedgerDao,
+    private val vaultAuthSessionManager: VaultAuthSessionManager?,
+    private val vaultTrashDao: VaultTrashDao?,
+    private val ioDispatcher: CoroutineDispatcher,
+) {
+    val isVaultLockedFlow: Flow<Boolean> =
+        vaultAuthSessionManager
+            ?.isUnlocked
+            ?.map { unlocked -> !unlocked }
+            ?.distinctUntilChanged()
+            ?: flowOf(true)
+
+    val vaultedThreadsFlow: Flow<List<VaultedThreadEntity>?> =
+        ledgerDao
+            .observeAllVaultedThreads()
+            .map<List<VaultedThreadEntity>, List<VaultedThreadEntity>?> { fromLedger ->
+                vaultTrashDao?.let { dao ->
+                    runCatching { dao.getAllVaultedThreads() }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrDefault(fromLedger)
+                } ?: fromLedger
+            }.distinctUntilChanged()
+            .catch { throwable ->
+                if (throwable is CancellationException) throw throwable
+                emit(null)
+            }
+
+    fun isVaultLocked(): Boolean = vaultAuthSessionManager?.isUnlocked?.value != true
+
+    suspend fun loadVaultedThreads(): List<VaultedThreadEntity> =
+        vaultTrashDao?.getAllVaultedThreads() ?: ledgerDao.getAllVaultedThreadsForDispatch()
+
+    suspend fun isScheduleUuidVaulted(scheduleUuid: String): Boolean =
+        withContext(ioDispatcher) {
+            val canonicalUuid =
+                runCatching { UUID.fromString(scheduleUuid).toString().lowercase() }
+                    .getOrElse { scheduleUuid }
+            val bundle = ledgerDao.getWithParts(canonicalUuid) ?: return@withContext false
+            val vaultedThreads = loadVaultedThreads()
+            ScheduledMessageVaultMatcher.isVaulted(bundle.message, vaultedThreads)
+        }
 }
