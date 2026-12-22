@@ -8,6 +8,7 @@ import android.util.LruCache
 import android.view.accessibility.AccessibilityManager
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
+import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS
@@ -4294,7 +4295,7 @@ class LiveConversationViewModel(
         providerUriString: String,
         subIdOverride: Int?,
     ) {
-        val uri = runCatching { Uri.parse(providerUriString) }.getOrNull() ?: return
+        val uri = runCatching { providerUriString.toUri() }.getOrNull() ?: return
         val recipient = boundSenderAddress?.trim().orEmpty()
         val mmsId = parseMmsIdFromProviderUri(uri)
 
@@ -5370,7 +5371,7 @@ class LiveConversationViewModel(
         mmsId: Long,
         meta: com.mysmsapp.privatesms.core.database.MessageMetaEntity?,
     ): Boolean {
-        val parentUri = Uri.parse("content://mms/$mmsId")
+        val parentUri = "content://mms/$mmsId".toUri()
         val deletedRows =
             runCatching {
                 mmsPartDeleter?.invoke(parentUri)

@@ -75,6 +75,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -2227,7 +2228,7 @@ class ComposeViewModel(
         var invalidCount = 0
         for (raw in uriStrings) {
             val cleaned = raw.trim()
-            val uri = if (cleaned.isNotEmpty()) runCatching { Uri.parse(cleaned) }.getOrNull() else null
+            val uri = if (cleaned.isNotEmpty()) runCatching { cleaned.toUri() }.getOrNull() else null
             if (uri == null || !ComposeAttachmentValidator.isAllowedAttachmentUri(cleaned)) {
                 invalidCount++
             } else {

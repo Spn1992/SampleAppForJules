@@ -5,6 +5,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Telephony
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -39,7 +40,7 @@ internal fun buildCanonicalProviderMessageUri(
 
 internal fun isSingleRowTelephonyUri(rawUri: String?): Boolean {
     if (rawUri.isNullOrBlank()) return false
-    val uri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return false
+    val uri = runCatching { rawUri.toUri() }.getOrNull() ?: return false
     if (uri.scheme != "content") return false
     if (uri.authority != "sms" && uri.authority != "mms") return false
     val segments = uri.pathSegments ?: return false

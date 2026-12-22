@@ -2,10 +2,10 @@ package com.mysmsapp.privatesms
 
 import android.content.Context
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 
 internal const val DEFAULT_AVATAR_TARGET_PX = 144
@@ -84,7 +84,7 @@ private fun decodeDownsampledBitmap(
     uriString: String,
     targetSizePx: Int,
 ): ImageBitmap? {
-    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+    val uri = runCatching { uriString.toUri() }.getOrNull() ?: return null
     val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     runCatching {
         context.contentResolver.openInputStream(uri)?.use { stream ->

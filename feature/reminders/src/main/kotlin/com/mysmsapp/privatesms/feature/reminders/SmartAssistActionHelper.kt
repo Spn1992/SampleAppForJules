@@ -2,9 +2,9 @@ package com.mysmsapp.privatesms.feature.reminders
 
 import android.content.Intent
 import android.content.res.Resources
-import android.net.Uri
 import android.provider.CalendarContract
 import androidx.annotation.StringRes
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.ScheduleTimeFormatter
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -72,7 +72,7 @@ object SmartAssistActionHelper {
     }
 
     fun isSupportedActionUrl(url: String): Boolean {
-        val scheme = Uri.parse(url).scheme?.lowercase(Locale.ROOT)
+        val scheme = url.toUri().scheme?.lowercase(Locale.ROOT)
         return scheme == "https" || scheme == "upi"
     }
 
@@ -194,7 +194,7 @@ object SmartAssistActionHelper {
 
     fun createViewUrlIntent(url: String): Intent {
         require(isSupportedActionUrl(url)) { "Unsupported Smart Assist URL scheme" }
-        return Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        return Intent(Intent.ACTION_VIEW, url.toUri())
     }
 
     @Suppress("LongParameterList")

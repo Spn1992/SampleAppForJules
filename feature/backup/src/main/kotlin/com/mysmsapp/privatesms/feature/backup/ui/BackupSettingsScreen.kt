@@ -110,6 +110,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -608,7 +609,7 @@ fun BackupSettingsRoute(
         if (pendingOAuthUrl != null) {
             viewModel.onDriveOAuthBrowserLaunched()
             val intent =
-                Intent(Intent.ACTION_VIEW, Uri.parse(pendingOAuthUrl)).apply {
+                Intent(Intent.ACTION_VIEW, pendingOAuthUrl.toUri()).apply {
                     addCategory(Intent.CATEGORY_BROWSABLE)
                     if (context.findHostActivity() == null) {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

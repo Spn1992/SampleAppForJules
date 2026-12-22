@@ -2,8 +2,8 @@ package com.mysmsapp.privatesms.feature.compose
 
 import android.content.Context
 import android.content.res.Resources
-import android.net.Uri
 import androidx.annotation.StringRes
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
@@ -281,7 +281,7 @@ fun loadMmsAttachmentsStrict(
     val loaded = ArrayList<MmsAttachmentInput>(attachments.size)
     val unreadable = ArrayList<DraftMmsAttachment>()
     for (attachment in attachments) {
-        val parsedUri = runCatching { Uri.parse(attachment.uri) }.getOrNull()
+        val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull()
         val input = parsedUri?.let { uri -> runCatching { loader.readAttachmentInput(uri) }.getOrNull() }
         if (input != null) {
             loaded += input

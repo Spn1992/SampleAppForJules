@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import java.net.URLDecoder
@@ -56,7 +57,7 @@ object SafBackupFolderManager {
         val flagsByUri = LinkedHashMap<Uri, Int>()
 
         if (!configuredTreeUri.isNullOrBlank()) {
-            runCatching { Uri.parse(configuredTreeUri) }
+            runCatching { configuredTreeUri.toUri() }
                 .getOrNull()
                 ?.let { parsedUri -> flagsByUri[parsedUri] = PERSISTABLE_RW_FLAGS }
         }

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.telephony.mms
 
 import android.net.Uri
 import android.telephony.SubscriptionManager
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
@@ -64,7 +65,7 @@ fun loadDraftMmsAttachmentsStrict(
     val loaded = ArrayList<MmsAttachmentInput>(attachments.size)
     val unreadable = ArrayList<DraftMmsAttachment>()
     for (attachment in attachments) {
-        val parsedUri = runCatching { Uri.parse(attachment.uri) }.getOrNull()
+        val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull()
         val input =
             parsedUri?.let { uri ->
                 runCatching { attachmentUriLoader.readAttachmentInput(uri) }.getOrNull()

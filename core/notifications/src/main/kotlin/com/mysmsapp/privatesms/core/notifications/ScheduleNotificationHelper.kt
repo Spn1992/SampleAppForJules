@@ -5,8 +5,8 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
 import com.mysmsapp.privatesms.core.model.PendingIntentRequestCodes
@@ -360,14 +360,14 @@ class ScheduleNotificationHelper private constructor(
 
     private fun buildPayBillAction(notificationId: Int): NotificationCompat.Action {
         val upiIntent =
-            Intent(Intent.ACTION_VIEW, Uri.parse(NotificationActionContract.BILL_PAY_UPI_URI)).apply {
+            Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_UPI_URI.toUri()).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
         val payIntent =
             if (runCatching { context.packageManager.resolveActivity(upiIntent, 0) }.getOrNull() != null) {
                 upiIntent
             } else {
-                Intent(Intent.ACTION_VIEW, Uri.parse(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL)).apply {
+                Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL.toUri()).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
                 }
             }

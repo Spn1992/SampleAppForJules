@@ -1,7 +1,7 @@
 package com.mysmsapp.privatesms.core.notifications
 
 import android.content.ContentUris
-import android.net.Uri
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -161,7 +161,7 @@ class MessageNotificationPrivacyFilter private constructor(
                 return false
             }
             val parsedId =
-                runCatching { ContentUris.parseId(Uri.parse(providerMessageUri)) }
+                runCatching { ContentUris.parseId(providerMessageUri.toUri()) }
                     .getOrNull()
                     ?.takeIf { it > 0L }
             if (parsedId != null) {
@@ -235,7 +235,7 @@ class MessageNotificationPrivacyFilter private constructor(
 
     private suspend fun resolveMessageMetaStorageState(providerMessageUri: String): MessageStorageState? {
         val parsedId =
-            runCatching { ContentUris.parseId(Uri.parse(providerMessageUri)) }
+            runCatching { ContentUris.parseId(providerMessageUri.toUri()) }
                 .getOrNull()
                 ?.takeIf { it > 0L }
                 ?: return null

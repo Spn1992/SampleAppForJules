@@ -11,6 +11,7 @@ import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
@@ -342,7 +343,7 @@ object SmsSegmentSentIntentFactory {
         val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
         return Intent(context, SmsSegmentSentReceiver::class.java).apply {
             action = ACTION_SMS_SEGMENT_SENT
-            data = Uri.parse("privatesms://sms-segment/$canonicalUuid/$partIndex")
+            data = "privatesms://sms-segment/$canonicalUuid/$partIndex".toUri()
             putExtra(EXTRA_SCHEDULE_UUID, canonicalUuid)
             putExtra(EXTRA_PART_INDEX, partIndex)
         }
@@ -2064,7 +2065,7 @@ class ScheduledSmsRadioDispatcher(
         nowEpochMillis: Long,
         isVaultedConversation: Boolean,
     ) {
-        val providerUri = message.providerMessageUri?.let { Uri.parse(it) }
+        val providerUri = message.providerMessageUri?.toUri()
         when (aggregate) {
             ScheduledMessageState.SENT -> {
                 if (!isVaultedConversation && providerUri != null && smsRoleController.isSmsRoleHeld()) {
@@ -2166,7 +2167,7 @@ class ScheduledSmsRadioDispatcher(
         val outboxUri =
             message.providerMessageUri
                 ?.let { existingUri ->
-                    val parsed = Uri.parse(existingUri)
+                    val parsed = existingUri.toUri()
                     providerStore.resetRowToOutbox(
                         smsUri = parsed,
                         subId = effectiveSubId,
@@ -2259,7 +2260,7 @@ class ScheduledSmsRadioDispatcher(
         }
         current.message.providerMessageUri?.let { rawUri ->
             markOutboxRowFailedIfAuthorized(
-                providerUri = Uri.parse(rawUri),
+                providerUri = rawUri.toUri(),
                 errorCode = SmsManager.RESULT_ERROR_NO_SERVICE,
             )
         }

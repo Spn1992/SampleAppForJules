@@ -3,11 +3,11 @@ package com.mysmsapp.privatesms.core.telephony.schedule
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.UserManager
 import android.provider.Settings
 import androidx.core.app.AlarmManagerCompat
+import androidx.core.net.toUri
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -34,7 +34,7 @@ class AndroidExactAlarmCapability
         }
 
         override fun createRequestExactAlarmIntent(): Intent {
-            val packageUri = Uri.parse("package:${context.packageName}")
+            val packageUri = "package:${context.packageName}".toUri()
             val action =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM

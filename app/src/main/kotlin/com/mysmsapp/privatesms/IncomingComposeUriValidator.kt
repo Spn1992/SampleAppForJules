@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import java.util.Locale
 
@@ -66,7 +67,7 @@ internal object IncomingComposeUriValidator {
     ): Boolean {
         val trimmed = rawUri.trim()
         if (trimmed.isEmpty() || containsControlOrWhitespace(trimmed)) return false
-        val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
+        val parsed = runCatching { trimmed.toUri() }.getOrNull() ?: return false
         if (!parsed.scheme.equals(CONTENT_SCHEME, ignoreCase = true)) return false
         if (!parsed.userInfo.isNullOrEmpty()) return false
         val authority = parsed.authority?.trim().orEmpty()

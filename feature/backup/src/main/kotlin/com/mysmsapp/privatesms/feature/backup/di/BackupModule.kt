@@ -1,7 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.di
 
 import android.content.Context
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -154,7 +154,7 @@ object BackupModule {
         @ApplicationContext context: Context,
     ): BackupArchiveStreamOpener =
         BackupArchiveStreamOpener { uriString ->
-            val uri = Uri.parse(uriString)
+            val uri = uriString.toUri()
             context.contentResolver.openInputStream(uri)
                 ?: throw IOException(context.getString(R.string.backup_restore_unable_to_open_archive))
         }

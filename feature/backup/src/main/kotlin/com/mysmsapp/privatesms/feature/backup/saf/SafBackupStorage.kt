@@ -2,8 +2,8 @@ package com.mysmsapp.privatesms.feature.backup.saf
 
 import android.content.Context
 import android.content.res.Resources
-import android.net.Uri
 import androidx.annotation.StringRes
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -168,7 +168,7 @@ class AndroidDocumentFileTreeGateway(
     ): String = SafStorageErrorMessages.resolve(context.resources, resId, fallback)
 
     override fun hasWritePermission(treeUri: String): Boolean {
-        val uri = Uri.parse(treeUri)
+        val uri = treeUri.toUri()
         if (!SafBackupFolderManager.hasPersistedReadWritePermission(context.contentResolver, uri)) {
             return false
         }
@@ -181,7 +181,7 @@ class AndroidDocumentFileTreeGateway(
         fileName: String,
         epochMs: Long,
     ): SafArchiveWriteSession {
-        val uri = Uri.parse(treeUri)
+        val uri = treeUri.toUri()
         if (!hasWritePermission(treeUri)) {
             throw SecurityException(
                 msg(R.string.backup_saf_error_folder_access_expired, SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED),
@@ -232,10 +232,10 @@ class AndroidDocumentFileTreeGateway(
     ): InputStream {
         val targetUri =
             if (fileUriOrName.contains("://")) {
-                Uri.parse(fileUriOrName)
+                fileUriOrName.toUri()
             } else {
                 val root =
-                    DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
+                    DocumentFile.fromTreeUri(context, treeUri.toUri())
                         ?: throw IOException(
                             msg(R.string.backup_saf_error_unable_to_open_folder, SafStorageErrorMessages.UNABLE_TO_OPEN_FOLDER),
                         )
@@ -254,7 +254,7 @@ class AndroidDocumentFileTreeGateway(
     }
 
     override fun listArchives(treeUri: String): List<SafArchiveEntry> {
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri)) ?: return emptyList()
+        val root = DocumentFile.fromTreeUri(context, treeUri.toUri()) ?: return emptyList()
         return root
             .listFiles()
             .filter { it.isFile && (it.name?.endsWith(PSMSBAK_EXTENSION) == true) }
@@ -275,7 +275,7 @@ class AndroidDocumentFileTreeGateway(
         treeUri: String,
         fileUriOrName: String,
     ): Boolean {
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri)) ?: return false
+        val root = DocumentFile.fromTreeUri(context, treeUri.toUri()) ?: return false
         val target =
             root.listFiles().firstOrNull {
                 it.uri.toString() == fileUriOrName || it.name == fileUriOrName
@@ -392,7 +392,7 @@ class AndroidDocumentFileTreeGateway(
     override fun openBlobIndex(treeUri: String): SafBlobIndex =
         AndroidSafBlobIndex(
             context = context,
-            treeUri = Uri.parse(treeUri),
+            treeUri = treeUri.toUri(),
             checkWritePermission = { hasWritePermission(treeUri) },
         )
 
@@ -400,7 +400,7 @@ class AndroidDocumentFileTreeGateway(
         treeUri: String,
         createIfMissing: Boolean,
     ): DocumentFile? {
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri)) ?: return null
+        val root = DocumentFile.fromTreeUri(context, treeUri.toUri()) ?: return null
         val existing = root.findFile(SidecarBlobCipher.BLOBS_SUBFOLDER_NAME)
         if (existing != null && existing.isDirectory) return existing
         if (!createIfMissing) return null
