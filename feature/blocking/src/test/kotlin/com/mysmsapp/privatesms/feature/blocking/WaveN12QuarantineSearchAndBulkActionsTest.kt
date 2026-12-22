@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -679,6 +680,9 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 composeRule.onNodeWithTag("blocking_quarantine_bulk_delete_btn").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("blocking_confirm_bulk_delete_dialog").assertIsDisplayed()
+                composeRule
+                    .onNodeWithTag("blocking_confirm_bulk_delete_move_to_bin")
+                    .assertContentDescriptionEquals("Move 2 to Recycle Bin: Remove quarantined messages?")
                 composeRule.onNodeWithText("Move 2 to Recycle Bin").assertIsDisplayed()
 
                 // Transition to explicit permanent-delete confirmation dialog
