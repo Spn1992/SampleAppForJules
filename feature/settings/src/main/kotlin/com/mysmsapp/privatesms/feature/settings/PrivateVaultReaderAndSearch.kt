@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.text.format.DateFormat
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -40,12 +39,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleSearchEmptyStateCard
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -323,41 +322,20 @@ internal fun PrivateVaultNoResultsCard(
     onClearSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = extended.surfaceLowest,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag("private_vault_no_results_state"),
+    AccessibleSearchEmptyStateCard(
+        title = stringResource(R.string.private_vault_no_results_title),
+        message = stringResource(R.string.private_vault_no_results_body),
+        modifier = modifier.testTag("private_vault_no_results_state"),
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        OutlinedButton(
+            onClick = onClearSearch,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("private_vault_clear_search_btn"),
         ) {
-            Text(
-                text = stringResource(R.string.private_vault_no_results_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = stringResource(R.string.private_vault_no_results_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedButton(
-                onClick = onClearSearch,
-                shape = CircleShape,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("private_vault_clear_search_btn"),
-            ) {
-                Text(text = stringResource(R.string.private_vault_clear_search_cta))
-            }
+            Text(text = stringResource(R.string.private_vault_clear_search_cta))
         }
     }
 }

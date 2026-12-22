@@ -435,4 +435,113 @@ class AccessibleProgressAndStatePlaceholderTest {
             .onNodeWithText("Blocked messages appear here.", useUnmergedTree = true)
             .assertIsDisplayed()
     }
+
+    @Test
+    fun `AccessibleSearchEmptyStateCard merges heading and body in Polite liveRegion while keeping action focusable`() {
+        var clearClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                AccessibleSearchEmptyStateCard(
+                    title = "No matching messages",
+                    message = "Try a different keyword or clear your search.",
+                    modifier = Modifier.testTag("search_empty_card"),
+                ) {
+                    OutlinedButton(
+                        onClick = { clearClicks += 1 },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("search_empty_clear_btn"),
+                    ) {
+                        Text("Clear search")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("search_empty_card")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+
+        composeRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
+
+        composeRule
+            .onNodeWithText("No matching messages", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule
+            .onNodeWithText("Try a different keyword or clear your search.", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag("search_empty_clear_btn")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .performClick()
+
+        assertEquals(1, clearClicks)
+    }
+
+    @Test
+    fun `AccessibleSearchEmptyStateCard renders without actionContent`() {
+        composeRule.setContent {
+            MySmsTheme {
+                AccessibleSearchEmptyStateCard(
+                    title = "No matching items",
+                    message = "Adjust your filters to see results.",
+                    modifier = Modifier.testTag("search_empty_no_action"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("search_empty_no_action").assertIsDisplayed()
+        composeRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("No matching items", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("Adjust your filters to see results.", useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `AccessibleInlineStatusText exposes Polite liveRegion by default and supports opting out`() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    AccessibleInlineStatusText(
+                        text = "No eligible transactions available to link.",
+                        modifier = Modifier.testTag("inline_status_polite"),
+                    )
+                    AccessibleInlineStatusText(
+                        text = "Static helper caption.",
+                        liveRegionMode = null,
+                        modifier = Modifier.testTag("inline_status_static"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("inline_status_polite")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithTag("inline_status_static")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+    }
 }

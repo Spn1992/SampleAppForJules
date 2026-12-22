@@ -1,11 +1,13 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,15 +22,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 /**
  * State kinds for [AccessibleStatePlaceholder], mapping loading states to
@@ -241,4 +246,88 @@ fun AccessibleListEmptyState(
             }
         }
     }
+}
+
+/**
+ * Shared accessible search empty-state card rendering a left-aligned [FontWeight.SemiBold]
+ * `titleMedium` heading with [heading] semantics and a `bodyMedium` message inside a merged
+ * semantics column with [liveRegionMode] ([LiveRegionMode.Polite] by default).
+ *
+ * Optional [actionContent] is rendered outside the merged semantics column (and without
+ * `mergeDescendants = true` on the outer [Surface]) so recovery buttons remain independently
+ * focusable in TalkBack while focus stays in the search input.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun AccessibleSearchEmptyStateCard(
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    liveRegionMode: LiveRegionMode? = LiveRegionMode.Polite,
+    shape: Shape = MaterialTheme.shapes.medium,
+    containerColor: Color = LocalPrivateSmsExtendedColors.current.surfaceLowest,
+    border: BorderStroke? = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.cardBorder),
+    actionContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    Surface(
+        shape = shape,
+        color = containerColor,
+        border = border,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(
+                modifier =
+                    Modifier.semantics(mergeDescendants = true) {
+                        if (liveRegionMode != null) {
+                            liveRegion = liveRegionMode
+                        }
+                    },
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (actionContent != null) {
+                actionContent()
+            }
+        }
+    }
+}
+
+/**
+ * Lightweight inline status text applying [LiveRegionMode.Polite] by default for compact
+ * zero-match messages inside pickers and inline lists without shifting focus.
+ */
+@Composable
+fun AccessibleInlineStatusText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodySmall,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    liveRegionMode: LiveRegionMode? = LiveRegionMode.Polite,
+) {
+    Text(
+        text = text,
+        style = style,
+        color = color,
+        modifier =
+            modifier.semantics {
+                if (liveRegionMode != null) {
+                    liveRegion = liveRegionMode
+                }
+            },
+    )
 }
