@@ -209,6 +209,7 @@
     </plurals>
     <string name="blocking_error_bulk_delete">Could not remove quarantined messages. Make sure this app is your default SMS app and try again.</string>
     <string name="blocking_more_options_cd">More blocklist options</string>
+    <string name="blocking_transfer_in_progress_cd">Transferring blocklist…</string>
     <string name="blocking_export_blocklist">Export blocklist</string>
     <string name="blocking_import_blocklist">Import blocklist</string>
     <string name="blocking_import_preview_title">Preview blocklist import</string>

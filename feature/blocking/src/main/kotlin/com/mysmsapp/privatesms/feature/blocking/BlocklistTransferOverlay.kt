@@ -201,7 +201,7 @@ internal fun BlocklistImportPreviewOverlay(
             BlocklistImportFormat.CSV -> R.string.blocking_import_preview_format_csv
         }
     val hasValidEntries = preview.parsed.rules.isNotEmpty() || preview.parsed.trustedSenders.isNotEmpty()
-    val canConfirm = !isApplying && (selectedMode == BlocklistImportMode.REPLACE || hasValidEntries)
+    val canConfirm = !isApplying && hasValidEntries
 
     MySmsModalBottomSheet(
         onDismissRequest = { if (!isApplying) onDismiss() },

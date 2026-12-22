@@ -82,6 +82,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -408,6 +410,16 @@ fun BlockingScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 },
+                            )
+                        }
+                        if (state.isBlocklistTransferInProgress) {
+                            AccessibleProgressIndicator(
+                                contentDescription = stringResource(R.string.blocking_transfer_in_progress_cd),
+                                variant = AccessibleProgressIndicatorVariant.Linear,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .testTag("blocking_transfer_progress_indicator"),
                             )
                         }
                         HorizontalDivider(color = colors.outline)
