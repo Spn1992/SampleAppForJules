@@ -38,7 +38,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.database.ArchivedSmsSearchTextProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.buildSqlLikeContainsPattern
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleSearchEmptyStateCard
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -48,6 +50,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -71,6 +75,9 @@ data class VaultArchivedMessageContent(
 )
 
 private val VAULT_TOKEN_SPLIT = Regex("\\s+")
+internal const val VAULT_SEARCH_DEBOUNCE_MS = 200L
+internal const val VAULT_SEARCH_STREAM_CHUNK_SIZE = 200
+private const val ASCII_UPPER_BOUND = 128
 private const val BYTES_PER_KB = 1024L
 private const val BYTES_PER_MB = 1024L * 1024L
 private val VAULT_MEDIUM_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
@@ -215,22 +222,216 @@ internal suspend fun loadArchivedVaultSearchableText(
     return result
 }
 
+/**
+ * Query-scoped Private Vault search that avoids hydrating all vaulted bodies into memory.
+ *
+ * 1. Matches in-memory [MessageMetaRecord] fields first.
+ * 2. Narrows remaining SMS and MMS candidates in SQLite using escaped `LIKE` predicates for
+ *    pure-ASCII tokens (never indexing vaulted rows in `message_search_fts`).
+ * 3. Streams surviving archived projections in bounded chunks, evaluating all remaining tokens
+ *    with Kotlin `contains(token, ignoreCase = true)` for full Unicode case-folding parity and
+ *    discarding each chunk immediately after evaluation.
+ */
+internal suspend fun searchVaultedMessageIds(
+    dao: VaultTrashDao,
+    items: List<MessageMetaRecord>,
+    query: String,
+    chunkSize: Int = VAULT_SEARCH_STREAM_CHUNK_SIZE,
+): Set<Long> = PrivateVaultSearchEngine.searchVaultedMessageIds(dao, items, query, chunkSize)
+
 internal fun filterPrivateVaultMessages(
     messages: List<MessageMetaRecord>,
     archivedSearchableTextById: Map<Long, String>,
     query: String,
 ): List<MessageMetaRecord> {
-    val tokens =
+    val tokens = PrivateVaultSearchEngine.tokenize(query)
+    if (tokens.isEmpty()) return messages
+    return messages.filter { item ->
+        val archivedText = archivedSearchableTextById[item.messageMetaId]
+        tokens.all { token ->
+            PrivateVaultSearchEngine.metaContainsToken(item, token) ||
+                (archivedText != null && archivedText.contains(token, ignoreCase = true))
+        }
+    }
+}
+
+private object PrivateVaultSearchEngine {
+    private data class PendingCandidate(
+        val messageMetaId: Long,
+        val unmatchedTokens: List<String>,
+    )
+
+    fun tokenize(query: String): List<String> =
         query
             .trim()
             .split(VAULT_TOKEN_SPLIT)
             .filter { it.isNotEmpty() }
-    if (tokens.isEmpty()) return messages
-    return messages.filter { item ->
-        val archivedText = archivedSearchableTextById[item.messageMetaId].orEmpty()
-        val haystack = "${item.displayTitle} ${item.address} ${item.previewSummary} $archivedText"
-        tokens.all { token -> haystack.contains(token, ignoreCase = true) }
+
+    fun metaContainsToken(
+        item: MessageMetaRecord,
+        token: String,
+    ): Boolean =
+        item.displayTitle.contains(token, ignoreCase = true) ||
+            item.address.contains(token, ignoreCase = true) ||
+            item.previewSummary.contains(token, ignoreCase = true)
+
+    suspend fun searchVaultedMessageIds(
+        dao: VaultTrashDao,
+        items: List<MessageMetaRecord>,
+        query: String,
+        chunkSize: Int,
+    ): Set<Long> {
+        if (items.isEmpty()) return emptySet()
+        val tokens = tokenize(query)
+        if (tokens.isEmpty()) return items.mapTo(HashSet(items.size)) { it.messageMetaId }
+
+        val effectiveChunkSize = chunkSize.coerceAtLeast(1)
+        val matchedIds = HashSet<Long>()
+        val pendingSms = mutableListOf<PendingCandidate>()
+        val pendingMms = mutableListOf<PendingCandidate>()
+
+        for (item in items) {
+            val unmatched = tokens.filterNot { token -> metaContainsToken(item, token) }
+            if (unmatched.isEmpty()) {
+                matchedIds.add(item.messageMetaId)
+            } else if (item.protocol == MessageProtocol.SMS) {
+                pendingSms.add(PendingCandidate(item.messageMetaId, unmatched))
+            } else {
+                pendingMms.add(PendingCandidate(item.messageMetaId, unmatched))
+            }
+        }
+
+        val pureAsciiTokens = tokens.filter { isPureAscii(it) }
+        val narrowedSms = narrowSmsCandidates(dao, pendingSms, pureAsciiTokens)
+        val narrowedMms = narrowMmsCandidates(dao, pendingMms, pureAsciiTokens)
+
+        streamVerifySmsCandidates(dao, narrowedSms, effectiveChunkSize, matchedIds)
+        streamVerifyMmsCandidates(dao, narrowedMms, effectiveChunkSize, matchedIds)
+        return matchedIds
     }
+
+    private fun isPureAscii(token: String): Boolean = token.all { it.code < ASCII_UPPER_BOUND }
+
+    private suspend fun narrowSmsCandidates(
+        dao: VaultTrashDao,
+        candidates: List<PendingCandidate>,
+        pureAsciiTokens: List<String>,
+    ): List<PendingCandidate> {
+        var remaining = candidates
+        for (token in pureAsciiTokens) {
+            if (remaining.isEmpty()) break
+            currentCoroutineContext().ensureActive()
+            val needingToken = remaining.filter { token in it.unmatchedTokens }
+            if (needingToken.isEmpty()) continue
+            val pattern = buildSqlLikeContainsPattern(token)
+            val matchedInSql =
+                dao
+                    .findArchivedSmsIdsMatchingLike(
+                        messageMetaIds = needingToken.map { it.messageMetaId },
+                        likePattern = pattern,
+                    ).toHashSet()
+            remaining =
+                remaining.filter { candidate ->
+                    token !in candidate.unmatchedTokens || candidate.messageMetaId in matchedInSql
+                }
+        }
+        return remaining
+    }
+
+    private suspend fun narrowMmsCandidates(
+        dao: VaultTrashDao,
+        candidates: List<PendingCandidate>,
+        pureAsciiTokens: List<String>,
+    ): List<PendingCandidate> {
+        var remaining = candidates
+        for (token in pureAsciiTokens) {
+            if (remaining.isEmpty()) break
+            currentCoroutineContext().ensureActive()
+            val needingToken = remaining.filter { token in it.unmatchedTokens }
+            if (needingToken.isEmpty()) continue
+            val pattern = buildSqlLikeContainsPattern(token)
+            val candidateIds = needingToken.map { it.messageMetaId }
+            val subjectMatches = dao.findArchivedMmsIdsMatchingSubjectLike(candidateIds, pattern).toHashSet()
+            val remainingForParts = candidateIds.filterNot { it in subjectMatches }
+            val partMatches =
+                if (remainingForParts.isNotEmpty()) {
+                    dao.findArchivedMmsIdsMatchingTextPartLike(remainingForParts, pattern)
+                } else {
+                    emptyList()
+                }
+            val matchedInSql = HashSet<Long>(subjectMatches.size + partMatches.size)
+            matchedInSql.addAll(subjectMatches)
+            matchedInSql.addAll(partMatches)
+            remaining =
+                remaining.filter { candidate ->
+                    token !in candidate.unmatchedTokens || candidate.messageMetaId in matchedInSql
+                }
+        }
+        return remaining
+    }
+
+    private suspend fun streamVerifySmsCandidates(
+        dao: VaultTrashDao,
+        candidates: List<PendingCandidate>,
+        chunkSize: Int,
+        matchedIds: MutableSet<Long>,
+    ) {
+        if (candidates.isEmpty()) return
+        for (chunk in candidates.chunked(chunkSize)) {
+            currentCoroutineContext().ensureActive()
+            val projectionsById =
+                dao.getArchivedSmsSearchTextByIds(chunk.map { it.messageMetaId }).associateBy { it.messageMetaId }
+            for (candidate in chunk) {
+                val sms = projectionsById[candidate.messageMetaId] ?: continue
+                if (candidate.unmatchedTokens.all { token -> smsContainsToken(sms, token) }) {
+                    matchedIds.add(candidate.messageMetaId)
+                }
+            }
+        }
+    }
+
+    private suspend fun streamVerifyMmsCandidates(
+        dao: VaultTrashDao,
+        candidates: List<PendingCandidate>,
+        chunkSize: Int,
+        matchedIds: MutableSet<Long>,
+    ) {
+        if (candidates.isEmpty()) return
+        for (chunk in candidates.chunked(chunkSize)) {
+            currentCoroutineContext().ensureActive()
+            val ids = chunk.map { it.messageMetaId }
+            val subjectsById =
+                dao.getArchivedMmsSubjectsByIds(ids).associateBy(
+                    keySelector = { it.messageMetaId },
+                    valueTransform = { it.subject },
+                )
+            val textPartsById =
+                dao.getArchivedMmsTextPartsByIds(ids).groupBy(
+                    keySelector = { it.messageMetaId },
+                    valueTransform = { it.textContent },
+                )
+            for (candidate in chunk) {
+                val subject = subjectsById[candidate.messageMetaId]
+                val parts = textPartsById[candidate.messageMetaId].orEmpty()
+                val matchesAll =
+                    candidate.unmatchedTokens.all { token ->
+                        (subject != null && subject.contains(token, ignoreCase = true)) ||
+                            parts.any { part -> part.contains(token, ignoreCase = true) }
+                    }
+                if (matchesAll) {
+                    matchedIds.add(candidate.messageMetaId)
+                }
+            }
+        }
+    }
+
+    private fun smsContainsToken(
+        sms: ArchivedSmsSearchTextProjection,
+        token: String,
+    ): Boolean =
+        sms.address.contains(token, ignoreCase = true) ||
+            sms.subject?.contains(token, ignoreCase = true) == true ||
+            sms.body.contains(token, ignoreCase = true)
 }
 
 internal fun formatVaultAttachmentSize(byteSize: Long?): String? {

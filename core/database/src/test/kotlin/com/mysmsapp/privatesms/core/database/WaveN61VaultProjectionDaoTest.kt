@@ -235,6 +235,116 @@ class WaveN61VaultProjectionDaoTest {
             )
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun sqlLikePreFilterQueries_matchAsciiCaseInsensitiveAndEscapeWildcards() =
+        runTest {
+            assertEquals("""100\%\_\\test""", escapeSqlLikePattern("""100%_\test"""))
+            assertEquals("""%100\%\_\\test%""", buildSqlLikeContainsPattern("""100%_\test"""))
+
+            assertTrue(dao.findArchivedSmsIdsMatchingLike(emptyList(), "%abc%").isEmpty())
+            assertTrue(dao.findArchivedMmsIdsMatchingSubjectLike(emptyList(), "%abc%").isEmpty())
+            assertTrue(dao.findArchivedMmsIdsMatchingTextPartLike(emptyList(), "%abc%").isEmpty())
+
+            val smsPercent = seedArchivedSms(index = 1, subject = null, body = "Discount is 100% off today")
+            val smsPercentDecoy = seedArchivedSms(index = 2, subject = null, body = "Discount is 1000 off today")
+            val smsUnderscore = seedArchivedSms(index = 3, subject = "Ref user_id", body = "Regular body")
+            val smsUnderscoreDecoy = seedArchivedSms(index = 4, subject = "Ref userXid", body = "Regular body")
+            val smsBackslash = seedArchivedSms(index = 5, subject = null, body = """Saved at C:\vault\doc""")
+            val smsBackslashDecoy = seedArchivedSms(index = 6, subject = null, body = "Saved at C:vaultdoc")
+            val allSmsIds = listOf(smsPercent, smsPercentDecoy, smsUnderscore, smsUnderscoreDecoy, smsBackslash, smsBackslashDecoy)
+
+            assertEquals(
+                listOf(smsPercent),
+                dao.findArchivedSmsIdsMatchingLike(allSmsIds, buildSqlLikeContainsPattern("100%")),
+            )
+            assertEquals(
+                listOf(smsUnderscore),
+                dao.findArchivedSmsIdsMatchingLike(allSmsIds, buildSqlLikeContainsPattern("USER_ID")),
+            )
+            assertEquals(
+                listOf(smsBackslash),
+                dao.findArchivedSmsIdsMatchingLike(allSmsIds, buildSqlLikeContainsPattern("""c:\vault\doc""")),
+            )
+
+            val mmsLiteral =
+                seedArchivedMmsWithParts(
+                    index = 1,
+                    subject = """Board_Memo 50% \final""",
+                    parts =
+                        listOf(
+                            partSpec(seqOrder = 0, contentType = "text/plain", textContent = "Literal 100% match"),
+                            partSpec(seqOrder = 1, contentType = "TEXT/PLAIN", textContent = "Second 100% line"),
+                        ),
+                )
+            val mmsDecoyAndNonText =
+                seedArchivedMmsWithParts(
+                    index = 2,
+                    subject = "BoardXMemo 500 final",
+                    parts =
+                        listOf(
+                            partSpec(seqOrder = 0, contentType = "application/smil", textContent = "100% smil ignored"),
+                            partSpec(seqOrder = 1, contentType = "image/jpeg", textContent = "100% binary ignored"),
+                            partSpec(seqOrder = 2, contentType = "text/plain", textContent = "1000 not percent"),
+                        ),
+                )
+            val allMmsIds = listOf(mmsLiteral, mmsDecoyAndNonText)
+
+            assertEquals(
+                listOf(mmsLiteral),
+                dao.findArchivedMmsIdsMatchingSubjectLike(allMmsIds, buildSqlLikeContainsPattern("board_memo")),
+            )
+            assertEquals(
+                listOf(mmsLiteral),
+                dao.findArchivedMmsIdsMatchingSubjectLike(allMmsIds, buildSqlLikeContainsPattern("""50% \FINAL""")),
+            )
+            assertEquals(
+                listOf(mmsLiteral),
+                dao.findArchivedMmsIdsMatchingTextPartLike(allMmsIds, buildSqlLikeContainsPattern("100%")),
+            )
+        }
+
+    @Test
+    fun sqlLikePreFilterQueries_chunkOver500Ids() =
+        runTest {
+            val smsIds =
+                (1..515).map { idx ->
+                    seedArchivedSms(
+                        index = idx,
+                        subject = null,
+                        body = if (idx == 1 || idx == 515) "Needle_Alpha_$idx" else "Filler body $idx",
+                    )
+                }
+            val mmsIds =
+                (1..510).map { idx ->
+                    seedArchivedMmsWithParts(
+                        index = idx,
+                        subject = if (idx == 2 || idx == 509) "SubNeedle_$idx" else "Regular sub $idx",
+                        parts =
+                            listOf(
+                                partSpec(
+                                    seqOrder = 0,
+                                    contentType = "text/plain",
+                                    textContent = if (idx == 3 || idx == 510) "PartNeedle_$idx" else "Regular part $idx",
+                                ),
+                            ),
+                    )
+                }
+
+            assertEquals(
+                setOf(smsIds[0], smsIds[514]),
+                dao.findArchivedSmsIdsMatchingLike(smsIds, buildSqlLikeContainsPattern("needle_alpha_")).toSet(),
+            )
+            assertEquals(
+                setOf(mmsIds[1], mmsIds[508]),
+                dao.findArchivedMmsIdsMatchingSubjectLike(mmsIds, buildSqlLikeContainsPattern("subneedle_")).toSet(),
+            )
+            assertEquals(
+                setOf(mmsIds[2], mmsIds[509]),
+                dao.findArchivedMmsIdsMatchingTextPartLike(mmsIds, buildSqlLikeContainsPattern("partneedle_")).toSet(),
+            )
+        }
+
     private suspend fun seedArchivedSms(
         index: Int,
         subject: String?,

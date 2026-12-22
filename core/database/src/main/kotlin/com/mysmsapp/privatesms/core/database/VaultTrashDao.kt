@@ -432,6 +432,31 @@ interface VaultTrashDao {
     suspend fun getArchivedSmsSearchTextByIds(messageMetaIds: List<Long>): List<ArchivedSmsSearchTextProjection> =
         chunkedIdQuery(messageMetaIds) { getArchivedSmsSearchTextByIdsChunk(it) }
 
+    @Query(
+        """
+        SELECT message_meta_id
+        FROM archived_sms_envelope
+        WHERE message_meta_id IN (:messageMetaIds)
+          AND (
+              address LIKE :likePattern ESCAPE '\'
+              OR (subject IS NOT NULL AND subject LIKE :likePattern ESCAPE '\')
+              OR body LIKE :likePattern ESCAPE '\'
+          )
+        """,
+    )
+    suspend fun findArchivedSmsIdsMatchingLikeChunk(
+        messageMetaIds: List<Long>,
+        likePattern: String,
+    ): List<Long>
+
+    suspend fun findArchivedSmsIdsMatchingLike(
+        messageMetaIds: List<Long>,
+        likePattern: String,
+    ): List<Long> =
+        chunkedIdQuery(messageMetaIds) { chunk ->
+            findArchivedSmsIdsMatchingLikeChunk(chunk, likePattern)
+        }
+
     @Query("DELETE FROM archived_sms_envelope WHERE message_meta_id = :messageMetaId")
     suspend fun deleteArchivedSms(messageMetaId: Long)
 
@@ -467,6 +492,29 @@ interface VaultTrashDao {
 
     suspend fun getArchivedMmsSubjectsByIds(messageMetaIds: List<Long>): List<ArchivedMmsSubjectProjection> =
         chunkedIdQuery(messageMetaIds) { getArchivedMmsSubjectsByIdsChunk(it) }
+
+    @Query(
+        """
+        SELECT message_meta_id
+        FROM archived_mms_pdu
+        WHERE message_meta_id IN (:messageMetaIds)
+          AND sub IS NOT NULL
+          AND sub != ''
+          AND sub LIKE :likePattern ESCAPE '\'
+        """,
+    )
+    suspend fun findArchivedMmsIdsMatchingSubjectLikeChunk(
+        messageMetaIds: List<Long>,
+        likePattern: String,
+    ): List<Long>
+
+    suspend fun findArchivedMmsIdsMatchingSubjectLike(
+        messageMetaIds: List<Long>,
+        likePattern: String,
+    ): List<Long> =
+        chunkedIdQuery(messageMetaIds) { chunk ->
+            findArchivedMmsIdsMatchingSubjectLikeChunk(chunk, likePattern)
+        }
 
     @Query(
         """
@@ -525,6 +573,30 @@ interface VaultTrashDao {
 
     suspend fun getArchivedMmsTextPartsByIds(messageMetaIds: List<Long>): List<ArchivedMmsTextPartProjection> =
         chunkedIdQuery(messageMetaIds) { getArchivedMmsTextPartsByIdsChunk(it) }
+
+    @Query(
+        """
+        SELECT DISTINCT message_meta_id
+        FROM archived_mms_part
+        WHERE message_meta_id IN (:messageMetaIds)
+          AND LOWER(ct) = 'text/plain'
+          AND text_content IS NOT NULL
+          AND text_content != ''
+          AND text_content LIKE :likePattern ESCAPE '\'
+        """,
+    )
+    suspend fun findArchivedMmsIdsMatchingTextPartLikeChunk(
+        messageMetaIds: List<Long>,
+        likePattern: String,
+    ): List<Long>
+
+    suspend fun findArchivedMmsIdsMatchingTextPartLike(
+        messageMetaIds: List<Long>,
+        likePattern: String,
+    ): List<Long> =
+        chunkedIdQuery(messageMetaIds) { chunk ->
+            findArchivedMmsIdsMatchingTextPartLikeChunk(chunk, likePattern)
+        }
 
     @Query(
         """
@@ -1369,3 +1441,15 @@ private fun VaultedThreadEntity.withCanonicalNormalizedAddressKey(): VaultedThre
     val canonical = SenderAddressNormalizer.DEFAULT.normalize(normalizedAddressKey)
     return if (canonical == normalizedAddressKey) this else copy(normalizedAddressKey = canonical)
 }
+
+fun escapeSqlLikePattern(raw: String): String =
+    buildString(raw.length) {
+        for (ch in raw) {
+            if (ch == '\\' || ch == '%' || ch == '_') {
+                append('\\')
+            }
+            append(ch)
+        }
+    }
+
+fun buildSqlLikeContainsPattern(token: String): String = "%${escapeSqlLikePattern(token)}%"

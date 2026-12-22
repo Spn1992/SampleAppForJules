@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -69,6 +70,8 @@ import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Guided Default-SMS Offboarding Screen (Requirement 8 & Acceptance Criterion 5):
@@ -314,6 +317,7 @@ fun PrivateVaultManagementScreen(
     onUnvaultMessagesToInbox: (List<Long>) -> Unit = { ids -> ids.forEach(onUnvaultMessageToInbox) },
     onMoveVaultMessagesToTrash: (List<Long>) -> Unit = { ids -> ids.forEach(onMoveVaultMessageToTrash) },
     archivedSearchableTextById: Map<Long, String> = emptyMap(),
+    filteredVaultMessages: List<MessageMetaRecord>? = null,
     onLoadReaderContent: (suspend (MessageMetaRecord) -> VaultArchivedMessageContent?)? = null,
     onUserInteraction: () -> Unit = {},
     searchQuery: String? = null,
@@ -387,14 +391,33 @@ fun PrivateVaultManagementScreen(
     val isRealUnlocked = isUnlocked && !isDecoyMode
     val isAnyVaultViewOpen = isRealUnlocked || isDecoyMode
     val visibleVaultMessages = if (isRealUnlocked) vaultMessages else emptyList()
-    val filteredMessages =
-        remember(visibleVaultMessages, archivedSearchableTextById, effectiveSearchQuery) {
-            filterPrivateVaultMessages(
-                messages = visibleVaultMessages,
-                archivedSearchableTextById = archivedSearchableTextById,
-                query = effectiveSearchQuery,
-            )
+    val fallbackFilteredMessages by
+        produceState(
+            initialValue = visibleVaultMessages,
+            filteredVaultMessages,
+            visibleVaultMessages,
+            archivedSearchableTextById,
+            effectiveSearchQuery,
+        ) {
+            if (filteredVaultMessages != null) {
+                value = filteredVaultMessages
+            } else if (effectiveSearchQuery.isBlank()) {
+                value = visibleVaultMessages
+            } else {
+                val computed =
+                    withContext(Dispatchers.Default) {
+                        filterPrivateVaultMessages(
+                            messages = visibleVaultMessages,
+                            archivedSearchableTextById = archivedSearchableTextById,
+                            query = effectiveSearchQuery,
+                        )
+                    }
+                withContext(Dispatchers.Main.immediate) {
+                    value = computed
+                }
+            }
         }
+    val filteredMessages = filteredVaultMessages ?: fallbackFilteredMessages
     val canShowSelectAction =
         isRealUnlocked && !showPinSheet && !showDecoyPinSheet && !isLoading && visibleVaultMessages.isNotEmpty() && !isSelectionMode
 

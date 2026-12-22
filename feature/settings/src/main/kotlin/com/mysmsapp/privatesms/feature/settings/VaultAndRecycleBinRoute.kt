@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferences
@@ -48,6 +49,7 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -579,7 +581,7 @@ private fun VaultDestinationContent(
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
-    var vaultArchivedSearchText by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    var vaultFilteredMessages by remember { mutableStateOf<List<MessageMetaRecord>?>(null) }
     val vaultMessages =
         remember(authUi.isVaultUnlocked, observedData.vaultEntities) {
             if (authUi.isVaultUnlocked) {
@@ -602,29 +604,44 @@ private fun VaultDestinationContent(
             if (vaultSearchQuery.isNotEmpty()) {
                 vaultSearchQuery = ""
             }
-            if (vaultArchivedSearchText.isNotEmpty()) {
-                vaultArchivedSearchText = emptyMap()
+            if (vaultFilteredMessages != null) {
+                vaultFilteredMessages = null
             }
         }
     }
 
-    LaunchedEffect(isVaultSearchActive, vaultMessages) {
+    LaunchedEffect(destination, authUi.isVaultUnlocked, vaultSearchQuery, vaultMessages) {
         if (!isVaultSearchActive) {
-            if (vaultArchivedSearchText.isNotEmpty()) {
-                vaultArchivedSearchText = emptyMap()
+            if (vaultFilteredMessages != null) {
+                vaultFilteredMessages = null
             }
         } else {
-            val loaded =
+            delay(VAULT_SEARCH_DEBOUNCE_MS)
+            val matchingMessages =
                 runVaultGuarded {
-                    withContext(Dispatchers.IO) {
-                        loadArchivedVaultSearchableText(dao = dao, items = vaultMessages)
+                    val matchingIds =
+                        withContext(Dispatchers.IO) {
+                            searchVaultedMessageIds(
+                                dao = dao,
+                                items = vaultMessages,
+                                query = vaultSearchQuery,
+                            )
+                        }
+                    withContext(Dispatchers.Default) {
+                        vaultMessages.filter { it.messageMetaId in matchingIds }
                     }
                 }.getOrElse {
                     feedback.showErrorFeedback(strings.vaultSearchLoadErrorMsg)
-                    emptyMap()
+                    withContext(Dispatchers.Default) {
+                        filterPrivateVaultMessages(
+                            messages = vaultMessages,
+                            archivedSearchableTextById = emptyMap(),
+                            query = vaultSearchQuery,
+                        )
+                    }
                 }
             withContext(Dispatchers.Main.immediate) {
-                vaultArchivedSearchText = loaded
+                vaultFilteredMessages = matchingMessages
             }
         }
     }
@@ -749,12 +766,12 @@ private fun VaultDestinationContent(
                         )
                     }
                 },
-                archivedSearchableTextById = if (isVaultSearchActive) vaultArchivedSearchText else emptyMap(),
+                filteredVaultMessages = if (isVaultSearchActive) (vaultFilteredMessages ?: vaultMessages) else null,
                 searchQuery = vaultSearchQuery,
                 onSearchQueryChange = { updated ->
                     vaultSearchQuery = updated
-                    if (updated.isBlank() && vaultArchivedSearchText.isNotEmpty()) {
-                        vaultArchivedSearchText = emptyMap()
+                    if (updated.isBlank() && vaultFilteredMessages != null) {
+                        vaultFilteredMessages = null
                     }
                 },
                 onLoadReaderContent = { item ->

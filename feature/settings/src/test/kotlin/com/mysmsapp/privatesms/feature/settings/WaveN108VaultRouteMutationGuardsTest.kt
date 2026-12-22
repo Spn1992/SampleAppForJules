@@ -526,6 +526,7 @@ class WaveN108VaultRouteMutationGuardsTest {
     fun archivedVaultSearchAndReaderLoadFailures_degradeGracefullyAndShowErrorFeedback() {
         val baseProvider = UiTestTelephonyProvider()
         val sms = baseProvider.seedSms("+919811100202", "Archived confidential body")
+        val otherSms = baseProvider.seedSms("+919822200303", "Secondary archived body")
         val baseDao = db.vaultTrashDao()
         val dao = FaultInjectingVaultTrashDao(baseDao)
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("n108_search_reader"), EphemeralAesGcmKeyWrapper())
@@ -538,7 +539,8 @@ class WaveN108VaultRouteMutationGuardsTest {
             runBlocking {
                 reconciler.reconcileWithProvider()
                 val id = baseDao.findByProviderMessage(MessageProtocol.SMS, sms)!!.messageMetaId
-                stateMachine.lockToVault(listOf(id))
+                val otherId = baseDao.findByProviderMessage(MessageProtocol.SMS, otherSms)!!.messageMetaId
+                stateMachine.lockToVault(listOf(id, otherId))
                 id
             }
 
@@ -710,6 +712,16 @@ private class FaultInjectingVaultTrashDao(
             throw IOException("SQLCIPHER_RAW_SEARCH_ERROR")
         }
         return delegate.getArchivedSmsSearchTextByIds(messageMetaIds)
+    }
+
+    override suspend fun findArchivedSmsIdsMatchingLike(
+        messageMetaIds: List<Long>,
+        likePattern: String,
+    ): List<Long> {
+        if (failSearchTextLoad.get()) {
+            throw IOException("SQLCIPHER_RAW_SEARCH_ERROR")
+        }
+        return delegate.findArchivedSmsIdsMatchingLike(messageMetaIds, likePattern)
     }
 
     override suspend fun getArchivedSms(messageMetaId: Long): ArchivedSmsEnvelopeEntity? {
