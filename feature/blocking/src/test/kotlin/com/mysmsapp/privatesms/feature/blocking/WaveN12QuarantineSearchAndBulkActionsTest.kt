@@ -466,6 +466,8 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                         repository = repository,
                         report1909Dispatcher = { Report1909DispatchResult.Queued },
                         ioDispatcher = dispatcher,
+                        computeDispatcher = dispatcher,
+                        quarantineSearchDebounceMillis = 0L,
                     )
 
                 withTimeout(5_000L) {
@@ -594,6 +596,8 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                         repository = repository,
                         report1909Dispatcher = { Report1909DispatchResult.Queued },
                         ioDispatcher = dispatcher,
+                        computeDispatcher = dispatcher,
+                        quarantineSearchDebounceMillis = 0L,
                     )
                 viewModel = vm
                 vm.selectTab(BlockingTab.QUARANTINED)
