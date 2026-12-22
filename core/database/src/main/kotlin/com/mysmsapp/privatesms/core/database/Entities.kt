@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -138,12 +139,15 @@ data class SingleMessageOverrideEntity(
         Index(value = ["normalizedTemplateHash"]),
         Index(value = ["visibleInAllMessages", "evaluatedAtEpochMs"]),
         Index(value = ["passbookEligible", "phishingFlagged", "messageId"]),
+        Index(value = ["customFolderName", "messageId"]),
+        Index(value = ["winningRuleId", "messageId"]),
     ],
 )
 data class ClassificationAuditEntity(
     @PrimaryKey
     val messageId: String,
     val category: String,
+    @ColumnInfo(collate = ColumnInfo.NOCASE)
     val customFolderName: String?,
     val labelsCsv: String,
     val transactionScore: Double,

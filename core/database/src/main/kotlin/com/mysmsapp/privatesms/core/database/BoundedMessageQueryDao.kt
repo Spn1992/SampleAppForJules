@@ -271,6 +271,27 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<String>
 
+    @Query(GET_AUDIT_MESSAGE_IDS_BY_CUSTOM_FOLDER_NAME_PAGE_SQL)
+    suspend fun getAuditMessageIdsByCustomFolderNamePage(
+        customFolderName: String,
+        afterMessageId: String = "",
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<String>
+
+    @Query(GET_PASSBOOK_SMS_BY_SENDER_ADDRESSES_PAGE_SQL)
+    suspend fun getPassbookSmsBySenderAddressesPage(
+        senderAddresses: List<String>,
+        afterSmsId: String = "",
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<SmsMessageMetaEntity>
+
+    @Query(GET_PROVIDER_BACKED_SMS_BY_NORMALIZED_ADDRESSES_PAGE_SQL)
+    suspend fun getProviderBackedSmsByNormalizedAddressesPage(
+        normalizedAddresses: List<String>,
+        afterMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
     @Query(GET_PASSBOOK_SMS_MATCHING_BODY_PAGE_SQL)
     suspend fun getPassbookSmsMatchingBodyPage(
         likePattern: String,
@@ -718,6 +739,40 @@ $EFFECTIVE_CATEGORY_FILTER_SQL
         WHERE winningRuleId IN (:winningRuleIds)
           AND messageId > :afterMessageId
         ORDER BY messageId ASC
+        LIMIT :limit
+        """
+
+        internal const val GET_AUDIT_MESSAGE_IDS_BY_CUSTOM_FOLDER_NAME_PAGE_SQL =
+            """
+        SELECT messageId
+        FROM classification_audit_records
+        WHERE customFolderName = :customFolderName COLLATE NOCASE
+          AND messageId > :afterMessageId
+        ORDER BY messageId ASC
+        LIMIT :limit
+        """
+
+        internal const val GET_PASSBOOK_SMS_BY_SENDER_ADDRESSES_PAGE_SQL =
+            """
+        SELECT *
+        FROM sms_message_meta
+        WHERE senderAddress IN (:senderAddresses)
+          AND +smsId > :afterSmsId
+        ORDER BY +smsId ASC
+        LIMIT :limit
+        """
+
+        internal const val GET_PROVIDER_BACKED_SMS_BY_NORMALIZED_ADDRESSES_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.protocol = 'SMS'
+          AND m.provider_message_id IS NOT NULL
+          AND m.normalized_address IN (:normalizedAddresses)
+          AND +m.message_meta_id > :afterMessageMetaId
+        ORDER BY +m.message_meta_id ASC
         LIMIT :limit
         """
 
