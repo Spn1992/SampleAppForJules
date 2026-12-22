@@ -25,18 +25,23 @@ enum class PassbookRecurringCadence(
     IRREGULAR("Irregular", R.string.passbook_recurring_cadence_irregular),
     ;
 
+    val isPeriodic: Boolean
+        get() = this != IRREGULAR
+
     fun monthlyEquivalentPaise(cycleAmountPaise: Long): Long =
         when (this) {
-            MONTHLY, IRREGULAR -> cycleAmountPaise
+            MONTHLY -> cycleAmountPaise
             QUARTERLY -> (cycleAmountPaise.toDouble() / 3.0).roundToLong()
             ANNUAL -> (cycleAmountPaise.toDouble() / 12.0).roundToLong()
+            IRREGULAR -> 0L
         }
 
     fun annualizedPaise(cycleAmountPaise: Long): Long =
         when (this) {
-            MONTHLY, IRREGULAR -> cycleAmountPaise * 12L
+            MONTHLY -> cycleAmountPaise * 12L
             QUARTERLY -> cycleAmountPaise * 4L
             ANNUAL -> cycleAmountPaise
+            IRREGULAR -> 0L
         }
 
     companion object {
@@ -189,7 +194,7 @@ object PassbookRecurringCommitmentsEngine {
 
         val sortedAll = sortItems(allItems)
         val visibleItems = sortedAll.take(maxItems.coerceAtLeast(1))
-        val activeItems = sortedAll.filter { it.lifecycleState == PassbookCommitmentLifecycleState.ACTIVE }
+        val activeItems = sortedAll.filter { it.isActiveCommitment }
         val totalMonthly = activeItems.sumOf { it.monthlyEquivalentPaise }
         val totalAnnualized = activeItems.sumOf { it.annualizedPaise }
         val upcomingCount =
@@ -223,7 +228,7 @@ object PassbookRecurringCommitmentsEngine {
                 if (groupItems.isEmpty()) {
                     null
                 } else {
-                    val active = groupItems.filter { it.lifecycleState == PassbookCommitmentLifecycleState.ACTIVE }
+                    val active = groupItems.filter { it.isActiveCommitment }
                     PassbookRecurringCommitmentGroup(
                         kind = kind,
                         items = groupItems,
@@ -463,14 +468,16 @@ object PassbookRecurringCommitmentsEngine {
                     fallbackCadence = fallbackCadence,
                 )
             }
+        val hasPeriodicMultiMonthHistory =
+            distinctMonths.size >= 2 && inferredCadence.isPeriodic
         val hasExtendedRecurringCadence =
             extendedDebitEpochs.isNotEmpty() &&
                 mergedDebitEpochs.size >= 2 &&
-                inferredCadence != PassbookRecurringCadence.IRREGULAR
+                inferredCadence.isPeriodic
         val isRecurring =
             hasAutoPay ||
                 isRecurringCategory ||
-                distinctMonths.size >= 2 ||
+                hasPeriodicMultiMonthHistory ||
                 hasExtendedRecurringCadence ||
                 override != null
         if (!isRecurring) return null
@@ -584,10 +591,11 @@ object PassbookRecurringCommitmentsEngine {
     private fun sortItems(items: List<PassbookRecurringBillItem>): List<PassbookRecurringBillItem> =
         items.sortedWith(
             compareBy<PassbookRecurringBillItem> {
-                when (it.lifecycleState) {
-                    PassbookCommitmentLifecycleState.ACTIVE -> 0
-                    PassbookCommitmentLifecycleState.PAUSED -> 1
-                    PassbookCommitmentLifecycleState.CANCELLED -> 2
+                when {
+                    it.isActiveCommitment -> 0
+                    it.lifecycleState == PassbookCommitmentLifecycleState.ACTIVE -> 1
+                    it.lifecycleState == PassbookCommitmentLifecycleState.PAUSED -> 2
+                    else -> 3
                 }
             }.thenBy {
                 if (it.status == PassbookRecurringBillStatus.UPCOMING) 0 else 1

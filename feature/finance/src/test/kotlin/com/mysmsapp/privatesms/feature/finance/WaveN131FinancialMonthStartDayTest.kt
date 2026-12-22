@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -187,10 +188,11 @@ class WaveN131FinancialMonthStartDayTest {
             assertEquals(5_000_000L, cashflowPoints[YearMonth.of(2026, 11)]?.incomePaise)
             assertEquals(200_000L, cashflowPoints[YearMonth.of(2026, 11)]?.spendPaise)
 
-            // Recurring bill spread: SWIGGY appears in cycle 2026-10 (Nov 20) and cycle 2026-11 (Nov 25) -> 2 cycles
-            assertTrue(
+            // Recurring bill spread: ad-hoc SWIGGY orders 5 days apart (Nov 20 & Nov 25) have IRREGULAR cadence
+            // and are excluded from recurring bills even when they span two custom cycles
+            assertFalse(
                 cycleState.recurringBillsSummary.items.any {
-                    it.merchantKey == "swiggy" && it.amountPaise == 120_000L
+                    it.merchantKey == "swiggy"
                 },
             )
 
