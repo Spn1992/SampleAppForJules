@@ -37,6 +37,7 @@ import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.feature.finance.PassbookScreen
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import com.mysmsapp.privatesms.feature.finance.runIfFinanceLockUnlocked
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -279,6 +280,9 @@ internal fun FinancePassbookSection(
     val isFinancePinConfigured by financeAuthSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val hasFinancePinStorageReadError by financeAuthSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
     val financeThrottledUntilMillis by financeAuthSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
+    val financeUnacknowledgedFailedAttempts by
+        financeAuthSessionManager.unacknowledgedFailedAttempts.collectAsStateWithLifecycle()
+    val financeIntrusionAuditEntries by financeAuthSessionManager.intrusionAuditEntries.collectAsStateWithLifecycle()
     var passbookAuthMode by remember { mutableStateOf<PassbookAuthMode?>(null) }
     var passbookAuthFeedback by remember { mutableStateOf<String?>(null) }
     var passbookPinError by remember { mutableStateOf<String?>(null) }
@@ -385,6 +389,14 @@ internal fun FinancePassbookSection(
             onSetCategoryOverride = passbookViewModel::setCategoryOverride,
             onSetCreditCardConfig = passbookViewModel::setAccountCreditCardConfig,
             onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
+            unacknowledgedIntrusionCount = if (isFinanceUnlocked) financeUnacknowledgedFailedAttempts else 0,
+            intrusionAuditEntries = if (isFinanceUnlocked) financeIntrusionAuditEntries else emptyList(),
+            onDismissIntrusionAlert = {
+                financeAuthSessionManager.runIfFinanceLockUnlocked { acknowledgeIntrusionAlerts() }
+            },
+            onClearIntrusionHistory = {
+                financeAuthSessionManager.runIfFinanceLockUnlocked { clearIntrusionAuditLog() }
+            },
         )
 
         val activeMode = passbookAuthMode

@@ -37,6 +37,7 @@ import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferences
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferencesStore
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
@@ -125,6 +126,8 @@ fun VaultAndRecycleBinStatefulRoute(
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
     val throttledUntilMillis by authSessionManager.throttledUntilMillis.collectAsStateWithLifecycle()
     val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
+    val unacknowledgedFailedAttempts by authSessionManager.unacknowledgedFailedAttempts.collectAsStateWithLifecycle()
+    val intrusionAuditEntries by authSessionManager.intrusionAuditEntries.collectAsStateWithLifecycle()
 
     VaultSessionLifecycleEffects(
         authSessionManager = authSessionManager,
@@ -316,6 +319,14 @@ fun VaultAndRecycleBinStatefulRoute(
                     isUnlocked = { authSessionManager.isUnlocked.value },
                 )
             }
+        },
+        unacknowledgedIntrusionCount = unacknowledgedFailedAttempts,
+        intrusionAuditEntries = intrusionAuditEntries,
+        onDismissIntrusionAlert = {
+            authSessionManager.runIfRealVaultUnlocked { acknowledgeIntrusionAlerts() }
+        },
+        onClearIntrusionHistory = {
+            authSessionManager.runIfRealVaultUnlocked { clearIntrusionAuditLog() }
         },
         modifier = modifier,
     )
@@ -585,6 +596,10 @@ private fun VaultDestinationContent(
     discreetPreferences: DiscreetVaultNotificationPreferences = DiscreetVaultNotificationPreferences(),
     onToggleDiscreetVaultNotifications: (Boolean) -> Unit = {},
     onSaveDiscreetVaultNotificationLabel: (String) -> Unit = {},
+    unacknowledgedIntrusionCount: Int = 0,
+    intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
+    onDismissIntrusionAlert: () -> Unit = {},
+    onClearIntrusionHistory: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -683,6 +698,10 @@ private fun VaultDestinationContent(
                         }
                     feedback.showStatusBanner(statusMsg, AccessibleStatusBannerSeverity.Info)
                 },
+                unacknowledgedIntrusionCount = if (authUi.isVaultUnlocked) unacknowledgedIntrusionCount else 0,
+                intrusionAuditEntries = if (authUi.isVaultUnlocked) intrusionAuditEntries else emptyList(),
+                onDismissIntrusionAlert = onDismissIntrusionAlert,
+                onClearIntrusionHistory = onClearIntrusionHistory,
                 modifier = modifier,
             )
         }
