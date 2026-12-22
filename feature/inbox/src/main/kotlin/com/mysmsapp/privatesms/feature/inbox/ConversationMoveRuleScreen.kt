@@ -59,6 +59,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -364,6 +365,8 @@ class ConversationActionBridge(
     val onFlushDelayedSendOnExit: (() -> Unit)? = null,
     val onDeleteGalleryParts: (suspend (List<ThreadMmsPart>) -> GalleryPartDeleteResult)? = null,
     val onContinueThreadSearch: (() -> Unit)? = null,
+    val onSetQuotedReply: ((QuotedReplyTarget) -> Unit)? = null,
+    val onClearQuotedReply: (() -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -393,6 +396,7 @@ data class ConversationMoveUiState(
     val starredMessageIds: Set<String> = emptySet(),
     val replyDraft: String = "",
     val replySubject: String = "",
+    val activeQuotedReply: QuotedReplyTarget? = null,
     val isSubjectFieldVisible: Boolean = false,
     val smsToMmsThreshold: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold.None,
     val forceSmsForLongDraft: Boolean = false,
@@ -732,6 +736,7 @@ fun ConversationMoveRuleScreen(
     val accessibilityManager = LocalAccessibilityManager.current
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
+    var localQuotedReply by remember(state.threadHeader.rawSender) { mutableStateOf<QuotedReplyTarget?>(null) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localThreadSearchQuery by remember(state.threadHeader.rawSender) { mutableStateOf("") }
     var localThreadSearchMatchIndex by remember(state.threadHeader.rawSender) { mutableStateOf(-1) }
@@ -1132,6 +1137,56 @@ fun ConversationMoveRuleScreen(
             onJumpToMessageFromGallery(messageId)
         } else {
             localGalleryHighlightedMessageId = messageId
+        }
+    }
+    val quoteSenderYouLabel = stringResource(R.string.inbox_quote_sender_you)
+    val quoteAttachmentFallbackLabel = stringResource(R.string.inbox_quote_attachment_fallback)
+    val quoteMessageFallbackLabel = stringResource(R.string.inbox_quote_message_fallback)
+    val effectiveQuotedReply =
+        if (state.actionBridge?.onSetQuotedReply != null) {
+            state.activeQuotedReply
+        } else {
+            state.activeQuotedReply ?: localQuotedReply
+        }
+    val handleStartQuotedReply: (String) -> Unit = { messageId ->
+        val targetItem = state.messages.firstOrNull { it.sms.messageId == messageId }
+        if (targetItem != null) {
+            val isOutbound = state.outboundMetaByMessageId.containsKey(messageId)
+            val hasAttachment = !state.mmsMetaByMessageId[messageId]?.parts.isNullOrEmpty()
+            val rawSender = targetItem.sms.sender.trim()
+            val normalizedKey = ActiveSimProvider.normalizePhoneKey(rawSender)
+            val senderLabel =
+                when {
+                    isOutbound -> quoteSenderYouLabel
+                    state.isGroupMmsThread ->
+                        state.senderDisplayNamesByAddress[rawSender]
+                            ?: state.senderDisplayNamesByAddress[normalizedKey]
+                            ?: rawSender.ifBlank { state.headerDisplayTitle }
+                    else -> state.contactDisplayName?.takeIf { it.isNotBlank() } ?: state.headerDisplayTitle
+                }
+            val quoteTarget =
+                SmsInlineQuoteSupport
+                    .buildQuotedReplyTarget(
+                        item = targetItem,
+                        senderLabel = senderLabel,
+                        hasAttachment = hasAttachment,
+                        attachmentFallbackLabel = quoteAttachmentFallbackLabel,
+                        emptyMessageFallbackLabel = quoteMessageFallbackLabel,
+                    ).copy(isOutbound = isOutbound)
+            val bridgeSetter = state.actionBridge?.onSetQuotedReply
+            if (bridgeSetter != null) {
+                bridgeSetter(quoteTarget)
+            } else {
+                localQuotedReply = quoteTarget
+            }
+        }
+    }
+    val handleDismissQuotedReply: () -> Unit = {
+        val bridgeClear = state.actionBridge?.onClearQuotedReply
+        if (bridgeClear != null) {
+            bridgeClear()
+        } else {
+            localQuotedReply = null
         }
     }
     val handleDismissSheet: () -> Unit = {
@@ -1839,6 +1894,11 @@ fun ConversationMoveRuleScreen(
     val currentHandleBubbleUrlClick by rememberUpdatedState(handleBubbleUrlClick)
     val currentHandleBubblePhoneClick by rememberUpdatedState(handleBubblePhoneClick)
     val currentHandleBubbleEmailClick by rememberUpdatedState(handleBubbleEmailClick)
+    val currentHandleStartQuotedReply by rememberUpdatedState(handleStartQuotedReply)
+    val currentHandleJumpToMessage by rememberUpdatedState(handleJumpToMessageFromGallery)
+    val currentMessages by rememberUpdatedState(state.messages)
+    val currentMmsMetaByMessageId by rememberUpdatedState(state.mmsMetaByMessageId)
+    val currentQuoteAttachmentFallback by rememberUpdatedState(quoteAttachmentFallbackLabel)
     val rowCallbacks =
         remember(context) {
             ConversationRowCallbacks(
@@ -1851,6 +1911,17 @@ fun ConversationMoveRuleScreen(
                 },
                 onLongPressMessage = { id -> currentOnLongPressMessage(id) },
                 onToggleSelectionAction = { id -> currentHandleToggleSelection(id) },
+                onReplyMessage = { id -> currentHandleStartQuotedReply(id) },
+                onJumpToQuotedMessage = { id -> currentHandleJumpToMessage(id) },
+                resolveQuotedOriginalMessageId = { currentId, quotedText ->
+                    SmsInlineQuoteSupport.findQuotedOriginalMessageId(
+                        quotedText = quotedText,
+                        currentMessageId = currentId,
+                        messages = currentMessages,
+                        mmsMetaByMessageId = currentMmsMetaByMessageId,
+                        attachmentFallbackLabels = setOf(currentQuoteAttachmentFallback),
+                    )
+                },
                 onCopyOtp = { otpCode ->
                     copyTextToClipboard(
                         context = context,
@@ -2502,6 +2573,7 @@ fun ConversationMoveRuleScreen(
                                             searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
                                             chatFontScale = localChatFontScale,
                                             chatBubblePalette = chatBubblePalette,
+                                            swipeToReplyEnabled = !effectiveMultiSelectActive,
                                             callbacks = rowCallbacks,
                                         )
                                     }
@@ -2552,6 +2624,10 @@ fun ConversationMoveRuleScreen(
                 val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
                 MessageActionBar(
                     isStarred = isSelectedStarred,
+                    onReplyClick = {
+                        handleStartQuotedReply(selectedItem.sms.messageId)
+                        onDismissSheet()
+                    },
                     onCopyClick = {
                         val isOtp = MessageLabel.OTP in selectedItem.decision.labels
                         copyTextToClipboard(
@@ -2757,6 +2833,8 @@ fun ConversationMoveRuleScreen(
                 smsToMmsThreshold = state.smsToMmsThreshold,
                 forceSmsForLongDraft = state.forceSmsForLongDraft,
                 onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
+                quotedReplyTarget = effectiveQuotedReply,
+                onDismissQuotedReply = handleDismissQuotedReply,
             )
         }
 
@@ -3428,6 +3506,9 @@ private data class ConversationRowCallbacks(
     val onSelectMessage: (String) -> Unit,
     val onLongPressMessage: (String) -> Unit,
     val onToggleSelectionAction: (String) -> Unit,
+    val onReplyMessage: (String) -> Unit = {},
+    val onJumpToQuotedMessage: (String) -> Unit = {},
+    val resolveQuotedOriginalMessageId: (String, String) -> String? = { _, _ -> null },
     val onCopyOtp: (String) -> Unit,
     val onRetryFailedMessage: (String) -> Unit,
     val onRetryFailedMessageWithSim: (String, Int) -> Unit = { _, _ -> },
@@ -4367,17 +4448,32 @@ private fun Modifier.messageSelectionSemantics(
     isSelected: Boolean,
     selectActionLabel: String,
     onToggleSelectionAction: (() -> Unit)?,
+    replyActionLabel: String? = null,
+    onReplyAction: (() -> Unit)? = null,
 ): Modifier =
     semantics {
         selected = isSelected
-        onToggleSelectionAction?.let { toggle ->
-            customActions =
-                listOf(
-                    CustomAccessibilityAction(label = selectActionLabel) {
-                        toggle()
-                        true
-                    },
-                )
+        val actions =
+            buildList {
+                onToggleSelectionAction?.let { toggle ->
+                    add(
+                        CustomAccessibilityAction(label = selectActionLabel) {
+                            toggle()
+                            true
+                        },
+                    )
+                }
+                if (replyActionLabel != null && onReplyAction != null) {
+                    add(
+                        CustomAccessibilityAction(label = replyActionLabel) {
+                            onReplyAction()
+                            true
+                        },
+                    )
+                }
+            }
+        if (actions.isNotEmpty()) {
+            customActions = actions
         }
     }
 
@@ -4395,6 +4491,7 @@ private fun IncomingSmsBubble(
     isHighlighted: Boolean,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
+    swipeToReplyEnabled: Boolean = true,
     callbacks: ConversationRowCallbacks,
 ) {
     val item = entry.item
@@ -4405,6 +4502,7 @@ private fun IncomingSmsBubble(
     val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
     val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
     val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
+    val onReplyAction = remember(messageId, callbacks) { { callbacks.onReplyMessage(messageId) } }
     val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
     val onPhoneClick = remember(isOtpMessage, callbacks) { { phone: String -> callbacks.onPhoneClick(phone, isOtpMessage) } }
     val onEmailClick = remember(isOtpMessage, callbacks) { { email: String -> callbacks.onEmailClick(email, isOtpMessage) } }
@@ -4471,114 +4569,144 @@ private fun IncomingSmsBubble(
             stringResource(
                 if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message,
             )
-        Surface(
-            color = bgColor,
-            shape = shape,
-            border = borderStroke,
-            modifier =
-                Modifier
-                    .widthIn(max = 288.dp)
-                    .messageSelectionSemantics(
-                        isSelected = isSelected,
-                        selectActionLabel = selectActionLabel,
-                        onToggleSelectionAction = onToggleSelectionAction,
-                    ).combinedClickable(
-                        role = Role.Button,
-                        onClick = onClick,
-                        onLongClick = onLongClick,
-                    ).testTag("sms_bubble_${item.sms.messageId}"),
+        val replyActionLabel = stringResource(R.string.inbox_a11y_reply_message)
+        SwipeToReplyBubbleContainer(
+            messageId = messageId,
+            isOutbound = false,
+            enabled = swipeToReplyEnabled,
+            onSwipeReply = onReplyAction,
         ) {
-            Column(
+            Surface(
+                color = bgColor,
+                shape = shape,
+                border = borderStroke,
                 modifier =
                     Modifier
-                        .then(if (hasMmsParts) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .widthIn(max = 288.dp)
+                        .messageSelectionSemantics(
+                            isSelected = isSelected,
+                            selectActionLabel = selectActionLabel,
+                            onToggleSelectionAction = onToggleSelectionAction,
+                            replyActionLabel = replyActionLabel,
+                            onReplyAction = onReplyAction,
+                        ).combinedClickable(
+                            role = Role.Button,
+                            onClick = onClick,
+                            onLongClick = onLongClick,
+                        ).testTag("sms_bubble_${item.sms.messageId}"),
             ) {
-                if (hasMmsParts && mmsMeta != null) {
-                    MmsPartsBlock(
-                        mmsMeta = mmsMeta,
-                        isOutbound = false,
-                        callbacks = callbacks,
-                    )
-                }
-
-                val mmsSubject = mmsMeta?.subject?.trim()?.takeIf { it.isNotEmpty() }
-                val displayBody =
-                    remember(item.sms.body, mmsSubject) {
-                        stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
+                Column(
+                    modifier =
+                        Modifier
+                            .then(if (hasMmsParts) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (hasMmsParts && mmsMeta != null) {
+                        MmsPartsBlock(
+                            mmsMeta = mmsMeta,
+                            isOutbound = false,
+                            callbacks = callbacks,
+                        )
                     }
-                if (mmsSubject != null) {
-                    val baseSubjectStyle = MaterialTheme.typography.titleSmall
-                    Text(
-                        text = mmsSubject,
-                        style =
-                            baseSubjectStyle.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = baseSubjectStyle.fontSize * chatFontScale,
-                                lineHeight = 20.sp * chatFontScale,
-                            ),
-                        color = textColor,
-                        modifier = Modifier.testTag("mms_bubble_subject_${item.sms.messageId}"),
-                    )
-                }
 
-                if (displayBody.isNotBlank()) {
-                    val annotatedBody =
-                        remember(
-                            displayBody,
-                            searchQuery,
-                            colors.primary,
-                            colors.tertiaryContainer,
-                            colors.onTertiaryContainer,
-                            onUrlClick,
-                            callbacks,
-                        ) {
-                            buildMessageBodyAnnotatedString(
-                                body = displayBody,
-                                searchQuery = searchQuery,
-                                highlightColors =
-                                    MessageBodyHighlightColors(
-                                        linkColor = colors.primary,
-                                        searchHighlightBackground = colors.tertiaryContainer,
-                                        searchHighlightContent = colors.onTertiaryContainer,
-                                    ),
-                                callbacks =
-                                    MessageLinkCallbacks(
-                                        onUrlClick = onUrlClick,
-                                        onPhoneClick = onPhoneClick,
-                                        onEmailClick = onEmailClick,
-                                    ),
-                            )
+                    val mmsSubject = mmsMeta?.subject?.trim()?.takeIf { it.isNotEmpty() }
+                    val displayBody =
+                        remember(item.sms.body, mmsSubject) {
+                            stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
                         }
-                    val baseBodyStyle = MaterialTheme.typography.bodyLarge
-                    Text(
-                        text = annotatedBody,
-                        style =
-                            baseBodyStyle.copy(
-                                fontSize = baseBodyStyle.fontSize * chatFontScale,
-                                lineHeight = 23.sp * chatFontScale,
-                            ),
-                        color = textColor,
+                    val parsedQuote =
+                        remember(displayBody) {
+                            SmsInlineQuoteSupport.parseInlineQuotedMessage(displayBody)
+                        }
+                    val bodyTextToRender = parsedQuote?.replyBody ?: displayBody
+                    if (parsedQuote != null) {
+                        val originalMessageId =
+                            callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
+                        QuotedMessageCard(
+                            messageId = messageId,
+                            quotedText = parsedQuote.quotedText,
+                            isOutbound = false,
+                            contentColor = textColor,
+                            chatFontScale = chatFontScale,
+                            onJumpToOriginal =
+                                originalMessageId?.let { targetId ->
+                                    { callbacks.onJumpToQuotedMessage(targetId) }
+                                },
+                        )
+                    }
+                    if (mmsSubject != null) {
+                        val baseSubjectStyle = MaterialTheme.typography.titleSmall
+                        Text(
+                            text = mmsSubject,
+                            style =
+                                baseSubjectStyle.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = baseSubjectStyle.fontSize * chatFontScale,
+                                    lineHeight = 20.sp * chatFontScale,
+                                ),
+                            color = textColor,
+                            modifier = Modifier.testTag("mms_bubble_subject_${item.sms.messageId}"),
+                        )
+                    }
+
+                    if (bodyTextToRender.isNotBlank()) {
+                        val annotatedBody =
+                            remember(
+                                bodyTextToRender,
+                                searchQuery,
+                                colors.primary,
+                                colors.tertiaryContainer,
+                                colors.onTertiaryContainer,
+                                onUrlClick,
+                                callbacks,
+                            ) {
+                                buildMessageBodyAnnotatedString(
+                                    body = bodyTextToRender,
+                                    searchQuery = searchQuery,
+                                    highlightColors =
+                                        MessageBodyHighlightColors(
+                                            linkColor = colors.primary,
+                                            searchHighlightBackground = colors.tertiaryContainer,
+                                            searchHighlightContent = colors.onTertiaryContainer,
+                                        ),
+                                    callbacks =
+                                        MessageLinkCallbacks(
+                                            onUrlClick = onUrlClick,
+                                            onPhoneClick = onPhoneClick,
+                                            onEmailClick = onEmailClick,
+                                        ),
+                                )
+                            }
+                        val baseBodyStyle = MaterialTheme.typography.bodyLarge
+                        Text(
+                            text = annotatedBody,
+                            style =
+                                baseBodyStyle.copy(
+                                    fontSize = baseBodyStyle.fontSize * chatFontScale,
+                                    lineHeight = 23.sp * chatFontScale,
+                                ),
+                            color = textColor,
+                        )
+                    }
+
+                    IncomingBubbleFooter(
+                        item = item,
+                        isHighlighted = isHighlighted,
+                        isStarred = isStarred,
+                        isOtpMessage = isOtpMessage,
+                        extractedOtpCode = extractedOtpCode,
+                        otpCopied = otpCopied,
+                        metaColor = metaColor,
+                        onCopyOtpClick = { code ->
+                            otpCopied = true
+                            callbacks.onCopyOtp(code)
+                        },
+                        simLabel = incomingSimLabel,
+                        bubbleContainerColor = bgColor,
+                        resolvedSimColors = resolvedSimColors,
                     )
                 }
-
-                IncomingBubbleFooter(
-                    item = item,
-                    isHighlighted = isHighlighted,
-                    isStarred = isStarred,
-                    isOtpMessage = isOtpMessage,
-                    extractedOtpCode = extractedOtpCode,
-                    otpCopied = otpCopied,
-                    metaColor = metaColor,
-                    onCopyOtpClick = { code ->
-                        otpCopied = true
-                        callbacks.onCopyOtp(code)
-                    },
-                    simLabel = incomingSimLabel,
-                    bubbleContainerColor = bgColor,
-                    resolvedSimColors = resolvedSimColors,
-                )
             }
         }
         BubbleReactionsSection(
@@ -4590,6 +4718,7 @@ private fun IncomingSmsBubble(
     }
 }
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 private fun OutboundSmsBubble(
     entry: ConversationMessageEntry,
@@ -4603,6 +4732,7 @@ private fun OutboundSmsBubble(
     isHighlighted: Boolean = false,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
+    swipeToReplyEnabled: Boolean = true,
     callbacks: ConversationRowCallbacks,
 ) {
     val item = entry.item
@@ -4613,6 +4743,7 @@ private fun OutboundSmsBubble(
     val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
     val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
     val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
+    val onReplyAction = remember(messageId, callbacks) { { callbacks.onReplyMessage(messageId) } }
     val onRetryClick = remember(meta.providerUri, callbacks) { { callbacks.onRetryFailedMessage(meta.providerUri) } }
     val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
     val onPhoneClick = remember(isOtpMessage, callbacks) { { phone: String -> callbacks.onPhoneClick(phone, isOtpMessage) } }
@@ -4640,118 +4771,143 @@ private fun OutboundSmsBubble(
         stringResource(
             if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message,
         )
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.CenterEnd,
+    val replyActionLabel = stringResource(R.string.inbox_a11y_reply_message)
+    SwipeToReplyBubbleContainer(
+        messageId = messageId,
+        isOutbound = true,
+        enabled = swipeToReplyEnabled,
+        onSwipeReply = onReplyAction,
     ) {
-        Surface(
-            color = bgColor,
-            shape = shape,
-            border = borderStroke,
-            modifier =
-                Modifier
-                    .widthIn(max = if (isFailed) 296.dp else 288.dp)
-                    .semantics {
-                        selected = isSelected
-                        customActions =
-                            listOf(
-                                CustomAccessibilityAction(label = selectActionLabel) {
-                                    onToggleSelectionAction()
-                                    true
-                                },
-                            )
-                    }.combinedClickable(
-                        role = Role.Button,
-                        onClick = onClick,
-                        onLongClick = onLongClick,
-                    ).testTag("outbound_sms_bubble_${item.sms.messageId}"),
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.CenterEnd,
         ) {
-            val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
-            Column(
-                modifier = columnWidthModifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Surface(
+                color = bgColor,
+                shape = shape,
+                border = borderStroke,
+                modifier =
+                    Modifier
+                        .widthIn(max = if (isFailed) 296.dp else 288.dp)
+                        .messageSelectionSemantics(
+                            isSelected = isSelected,
+                            selectActionLabel = selectActionLabel,
+                            onToggleSelectionAction = onToggleSelectionAction,
+                            replyActionLabel = replyActionLabel,
+                            onReplyAction = onReplyAction,
+                        ).combinedClickable(
+                            role = Role.Button,
+                            onClick = onClick,
+                            onLongClick = onLongClick,
+                        ).testTag("outbound_sms_bubble_${item.sms.messageId}"),
             ) {
-                if (hasMmsParts) {
-                    MmsPartsBlock(
-                        mmsMeta = mmsMeta,
-                        isOutbound = true,
-                        callbacks = callbacks,
-                    )
-                }
-
-                val mmsSubject = mmsMeta?.subject?.trim()?.takeIf { it.isNotEmpty() }
-                val displayBody =
-                    remember(item.sms.body, mmsSubject) {
-                        stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
+                val hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty()
+                Column(
+                    modifier = columnWidthModifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (hasMmsParts) {
+                        MmsPartsBlock(
+                            mmsMeta = mmsMeta,
+                            isOutbound = true,
+                            callbacks = callbacks,
+                        )
                     }
-                if (mmsSubject != null) {
-                    val baseSubjectStyle = MaterialTheme.typography.titleSmall
-                    Text(
-                        text = mmsSubject,
-                        style =
-                            baseSubjectStyle.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = baseSubjectStyle.fontSize * chatFontScale,
-                                lineHeight = 20.sp * chatFontScale,
-                            ),
-                        color = bodyColor,
-                        modifier = Modifier.testTag("mms_bubble_subject_${item.sms.messageId}"),
-                    )
-                }
 
-                if (displayBody.isNotBlank()) {
-                    val annotatedBody =
-                        remember(
-                            displayBody,
-                            searchQuery,
-                            bodyColor,
-                            colors.tertiaryContainer,
-                            colors.onTertiaryContainer,
-                            onUrlClick,
-                            callbacks,
-                        ) {
-                            buildMessageBodyAnnotatedString(
-                                body = displayBody,
-                                searchQuery = searchQuery,
-                                highlightColors =
-                                    MessageBodyHighlightColors(
-                                        linkColor = bodyColor,
-                                        searchHighlightBackground = colors.tertiaryContainer,
-                                        searchHighlightContent = colors.onTertiaryContainer,
-                                    ),
-                                callbacks =
-                                    MessageLinkCallbacks(
-                                        onUrlClick = onUrlClick,
-                                        onPhoneClick = onPhoneClick,
-                                        onEmailClick = onEmailClick,
-                                    ),
-                            )
+                    val mmsSubject = mmsMeta?.subject?.trim()?.takeIf { it.isNotEmpty() }
+                    val displayBody =
+                        remember(item.sms.body, mmsSubject) {
+                            stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
                         }
-                    val baseBodyStyle = MaterialTheme.typography.bodyLarge
-                    Text(
-                        text = annotatedBody,
-                        style =
-                            baseBodyStyle.copy(
-                                fontSize = baseBodyStyle.fontSize * chatFontScale,
-                                lineHeight = 23.sp * chatFontScale,
-                            ),
-                        color = bodyColor,
+                    val parsedQuote =
+                        remember(displayBody) {
+                            SmsInlineQuoteSupport.parseInlineQuotedMessage(displayBody)
+                        }
+                    val bodyTextToRender = parsedQuote?.replyBody ?: displayBody
+                    if (parsedQuote != null) {
+                        val originalMessageId =
+                            callbacks.resolveQuotedOriginalMessageId(messageId, parsedQuote.quotedText)
+                        QuotedMessageCard(
+                            messageId = messageId,
+                            quotedText = parsedQuote.quotedText,
+                            isOutbound = true,
+                            contentColor = bodyColor,
+                            chatFontScale = chatFontScale,
+                            onJumpToOriginal =
+                                originalMessageId?.let { targetId ->
+                                    { callbacks.onJumpToQuotedMessage(targetId) }
+                                },
+                        )
+                    }
+                    if (mmsSubject != null) {
+                        val baseSubjectStyle = MaterialTheme.typography.titleSmall
+                        Text(
+                            text = mmsSubject,
+                            style =
+                                baseSubjectStyle.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = baseSubjectStyle.fontSize * chatFontScale,
+                                    lineHeight = 20.sp * chatFontScale,
+                                ),
+                            color = bodyColor,
+                            modifier = Modifier.testTag("mms_bubble_subject_${item.sms.messageId}"),
+                        )
+                    }
+
+                    if (bodyTextToRender.isNotBlank()) {
+                        val annotatedBody =
+                            remember(
+                                bodyTextToRender,
+                                searchQuery,
+                                bodyColor,
+                                colors.tertiaryContainer,
+                                colors.onTertiaryContainer,
+                                onUrlClick,
+                                callbacks,
+                            ) {
+                                buildMessageBodyAnnotatedString(
+                                    body = bodyTextToRender,
+                                    searchQuery = searchQuery,
+                                    highlightColors =
+                                        MessageBodyHighlightColors(
+                                            linkColor = bodyColor,
+                                            searchHighlightBackground = colors.tertiaryContainer,
+                                            searchHighlightContent = colors.onTertiaryContainer,
+                                        ),
+                                    callbacks =
+                                        MessageLinkCallbacks(
+                                            onUrlClick = onUrlClick,
+                                            onPhoneClick = onPhoneClick,
+                                            onEmailClick = onEmailClick,
+                                        ),
+                                )
+                            }
+                        val baseBodyStyle = MaterialTheme.typography.bodyLarge
+                        Text(
+                            text = annotatedBody,
+                            style =
+                                baseBodyStyle.copy(
+                                    fontSize = baseBodyStyle.fontSize * chatFontScale,
+                                    lineHeight = 23.sp * chatFontScale,
+                                ),
+                            color = bodyColor,
+                        )
+                    }
+
+                    OutboundBubbleStatusFooter(
+                        isFailed = isFailed,
+                        item = item,
+                        meta = meta,
+                        mmsMeta = mmsMeta,
+                        isStarred = isStarred,
+                        metaColor = metaColor,
+                        bgColor = bgColor,
+                        resolvedSimColors = resolvedSimColors,
+                        availableSims = availableSims,
+                        callbacks = callbacks,
+                        onRetryClick = onRetryClick,
                     )
                 }
-
-                OutboundBubbleStatusFooter(
-                    isFailed = isFailed,
-                    item = item,
-                    meta = meta,
-                    mmsMeta = mmsMeta,
-                    isStarred = isStarred,
-                    metaColor = metaColor,
-                    bgColor = bgColor,
-                    resolvedSimColors = resolvedSimColors,
-                    availableSims = availableSims,
-                    callbacks = callbacks,
-                    onRetryClick = onRetryClick,
-                )
             }
         }
     }
@@ -5497,6 +5653,7 @@ private fun ConversationMessageSelectionSlot(
     searchQuery: String,
     chatFontScale: Float,
     chatBubblePalette: ResolvedChatBubblePalette?,
+    swipeToReplyEnabled: Boolean = true,
     callbacks: ConversationRowCallbacks,
 ) {
     val messageId = entry.item.sms.messageId
@@ -5516,6 +5673,7 @@ private fun ConversationMessageSelectionSlot(
         searchQuery = searchQuery,
         chatFontScale = chatFontScale,
         chatBubblePalette = chatBubblePalette,
+        swipeToReplyEnabled = swipeToReplyEnabled,
         callbacks = callbacks,
     )
 }
@@ -5534,6 +5692,7 @@ private fun ConversationMessageListItem(
     searchQuery: String,
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
+    swipeToReplyEnabled: Boolean = true,
     callbacks: ConversationRowCallbacks,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -5555,6 +5714,7 @@ private fun ConversationMessageListItem(
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
+                swipeToReplyEnabled = swipeToReplyEnabled,
                 callbacks = callbacks,
             )
         } else {
@@ -5570,6 +5730,7 @@ private fun ConversationMessageListItem(
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
+                swipeToReplyEnabled = swipeToReplyEnabled,
                 callbacks = callbacks,
             )
         }
@@ -5630,6 +5791,7 @@ private fun ConversationReplyAttachButton(
 @Composable
 private fun MessageActionBar(
     isStarred: Boolean,
+    onReplyClick: (() -> Unit)? = null,
     onCopyClick: () -> Unit,
     onForwardClick: () -> Unit,
     onStarClick: () -> Unit,
@@ -5655,15 +5817,25 @@ private fun MessageActionBar(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                maxItemsInEachRow = 4,
             ) {
+                if (onReplyClick != null) {
+                    MessageActionButton(
+                        icon = Icons.AutoMirrored.Outlined.Reply,
+                        label = stringResource(R.string.inbox_action_bar_reply),
+                        tint = colors.onSurfaceVariant,
+                        testTag = "message_action_reply",
+                        onClick = onReplyClick,
+                        modifier = Modifier.widthIn(min = 54.dp),
+                    )
+                }
                 MessageActionButton(
                     icon = Icons.Outlined.ContentCopy,
                     label = stringResource(R.string.inbox_action_bar_copy),
@@ -5784,19 +5956,18 @@ private fun rememberReplyBarStatus(
     simpleCharactersEnabled: Boolean = false,
     hasSubject: Boolean = false,
     isLongSmsAutoMms: Boolean = false,
+    quotedReplyTarget: QuotedReplyTarget? = null,
 ): ReplyBarStatusDisplay {
     val isMmsMode = isGroupMmsThread || pendingAttachments.isNotEmpty() || hasSubject || isLongSmsAutoMms
-    val signedDraft =
-        remember(draft, activeSignature) {
-            SmsSignatureResolver.applySignatureToBody(body = draft, activeSignature = activeSignature)
-        }
     val effectiveDraft =
-        remember(signedDraft, simpleCharactersEnabled, isMmsMode) {
-            if (simpleCharactersEnabled && !isMmsMode) {
-                SmsSimpleCharacterTransliterator.transliterate(signedDraft)
-            } else {
-                signedDraft
-            }
+        remember(draft, quotedReplyTarget, activeSignature, simpleCharactersEnabled, isMmsMode) {
+            SmsInlineQuoteSupport.composeOutboundReplyBody(
+                draft = draft,
+                quotedReplyTarget = quotedReplyTarget,
+                activeSignature = activeSignature,
+                simpleCharactersEnabled = simpleCharactersEnabled,
+                isMms = isMmsMode,
+            )
         }
     val segmentMetrics = remember(effectiveDraft) { SmsSegmentCounter.calculate(effectiveDraft) }
     val segmentWarningLevel = remember(segmentMetrics) { resolveSmsSegmentWarningLevel(segmentMetrics) }
@@ -6001,14 +6172,18 @@ private fun ConversationSimpleCharactersChip(
     isMms: Boolean,
     simpleCharactersEnabled: Boolean,
     onToggleSimpleCharacters: ((Boolean) -> Unit)?,
+    quotedReplyTarget: QuotedReplyTarget? = null,
 ) {
     if (isMms || onToggleSimpleCharacters == null) return
     val hasConvertibleChars =
-        remember(draft, activeSignature) {
+        remember(draft, quotedReplyTarget, activeSignature) {
             val combined =
-                SmsSignatureResolver.applySignatureToBody(
-                    body = draft,
+                SmsInlineQuoteSupport.composeOutboundReplyBody(
+                    draft = draft,
+                    quotedReplyTarget = quotedReplyTarget,
                     activeSignature = activeSignature,
+                    simpleCharactersEnabled = false,
+                    isMms = false,
                 )
             SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combined)
         }
@@ -6168,6 +6343,8 @@ private fun ConversationReplyBar(
     smsToMmsThreshold: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold.None,
     forceSmsForLongDraft: Boolean = false,
     onForceSmsForLongDraft: (() -> Unit)? = null,
+    quotedReplyTarget: QuotedReplyTarget? = null,
+    onDismissQuotedReply: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var showQuickReplyStrip by remember(threadKey) { mutableStateOf(false) }
@@ -6182,17 +6359,15 @@ private fun ConversationReplyBar(
     val collectedDraftState = replyDraftStateFlow?.collectAsStateWithLifecycle()?.value
     val subject = collectedDraftState?.subject ?: fallbackSubject
     val hasSubject = normalizeMmsSubjectForSend(subject) != null
-    val signedDraftForThreshold =
-        remember(draft, activeSignature) {
-            SmsSignatureResolver.applySignatureToBody(body = draft, activeSignature = activeSignature)
-        }
     val smsCandidateForThreshold =
-        remember(signedDraftForThreshold, simpleCharactersEnabled) {
-            if (simpleCharactersEnabled) {
-                SmsSimpleCharacterTransliterator.transliterate(signedDraftForThreshold)
-            } else {
-                signedDraftForThreshold
-            }
+        remember(draft, quotedReplyTarget, activeSignature, simpleCharactersEnabled) {
+            SmsInlineQuoteSupport.composeOutboundReplyBody(
+                draft = draft,
+                quotedReplyTarget = quotedReplyTarget,
+                activeSignature = activeSignature,
+                simpleCharactersEnabled = simpleCharactersEnabled,
+                isMms = false,
+            )
         }
     val isLongSmsAutoMms =
         !isGroupMmsThread &&
@@ -6231,6 +6406,7 @@ private fun ConversationReplyBar(
             simpleCharactersEnabled = simpleCharactersEnabled,
             hasSubject = hasSubject,
             isLongSmsAutoMms = isLongSmsAutoMms,
+            quotedReplyTarget = quotedReplyTarget,
         )
 
     Surface(
@@ -6303,6 +6479,7 @@ private fun ConversationReplyBar(
                     isMms = isMms,
                     simpleCharactersEnabled = simpleCharactersEnabled,
                     onToggleSimpleCharacters = onToggleSimpleCharacters,
+                    quotedReplyTarget = quotedReplyTarget,
                 )
 
                 if (isLongSmsAutoMms) {
@@ -6330,6 +6507,8 @@ private fun ConversationReplyBar(
                     onSelectTemplate = applySuggestedText,
                     contextualSmartReplies = visibleSmartReplies,
                     onSelectSmartReply = applySuggestedText,
+                    quotedReplyTarget = quotedReplyTarget,
+                    onDismissQuotedReply = onDismissQuotedReply,
                 )
 
                 // Middle Strip: Removable draft attachment thumbnails / file chips
