@@ -183,7 +183,6 @@ import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -3006,19 +3005,14 @@ class MainActivity : FragmentActivity() {
         if (threads.isEmpty()) return
         val repo = scopedInboxRepository.get()
         val now = System.currentTimeMillis()
-        val savedStatusBySender =
-            contactsResolver.resolveSavedContactStatus(threads.map { it.senderAddress })
         val anchorMessages =
-            threads.map { thread ->
-                IncomingSms(
-                    messageId = "thread_anchor:${thread.threadKey}",
-                    sender = thread.senderAddress,
-                    body = thread.snippet,
-                    timestampEpochMs = thread.timestampEpochMs,
-                    formattedTime = thread.formattedTimestamp,
-                    isSavedContact = savedStatusBySender[thread.senderAddress] == true,
-                )
-            }
+            resolveInboxMoveAnchorMessages(
+                threads = threads,
+                scope = scope,
+                contactsResolver = contactsResolver,
+                scopedInboxRepository = repo,
+            )
+        if (anchorMessages.isEmpty()) return
         repo.applyMoveDecisions(
             anchorMessages = anchorMessages,
             targetCategory = destination,
