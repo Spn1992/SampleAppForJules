@@ -38,6 +38,55 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
 
+    @Query(SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL)
+    suspend fun searchProviderBackedSubstringForThreadIdPage(
+        likePattern: String,
+        threadId: Long,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
+    @Query(SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_ADDRESS_PAGE_SQL)
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedSubstringForAddressPage(
+        likePattern: String,
+        rawAddress: String? = null,
+        normalizedAddress: String? = null,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedSubstringForThreadPage(
+        likePattern: String,
+        threadId: Long,
+        rawAddress: String? = null,
+        normalizedAddress: String? = null,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity> =
+        if (threadId > 0L) {
+            searchProviderBackedSubstringForThreadIdPage(
+                likePattern = likePattern,
+                threadId = threadId,
+                cursorTimestampMillis = cursorTimestampMillis,
+                cursorMessageMetaId = cursorMessageMetaId,
+                limit = limit,
+            )
+        } else {
+            searchProviderBackedSubstringForAddressPage(
+                likePattern = likePattern,
+                rawAddress = rawAddress,
+                normalizedAddress = normalizedAddress,
+                cursorTimestampMillis = cursorTimestampMillis,
+                cursorMessageMetaId = cursorMessageMetaId,
+                limit = limit,
+            )
+        }
+
     @Query(HAS_PROVIDER_BACKED_OLDER_THAN_FOR_THREAD_ID_SQL)
     suspend fun hasProviderBackedMessageOlderThanForThreadId(
         threadId: Long,
@@ -311,6 +360,22 @@ interface BoundedMessageQueryDao {
         private const val SQLITE_IN_CHUNK_SIZE = 500
         val EMPTY_SUB_ID_SENTINEL: List<Int> = listOf(-1)
 
+        fun buildEscapedLikePattern(rawQuery: String): String {
+            val sb = StringBuilder(rawQuery.length + 8)
+            sb.append('%')
+            for (ch in rawQuery) {
+                when (ch) {
+                    '\\', '%', '_' -> {
+                        sb.append('\\')
+                        sb.append(ch)
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            sb.append('%')
+            return sb.toString()
+        }
+
         internal const val GET_PROVIDER_BACKED_BY_PROTOCOL_AND_PROVIDER_IDS_SQL =
             """
         SELECT * FROM message_meta
@@ -374,6 +439,49 @@ interface BoundedMessageQueryDao {
                   )
               )
         )
+        """
+
+        internal const val SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL =
+            """
+        SELECT m.*
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.thread_id = :threadId
+          AND m.storage_state = 'PROVIDER_BACKED'
+          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis < :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
+          )
+        ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
+
+        internal const val SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_ADDRESS_PAGE_SQL =
+            """
+        SELECT m.*
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND (
+              (:rawAddress IS NOT NULL AND m.address = :rawAddress COLLATE NOCASE)
+              OR (
+                  :normalizedAddress IS NOT NULL
+                  AND (
+                      m.address = :normalizedAddress COLLATE NOCASE
+                      OR REPLACE(REPLACE(REPLACE(REPLACE(TRIM(m.address), ' ', ''), '-', ''), '(', ''), ')', '') = :normalizedAddress COLLATE NOCASE
+                  )
+              )
+          )
+          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis < :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
+          )
+        ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
         """
 
         internal const val SEARCH_PROVIDER_BACKED_FTS_FOR_THREAD_PAGE_SQL =

@@ -45,6 +45,7 @@ import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.clearSampledLocalImageCache
+import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -64,9 +65,11 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
+import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
 import com.mysmsapp.privatesms.core.telephony.ThreadMessageCursor
@@ -209,6 +212,10 @@ class LiveConversationViewModel(
             updateRecurrenceRule: Boolean,
         ) -> ScheduledMessageWithParts?
     )? = null,
+    private val baselineHydrationVerifiedProvider: (() -> Boolean)? = null,
+    private val threadSearchIndexedPageLimit: Int = BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT,
+    private val threadSearchMaxIndexedPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_INDEXED_PAGES,
+    private val threadSearchMaxTelephonyPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_TELEPHONY_SCAN_PAGES,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -297,6 +304,10 @@ class LiveConversationViewModel(
     )
 
     private var nextThreadSearchScanCursor: ThreadMessageCursor? = null
+    private var nextIndexedThreadSearchScanCursor: IndexedThreadSearchCursor? = null
+    private val reconcilerWatermarkStore: TelephonySyncWatermarkStore? by lazy {
+        appContext?.let { SharedPreferencesReconcilerWatermarkStore(it) }
+    }
     private val sendDelayCoordinator =
         SendDelayCountdownCoordinator(
             scope = viewModelScope,
@@ -709,6 +720,7 @@ class LiveConversationViewModel(
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
         nextThreadSearchScanCursor = null
+        nextIndexedThreadSearchScanCursor = null
         lastThreadSignature = null
         hasCapturedInitialUnread = false
         initialFirstUnreadMessageId = null
@@ -3159,6 +3171,7 @@ class LiveConversationViewModel(
                 current
             } else {
                 nextThreadSearchScanCursor = null
+                nextIndexedThreadSearchScanCursor = null
                 current.copy(
                     isThreadSearchOpen = true,
                     threadSearchQuery = "",
@@ -3175,6 +3188,7 @@ class LiveConversationViewModel(
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
         nextThreadSearchScanCursor = null
+        nextIndexedThreadSearchScanCursor = null
         _uiState.update { current ->
             if (!current.isThreadSearchOpen && current.threadSearchQuery.isEmpty() && !current.isSearchingThreadHistory) {
                 current
@@ -3197,6 +3211,7 @@ class LiveConversationViewModel(
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
         nextThreadSearchScanCursor = null
+        nextIndexedThreadSearchScanCursor = null
         val trimmed = query.trim()
         val shouldSearchHistory = trimmed.isNotEmpty() && (boundedMessageQueryDao != null || hasMoreOlderMessages)
 
@@ -3245,6 +3260,10 @@ class LiveConversationViewModel(
                         oldestLoadedCursor = loadedThreadRecords.firstOrNull()?.toCursor(),
                         hasMoreOlderMessages = hasMoreOlderMessages,
                         pageSize = initialPageSize,
+                        isBaselineHydrationVerified = isBaselineHydrationVerified(),
+                        indexedPageLimit = threadSearchIndexedPageLimit,
+                        maxIndexedPages = threadSearchMaxIndexedPages,
+                        maxTelephonyScanPages = threadSearchMaxTelephonyPages,
                     )
                 val searchResult =
                     withContext(ioDispatcher) {
@@ -3256,6 +3275,7 @@ class LiveConversationViewModel(
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
                 nextThreadSearchScanCursor = searchResult.nextTelephonyScanCursor
+                nextIndexedThreadSearchScanCursor = searchResult.nextIndexedScanCursor
                 val targetId = applyFullHistorySearchResult(query = query, searchResult = searchResult)
                 if (targetId != null && !hasLoadedRecordWithId(loadedThreadRecords, targetId)) {
                     ensureSearchMatchLoaded(targetMessageId = targetId, expectedGeneration = expectedGeneration)
@@ -3293,12 +3313,23 @@ class LiveConversationViewModel(
         return activeMatchToLoad
     }
 
+    private fun isBaselineHydrationVerified(): Boolean {
+        baselineHydrationVerifiedProvider?.let { return it() }
+        val sorterState = backgroundInboxSorter?.sortingState?.value
+        if (sorterState != null && sorterState !is InboxSortingState.UpToDate) {
+            return false
+        }
+        return reconcilerWatermarkStore?.hasCompletedBaselineHydration() == true
+    }
+
     fun continueThreadSearchHistory() {
         val currentState = _uiState.value
         val query = currentState.threadSearchQuery
         val trimmed = query.trim()
-        val startCursor = nextThreadSearchScanCursor
-        if (!currentState.isThreadSearchOpen || trimmed.isEmpty() || startCursor == null) return
+        val telephonyCursor = nextThreadSearchScanCursor
+        val indexedCursor = nextIndexedThreadSearchScanCursor
+        val hasContinuationCursor = telephonyCursor != null || indexedCursor != null
+        if (!currentState.isThreadSearchOpen || trimmed.isEmpty() || !hasContinuationCursor) return
 
         val expectedGeneration = bindGeneration.get()
         threadSearchJob?.cancel()
@@ -3310,11 +3341,16 @@ class LiveConversationViewModel(
                 query = trimmed,
                 inMemoryMessages = emptyList(),
                 oldestLoadedCursor = loadedThreadRecords.firstOrNull()?.toCursor(),
-                hasMoreOlderMessages = true,
+                hasMoreOlderMessages = telephonyCursor != null,
                 pageSize = initialPageSize,
-                telephonyStartCursor = startCursor,
+                telephonyStartCursor = telephonyCursor,
+                indexedStartCursor = indexedCursor,
                 includeInMemory = false,
-                includeFts = false,
+                includeIndexed = indexedCursor != null,
+                isBaselineHydrationVerified = if (telephonyCursor != null) false else isBaselineHydrationVerified(),
+                indexedPageLimit = threadSearchIndexedPageLimit,
+                maxIndexedPages = threadSearchMaxIndexedPages,
+                maxTelephonyScanPages = threadSearchMaxTelephonyPages,
             )
         threadSearchJob =
             viewModelScope.launch {
@@ -3328,6 +3364,7 @@ class LiveConversationViewModel(
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
                 nextThreadSearchScanCursor = continuedResult.nextTelephonyScanCursor
+                nextIndexedThreadSearchScanCursor = continuedResult.nextIndexedScanCursor
                 applyContinuedThreadSearchResult(query = query, continuedResult = continuedResult)
             }
     }
