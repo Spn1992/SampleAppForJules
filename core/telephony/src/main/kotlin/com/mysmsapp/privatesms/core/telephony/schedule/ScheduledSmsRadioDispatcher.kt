@@ -1829,23 +1829,6 @@ class ScheduledSmsRadioDispatcher(
         syncDirectBootTrigger(nextUuid, nextEpochMillis, true, nowEpochMillis)
     }
 
-    suspend fun recomputeAggregateMessageState(
-        scheduleUuid: String,
-        nowEpochMillis: Long = System.currentTimeMillis(),
-    ): ScheduledMessageState? =
-        withContext(ioDispatcher) {
-            val canonicalUuid =
-                runCatching {
-                    UUID.fromString(scheduleUuid).toString().lowercase()
-                }.getOrNull() ?: return@withContext null
-            withMessageDispatchLock(canonicalUuid) {
-                recomputeAggregateMessageStateLocked(
-                    canonicalUuid = canonicalUuid,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            }
-        }
-
     private suspend fun recomputeAggregateMessageStateLocked(
         canonicalUuid: String,
         nowEpochMillis: Long,

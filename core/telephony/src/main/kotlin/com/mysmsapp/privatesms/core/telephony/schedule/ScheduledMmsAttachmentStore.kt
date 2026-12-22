@@ -177,11 +177,6 @@ class ScheduledMmsAttachmentStore
                 attachmentCrypto.clearSubdirectory(TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME)
             }.getOrDefault(false)
 
-        fun stagedAttachmentExists(entity: ScheduledMessageAttachmentEntity): Boolean =
-            runCatching {
-                attachmentCrypto.ciphertextAttachmentExists(entity.relativeFilePath)
-            }.getOrDefault(false)
-
         private fun ScheduledMessageAttachmentEntity.toEncryptedMetadata(): EncryptedAttachmentMetadata =
             EncryptedAttachmentMetadata(
                 relativeFilePath = relativeFilePath,
