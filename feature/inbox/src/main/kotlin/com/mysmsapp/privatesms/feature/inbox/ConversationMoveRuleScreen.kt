@@ -4748,22 +4748,13 @@ private fun IncomingSmsBubble(
                     )
                     val defaultCalendarEventTitle = stringResource(R.string.inbox_calendar_event_default_title)
                     val entityActionChips =
-                        remember(
-                            displayBody,
-                            item.sms.timestampEpochMs,
-                            isOtpMessage,
-                            suppressEntityActionChips,
-                            defaultCalendarEventTitle,
-                        ) {
-                            ConversationDateAddressExtractor.extract(
-                                body = displayBody,
-                                messageTimestampEpochMs = item.sms.timestampEpochMs,
-                                isOtpMessage = isOtpMessage,
-                                isSpamThread = suppressEntityActionChips,
-                                hasPhishingBanner = suppressEntityActionChips,
-                                defaultEventTitle = defaultCalendarEventTitle,
-                            )
-                        }
+                        rememberEntityActionChipCandidates(
+                            body = displayBody,
+                            messageTimestampEpochMs = item.sms.timestampEpochMs,
+                            isOtpMessage = isOtpMessage,
+                            suppressEntityActionChips = suppressEntityActionChips,
+                            defaultEventTitle = defaultCalendarEventTitle,
+                        )
                     if (!entityActionChips.isEmpty) {
                         MessageEntityActionChipsRow(
                             messageId = messageId,
@@ -4979,22 +4970,13 @@ private fun OutboundSmsBubble(
                     )
                     val defaultCalendarEventTitle = stringResource(R.string.inbox_calendar_event_default_title)
                     val entityActionChips =
-                        remember(
-                            displayBody,
-                            item.sms.timestampEpochMs,
-                            isOtpMessage,
-                            suppressEntityActionChips,
-                            defaultCalendarEventTitle,
-                        ) {
-                            ConversationDateAddressExtractor.extract(
-                                body = displayBody,
-                                messageTimestampEpochMs = item.sms.timestampEpochMs,
-                                isOtpMessage = isOtpMessage,
-                                isSpamThread = suppressEntityActionChips,
-                                hasPhishingBanner = suppressEntityActionChips,
-                                defaultEventTitle = defaultCalendarEventTitle,
-                            )
-                        }
+                        rememberEntityActionChipCandidates(
+                            body = displayBody,
+                            messageTimestampEpochMs = item.sms.timestampEpochMs,
+                            isOtpMessage = isOtpMessage,
+                            suppressEntityActionChips = suppressEntityActionChips,
+                            defaultEventTitle = defaultCalendarEventTitle,
+                        )
                     if (!entityActionChips.isEmpty) {
                         MessageEntityActionChipsRow(
                             messageId = messageId,
@@ -5014,6 +4996,67 @@ private fun OutboundSmsBubble(
         alignEnd = true,
         onReactionClick = onReactionClick,
     )
+}
+
+@Composable
+private fun rememberEntityActionChipCandidates(
+    body: String,
+    messageTimestampEpochMs: Long,
+    isOtpMessage: Boolean,
+    suppressEntityActionChips: Boolean,
+    defaultEventTitle: String,
+): MessageActionChipCandidates {
+    val zoneId = ZoneId.systemDefault()
+    val cachedOrBypassed =
+        remember(
+            body,
+            messageTimestampEpochMs,
+            isOtpMessage,
+            suppressEntityActionChips,
+            defaultEventTitle,
+            zoneId,
+        ) {
+            ConversationDateAddressExtractor.lookupCached(
+                body = body,
+                messageTimestampEpochMs = messageTimestampEpochMs,
+                isOtpMessage = isOtpMessage,
+                isSpamThread = suppressEntityActionChips,
+                hasPhishingBanner = suppressEntityActionChips,
+                defaultEventTitle = defaultEventTitle,
+                zoneId = zoneId,
+            )
+        }
+    val candidates by produceState(
+        initialValue = cachedOrBypassed ?: MessageActionChipCandidates(),
+        keys =
+            arrayOf(
+                body,
+                messageTimestampEpochMs,
+                isOtpMessage,
+                suppressEntityActionChips,
+                defaultEventTitle,
+                zoneId,
+            ),
+    ) {
+        if (cachedOrBypassed != null) {
+            value = cachedOrBypassed
+            return@produceState
+        }
+        value = MessageActionChipCandidates()
+        value =
+            withContext(Dispatchers.Default) {
+                ConversationDateAddressExtractor.extract(
+                    body = body,
+                    messageTimestampEpochMs = messageTimestampEpochMs,
+                    isOtpMessage = isOtpMessage,
+                    isSpamThread = suppressEntityActionChips,
+                    hasPhishingBanner = suppressEntityActionChips,
+                    defaultEventTitle = defaultEventTitle,
+                    zoneId = zoneId,
+                )
+            }
+    }
+    return candidates
 }
 
 @Composable

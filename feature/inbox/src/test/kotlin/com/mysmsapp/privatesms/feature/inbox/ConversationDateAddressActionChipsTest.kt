@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.app.Application
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -32,9 +35,11 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -44,6 +49,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
@@ -73,6 +79,11 @@ class ConversationDateAddressActionChipsTest {
             .of(2026, 1, 10, 10, 0)
             .toInstant(ZoneOffset.UTC)
             .toEpochMilli()
+
+    @Before
+    fun clearExtractorCache() {
+        ConversationDateAddressExtractor.clearCacheForTesting()
+    }
 
     @Test
     fun `extracts explicit alpha ISO and relative date-time candidates`() {
@@ -187,6 +198,7 @@ class ConversationDateAddressActionChipsTest {
             )
         setConversationContent(messages = listOf(incomingMessage))
 
+        waitForTag("add_to_calendar_chip_m-cal-map")
         val calChip = composeRule.onNodeWithTag("add_to_calendar_chip_m-cal-map")
         calChip.assertIsDisplayed()
         calChip.assertHeightIsAtLeast(48.dp)
@@ -198,6 +210,7 @@ class ConversationDateAddressActionChipsTest {
         assertEquals(Intent.ACTION_INSERT, startedCalendarIntent.action)
         assertEquals(CalendarContract.Events.CONTENT_URI, startedCalendarIntent.data)
 
+        waitForTag("open_in_maps_chip_m-cal-map")
         val mapsChip = composeRule.onNodeWithTag("open_in_maps_chip_m-cal-map")
         mapsChip.assertIsDisplayed()
         mapsChip.assertHeightIsAtLeast(48.dp)
@@ -234,6 +247,7 @@ class ConversationDateAddressActionChipsTest {
                 ),
         )
 
+        waitForTag("open_in_maps_chip_m-out-map")
         val outboundMapsChip = composeRule.onNodeWithTag("open_in_maps_chip_m-out-map")
         outboundMapsChip.assertIsDisplayed()
         outboundMapsChip.assertHeightIsAtLeast(48.dp)
@@ -270,10 +284,214 @@ class ConversationDateAddressActionChipsTest {
             )
         setConversationContent(messages = listOf(otpMessage, phishingMessage), isSpamThread = true)
 
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("add_to_calendar_chip_m-otp").assertDoesNotExist()
         composeRule.onNodeWithTag("open_in_maps_chip_m-otp").assertDoesNotExist()
         composeRule.onNodeWithTag("add_to_calendar_chip_m-phish").assertDoesNotExist()
         composeRule.onNodeWithTag("open_in_maps_chip_m-phish").assertDoesNotExist()
+    }
+
+    @Test
+    fun `LRU cache returns warm hits and isolates entries by timezone title timestamp and suppression`() {
+        val body = "Meet at 42 MG Road, Bengaluru 560001 on 14 Jan at 3:30 PM"
+        val utc = ZoneOffset.UTC
+        val ist = ZoneId.of("Asia/Kolkata")
+
+        assertNull(lookupCached(body = body, defaultTitle = "Default title", zoneId = utc))
+
+        val extractedUtc =
+            ConversationDateAddressExtractor.extract(
+                body = body,
+                messageTimestampEpochMs = anchorMillis,
+                isOtpMessage = false,
+                isSpamThread = false,
+                hasPhishingBanner = false,
+                defaultEventTitle = "Default title",
+                zoneId = utc,
+            )
+        assertEquals(extractedUtc, lookupCached(body = body, defaultTitle = "Default title", zoneId = utc))
+
+        assertNull(lookupCached(body = body, defaultTitle = "Default title", zoneId = ist))
+        assertNull(lookupCached(body = body, defaultTitle = "Localized title", zoneId = utc))
+        assertNull(
+            lookupCached(
+                body = body,
+                timestampEpochMs = anchorMillis + 86_400_000L,
+                defaultTitle = "Default title",
+                zoneId = utc,
+            ),
+        )
+
+        val extractedIst =
+            ConversationDateAddressExtractor.extract(
+                body = body,
+                messageTimestampEpochMs = anchorMillis,
+                isOtpMessage = false,
+                isSpamThread = false,
+                hasPhishingBanner = false,
+                defaultEventTitle = "Default title",
+                zoneId = ist,
+            )
+        assertNotEquals(
+            extractedUtc.calendarEvent?.startEpochMillis,
+            extractedIst.calendarEvent?.startEpochMillis,
+        )
+
+        val suppressedCached = lookupCached(body = body, isOtp = true, defaultTitle = "Default title", zoneId = utc)
+        assertNotNull(suppressedCached)
+        assertTrue(suppressedCached!!.isEmpty)
+    }
+
+    private fun lookupCached(
+        body: String,
+        timestampEpochMs: Long = anchorMillis,
+        isOtp: Boolean = false,
+        defaultTitle: String = "Message event",
+        zoneId: ZoneId = ZoneOffset.UTC,
+    ): MessageActionChipCandidates? =
+        ConversationDateAddressExtractor.lookupCached(
+            body = body,
+            messageTimestampEpochMs = timestampEpochMs,
+            isOtpMessage = isOtp,
+            isSpamThread = false,
+            hasPhishingBanner = false,
+            defaultEventTitle = defaultTitle,
+            zoneId = zoneId,
+        )
+
+    @Test
+    fun `digit-free fast path matches empty extraction across casual chat relative dates and street nouns`() {
+        val digitFreeSamples =
+            listOf(
+                "",
+                "   ",
+                "Hey, are we still on for lunch today?",
+                "Let's catch up tomorrow or next Friday evening!",
+                "Turn left on Baker Street near Main Road Plaza",
+                "Visit https://example.com/calendar or email hello@example.org",
+            )
+        for (sample in digitFreeSamples) {
+            val cached =
+                ConversationDateAddressExtractor.lookupCached(
+                    body = sample,
+                    messageTimestampEpochMs = anchorMillis,
+                    isOtpMessage = false,
+                    isSpamThread = false,
+                    hasPhishingBanner = false,
+                    zoneId = ZoneOffset.UTC,
+                )
+            assertNotNull("Digit-free sample should bypass synchronously: $sample", cached)
+            assertTrue("Digit-free sample should yield empty candidates: $sample", cached!!.isEmpty)
+
+            val extracted = extractUtc(sample)
+            assertEquals(cached, extracted)
+        }
+    }
+
+    @Test
+    fun `async produceState renders chips from cold cache and populates cache for scroll re-entry`() {
+        val body = "Team sync at 42   MG   Road, Bengaluru 560001 on 14 Jan at 3:30 PM"
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val defaultTitle = appContext.getString(R.string.inbox_calendar_event_default_title)
+        val systemZone = ZoneId.systemDefault()
+
+        assertNull(
+            ConversationDateAddressExtractor.lookupCached(
+                body = body,
+                messageTimestampEpochMs = anchorMillis,
+                isOtpMessage = false,
+                isSpamThread = false,
+                hasPhishingBanner = false,
+                defaultEventTitle = defaultTitle,
+                zoneId = systemZone,
+            ),
+        )
+
+        val incomingMessage =
+            sampleEvaluatedMessage(
+                id = "m-async-cold",
+                sender = "+919820144510",
+                body = body,
+            )
+        setConversationContent(messages = listOf(incomingMessage))
+
+        waitForTag("add_to_calendar_chip_m-async-cold")
+        waitForTag("open_in_maps_chip_m-async-cold")
+        composeRule.onNodeWithTag("add_to_calendar_chip_m-async-cold").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_in_maps_chip_m-async-cold").assertIsDisplayed()
+
+        val warmed =
+            ConversationDateAddressExtractor.lookupCached(
+                body = body,
+                messageTimestampEpochMs = anchorMillis,
+                isOtpMessage = false,
+                isSpamThread = false,
+                hasPhishingBanner = false,
+                defaultEventTitle = defaultTitle,
+                zoneId = systemZone,
+            )
+        assertNotNull(warmed)
+        assertNotNull(warmed?.calendarEvent)
+        assertEquals("42 MG Road, Bengaluru 560001", warmed?.streetAddress?.query)
+    }
+
+    @Test
+    fun `benchmark warm cached lookup is faster than cold regex extraction across conversation batch`() {
+        val batch =
+            List(60) { index ->
+                when (index % 3) {
+                    0 -> "Hey! Are we still on for coffee tomorrow after standup? #$index".replace("#$index", "soon")
+                    1 -> "Meet at ${100 + index} MG   Road, Bengaluru 560001 on 14 Jan at 3:30 PM"
+                    else -> "Dentist appointment 2026-01-${(index % 20) + 10} 15:30 near ${10 + index} Baker Street"
+                }
+            }
+        val iterations = 40
+
+        // Warm up JIT before measuring
+        batch.forEach { extractUtc(it) }
+
+        val coldResults = mutableListOf<MessageActionChipCandidates>()
+        val coldStartNanos = System.nanoTime()
+        repeat(iterations) { iteration ->
+            ConversationDateAddressExtractor.clearCacheForTesting()
+            batch.forEach { body ->
+                val result = extractUtc(body)
+                if (iteration == 0) coldResults.add(result)
+            }
+        }
+        val coldElapsedNanos = System.nanoTime() - coldStartNanos
+
+        // Cache is now warm from the final cold iteration; measure synchronous scroll re-entry lookups
+        val warmResults = mutableListOf<MessageActionChipCandidates>()
+        val warmStartNanos = System.nanoTime()
+        repeat(iterations) { iteration ->
+            batch.forEach { body ->
+                val cached =
+                    ConversationDateAddressExtractor.lookupCached(
+                        body = body,
+                        messageTimestampEpochMs = anchorMillis,
+                        isOtpMessage = false,
+                        isSpamThread = false,
+                        hasPhishingBanner = false,
+                        zoneId = ZoneOffset.UTC,
+                    )
+                assertNotNull(cached)
+                if (iteration == 0) warmResults.add(cached!!)
+            }
+        }
+        val warmElapsedNanos = System.nanoTime() - warmStartNanos
+
+        assertEquals(coldResults, warmResults)
+        assertTrue(
+            "Expected warm cached lookups (${warmElapsedNanos}ns) to be faster than cold extraction (${coldElapsedNanos}ns)",
+            warmElapsedNanos < coldElapsedNanos,
+        )
+    }
+
+    private fun waitForTag(tag: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun extractUtc(
