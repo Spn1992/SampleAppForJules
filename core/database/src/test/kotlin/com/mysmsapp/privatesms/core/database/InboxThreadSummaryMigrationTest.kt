@@ -421,4 +421,207 @@ class InboxThreadSummaryMigrationTest {
                 context.deleteDatabase(v23DbName)
             }
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_35_36 adds nullable has_outbound_message without data loss and queries outbound-participated senders`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v35DbName = "migration_v35_to_v36_test.db"
+            context.deleteDatabase(v35DbName)
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+
+            fun createV35Database() {
+                context.deleteDatabase(v35DbName)
+                val helper =
+                    factory.create(
+                        SupportSQLiteOpenHelper.Configuration
+                            .builder(context)
+                            .name(v35DbName)
+                            .callback(
+                                object : SupportSQLiteOpenHelper.Callback(35) {
+                                    override fun onCreate(db: SupportSQLiteDatabase) {
+                                        DatabaseMigrations.allMigrations
+                                            .filter { it.endVersion <= 35 }
+                                            .forEach { it.migrate(db) }
+                                        db.execSQL(
+                                            """
+                                            INSERT INTO `inbox_thread_summaries` (
+                                                `thread_key`, `thread_id`, `latest_message_row_id`, `latest_message_is_mms`,
+                                                `sender_address`, `snippet`, `timestamp_epoch_ms`, `latest_message_is_read`,
+                                                `sub_id`, `mms_download_state`, `unread_count`, `is_otp`,
+                                                `has_autopay_notice`, `category`, `updated_at_epoch_ms`,
+                                                `custom_folder_name`, `latest_message_is_outbound`
+                                            ) VALUES
+                                                ('thread:legacy-outbound', 351, 901, 0, '+919820144201', 'Legacy sent msg', 1765600000000, 1, 1, 'NOT_APPLICABLE', 0, 0, 0, 'PERSONAL', 1765600000000, NULL, 1),
+                                                ('thread:legacy-inbound', 352, 902, 0, '+919820144202', 'Legacy inbound msg', 1765600001000, 0, 1, 'NOT_APPLICABLE', 1, 0, 0, 'PERSONAL', 1765600001000, NULL, 0),
+                                                ('thread:legacy-unknown', 353, 903, 0, '+919820144203', 'Legacy unknown dir', 1765600002000, 1, 1, 'NOT_APPLICABLE', 0, 0, 0, 'PERSONAL', 1765600002000, NULL, NULL)
+                                            """.trimIndent(),
+                                        )
+                                    }
+
+                                    override fun onUpgrade(
+                                        db: SupportSQLiteDatabase,
+                                        oldVersion: Int,
+                                        newVersion: Int,
+                                    ) = Unit
+                                },
+                            ).build(),
+                    )
+                helper.writableDatabase.close()
+                helper.close()
+            }
+
+            // Verify idempotency: running MIGRATION_35_36 twice on a v35 DB succeeds cleanly
+            createV35Database()
+            val idempotencyHelper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v35DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(35) {
+                                override fun onCreate(db: SupportSQLiteDatabase) = Unit
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            idempotencyHelper.writableDatabase.use { db ->
+                DatabaseMigrations.MIGRATION_35_36.migrate(db)
+                DatabaseMigrations.MIGRATION_35_36.migrate(db)
+            }
+            idempotencyHelper.close()
+
+            createV35Database()
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v35DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val summaryDao = migratedDb.inboxThreadSummaryDao()
+                val legacyByKey = summaryDao.getAll().associateBy { it.threadKey }
+                assertEquals(3, legacyByKey.size)
+                assertNull(legacyByKey["thread:legacy-outbound"]?.hasOutboundMessage)
+                assertEquals(true, legacyByKey["thread:legacy-outbound"]?.latestMessageIsOutbound)
+                assertNull(legacyByKey["thread:legacy-inbound"]?.hasOutboundMessage)
+                assertEquals(false, legacyByKey["thread:legacy-inbound"]?.latestMessageIsOutbound)
+                assertNull(legacyByKey["thread:legacy-unknown"]?.hasOutboundMessage)
+                assertNull(legacyByKey["thread:legacy-unknown"]?.latestMessageIsOutbound)
+
+                // Pre-v36 fallback treats latest_message_is_outbound = 1 as outbound participation immediately
+                assertEquals(
+                    setOf("+919820144201"),
+                    summaryDao.getOutboundParticipatedSenderAddresses().toSet(),
+                )
+                assertEquals(
+                    setOf("+919820144201"),
+                    summaryDao.observeOutboundParticipatedSenderAddresses().first().toSet(),
+                )
+
+                summaryDao.upsertAll(
+                    listOf(
+                        InboxThreadSummaryEntity(
+                            threadKey = "thread:replied-then-inbound",
+                            threadId = 354L,
+                            latestMessageRowId = 904L,
+                            latestMessageIsMms = false,
+                            senderAddress = "+919820144204",
+                            snippet = "Recipient replied",
+                            timestampEpochMs = 1_765_600_003_000L,
+                            latestMessageIsRead = false,
+                            subId = 1,
+                            mmsDownloadState = "NOT_APPLICABLE",
+                            unreadCount = 1,
+                            isOtp = false,
+                            hasAutoPayNotice = false,
+                            category = SmsCategory.PERSONAL.name,
+                            updatedAtEpochMs = 1_765_600_003_000L,
+                            latestMessageIsOutbound = false,
+                            hasOutboundMessage = true,
+                        ),
+                        InboxThreadSummaryEntity(
+                            threadKey = "thread:inbound-only",
+                            threadId = 355L,
+                            latestMessageRowId = 905L,
+                            latestMessageIsMms = false,
+                            senderAddress = "+919820144205",
+                            snippet = "Unsolicited inbound",
+                            timestampEpochMs = 1_765_600_004_000L,
+                            latestMessageIsRead = false,
+                            subId = 1,
+                            mmsDownloadState = "NOT_APPLICABLE",
+                            unreadCount = 1,
+                            isOtp = false,
+                            hasAutoPayNotice = false,
+                            category = SmsCategory.PERSONAL.name,
+                            updatedAtEpochMs = 1_765_600_004_000L,
+                            latestMessageIsOutbound = false,
+                            hasOutboundMessage = false,
+                        ),
+                        InboxThreadSummaryEntity(
+                            threadKey = "thread:blank-outbound",
+                            threadId = 356L,
+                            latestMessageRowId = 906L,
+                            latestMessageIsMms = false,
+                            senderAddress = "   ",
+                            snippet = "Blank sender",
+                            timestampEpochMs = 1_765_600_005_000L,
+                            latestMessageIsRead = true,
+                            subId = 1,
+                            mmsDownloadState = "NOT_APPLICABLE",
+                            unreadCount = 0,
+                            isOtp = false,
+                            hasAutoPayNotice = false,
+                            category = SmsCategory.PERSONAL.name,
+                            updatedAtEpochMs = 1_765_600_005_000L,
+                            latestMessageIsOutbound = true,
+                            hasOutboundMessage = true,
+                        ),
+                    ),
+                )
+            } finally {
+                migratedDb.close()
+            }
+
+            val reopenedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v35DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val summaryDao = reopenedDb.inboxThreadSummaryDao()
+                val byKey = summaryDao.getAll().associateBy { it.threadKey }
+                assertNull(byKey["thread:legacy-outbound"]?.hasOutboundMessage)
+                assertEquals(true, byKey["thread:replied-then-inbound"]?.hasOutboundMessage)
+                assertEquals(false, byKey["thread:replied-then-inbound"]?.latestMessageIsOutbound)
+                assertEquals(false, byKey["thread:inbound-only"]?.hasOutboundMessage)
+
+                val expectedOutboundSenders = setOf("+919820144201", "+919820144204")
+                assertEquals(
+                    expectedOutboundSenders,
+                    summaryDao.getOutboundParticipatedSenderAddresses().toSet(),
+                )
+                assertEquals(
+                    expectedOutboundSenders,
+                    summaryDao.observeOutboundParticipatedSenderAddresses().first().toSet(),
+                )
+            } finally {
+                reopenedDb.close()
+                context.deleteDatabase(v35DbName)
+            }
+        }
 }

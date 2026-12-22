@@ -2307,6 +2307,30 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v35 to v36: adds nullable `has_outbound_message` to
+     * `inbox_thread_summaries` so unknown-sender quarantine preserves threads where the user
+     * previously sent an outbound SMS or MMS. Legacy rows default to `NULL` and fall back to
+     * `latest_message_is_outbound` until the next provider sync populates them.
+     */
+    val MIGRATION_35_36: Migration =
+        object : Migration(35, 36) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`inbox_thread_summaries`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("has_outbound_message" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `inbox_thread_summaries` ADD COLUMN `has_outbound_message` INTEGER")
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2343,6 +2367,7 @@ object DatabaseMigrations {
             MIGRATION_32_33,
             MIGRATION_33_34,
             MIGRATION_34_35,
+            MIGRATION_35_36,
         )
 }
 
@@ -2385,7 +2410,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 35,
+    version = 36,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

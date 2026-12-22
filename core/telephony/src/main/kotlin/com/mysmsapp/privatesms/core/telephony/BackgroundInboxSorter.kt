@@ -1796,6 +1796,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         currentMeta: SummarySnapshotMeta,
         resolvedBySender: Map<String, ContactSummary?>,
     ): Boolean {
+        if (input.isLatestMessageOutbound == true || input.hasOutboundMessage == true) {
+            return false
+        }
         if (input.latestMessageId in currentMeta.restoredOverrideMessageIds) {
             return false
         }
@@ -2765,6 +2768,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val threadId: Long,
         val latestMessageId: String,
         val isLatestMessageOutbound: Boolean? = null,
+        val hasOutboundMessage: Boolean? = null,
         val rawSender: String,
         val snippet: String,
         val isMms: Boolean,
@@ -2795,6 +2799,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         private var unreadCount: Int = 0
         private var otpDetected: Boolean = false
         private var hasAutoPay: Boolean = false
+        private var hasOutboundMessage: Boolean? = null
         var cachedContact: CachedThreadContact? = null
 
         fun currentUnreadCount(): Int = unreadCount
@@ -2827,6 +2832,12 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             unreadCount = entity.unreadCount.coerceAtLeast(0)
             otpDetected = entity.isOtp
             hasAutoPay = entity.hasAutoPayNotice
+            hasOutboundMessage =
+                if (entity.hasOutboundMessage == true || entity.latestMessageIsOutbound == true) {
+                    true
+                } else {
+                    entity.hasOutboundMessage
+                }
         }
 
         fun updateLatestDecision(decision: ClassificationDecision) {
@@ -2870,6 +2881,13 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             ) {
                 hasAutoPay = true
             }
+            if (!msg.isDraft) {
+                if (msg.isOutbound == true) {
+                    hasOutboundMessage = true
+                } else if (hasOutboundMessage == null && msg.isOutbound == false) {
+                    hasOutboundMessage = false
+                }
+            }
             if (currentLatest == null ||
                 isSameMessageInPlace ||
                 msg.timestampEpochMs > currentLatest.timestampEpochMs ||
@@ -2905,6 +2923,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 category = resolvedCategory.name,
                 updatedAtEpochMs = nowMs,
                 latestMessageIsOutbound = latest.isOutbound,
+                hasOutboundMessage = hasOutboundMessage,
             )
         }
 
@@ -2964,6 +2983,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 threadId = latest.threadId,
                 latestMessageId = if (latest.isMms) "mms:${latest.rowId}" else "sms:${latest.rowId}",
                 isLatestMessageOutbound = latest.isOutbound,
+                hasOutboundMessage = hasOutboundMessage,
                 rawSender = rawSender,
                 snippet = latest.snippet,
                 isMms = latest.isMms,
