@@ -119,7 +119,7 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         composeRule.onNodeWithTag("restore_or_backup_before_switching_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Selecting a locked vaulted thread must still prompt biometric unlock
+        // While locked, VAULT_OWNED rows are excluded from hiddenThreads and neutral auth gate handles unlock
         val vaultMeta =
             kotlinx.coroutines.runBlocking {
                 dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
@@ -127,12 +127,13 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
         val vaultRowTag = "offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}"
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule
-                .onAllNodesWithTag(vaultRowTag)
+                .onAllNodesWithTag("offboarding_vault_auth_gate")
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(vaultRowTag).performClick()
+        assertEquals(0, composeRule.onAllNodesWithTag(vaultRowTag).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("offboarding_unlock_biometric_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(1, fakeBiometric.invocationCount)
         assertFalse(pickerLaunched)

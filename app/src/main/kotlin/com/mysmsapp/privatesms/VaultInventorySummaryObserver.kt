@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,18 +26,32 @@ internal data class VaultBannerSummaryCounts(
     val vaultMessageCount: Int = 0,
     val recycleBinMessageCount: Int = 0,
     val vaultConversationCount: Int = 0,
+    val vaultMmsPhotoCount: Int = 0,
+    val nonVaultRecycleBinMessageCount: Int = recycleBinMessageCount,
 ) {
     fun toVaultTrashInventory(isVaultBiometricLocked: Boolean): VaultTrashInventory =
-        VaultTrashInventory(
-            vaultConversationCount = vaultConversationCount,
-            vaultMessageCount = vaultMessageCount,
-            vaultMmsPhotoCount = 0,
-            isVaultBiometricLocked = isVaultBiometricLocked,
-            recycleBinMessageCount = recycleBinMessageCount,
+        toVaultTrashInventory(
+            vaultSessionMode =
+                if (isVaultBiometricLocked) {
+                    VaultSessionMode.LOCKED
+                } else {
+                    VaultSessionMode.UNLOCKED_REAL
+                },
+        )
+
+    fun toVaultTrashInventory(vaultSessionMode: VaultSessionMode): VaultTrashInventory {
+        val isRealUnlocked = vaultSessionMode == VaultSessionMode.UNLOCKED_REAL
+        return VaultTrashInventory(
+            vaultConversationCount = if (isRealUnlocked) vaultConversationCount else 0,
+            vaultMessageCount = if (isRealUnlocked) vaultMessageCount else 0,
+            vaultMmsPhotoCount = if (isRealUnlocked) vaultMmsPhotoCount else 0,
+            isVaultBiometricLocked = !isRealUnlocked,
+            recycleBinMessageCount = if (isRealUnlocked) recycleBinMessageCount else nonVaultRecycleBinMessageCount,
             recycleBinMmsCount = 0,
             recycleBinLeadItemTitle = null,
             hiddenThreads = emptyList(),
         )
+    }
 }
 
 private const val MESSAGE_META_TABLE = "message_meta"
@@ -47,7 +62,19 @@ private val VAULT_BANNER_SUMMARY_SQL =
     SELECT
         COALESCE(SUM(CASE WHEN storage_state = '${MessageStorageState.VAULT_OWNED.name}' THEN 1 ELSE 0 END), 0),
         COALESCE(SUM(CASE WHEN storage_state = '${MessageStorageState.TRASH_OWNED.name}' THEN 1 ELSE 0 END), 0),
-        COUNT(DISTINCT CASE WHEN storage_state = '${MessageStorageState.VAULT_OWNED.name}' THEN thread_id END)
+        COUNT(DISTINCT CASE WHEN storage_state = '${MessageStorageState.VAULT_OWNED.name}' THEN thread_id END),
+        COALESCE(SUM(CASE WHEN storage_state = '${MessageStorageState.VAULT_OWNED.name}' THEN mms_photo_count ELSE 0 END), 0),
+        COALESCE(
+            SUM(
+                CASE
+                    WHEN storage_state = '${MessageStorageState.TRASH_OWNED.name}'
+                        AND (origin_before_trash IS NULL OR origin_before_trash != '${MessageStorageState.VAULT_OWNED.name}')
+                    THEN 1
+                    ELSE 0
+                END
+            ),
+            0
+        )
     FROM $MESSAGE_META_TABLE
     WHERE storage_state IN ('${MessageStorageState.VAULT_OWNED.name}', '${MessageStorageState.TRASH_OWNED.name}')
     """.trimIndent()
@@ -61,6 +88,8 @@ internal fun queryVaultBannerSummaryCounts(database: PrivateSmsDatabase): VaultB
                     vaultMessageCount = cursor.getInt(0),
                     recycleBinMessageCount = cursor.getInt(1),
                     vaultConversationCount = cursor.getInt(2),
+                    vaultMmsPhotoCount = cursor.getInt(3),
+                    nonVaultRecycleBinMessageCount = cursor.getInt(4),
                 )
             } else {
                 VaultBannerSummaryCounts()
@@ -79,6 +108,21 @@ internal fun observeVaultBannerInventorySummary(
     database: PrivateSmsDatabase,
     isVaultBiometricLockedFlow: Flow<Boolean>,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Flow<VaultTrashInventory> =
+    observeVaultBannerInventorySummary(
+        database = database,
+        vaultSessionModeFlow =
+            isVaultBiometricLockedFlow.map { isLocked ->
+                if (isLocked) VaultSessionMode.LOCKED else VaultSessionMode.UNLOCKED_REAL
+            },
+        ioDispatcher = ioDispatcher,
+    )
+
+@JvmName("observeVaultBannerInventorySummaryForSessionMode")
+internal fun observeVaultBannerInventorySummary(
+    database: PrivateSmsDatabase,
+    vaultSessionModeFlow: Flow<VaultSessionMode>,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): Flow<VaultTrashInventory> {
     val summaryCountsFlow =
         database.invalidationTracker
@@ -89,9 +133,9 @@ internal fun observeVaultBannerInventorySummary(
 
     return combine(
         summaryCountsFlow,
-        isVaultBiometricLockedFlow.distinctUntilChanged(),
-    ) { counts, isLocked ->
-        counts.toVaultTrashInventory(isVaultBiometricLocked = isLocked)
+        vaultSessionModeFlow.distinctUntilChanged(),
+    ) { counts, sessionMode ->
+        counts.toVaultTrashInventory(vaultSessionMode = sessionMode)
     }.distinctUntilChanged()
         .flowOn(ioDispatcher)
 }

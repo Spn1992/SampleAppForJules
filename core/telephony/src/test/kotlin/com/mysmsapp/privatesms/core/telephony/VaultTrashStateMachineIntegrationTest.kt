@@ -503,22 +503,34 @@ class VaultTrashStateMachineIntegrationTest {
             currentClockMillis += 1_000L
             stateMachine.moveToTrash(listOf(vaultMetaId))
 
-            // When only Vault-originated trash exists and Vault is locked, lead title must be null
+            // When only Vault-originated trash exists and Vault is locked, counts, lead title, and hiddenThreads must mask it
             val lockedOnlyVaultInventory = stateMachine.observeInventory(flowOf(true)).first()
-            assertEquals(1, lockedOnlyVaultInventory.recycleBinMessageCount)
+            assertEquals(0, lockedOnlyVaultInventory.recycleBinMessageCount)
             assertNull(
                 "recycleBinLeadItemTitle must not leak Vault sender when locked",
                 lockedOnlyVaultInventory.recycleBinLeadItemTitle,
             )
-            assertTrue(lockedOnlyVaultInventory.hiddenThreads.single().hasVaultOrigin)
+            assertTrue(
+                "Vault-origin trash must be excluded from hiddenThreads while locked",
+                lockedOnlyVaultInventory.hiddenThreads.isEmpty(),
+            )
 
-            // Trash the Inbox message earlier so Vault trash is more recent, then verify locked lead title skips Vault trash
+            // Trash the Inbox message earlier so Vault trash is more recent, then verify locked inventory skips Vault trash
             currentClockMillis -= 500L
             stateMachine.moveToTrash(listOf(inboxMetaId))
             val lockedMixedInventory = stateMachine.observeInventory(flowOf(true)).first()
+            assertEquals(1, lockedMixedInventory.recycleBinMessageCount)
             assertEquals("+919800002222", lockedMixedInventory.recycleBinLeadItemTitle)
-            val vaultTrashSummary = lockedMixedInventory.hiddenThreads.first { it.messageIds.contains(vaultMetaId) }
-            val inboxTrashSummary = lockedMixedInventory.hiddenThreads.first { it.messageIds.contains(inboxMetaId) }
+            assertEquals(1, lockedMixedInventory.hiddenThreads.size)
+            val lockedInboxTrashSummary = lockedMixedInventory.hiddenThreads.single()
+            assertTrue(lockedInboxTrashSummary.messageIds.contains(inboxMetaId))
+            assertTrue(!lockedInboxTrashSummary.hasVaultOrigin)
+
+            // When unlocked, both Vault-origin and Inbox trash are visible
+            val unlockedMixedInventory = stateMachine.observeInventory(flowOf(false)).first()
+            assertEquals(2, unlockedMixedInventory.recycleBinMessageCount)
+            val vaultTrashSummary = unlockedMixedInventory.hiddenThreads.first { it.messageIds.contains(vaultMetaId) }
+            val inboxTrashSummary = unlockedMixedInventory.hiddenThreads.first { it.messageIds.contains(inboxMetaId) }
             assertTrue(vaultTrashSummary.hasVaultOrigin)
             assertTrue(!inboxTrashSummary.hasVaultOrigin)
 

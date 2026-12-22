@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.model.VaultTrashTransition
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.security.toHexLower
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
@@ -368,11 +370,23 @@ class VaultTrashStateMachine(
         }
 
     fun observeInventory(biometricLockedFlow: Flow<Boolean>): Flow<VaultTrashInventory> =
+        observeInventory(
+            vaultSessionModeFlow =
+                biometricLockedFlow.map { isLocked ->
+                    if (isLocked) VaultSessionMode.LOCKED else VaultSessionMode.UNLOCKED_REAL
+                },
+        )
+
+    @JvmName("observeInventoryBySessionMode")
+    fun observeInventory(vaultSessionModeFlow: Flow<VaultSessionMode>): Flow<VaultTrashInventory> =
         combine(
             dao.observeAllHiddenMessageInventoryProjections(),
-            biometricLockedFlow,
-        ) { hiddenProjections, isBiometricLocked ->
-            buildInventoryFromProjections(hiddenProjections, isBiometricLocked)
+            vaultSessionModeFlow,
+        ) { hiddenProjections, sessionMode ->
+            buildInventoryFromProjections(
+                hiddenProjections = hiddenProjections,
+                isBiometricLocked = sessionMode != VaultSessionMode.UNLOCKED_REAL,
+            )
         }.distinctUntilChanged().flowOnIoIfConfigured()
 
     /**
@@ -1340,9 +1354,17 @@ class VaultTrashStateMachine(
         rawTrashMessages: List<HiddenMessageInventoryProjection>,
         isBiometricLocked: Boolean,
     ): VaultTrashInventory {
-        val trashMessages = rawTrashMessages.sortedByDescending { it.trashedAtMillis ?: it.timestampMillis }
+        val visibleVaultMessages = if (isBiometricLocked) emptyList() else vaultMessages
+        val visibleTrashMessages =
+            (
+                if (isBiometricLocked) {
+                    rawTrashMessages.filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                } else {
+                    rawTrashMessages
+                }
+            ).sortedByDescending { it.trashedAtMillis ?: it.timestampMillis }
 
-        val vaultThreads = vaultMessages.groupBy { it.threadId }
+        val vaultThreads = visibleVaultMessages.groupBy { it.threadId }
         val hiddenThreadSummaries =
             buildList {
                 vaultThreads.forEach { (threadId, msgs) ->
@@ -1361,7 +1383,7 @@ class VaultTrashStateMachine(
                         ),
                     )
                 }
-                trashMessages.groupBy { it.threadId }.forEach { (threadId, msgs) ->
+                visibleTrashMessages.groupBy { it.threadId }.forEach { (threadId, msgs) ->
                     val latest = msgs.maxBy { it.timestampMillis }
                     add(
                         HiddenThreadSummary(
@@ -1379,14 +1401,8 @@ class VaultTrashStateMachine(
                 }
             }.sortedByDescending { it.latestTimestampMillis }
 
-        val visibleTrashForLead =
-            if (isBiometricLocked) {
-                trashMessages.filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
-            } else {
-                trashMessages
-            }
         val leadTrashTitle =
-            visibleTrashForLead.firstOrNull()?.let { lead ->
+            visibleTrashMessages.firstOrNull()?.let { lead ->
                 if (lead.protocol == MessageProtocol.MMS && !lead.displayTitle.contains("(MMS)")) {
                     "${lead.displayTitle} (MMS)"
                 } else {
@@ -1396,11 +1412,11 @@ class VaultTrashStateMachine(
 
         return VaultTrashInventory(
             vaultConversationCount = vaultThreads.size,
-            vaultMessageCount = vaultMessages.size,
-            vaultMmsPhotoCount = vaultMessages.sumOf { it.mmsPhotoCount },
+            vaultMessageCount = visibleVaultMessages.size,
+            vaultMmsPhotoCount = visibleVaultMessages.sumOf { it.mmsPhotoCount },
             isVaultBiometricLocked = isBiometricLocked,
-            recycleBinMessageCount = trashMessages.size,
-            recycleBinMmsCount = trashMessages.count { it.protocol == MessageProtocol.MMS },
+            recycleBinMessageCount = visibleTrashMessages.size,
+            recycleBinMmsCount = visibleTrashMessages.count { it.protocol == MessageProtocol.MMS },
             recycleBinLeadItemTitle = leadTrashTitle,
             hiddenThreads = hiddenThreadSummaries,
         )

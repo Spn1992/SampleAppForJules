@@ -119,8 +119,8 @@
     <string name="vault_biometric_failed">Biometric verification failed. Try again or use your Vault PIN.</string>
 
     <string name="offboarding_locked_vault_thread_title">Locked Private Vault conversation</string>
-    <string name="offboarding_vault_auth_banner_title">Private Vault authentication required</string>
-    <string name="offboarding_vault_auth_banner_body">Authenticate with biometrics or your Vault PIN to view and restore Private Vault conversations.</string>
+    <string name="offboarding_vault_auth_banner_title">Check Private Vault before switching</string>
+    <string name="offboarding_vault_auth_banner_body">Authenticate with biometrics or your Vault PIN to check for and restore any Private Vault conversations.</string>
     <string name="offboarding_vault_restore_blocked">Authenticate to unlock Private Vault before restoring hidden conversations.</string>
 
     <string name="bin_detail_empty_action">Empty</string>

@@ -1354,10 +1354,9 @@ class MainActivity : FragmentActivity() {
                                             withContext(Dispatchers.IO) {
                                                 val db = privateSmsDatabase.get()
                                                 val authMgr = vaultAuthSessionManager.get()
-                                                val lockedFlow = authMgr.isUnlocked.map { unlocked -> !unlocked }
                                                 observeVaultBannerInventorySummary(
                                                     database = db,
-                                                    isVaultBiometricLockedFlow = lockedFlow,
+                                                    vaultSessionModeFlow = authMgr.vaultSessionMode,
                                                 )
                                             }
                                         inventoryFlow.collect { nextInventory ->
@@ -4373,7 +4372,8 @@ fun InboxHomeScreen(
                         .testTag(InboxTestTags.THREADS_LIST),
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
-                if (!isSmsRoleHeld && !vaultTrashInventory.hasHiddenItems) {
+                val showHiddenRoleBanner = !hideVaultEntryPoints && vaultTrashInventory.hasHiddenItems
+                if (!isSmsRoleHeld && !showHiddenRoleBanner) {
                     item(key = "lost_default_sms_banner") {
                         LostDefaultSmsBanner(
                             appName = appName,
@@ -4383,13 +4383,14 @@ fun InboxHomeScreen(
                     }
                 }
 
-                if (vaultTrashInventory.hasHiddenItems) {
+                if (showHiddenRoleBanner) {
                     item(key = "default_sms_role_banner") {
                         DefaultSmsRoleBanner(
                             isDefaultSmsApp = isSmsRoleHeld,
                             inventory = vaultTrashInventory,
                             onOpenGuidedOffboarding = onOpenGuidedOffboarding,
                             onRequestDefaultSmsRole = onRequestDefaultSmsRole,
+                            hideVaultEntryPoints = hideVaultEntryPoints,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }

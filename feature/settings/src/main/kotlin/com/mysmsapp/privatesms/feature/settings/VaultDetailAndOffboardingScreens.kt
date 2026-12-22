@@ -67,6 +67,7 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 
 /**
@@ -83,6 +84,8 @@ fun DefaultSmsOffboardingScreen(
     onSaveEncryptedBackupClick: () -> Unit,
     onRestoreSelectedAndLaunchSystemPicker: (Set<HiddenThreadSelectionKey>) -> Unit,
     isVaultUnlocked: Boolean = !(inventory?.isVaultBiometricLocked ?: true),
+    vaultSessionMode: VaultSessionMode =
+        if (isVaultUnlocked) VaultSessionMode.UNLOCKED_REAL else VaultSessionMode.LOCKED,
     isPinConfigured: Boolean = false,
     hasPinStorageReadError: Boolean = false,
     isBiometricAvailable: Boolean = true,
@@ -107,35 +110,31 @@ fun DefaultSmsOffboardingScreen(
     FlagSecureScreenEffect(enabled = true)
     val effectiveLoading = isLoading || inventory == null
     val readyInventory = if (effectiveLoading) null else inventory
+    val effectiveVaultUnlocked = vaultSessionMode == VaultSessionMode.UNLOCKED_REAL
     val vaultAuthRequired =
-        readyInventory != null && OffboardingSelectionRules.requiresVaultAuth(readyInventory, isVaultUnlocked)
+        readyInventory != null && OffboardingSelectionRules.requiresVaultAuth(vaultSessionMode)
 
-    var selectedIndices by rememberSaveable(readyInventory?.hiddenThreads?.size ?: -1, isVaultUnlocked) {
+    var selectedIndices by rememberSaveable(readyInventory?.hiddenThreads?.size ?: -1, effectiveVaultUnlocked) {
         mutableStateOf(
-            if (readyInventory != null) {
-                OffboardingSelectionRules.selectableHiddenThreadIndices(readyInventory.hiddenThreads, isVaultUnlocked)
-            } else {
-                emptyList()
-            },
+            OffboardingSelectionRules.selectableHiddenThreadIndices(
+                inventory = readyInventory,
+                isVaultUnlocked = effectiveVaultUnlocked,
+            ),
         )
     }
-    var blockedRestoreNotice by rememberSaveable(isVaultUnlocked) { mutableStateOf<String?>(null) }
+    var blockedRestoreNotice by rememberSaveable(effectiveVaultUnlocked) { mutableStateOf<String?>(null) }
 
     val selectedKeys =
-        if (readyInventory != null) {
-            OffboardingSelectionRules.resolveSelectedHiddenThreadKeys(
-                hiddenThreads = readyInventory.hiddenThreads,
-                selectedIndices = selectedIndices,
-                isVaultUnlocked = isVaultUnlocked,
-            )
-        } else {
-            emptySet()
-        }
+        OffboardingSelectionRules.resolveSelectedHiddenThreadKeys(
+            inventory = readyInventory,
+            selectedIndices = selectedIndices,
+            isVaultUnlocked = effectiveVaultUnlocked,
+        )
     val blockedNoticeText = stringResource(R.string.offboarding_vault_restore_blocked)
     val pinSheetMode =
         OffboardingSelectionRules.resolvePinSheetMode(
             vaultAuthRequired = vaultAuthRequired,
-            isVaultUnlocked = isVaultUnlocked,
+            isVaultUnlocked = effectiveVaultUnlocked,
             showPinSheet = showPinSheet,
             isPinConfigured = isPinConfigured,
             hasPinStorageReadError = hasPinStorageReadError,
@@ -179,7 +178,7 @@ fun DefaultSmsOffboardingScreen(
                     onDismissStatusMessage = onDismissStatusMessage,
                 )
 
-                if (vaultAuthRequired) {
+                if (vaultAuthRequired && pinSheetMode == null) {
                     OffboardingVaultAuthGateCard(
                         isPinConfigured = isPinConfigured,
                         hasPinStorageReadError = hasPinStorageReadError,
@@ -207,21 +206,17 @@ fun DefaultSmsOffboardingScreen(
                     OffboardingHiddenThreadsSection(
                         inventory = readyInventory,
                         vaultAuthRequired = vaultAuthRequired,
-                        isVaultUnlocked = isVaultUnlocked,
+                        isVaultUnlocked = effectiveVaultUnlocked,
                         selectedIndices = selectedIndices,
                         onSelectAll = {
-                            if (vaultAuthRequired) {
+                            if (OffboardingSelectionRules.hasLockedVaultRows(readyInventory, vaultAuthRequired)) {
                                 blockedRestoreNotice = blockedNoticeText
                             }
                             selectedIndices =
-                                if (readyInventory != null) {
-                                    OffboardingSelectionRules.selectableHiddenThreadIndices(
-                                        readyInventory.hiddenThreads,
-                                        isVaultUnlocked,
-                                    )
-                                } else {
-                                    emptyList()
-                                }
+                                OffboardingSelectionRules.selectableHiddenThreadIndices(
+                                    inventory = readyInventory,
+                                    isVaultUnlocked = effectiveVaultUnlocked,
+                                )
                         },
                         onClearSelection = { selectedIndices = emptyList() },
                         onToggleRow = { idx, isLockedVaultRow, checked ->

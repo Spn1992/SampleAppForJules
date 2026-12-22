@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -141,7 +142,19 @@ class WaveN61InventoryProjectionTest {
             val lockedInventory = stateMachine.observeInventory(lockedFlow).first()
             assertEquals(1, countingDao.projectionQueryCalls.get())
 
-            val expectedHiddenThreads =
+            val expectedInboxTrashThread =
+                HiddenThreadSummary(
+                    threadId = 20L,
+                    displayTitle = "Parcel Photo",
+                    addressSummary = "+15550000020",
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    messageIds = listOf(inboxTrashMmsId),
+                    messageCount = 1,
+                    mmsAttachmentCount = 1,
+                    latestTimestampMillis = 4_000L,
+                    hasVaultOrigin = false,
+                )
+            val expectedUnlockedHiddenThreads =
                 listOf(
                     HiddenThreadSummary(
                         threadId = 30L,
@@ -154,17 +167,7 @@ class WaveN61InventoryProjectionTest {
                         latestTimestampMillis = 5_000L,
                         hasVaultOrigin = true,
                     ),
-                    HiddenThreadSummary(
-                        threadId = 20L,
-                        displayTitle = "Parcel Photo",
-                        addressSummary = "+15550000020",
-                        storageState = MessageStorageState.TRASH_OWNED,
-                        messageIds = listOf(inboxTrashMmsId),
-                        messageCount = 1,
-                        mmsAttachmentCount = 1,
-                        latestTimestampMillis = 4_000L,
-                        hasVaultOrigin = false,
-                    ),
+                    expectedInboxTrashThread,
                     HiddenThreadSummary(
                         threadId = 10L,
                         displayTitle = "Alice Latest",
@@ -180,14 +183,14 @@ class WaveN61InventoryProjectionTest {
 
             assertEquals(
                 VaultTrashInventory(
-                    vaultConversationCount = 1,
-                    vaultMessageCount = 2,
-                    vaultMmsPhotoCount = 1,
+                    vaultConversationCount = 0,
+                    vaultMessageCount = 0,
+                    vaultMmsPhotoCount = 0,
                     isVaultBiometricLocked = true,
-                    recycleBinMessageCount = 2,
+                    recycleBinMessageCount = 1,
                     recycleBinMmsCount = 1,
                     recycleBinLeadItemTitle = "Parcel Photo (MMS)",
-                    hiddenThreads = expectedHiddenThreads,
+                    hiddenThreads = listOf(expectedInboxTrashThread),
                 ),
                 lockedInventory,
             )
@@ -195,12 +198,82 @@ class WaveN61InventoryProjectionTest {
             lockedFlow.value = false
             val unlockedInventory = stateMachine.observeInventory(lockedFlow).first()
             assertEquals(
-                lockedInventory.copy(
+                VaultTrashInventory(
+                    vaultConversationCount = 1,
+                    vaultMessageCount = 2,
+                    vaultMmsPhotoCount = 1,
                     isVaultBiometricLocked = false,
+                    recycleBinMessageCount = 2,
+                    recycleBinMmsCount = 1,
                     recycleBinLeadItemTitle = "Secret Lawyer",
+                    hiddenThreads = expectedUnlockedHiddenThreads,
                 ),
                 unlockedInventory,
             )
+        }
+
+    @Test
+    fun observeInventory_withVaultSessionMode_masksLockedAndDecoyAndUnmasksReal() =
+        runTest {
+            val baseDao = database.vaultTrashDao()
+            baseDao.insertMessageMeta(
+                meta(
+                    threadId = 10L,
+                    address = "+15550000010",
+                    protocol = MessageProtocol.MMS,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = 3_000L,
+                    displayTitle = "Private Photo",
+                    attachmentCount = 1,
+                    mmsPhotoCount = 1,
+                ),
+            )
+            baseDao.insertMessageMeta(
+                meta(
+                    threadId = 20L,
+                    address = "+15550000020",
+                    protocol = MessageProtocol.SMS,
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = 4_000L,
+                    trashedAtMillis = 4_500L,
+                    displayTitle = "Standard Trash",
+                ),
+            )
+            baseDao.insertMessageMeta(
+                meta(
+                    threadId = 30L,
+                    address = "+15550000030",
+                    protocol = MessageProtocol.SMS,
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    originBeforeTrash = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = 5_000L,
+                    trashedAtMillis = 5_500L,
+                    displayTitle = "Vault Origin Trash",
+                ),
+            )
+
+            val sessionModeFlow = MutableStateFlow(VaultSessionMode.LOCKED)
+            val lockedInventory = stateMachine.observeInventory(sessionModeFlow).first()
+            assertEquals(0, lockedInventory.vaultConversationCount)
+            assertEquals(0, lockedInventory.vaultMessageCount)
+            assertEquals(0, lockedInventory.vaultMmsPhotoCount)
+            assertEquals(1, lockedInventory.recycleBinMessageCount)
+            assertEquals("Standard Trash", lockedInventory.recycleBinLeadItemTitle)
+            assertEquals(listOf(20L), lockedInventory.hiddenThreads.map { it.threadId })
+
+            sessionModeFlow.value = VaultSessionMode.UNLOCKED_DECOY
+            val decoyInventory = stateMachine.observeInventory(sessionModeFlow).first()
+            assertEquals(lockedInventory, decoyInventory)
+
+            sessionModeFlow.value = VaultSessionMode.UNLOCKED_REAL
+            val realInventory = stateMachine.observeInventory(sessionModeFlow).first()
+            assertEquals(1, realInventory.vaultConversationCount)
+            assertEquals(1, realInventory.vaultMessageCount)
+            assertEquals(1, realInventory.vaultMmsPhotoCount)
+            assertEquals(2, realInventory.recycleBinMessageCount)
+            assertEquals("Vault Origin Trash", realInventory.recycleBinLeadItemTitle)
+            assertEquals(listOf(30L, 20L, 10L), realInventory.hiddenThreads.map { it.threadId })
         }
 
     @Suppress("LongParameterList")
