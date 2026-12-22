@@ -753,9 +753,6 @@ interface VaultTrashDao {
     @Query("SELECT * FROM vaulted_thread_rule")
     suspend fun getAllVaultedThreads(): List<VaultedThreadEntity>
 
-    @Query("DELETE FROM vaulted_thread_rule WHERE thread_id = :threadId")
-    suspend fun deleteVaultedThread(threadId: Long)
-
     @Query("DELETE FROM vaulted_thread_rule WHERE thread_id IN (:threadIds)")
     suspend fun deleteVaultedThreadsByIds(threadIds: List<Long>)
 

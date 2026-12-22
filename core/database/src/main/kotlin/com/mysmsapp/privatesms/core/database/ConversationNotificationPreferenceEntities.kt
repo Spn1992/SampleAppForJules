@@ -81,18 +81,6 @@ data class ConversationNotificationPreferenceEntity(
         return isMuted || ConversationAlertLevel.fromStorageValue(alertLevel) == ConversationAlertLevel.MUTED
     }
 
-    fun resolvedAlertLevelAt(nowMillis: Long): ConversationAlertLevel {
-        if (isEffectivelyMutedAt(nowMillis)) {
-            return ConversationAlertLevel.MUTED
-        }
-        val parsed = ConversationAlertLevel.fromStorageValue(alertLevel)
-        return if (parsed == ConversationAlertLevel.MUTED) {
-            ConversationAlertLevel.DEFAULT
-        } else {
-            parsed
-        }
-    }
-
     fun resolvedAlertLevel(): ConversationAlertLevel =
         if (isMuted) {
             ConversationAlertLevel.MUTED
@@ -129,14 +117,6 @@ interface ConversationNotificationPreferenceDao {
         }
         return distinctKeys.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk -> getByThreadKeysChunk(chunk) }
     }
-
-    @Query(
-        """
-        SELECT * FROM conversation_notification_preferences
-        WHERE muted_until_epoch_millis IS NOT NULL AND muted_until_epoch_millis <= :nowMillis
-        """,
-    )
-    suspend fun getExpiredTimedMutes(nowMillis: Long): List<ConversationNotificationPreferenceEntity>
 
     @Query(
         """
