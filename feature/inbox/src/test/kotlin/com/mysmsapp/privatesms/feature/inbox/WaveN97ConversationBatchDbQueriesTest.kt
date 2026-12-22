@@ -278,6 +278,8 @@ class WaveN97ConversationBatchDbQueriesTest {
 
         override suspend fun upsert(entity: TrustedSenderEntity) = Unit
 
+        override suspend fun upsertAll(entities: List<TrustedSenderEntity>) = Unit
+
         override suspend fun deleteById(trustedId: String): Int = 0
 
         override suspend fun existsByNormalizedAddress(normalizedAddress: String): Boolean {

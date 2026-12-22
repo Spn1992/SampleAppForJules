@@ -47,6 +47,9 @@ interface TrustedSenderDao {
     @Upsert
     suspend fun upsert(entity: TrustedSenderEntity)
 
+    @Upsert
+    suspend fun upsertAll(entities: List<TrustedSenderEntity>)
+
     @Query("DELETE FROM trusted_senders WHERE trusted_id = :trustedId")
     suspend fun deleteById(trustedId: String): Int
 
