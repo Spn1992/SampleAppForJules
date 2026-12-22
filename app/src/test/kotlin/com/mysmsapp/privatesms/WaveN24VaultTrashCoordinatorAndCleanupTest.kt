@@ -236,6 +236,31 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
         assertFalse(financeAuth.isFinanceUnlocked.value)
     }
 
+    @Test
+    fun `lazyConversationVaultTrashCoordinator guards uninitialized smsNotificationDispatcher`() =
+        runTest {
+            provider.addSms(threadId = 64L, address = "+919800000064", body = "Factory test")
+            reconciler.reconcileWithProvider()
+
+            lateinit var uninitializedDispatcher: Lazy<SmsNotificationDispatcher>
+            val factoryCoordinator by context.lazyConversationVaultTrashCoordinator(
+                privateSmsDatabase = { Lazy { db } },
+                vaultTrashStateMachine = { Lazy { stateMachine } },
+                telephonySyncReconciler = { Lazy { reconciler } },
+                backgroundInboxSorter = { sorter },
+                smsNotificationDispatcher = { uninitializedDispatcher },
+            )
+
+            val moved =
+                factoryCoordinator.transitionSenderInVaultTrash(
+                    senderAddress = "+919800000064",
+                    threadId = 64L,
+                    moveToTrash = true,
+                )
+            assertEquals(1, moved.size)
+            assertEquals(0, dispatcher.canceledConversations.size)
+        }
+
     private fun sampleThreadSummary(
         threadId: Long,
         sender: String,
