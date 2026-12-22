@@ -17,7 +17,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -299,7 +298,7 @@ class PkceBrowserDriveOAuthClient(
             val digest =
                 MessageDigest
                     .getInstance("SHA-256")
-                    .digest(codeVerifier.toByteArray(StandardCharsets.US_ASCII))
+                    .digest(codeVerifier.toByteArray(Charsets.US_ASCII))
             return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
         }
     }

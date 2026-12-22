@@ -30,7 +30,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.time.Instant
@@ -1368,7 +1367,7 @@ class OkHttpGoogleDriveSyncClient(
         val digest =
             MessageDigest
                 .getInstance("SHA-256")
-                .digest(accessToken.toByteArray(StandardCharsets.UTF_8))
+                .digest(accessToken.toByteArray(Charsets.UTF_8))
         return digest.take(TOKEN_FINGERPRINT_BYTES).joinToString("") { "%02x".format(it) }
     }
 
