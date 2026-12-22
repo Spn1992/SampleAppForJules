@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import java.time.DayOfWeek
 import java.time.Instant
@@ -47,6 +48,16 @@ private data class ParsedTimeCandidate(
     val hasMinutes: Boolean,
 )
 
+private data class ExtractionCacheKey(
+    val body: String,
+    val messageTimestampEpochMs: Long,
+    val isOtpMessage: Boolean,
+    val isSpamThread: Boolean,
+    val hasPhishingBanner: Boolean,
+    val defaultEventTitle: String,
+    val zoneId: ZoneId,
+)
+
 /**
  * Offline, deterministic extractor for actionable dates/times and street addresses in message bubbles.
  *
@@ -58,6 +69,11 @@ internal object ConversationDateAddressExtractor {
     private const val ONE_HOUR_MILLIS = 3_600_000L
     private const val MAX_TITLE_LENGTH = 60
     private const val DEFAULT_EVENT_TITLE = "Message event"
+    private const val MAX_CACHE_ENTRIES = 256
+
+    private val EMPTY_CANDIDATES = MessageActionChipCandidates()
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val extractionCache = LruCache<ExtractionCacheKey, MessageActionChipCandidates>(MAX_CACHE_ENTRIES)
 
     private val SCHEDULING_PREPOSITION_REGEX = Regex("""(?i)(?:\b(?:at|by|from)\s+|@\s*)$""")
     private val STREET_ADDRESS_REGEX =
@@ -74,6 +90,37 @@ internal object ConversationDateAddressExtractor {
     private val CURRENCY_PREFIX_REGEX = Regex("""(?i)(?:rs\.?|inr|usd|eur|gbp|[₹$€£])\s*$""")
 
     @Suppress("LongParameterList")
+    fun lookupCached(
+        body: String,
+        messageTimestampEpochMs: Long,
+        isOtpMessage: Boolean,
+        isSpamThread: Boolean,
+        hasPhishingBanner: Boolean,
+        defaultEventTitle: String = DEFAULT_EVENT_TITLE,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): MessageActionChipCandidates? {
+        if (shouldBypassExtraction(body, isOtpMessage, isSpamThread, hasPhishingBanner)) {
+            return EMPTY_CANDIDATES
+        }
+        if (messageTimestampEpochMs <= 0L) return null
+        val key =
+            ExtractionCacheKey(
+                body = body,
+                messageTimestampEpochMs = messageTimestampEpochMs,
+                isOtpMessage = isOtpMessage,
+                isSpamThread = isSpamThread,
+                hasPhishingBanner = hasPhishingBanner,
+                defaultEventTitle = defaultEventTitle,
+                zoneId = zoneId,
+            )
+        return extractionCache.get(key)
+    }
+
+    internal fun clearCacheForTesting() {
+        extractionCache.evictAll()
+    }
+
+    @Suppress("LongParameterList")
     fun extract(
         body: String,
         messageTimestampEpochMs: Long,
@@ -83,9 +130,27 @@ internal object ConversationDateAddressExtractor {
         defaultEventTitle: String = DEFAULT_EVENT_TITLE,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): MessageActionChipCandidates {
-        if (body.isBlank()) return MessageActionChipCandidates()
-        val suppressed = isOtpMessage || isSpamThread || hasPhishingBanner
-        if (suppressed) return MessageActionChipCandidates()
+        if (shouldBypassExtraction(body, isOtpMessage, isSpamThread, hasPhishingBanner)) {
+            return EMPTY_CANDIDATES
+        }
+
+        val cacheKey =
+            if (messageTimestampEpochMs > 0L) {
+                ExtractionCacheKey(
+                    body = body,
+                    messageTimestampEpochMs = messageTimestampEpochMs,
+                    isOtpMessage = isOtpMessage,
+                    isSpamThread = isSpamThread,
+                    hasPhishingBanner = hasPhishingBanner,
+                    defaultEventTitle = defaultEventTitle,
+                    zoneId = zoneId,
+                )
+            } else {
+                null
+            }
+        if (cacheKey != null) {
+            extractionCache.get(cacheKey)?.let { return it }
+        }
 
         val excludedSpans = ConversationLinkDetector.detectLinks(body)
         val anchorZoned =
@@ -105,11 +170,32 @@ internal object ConversationDateAddressExtractor {
                 zoneId = zoneId,
             )
         val streetAddress = extractStreetAddress(body = body, excludedSpans = excludedSpans)
-        return MessageActionChipCandidates(
-            calendarEvent = calendarEvent,
-            streetAddress = streetAddress,
-        )
+        val result =
+            if (calendarEvent == null && streetAddress == null) {
+                EMPTY_CANDIDATES
+            } else {
+                MessageActionChipCandidates(
+                    calendarEvent = calendarEvent,
+                    streetAddress = streetAddress,
+                )
+            }
+        if (cacheKey != null) {
+            extractionCache.put(cacheKey, result)
+        }
+        return result
     }
+
+    private fun shouldBypassExtraction(
+        body: String,
+        isOtpMessage: Boolean,
+        isSpamThread: Boolean,
+        hasPhishingBanner: Boolean,
+    ): Boolean =
+        body.isBlank() ||
+            isOtpMessage ||
+            isSpamThread ||
+            hasPhishingBanner ||
+            !body.any { ch -> ch in '0'..'9' }
 
     @Suppress("LongParameterList")
     private fun extractCalendarEvent(
@@ -201,7 +287,7 @@ internal object ConversationDateAddressExtractor {
                 match.value
                     .trim()
                     .trimEnd('.', ',', ';', '!', '?', ')')
-                    .replace(Regex("""\s+"""), " ")
+                    .replace(WHITESPACE_REGEX, " ")
             if (cleaned.length < 6) continue
             return ExtractedStreetAddress(
                 query = cleaned,
@@ -229,7 +315,7 @@ internal object ConversationDateAddressExtractor {
                 .lineSequence()
                 .map(String::trim)
                 .firstOrNull(String::isNotEmpty)
-                ?.replace(Regex("""\s+"""), " ")
+                ?.replace(WHITESPACE_REGEX, " ")
                 .orEmpty()
         if (firstLine.isEmpty()) return fallbackTitle
         return if (firstLine.length <= MAX_TITLE_LENGTH) {
