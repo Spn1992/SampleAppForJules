@@ -39,6 +39,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
@@ -374,6 +375,7 @@ class ScheduledSmsRadioDispatcher(
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val mmsTransportCoordinatorProvider: Provider<MmsTransportCoordinator>? = null,
     private val scheduledMmsAttachmentStore: ScheduledMmsAttachmentStore? = null,
+    private val mmsProviderPersistenceAdapterProvider: Provider<MmsProviderPersistenceAdapter>? = null,
     private val vaultTrashDaoProvider: Provider<VaultTrashDao>? = null,
 ) {
     @Inject
@@ -391,6 +393,7 @@ class ScheduledSmsRadioDispatcher(
         activeSimProvider: ActiveSimProvider,
         mmsTransportCoordinatorProvider: Provider<MmsTransportCoordinator>,
         scheduledMmsAttachmentStore: ScheduledMmsAttachmentStore,
+        mmsProviderPersistenceAdapterProvider: Provider<MmsProviderPersistenceAdapter>,
         vaultTrashDaoProvider: Provider<VaultTrashDao>,
     ) : this(
         context = context,
@@ -407,6 +410,7 @@ class ScheduledSmsRadioDispatcher(
         activeSimProvider = activeSimProvider,
         mmsTransportCoordinatorProvider = mmsTransportCoordinatorProvider,
         scheduledMmsAttachmentStore = scheduledMmsAttachmentStore,
+        mmsProviderPersistenceAdapterProvider = mmsProviderPersistenceAdapterProvider,
         vaultTrashDaoProvider = vaultTrashDaoProvider,
     )
 
@@ -1498,17 +1502,51 @@ class ScheduledSmsRadioDispatcher(
                 dispatchedAtEpochMillis = nowEpochMillis,
             )
         if (!claimed) return 0
+        val existingProviderMmsId = current.message.providerMmsId?.takeIf { it > 0L }
         val submitted =
-            submitClaimedMmsLocked(
-                dao = dao,
-                canonicalUuid = canonicalUuid,
-                current = current,
-                claimedParts = failedParts,
-                effectiveSubId = effectiveSubId,
-                nowEpochMillis = nowEpochMillis,
-            )
+            if (existingProviderMmsId != null) {
+                retryExistingMmsLocked(
+                    dao = dao,
+                    canonicalUuid = canonicalUuid,
+                    existingProviderMmsId = existingProviderMmsId,
+                    claimedParts = failedParts,
+                    effectiveSubId = effectiveSubId,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            } else {
+                submitClaimedMmsLocked(
+                    dao = dao,
+                    canonicalUuid = canonicalUuid,
+                    current = current,
+                    claimedParts = failedParts,
+                    effectiveSubId = effectiveSubId,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
         return if (submitted) failedParts.size else 0
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun retryExistingMmsLocked(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        existingProviderMmsId: Long,
+        claimedParts: List<ScheduledMessagePartEntity>,
+        effectiveSubId: Int,
+        nowEpochMillis: Long,
+    ): Boolean =
+        executeMmsSubmissionLocked(
+            dao = dao,
+            canonicalUuid = canonicalUuid,
+            claimedParts = claimedParts,
+            nowEpochMillis = nowEpochMillis,
+        ) { coordinator, onBeforeRadioDispatch ->
+            coordinator.retryFailedOutboundMmsSuspend(
+                mmsId = existingProviderMmsId,
+                subscriptionIdOverride = effectiveSubId,
+                onBeforeRadioDispatch = onBeforeRadioDispatch,
+            )
+        }
 
     @Suppress("LongParameterList", "LongMethod")
     private suspend fun submitClaimedMmsLocked(
@@ -1531,8 +1569,7 @@ class ScheduledSmsRadioDispatcher(
             )
             return false
         }
-        val coordinator = mmsTransportCoordinatorProvider?.get()
-        if (coordinator == null) {
+        if (mmsTransportCoordinatorProvider?.get() == null) {
             failDueMmsToNeedsAttention(
                 dao = dao,
                 canonicalUuid = canonicalUuid,
@@ -1586,17 +1623,56 @@ class ScheduledSmsRadioDispatcher(
                 attachments = decryptedAttachments,
                 subscriptionId = effectiveSubId,
             )
+        return executeMmsSubmissionLocked(
+            dao = dao,
+            canonicalUuid = canonicalUuid,
+            claimedParts = claimedParts,
+            nowEpochMillis = nowEpochMillis,
+        ) { coordinator, onBeforeRadioDispatch ->
+            coordinator.sendMultimediaMessageSuspend(
+                request = request,
+                onBeforeRadioDispatch = onBeforeRadioDispatch,
+            )
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun executeMmsSubmissionLocked(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        claimedParts: List<ScheduledMessagePartEntity>,
+        nowEpochMillis: Long,
+        submit: suspend (
+            coordinator: MmsTransportCoordinator,
+            onBeforeRadioDispatch: suspend (transferId: String, mmsId: Long) -> Unit,
+        ) -> MmsSubmissionResult,
+    ): Boolean {
+        val coordinator = mmsTransportCoordinatorProvider?.get()
+        if (coordinator == null) {
+            failDueMmsToNeedsAttention(
+                dao = dao,
+                canonicalUuid = canonicalUuid,
+                parts = claimedParts,
+                radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                failureReason = FAILURE_REASON_MMS_UNAVAILABLE,
+                nowEpochMillis = nowEpochMillis,
+                removeDirectBoot = false,
+            )
+            return false
+        }
+        val persistCorrelation: suspend (String, Long) -> Unit = { transferId, mmsId ->
+            withContext(ioDispatcher) {
+                dao.updateMmsTransferCorrelation(
+                    scheduleUuid = canonicalUuid,
+                    mmsTransferId = transferId,
+                    providerMmsId = mmsId,
+                    updatedAtEpochMillis = nowEpochMillis,
+                )
+            }
+        }
         return try {
-            when (val submission = coordinator.sendMultimediaMessage(request)) {
-                is MmsSubmissionResult.InFlight -> {
-                    dao.updateMmsTransferCorrelation(
-                        scheduleUuid = canonicalUuid,
-                        mmsTransferId = submission.transferId,
-                        providerMmsId = submission.mmsId,
-                        updatedAtEpochMillis = nowEpochMillis,
-                    )
-                    true
-                }
+            when (val submission = submit(coordinator, persistCorrelation)) {
+                is MmsSubmissionResult.InFlight -> true
                 is MmsSubmissionResult.Rejected -> {
                     failDueMmsToNeedsAttention(
                         dao = dao,
@@ -1978,6 +2054,13 @@ class ScheduledSmsRadioDispatcher(
     ) {
         if (!smsRoleController.isSmsRoleHeld()) return
         providerStore.markRowFailed(providerUri, errorCode = errorCode)
+        providerStore.refreshInboxIfAuthorized()
+    }
+
+    internal fun markMmsOutboxRowFailedIfAuthorized(mmsId: Long) {
+        if (mmsId <= 0L || !smsRoleController.isSmsRoleHeld()) return
+        val adapter = mmsProviderPersistenceAdapterProvider?.get() ?: return
+        adapter.markOutboundFailed(mmsId)
         providerStore.refreshInboxIfAuthorized()
     }
 

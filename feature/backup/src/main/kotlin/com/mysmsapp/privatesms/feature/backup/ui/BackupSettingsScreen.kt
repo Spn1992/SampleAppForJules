@@ -231,7 +231,18 @@ fun BackupSettingsRoute(
     val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+    val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
     val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
+    val canAccessVaultMetadata =
+        isAuthStateHydrated && !hasPinStorageReadError && (!isPinConfigured || isVaultUnlocked)
+    var previousCanAccessVaultMetadata by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(canAccessVaultMetadata) {
+        val previous = previousCanAccessVaultMetadata
+        previousCanAccessVaultMetadata = canAccessVaultMetadata
+        if (previous != null && previous != canAccessVaultMetadata) {
+            viewModel.onVaultAccessStateChanged()
+        }
+    }
     val isFinanceLockEnabled =
         financeAuthSessionManager?.isFinanceLockEnabled?.collectAsStateWithLifecycle()?.value ?: false
     val isFinanceUnlocked =

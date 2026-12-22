@@ -700,6 +700,8 @@ private fun buildSchedulerUiState(
                                 formattedTime,
                                 timingDisplay.totalParts,
                             )
+                        is ScheduledTimingDisplay.SentMms ->
+                            resources.getString(R.string.scheduler_sent_mms_format, formattedTime)
                     }
                 scheduled +=
                     ScheduledQueueItemUiModel(
@@ -768,7 +770,12 @@ private fun buildSchedulerUiState(
                         bodyPreview = normalizeBodyPreview(bundle.message.bodyText),
                         simBadgeLabel = bundle.message.simLabel,
                         isEditable = false,
-                        timingDisplay = ScheduledTimingDisplay.Sent(formattedSentTime, totalParts),
+                        timingDisplay =
+                            if (bundle.message.isMms) {
+                                ScheduledTimingDisplay.SentMms(formattedSentTime)
+                            } else {
+                                ScheduledTimingDisplay.Sent(formattedSentTime, totalParts)
+                            },
                         isMms = bundle.message.isMms,
                         mmsSubject = bundle.message.mmsSubject,
                         attachmentCount = attachmentCount,

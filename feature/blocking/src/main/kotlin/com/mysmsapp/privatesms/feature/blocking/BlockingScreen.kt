@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -101,12 +105,35 @@ fun BlockingRoute(
     viewModel: BlockingViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val launchContactsPermissionOrSettings =
         rememberContactsPermissionState(
             isPermanentlyDenied = state.isContactsPermissionPermanentlyDenied,
             onPermissionResult = viewModel::onContactsPermissionResult,
             onResumeRefresh = viewModel::refreshContactsPermission,
         )
+    val exportBlocklistLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/json"),
+        ) { targetUri: Uri? ->
+            if (targetUri != null) {
+                viewModel.exportBlocklist(
+                    openOutputStream = { context.contentResolver.openOutputStream(targetUri) },
+                )
+            }
+        }
+    val importBlocklistLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { selectedUri: Uri? ->
+            if (selectedUri != null) {
+                val fileNameHint = resolveDocumentDisplayName(context.contentResolver, selectedUri)
+                viewModel.prepareBlocklistImport(
+                    fileNameHint = fileNameHint,
+                    openInputStream = { context.contentResolver.openInputStream(selectedUri) },
+                )
+            }
+        }
 
     LaunchedEffect(initialSender, initialReportBody, openReportOnLaunch) {
         viewModel.applyInitialContext(
@@ -171,6 +198,20 @@ fun BlockingRoute(
         onRequestPermanentBulkDeleteQuarantined = viewModel::requestPermanentBulkDeleteQuarantined,
         onDismissBulkDeleteQuarantined = viewModel::dismissBulkDeleteQuarantinedConfirmation,
         onConfirmBulkDeleteQuarantined = viewModel::confirmBulkDeleteQuarantined,
+        onExportBlocklist = { exportBlocklistLauncher.launch(BlocklistTransferCodec.DEFAULT_EXPORT_FILE_NAME) },
+        onImportBlocklist = {
+            importBlocklistLauncher.launch(
+                arrayOf(
+                    "application/json",
+                    "text/plain",
+                    "text/csv",
+                    "text/comma-separated-values",
+                ),
+            )
+        },
+        onSelectBlocklistImportMode = viewModel::selectBlocklistImportMode,
+        onConfirmBlocklistImport = viewModel::confirmBlocklistImport,
+        onDismissBlocklistImport = viewModel::dismissBlocklistImportPreview,
         modifier = modifier,
     )
 }
@@ -226,6 +267,11 @@ fun BlockingScreen(
     onRequestPermanentBulkDeleteQuarantined: () -> Unit = {},
     onDismissBulkDeleteQuarantined: () -> Unit = {},
     onConfirmBulkDeleteQuarantined: (QuarantineBatchDeleteMode) -> Unit = {},
+    onExportBlocklist: () -> Unit = {},
+    onImportBlocklist: () -> Unit = {},
+    onSelectBlocklistImportMode: (BlocklistImportMode) -> Unit = {},
+    onConfirmBlocklistImport: () -> Unit = {},
+    onDismissBlocklistImport: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -308,6 +354,11 @@ fun BlockingScreen(
                                     tint = colors.primary,
                                 )
                             }
+                            BlocklistTransferOverflowMenu(
+                                transferInProgress = state.isBlocklistTransferInProgress,
+                                onExportBlocklist = onExportBlocklist,
+                                onImportBlocklist = onImportBlocklist,
+                            )
                         }
                         PrimaryTabRow(
                             selectedTabIndex =
@@ -382,7 +433,7 @@ fun BlockingScreen(
                         .fillMaxSize()
                         .padding(innerPadding),
             ) {
-                val resolvedBannerMessage = state.statusBannerRes?.resolve() ?: state.statusBannerMessage
+                val resolvedBannerMessage = resolveStatusBannerMessage(state)
                 resolvedBannerMessage?.let { bannerText ->
                     AccessibleStatusBanner(
                         message = bannerText,
@@ -472,6 +523,9 @@ fun BlockingScreen(
             onRequestPermanentBulkDeleteQuarantined = onRequestPermanentBulkDeleteQuarantined,
             onConfirmBulkDeleteQuarantined = onConfirmBulkDeleteQuarantined,
             onDismissBulkDeleteQuarantined = onDismissBulkDeleteQuarantined,
+            onSelectBlocklistImportMode = onSelectBlocklistImportMode,
+            onConfirmBlocklistImport = onConfirmBlocklistImport,
+            onDismissBlocklistImport = onDismissBlocklistImport,
         )
     }
 }
@@ -500,6 +554,9 @@ private fun BlockingOverlays(
     onRequestPermanentBulkDeleteQuarantined: () -> Unit,
     onConfirmBulkDeleteQuarantined: (QuarantineBatchDeleteMode) -> Unit,
     onDismissBulkDeleteQuarantined: () -> Unit,
+    onSelectBlocklistImportMode: (BlocklistImportMode) -> Unit,
+    onConfirmBlocklistImport: () -> Unit,
+    onDismissBlocklistImport: () -> Unit,
 ) {
     when (activeOverlay) {
         BlockingOverlayState.None -> Unit
@@ -582,6 +639,17 @@ private fun BlockingOverlays(
                     onConfirmBulkDeleteQuarantined(QuarantineBatchDeleteMode.DELETE_PERMANENTLY)
                 },
                 onDismiss = onDismissBulkDeleteQuarantined,
+            )
+        }
+
+        is BlockingOverlayState.BlocklistImportPreview -> {
+            BlocklistImportPreviewOverlay(
+                preview = activeOverlay.preview,
+                selectedMode = activeOverlay.selectedMode,
+                isApplying = activeOverlay.isApplying,
+                onSelectMode = onSelectBlocklistImportMode,
+                onConfirm = onConfirmBlocklistImport,
+                onDismiss = onDismissBlocklistImport,
             )
         }
     }

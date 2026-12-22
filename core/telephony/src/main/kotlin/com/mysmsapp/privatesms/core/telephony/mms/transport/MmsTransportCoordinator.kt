@@ -47,6 +47,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsTransf
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -138,6 +139,17 @@ interface MmsTransportCoordinator {
 
     fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult
 
+    suspend fun sendMultimediaMessageSuspend(
+        request: OutboundMmsRequest,
+        onBeforeRadioDispatch: suspend (transferId: String, mmsId: Long) -> Unit = { _, _ -> },
+    ): MmsSubmissionResult {
+        val result = sendMultimediaMessage(request)
+        if (result is MmsSubmissionResult.InFlight) {
+            onBeforeRadioDispatch(result.transferId, result.mmsId)
+        }
+        return result
+    }
+
     fun handleInboundWapPush(
         rawPduBytes: ByteArray,
         subscriptionId: Int = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
@@ -166,6 +178,18 @@ interface MmsTransportCoordinator {
         mmsId: Long,
         subscriptionIdOverride: Int? = null,
     ): MmsSubmissionResult
+
+    suspend fun retryFailedOutboundMmsSuspend(
+        mmsId: Long,
+        subscriptionIdOverride: Int? = null,
+        onBeforeRadioDispatch: suspend (transferId: String, mmsId: Long) -> Unit = { _, _ -> },
+    ): MmsSubmissionResult {
+        val result = retryFailedOutboundMms(mmsId = mmsId, subscriptionIdOverride = subscriptionIdOverride)
+        if (result is MmsSubmissionResult.InFlight) {
+            onBeforeRadioDispatch(result.transferId, result.mmsId)
+        }
+        return result
+    }
 
     fun onPendingIntentResult(
         transferId: String,
@@ -278,17 +302,47 @@ class DefaultMmsTransportCoordinator(
     private val _transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
     override val transferStates: StateFlow<Map<String, MmsTransferState>> = _transferStates.asStateFlow()
 
-    override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+    override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult =
+        when (val prep = prepareOutboundSend(request)) {
+            is OutboundSendPreparation.Rejected -> MmsSubmissionResult.Rejected(prep.error)
+            is OutboundSendPreparation.Ready ->
+                stageAndDispatchOutboundSend(
+                    mmsId = prep.mmsId,
+                    subscriptionId = prep.subscriptionId,
+                    transactionId = prep.transactionId,
+                    encodedBytes = prep.encodedBytes,
+                    partCount = prep.partCount,
+                )
+        }
+
+    override suspend fun sendMultimediaMessageSuspend(
+        request: OutboundMmsRequest,
+        onBeforeRadioDispatch: suspend (transferId: String, mmsId: Long) -> Unit,
+    ): MmsSubmissionResult =
+        when (val prep = prepareOutboundSend(request)) {
+            is OutboundSendPreparation.Rejected -> MmsSubmissionResult.Rejected(prep.error)
+            is OutboundSendPreparation.Ready ->
+                stageAndDispatchOutboundSendSuspend(
+                    mmsId = prep.mmsId,
+                    subscriptionId = prep.subscriptionId,
+                    transactionId = prep.transactionId,
+                    encodedBytes = prep.encodedBytes,
+                    partCount = prep.partCount,
+                    onBeforeRadioDispatch = onBeforeRadioDispatch,
+                )
+        }
+
+    private fun prepareOutboundSend(request: OutboundMmsRequest): OutboundSendPreparation {
         if (!accessGuard.canReadHistoricalTelephony()) {
             val error = MmsErrorMapper.defaultSmsRoleRequired()
-            return MmsSubmissionResult.Rejected(error)
+            return OutboundSendPreparation.Rejected(error)
         }
 
         val subIdResolution = OutboundSimResolver.resolve(request.subscriptionId, activeSimProvider)
         if (subIdResolution !is OutboundSimResolution.Active) {
             val error = MmsErrorMapper.simSubscriptionInactive()
             recordFailureState(transferKey = newTransferId(), mmsId = null, subId = request.subscriptionId, error = error)
-            return MmsSubmissionResult.Rejected(error)
+            return OutboundSendPreparation.Rejected(error)
         }
         val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
 
@@ -305,7 +359,7 @@ class DefaultMmsTransportCoordinator(
             )
         validateRetryRecipients(sendReq, carrierConfig)?.let { error ->
             recordFailureState(transferKey = newTransferId(), mmsId = null, subId = effectiveSubId, error = error)
-            return MmsSubmissionResult.Rejected(error)
+            return OutboundSendPreparation.Rejected(error)
         }
 
         val encodedBytes = MmsPduCodec.encode(sendReq)
@@ -320,7 +374,7 @@ class DefaultMmsTransportCoordinator(
                 ),
             )
             recordFailureState(transferKey = newTransferId(), mmsId = null, subId = effectiveSubId, error = error)
-            return MmsSubmissionResult.Rejected(error)
+            return OutboundSendPreparation.Rejected(error)
         }
 
         val mmsId =
@@ -330,7 +384,7 @@ class DefaultMmsTransportCoordinator(
                 subscriptionId = effectiveSubId,
                 now = now,
             )
-        return stageAndDispatchOutboundSend(
+        return OutboundSendPreparation.Ready(
             mmsId = mmsId,
             subscriptionId = effectiveSubId,
             transactionId = txId,
@@ -364,6 +418,39 @@ class DefaultMmsTransportCoordinator(
         }
     }
 
+    override suspend fun retryFailedOutboundMmsSuspend(
+        mmsId: Long,
+        subscriptionIdOverride: Int?,
+        onBeforeRadioDispatch: suspend (transferId: String, mmsId: Long) -> Unit,
+    ): MmsSubmissionResult {
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return MmsSubmissionResult.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
+        }
+        return when (
+            val prep =
+                prepareOutboundRetry(
+                    mmsId = mmsId,
+                    subscriptionIdOverride = subscriptionIdOverride,
+                    persistenceAdapter = persistenceAdapter,
+                    carrierConfigResolver = carrierConfigResolver,
+                    activeSimProvider = activeSimProvider,
+                    now = EpochMillis(clockEpochMs()),
+                    logger = logger,
+                )
+        ) {
+            is OutboundRetryPreparation.Rejected -> rejectRetry(mmsId, prep.subscriptionId, prep.error)
+            is OutboundRetryPreparation.Ready ->
+                stageAndDispatchOutboundSendSuspend(
+                    mmsId = mmsId,
+                    subscriptionId = prep.subscriptionId,
+                    transactionId = prep.transactionId,
+                    encodedBytes = prep.encodedBytes,
+                    partCount = prep.partCount,
+                    onBeforeRadioDispatch = onBeforeRadioDispatch,
+                )
+        }
+    }
+
     private fun stageAndDispatchOutboundSend(
         mmsId: Long,
         subscriptionId: Int,
@@ -371,6 +458,42 @@ class DefaultMmsTransportCoordinator(
         encodedBytes: ByteArray,
         partCount: Int,
     ): MmsSubmissionResult {
+        val prepared = stageAndRegisterOutboundSend(mmsId, subscriptionId, transactionId, encodedBytes)
+        return try {
+            dispatchRegisteredOutboundSend(prepared, mmsId, subscriptionId, partCount)
+        } catch (t: Throwable) {
+            handleFailedOutboundDispatch(prepared, mmsId, subscriptionId, t)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun stageAndDispatchOutboundSendSuspend(
+        mmsId: Long,
+        subscriptionId: Int,
+        transactionId: String,
+        encodedBytes: ByteArray,
+        partCount: Int,
+        onBeforeRadioDispatch: suspend (transferId: String, mmsId: Long) -> Unit,
+    ): MmsSubmissionResult {
+        val prepared = stageAndRegisterOutboundSend(mmsId, subscriptionId, transactionId, encodedBytes)
+        return try {
+            onBeforeRadioDispatch(prepared.metadata.transferId, mmsId)
+            dispatchRegisteredOutboundSend(prepared, mmsId, subscriptionId, partCount)
+        } catch (ce: CancellationException) {
+            cleanupFailedDispatch(prepared.metadata.transferId, prepared.stagedSlot.slotId)
+            persistenceAdapter.markOutboundFailed(mmsId)
+            throw ce
+        } catch (t: Throwable) {
+            handleFailedOutboundDispatch(prepared, mmsId, subscriptionId, t)
+        }
+    }
+
+    private fun stageAndRegisterOutboundSend(
+        mmsId: Long,
+        subscriptionId: Int,
+        transactionId: String,
+        encodedBytes: ByteArray,
+    ): PreparedOutboundDispatch {
         val stagedSlot = stagingStore.stageOutboundPdu(encodedBytes)
         pruneScheduler.scheduleOrphanPrune()
 
@@ -391,27 +514,45 @@ class DefaultMmsTransportCoordinator(
                 }
             withoutStaleFailures + (metadata.transferId to MmsTransferState.Sending(mmsId, subscriptionId, stagedSlot.slotId))
         }
+        return PreparedOutboundDispatch(stagedSlot = stagedSlot, metadata = metadata)
+    }
 
-        return try {
-            val pendingIntent = buildCallbackPendingIntent(MmsTransferResultReceiver.ACTION_MMS_SENT, metadata)
-            smsManagerGateway.sendMultimediaMessage(
-                subscriptionId = subscriptionId,
-                contentUri = stagedSlot.contentUri,
-                locationUrl = null,
-                configOverrides = null,
-                sentIntent = pendingIntent,
-            )
-            logger.info(LOG_TAG, LogEvent.OUTBOUND_MMS_DISPATCHED, mapOf("parts" to LogAttributeValue.of(partCount)))
-            MmsSubmissionResult.InFlight(metadata.transferId, mmsId, stagedSlot.contentUri, stagedSlot.slotId)
-        } catch (t: Throwable) {
-            cleanupFailedDispatch(metadata.transferId, stagedSlot.slotId)
-            persistenceAdapter.markOutboundFailed(mmsId)
-            val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
-            recordFailureState(metadata.transferId, mmsId, subscriptionId, error)
-            MmsTransferHookDispatcher.dispatchOutboundFailed(persistenceAdapter, lifecycleHooks, mmsId, subscriptionId, error)
-            logger.error(LOG_TAG, LogEvent.OUTBOUND_MMS_FAILED, throwable = t)
-            MmsSubmissionResult.Rejected(error)
-        }
+    private fun dispatchRegisteredOutboundSend(
+        prepared: PreparedOutboundDispatch,
+        mmsId: Long,
+        subscriptionId: Int,
+        partCount: Int,
+    ): MmsSubmissionResult.InFlight {
+        val pendingIntent = buildCallbackPendingIntent(MmsTransferResultReceiver.ACTION_MMS_SENT, prepared.metadata)
+        smsManagerGateway.sendMultimediaMessage(
+            subscriptionId = subscriptionId,
+            contentUri = prepared.stagedSlot.contentUri,
+            locationUrl = null,
+            configOverrides = null,
+            sentIntent = pendingIntent,
+        )
+        logger.info(LOG_TAG, LogEvent.OUTBOUND_MMS_DISPATCHED, mapOf("parts" to LogAttributeValue.of(partCount)))
+        return MmsSubmissionResult.InFlight(
+            prepared.metadata.transferId,
+            mmsId,
+            prepared.stagedSlot.contentUri,
+            prepared.stagedSlot.slotId,
+        )
+    }
+
+    private fun handleFailedOutboundDispatch(
+        prepared: PreparedOutboundDispatch,
+        mmsId: Long,
+        subscriptionId: Int,
+        throwable: Throwable,
+    ): MmsSubmissionResult.Rejected {
+        cleanupFailedDispatch(prepared.metadata.transferId, prepared.stagedSlot.slotId)
+        persistenceAdapter.markOutboundFailed(mmsId)
+        val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
+        recordFailureState(prepared.metadata.transferId, mmsId, subscriptionId, error)
+        MmsTransferHookDispatcher.dispatchOutboundFailed(persistenceAdapter, lifecycleHooks, mmsId, subscriptionId, error)
+        logger.error(LOG_TAG, LogEvent.OUTBOUND_MMS_FAILED, throwable = throwable)
+        return MmsSubmissionResult.Rejected(error)
     }
 
     private fun rejectRetry(
@@ -1333,6 +1474,25 @@ private fun buildOutboundSendReq(
         parts = parts,
     )
 }
+
+private sealed interface OutboundSendPreparation {
+    data class Ready(
+        val mmsId: Long,
+        val subscriptionId: Int,
+        val transactionId: String,
+        val encodedBytes: ByteArray,
+        val partCount: Int,
+    ) : OutboundSendPreparation
+
+    data class Rejected(
+        val error: MmsUiErrorState,
+    ) : OutboundSendPreparation
+}
+
+private data class PreparedOutboundDispatch(
+    val stagedSlot: com.mysmsapp.privatesms.core.telephony.mms.staging.StagedPduSlot,
+    val metadata: MmsTransferMetadata,
+)
 
 private sealed interface OutboundRetryPreparation {
     data class Ready(

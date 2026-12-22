@@ -8,10 +8,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -73,13 +71,15 @@ class WaveN72VaultAndRecycleBinCardSemanticsTest {
         val vaultCard = composeRule.onNodeWithTag("vault_item_701")
         vaultCard
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
-            .assertIsNotSelected()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
             .assertIsOff()
         assertSingleToggleableNode()
 
         vaultCard.performClick()
         composeRule.waitForIdle()
-        vaultCard.assertIsSelected().assertIsOn()
+        vaultCard
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .assertIsOn()
     }
 
     @Test
@@ -123,7 +123,7 @@ class WaveN72VaultAndRecycleBinCardSemanticsTest {
         composeRule
             .onNodeWithTag("trash_item_801")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
-            .assertIsSelected()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
             .assertIsOn()
         assertSingleToggleableNode()
     }

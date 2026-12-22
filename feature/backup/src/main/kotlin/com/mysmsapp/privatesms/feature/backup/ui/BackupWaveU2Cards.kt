@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -455,34 +456,14 @@ internal fun DeleteAllCloudBackupsDialog(
             DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> stringResource(R.string.backup_drive_scope_visible_title)
             DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN -> stringResource(R.string.backup_drive_scope_hidden_title)
         }
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_DIALOG),
-        onDismissRequest = onDismiss,
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.backup_delete_all_cloud_title),
-        text = {
-            Text(stringResource(R.string.backup_delete_all_cloud_body, scopeLabel))
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_BTN),
-            ) {
-                Text(
-                    text = stringResource(R.string.backup_delete_all_cloud_confirm),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.backup_cancel))
-            }
-        },
+        impactSummary = stringResource(R.string.backup_delete_all_cloud_body, scopeLabel),
+        confirmLabel = stringResource(R.string.backup_delete_all_cloud_confirm),
+        cancelLabel = stringResource(R.string.backup_cancel),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        dialogTestTag = BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_DIALOG,
+        confirmTestTag = BackupWaveU2TestTags.DELETE_ALL_CLOUD_CONFIRM_BTN,
     )
 }

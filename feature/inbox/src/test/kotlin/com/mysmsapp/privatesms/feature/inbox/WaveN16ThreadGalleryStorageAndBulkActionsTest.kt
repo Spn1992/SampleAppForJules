@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -342,9 +343,19 @@ class WaveN16ThreadGalleryStorageAndBulkActionsTest {
 
         // Attachment-only MMS warning must be shown because mms:100 has no text caption
         composeRule.onNodeWithTag("thread_gallery_delete_attachment_only_warning").assertIsDisplayed()
-        composeRule.onNodeWithTag("thread_gallery_delete_confirm_btn").performClick()
+        confirmWithTalkBackDescription("thread_gallery_delete_confirm_btn", "Delete: Delete selected attachments?")
         composeRule.waitForIdle()
         assertEquals(2, deletedCapture.size)
+    }
+
+    private fun confirmWithTalkBackDescription(
+        tag: String,
+        expectedDescription: String,
+    ) {
+        composeRule
+            .onNodeWithTag(tag)
+            .assertContentDescriptionEquals(expectedDescription)
+            .performClick()
     }
 
     @Test

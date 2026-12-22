@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
@@ -16,14 +17,18 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.worker.enrichRefundLinkRecord
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -44,6 +49,7 @@ import javax.inject.Provider
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class PassbookLocalMetadataBackupRestoreTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -370,6 +376,19 @@ class PassbookLocalMetadataBackupRestoreTest {
                     updatedAtEpochMillis = now,
                 )
             seedPassbookLocalMetadata(targetDb, listOf(existingLocalExpense), emptyList(), now)
+            seedPassbookRefundLinks(
+                db = targetDb,
+                refundLinks =
+                    listOf(
+                        PassbookRefundLinkWireRecord(
+                            refundTransactionId = "txn_sms:existing_refund",
+                            debitTransactionId = "manual_cash_existing",
+                            appliedAmountPaise = 7500L,
+                            updatedAtEpochMillis = now,
+                        ),
+                    ),
+                now = now,
+            )
 
             val passphrase = "legacy-archive-passphrase!".toCharArray()
             val backupId = UUID.randomUUID()
@@ -412,6 +431,7 @@ class PassbookLocalMetadataBackupRestoreTest {
             val outcome = restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
             assertEquals(0, outcome.organizationCounts.passbookManualCashExpensesRestored)
             assertEquals(0, outcome.organizationCounts.passbookTransactionAnnotationsRestored)
+            assertEquals(0, outcome.organizationCounts.passbookRefundLinksRestored)
 
             val remainingExpenses =
                 PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(
@@ -419,6 +439,13 @@ class PassbookLocalMetadataBackupRestoreTest {
                 )
             assertEquals(1, remainingExpenses.size)
             assertEquals("cash_existing", remainingExpenses.single().id)
+
+            val remainingRefundLinks =
+                PassbookLocalMetadataJsonCodec.decodeRefundLinks(
+                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS)?.metadataValue,
+                )
+            assertEquals(1, remainingRefundLinks.size)
+            assertEquals("txn_sms:existing_refund", remainingRefundLinks.single().refundTransactionId)
         }
 
     @Test
@@ -540,6 +567,424 @@ class PassbookLocalMetadataBackupRestoreTest {
             )
         }
 
+    @Test
+    fun ndjsonCodec_roundTripsAnnotationSpendFieldsLegacyAnnotationsAndRefundLinks() {
+        val spendAnnotation =
+            PassbookTransactionAnnotationBackupRecord(
+                transactionId = "txn_sms:201",
+                note = "",
+                tags = emptyList(),
+                updatedAtEpochMillis = 1_765_600_000_000L,
+                sourceMessageFingerprint = "fp-sms-201",
+                protocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                excludedFromSpend = false,
+                personalSharePaise = 42500L,
+            )
+        val refundLink =
+            PassbookRefundLinkBackupRecord(
+                refundTransactionId = "txn_sms:301",
+                debitTransactionId = "txn_sms:201",
+                appliedAmountPaise = 20000L,
+                updatedAtEpochMillis = 1_765_600_100_000L,
+                refundSourceMessageFingerprint = "fp-sms-301",
+                refundProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                debitSourceMessageFingerprint = "fp-sms-201",
+                debitProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+            )
+
+        val out = ByteArrayOutputStream()
+        val writer = BackupArchiveNdjsonCodec.openWriter(out)
+        writer.writeRecord(NdjsonArchiveRecord.PassbookTransactionAnnotation(spendAnnotation))
+        writer.writeRecord(NdjsonArchiveRecord.PassbookRefundLink(refundLink))
+        writer.flush()
+
+        val serialized = out.toString(StandardCharsets.UTF_8.name())
+        assertTrue(serialized.contains("\"type\":\"passbook_refund_link\""))
+        assertTrue(serialized.contains("\"personalSharePaise\":42500"))
+
+        val legacyAnnotationLine =
+            """{"type":"passbook_transaction_annotation","record":{"transactionId":"txn_sms:99",""" +
+                """"note":"Legacy note","tags":["food"],"updatedAtEpochMillis":1765600000000}}""" +
+                "\n"
+        val combinedBytes = out.toByteArray() + legacyAnnotationLine.toByteArray(StandardCharsets.UTF_8)
+
+        val decoded = mutableListOf<NdjsonArchiveRecord>()
+        BackupArchiveNdjsonCodec.forEachRecord(ByteArrayInputStream(combinedBytes)) { decoded.add(it) }
+
+        assertEquals(3, decoded.size)
+        assertEquals(NdjsonArchiveRecord.PassbookTransactionAnnotation(spendAnnotation), decoded[0])
+        assertEquals(NdjsonArchiveRecord.PassbookRefundLink(refundLink), decoded[1])
+
+        val decodedLegacy = (decoded[2] as NdjsonArchiveRecord.PassbookTransactionAnnotation).record
+        assertEquals("txn_sms:99", decodedLegacy.transactionId)
+        assertEquals("Legacy note", decodedLegacy.note)
+        assertFalse(decodedLegacy.excludedFromSpend)
+        assertNull(decodedLegacy.personalSharePaise)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun exportAndRestore_preservesExclusionOnlySplitOnlyAndMutualExclusionAnnotations() =
+        runBlocking {
+            val now = 1_765_700_000_000L
+            val annotations =
+                listOf(
+                    PassbookTransactionAnnotationBackupRecord(
+                        transactionId = "txn_sms:11",
+                        note = "",
+                        tags = emptyList(),
+                        updatedAtEpochMillis = now,
+                        excludedFromSpend = true,
+                        personalSharePaise = null,
+                    ),
+                    PassbookTransactionAnnotationBackupRecord(
+                        transactionId = "txn_sms:12",
+                        note = "",
+                        tags = emptyList(),
+                        updatedAtEpochMillis = now + 1_000L,
+                        excludedFromSpend = false,
+                        personalSharePaise = 35000L,
+                    ),
+                    PassbookTransactionAnnotationBackupRecord(
+                        transactionId = "txn_sms:13",
+                        note = "Work lunch",
+                        tags = listOf("office"),
+                        updatedAtEpochMillis = now + 2_000L,
+                        excludedFromSpend = false,
+                        personalSharePaise = 12500L,
+                    ),
+                )
+            seedPassbookLocalMetadata(sourceDb, emptyList(), annotations, now)
+
+            val passphrase = "spend-fields-roundtrip!".toCharArray()
+            val archiveFile = writeArchiveFromSourceDb(sourceDb, passphrase, now)
+
+            val outcome = restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
+            assertEquals(3, outcome.organizationCounts.passbookTransactionAnnotationsRestored)
+
+            val restored =
+                PassbookLocalMetadataJsonCodec
+                    .decodeTransactionAnnotations(
+                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
+                    ).associateBy { it.transactionId }
+
+            assertEquals(3, restored.size)
+            assertTrue(restored.getValue("txn_sms:11").excludedFromSpend)
+            assertNull(restored.getValue("txn_sms:11").personalSharePaise)
+
+            assertFalse(restored.getValue("txn_sms:12").excludedFromSpend)
+            assertEquals(35000L, restored.getValue("txn_sms:12").personalSharePaise)
+
+            assertFalse(restored.getValue("txn_sms:13").excludedFromSpend)
+            assertEquals(12500L, restored.getValue("txn_sms:13").personalSharePaise)
+            assertEquals("Work lunch", restored.getValue("txn_sms:13").note)
+
+            // Mutual exclusion & non-positive share sanitization on direct restore
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { targetDb },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = dispatcherProvider,
+                )
+            val directRestored =
+                restoreStore.restorePassbookTransactionAnnotationsBatch(
+                    annotations =
+                        listOf(
+                            PassbookTransactionAnnotationBackupRecord(
+                                transactionId = "txn_sms:14",
+                                note = "",
+                                tags = emptyList(),
+                                updatedAtEpochMillis = now + 3_000L,
+                                excludedFromSpend = true,
+                                personalSharePaise = 50000L,
+                            ),
+                            PassbookTransactionAnnotationBackupRecord(
+                                transactionId = "txn_sms:15",
+                                note = "",
+                                tags = emptyList(),
+                                updatedAtEpochMillis = now + 4_000L,
+                                excludedFromSpend = false,
+                                personalSharePaise = 0L,
+                            ),
+                        ),
+                )
+            assertEquals(1, directRestored)
+            val afterDirect =
+                PassbookLocalMetadataJsonCodec
+                    .decodeTransactionAnnotations(
+                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
+                    ).associateBy { it.transactionId }
+            assertTrue(afterDirect.getValue("txn_sms:14").excludedFromSpend)
+            assertNull(afterDirect.getValue("txn_sms:14").personalSharePaise)
+            assertNull(afterDirect["txn_sms:15"])
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun exportAndRestore_roundTripsRefundLinksWithLwwIdempotencyAndPreviewCounts() =
+        runBlocking {
+            val now = 1_765_800_000_000L
+            val backupLinks =
+                listOf(
+                    PassbookRefundLinkWireRecord(
+                        refundTransactionId = "txn_sms:501",
+                        debitTransactionId = "txn_sms:401",
+                        appliedAmountPaise = 15000L,
+                        updatedAtEpochMillis = now,
+                    ),
+                    PassbookRefundLinkWireRecord(
+                        refundTransactionId = "txn_sms:502",
+                        debitTransactionId = "manual_cash_88",
+                        appliedAmountPaise = 25000L,
+                        updatedAtEpochMillis = now + 50_000L,
+                    ),
+                )
+            seedPassbookRefundLinks(sourceDb, backupLinks, now)
+
+            // Seed targetDb with one newer local link and one stale local link
+            seedPassbookRefundLinks(
+                db = targetDb,
+                refundLinks =
+                    listOf(
+                        PassbookRefundLinkWireRecord(
+                            refundTransactionId = "txn_sms:501",
+                            debitTransactionId = "txn_sms:401",
+                            appliedAmountPaise = 18000L,
+                            updatedAtEpochMillis = now + 100_000L,
+                        ),
+                        PassbookRefundLinkWireRecord(
+                            refundTransactionId = "txn_sms:502",
+                            debitTransactionId = "manual_cash_88",
+                            appliedAmountPaise = 10000L,
+                            updatedAtEpochMillis = now,
+                        ),
+                    ),
+                now = now,
+            )
+
+            val passphrase = "refund-links-lww-pass!".toCharArray()
+            val archiveFile = writeArchiveFromSourceDb(sourceDb, passphrase, now)
+
+            // Verify Pass 1 preview counts refund links under financeCount
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val previewManager =
+                BackupRestoreManager(
+                    store =
+                        PersistentSmsRestoreStore(
+                            context = application,
+                            databaseProvider = Provider { targetDb },
+                            smsRoleController = AlwaysDefaultSmsRoleController,
+                            logger = PrivacySafeLogger(),
+                            dispatcherProvider = dispatcherProvider,
+                        ),
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = dispatcherProvider,
+                )
+            val previewOutcome =
+                previewManager.restoreFromArchiveStream(
+                    openArchiveStream = { archiveFile.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    requirePreview = true,
+                ) as RestoreOutcome.PreviewReady
+            assertEquals(2, previewOutcome.preview.financeCount)
+            previewOutcome.pendingSession?.close()
+
+            val firstOutcome = restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
+            assertEquals(1, firstOutcome.organizationCounts.passbookRefundLinksRestored)
+            assertEquals(1, firstOutcome.organizationCounts.totalItems)
+
+            val restoredLinks =
+                PassbookLocalMetadataJsonCodec
+                    .decodeRefundLinks(
+                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS)?.metadataValue,
+                    ).associateBy { it.refundTransactionId }
+            assertEquals(2, restoredLinks.size)
+            // Newer local link wins
+            assertEquals(18000L, restoredLinks.getValue("txn_sms:501").appliedAmountPaise)
+            // Newer backup link wins
+            assertEquals(25000L, restoredLinks.getValue("txn_sms:502").appliedAmountPaise)
+            assertEquals("manual_cash_88", restoredLinks.getValue("txn_sms:502").debitTransactionId)
+
+            // Re-restore is idempotent
+            val secondOutcome = restoreArchiveToTargetDb(archiveFile, passphrase, targetDb)
+            assertEquals(0, secondOutcome.organizationCounts.passbookRefundLinksRestored)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun enrichAndRestoreRefundLinks_relinksDualSmsEndpointsPreservesManualCashAndRejectsInvalid() =
+        runBlocking {
+            val smsFingerprints =
+                mapOf(
+                    101L to "fp-refund-sms-101",
+                    202L to "fp-debit-sms-202",
+                    103L to "fp-refund-sms-103",
+                )
+            val smsToSms =
+                enrichRefundLinkRecord(
+                    refundLink =
+                        PassbookRefundLinkBackupRecord(
+                            refundTransactionId = "txn_sms:101",
+                            debitTransactionId = "txn_sms:202",
+                            appliedAmountPaise = 49900L,
+                            updatedAtEpochMillis = 1_765_900_000_000L,
+                        ),
+                    smsFingerprintsByProviderId = smsFingerprints,
+                    mmsFingerprintsByProviderId = emptyMap(),
+                )
+            assertEquals("fp-refund-sms-101", smsToSms.refundSourceMessageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, smsToSms.refundProtocol)
+            assertEquals("fp-debit-sms-202", smsToSms.debitSourceMessageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, smsToSms.debitProtocol)
+
+            val smsToManualCash =
+                enrichRefundLinkRecord(
+                    refundLink =
+                        PassbookRefundLinkBackupRecord(
+                            refundTransactionId = "txn_sms:103",
+                            debitTransactionId = "manual_cash_42",
+                            appliedAmountPaise = 12000L,
+                            updatedAtEpochMillis = 1_765_900_001_000L,
+                        ),
+                    smsFingerprintsByProviderId = smsFingerprints,
+                    mmsFingerprintsByProviderId = emptyMap(),
+                )
+            assertEquals("fp-refund-sms-103", smsToManualCash.refundSourceMessageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, smsToManualCash.refundProtocol)
+            assertNull(smsToManualCash.debitSourceMessageFingerprint)
+            assertNull(smsToManualCash.debitProtocol)
+
+            val invalidLinks =
+                listOf(
+                    // Blank refund ID
+                    PassbookRefundLinkBackupRecord("", "manual_cash_1", 1000L, 1_765_900_002_000L),
+                    // Blank debit ID
+                    PassbookRefundLinkBackupRecord("txn_sms:101", "   ", 1000L, 1_765_900_003_000L),
+                    // Self-link
+                    PassbookRefundLinkBackupRecord("txn_sms:101", "txn_sms:101", 1000L, 1_765_900_004_000L),
+                    // Non-positive amount
+                    PassbookRefundLinkBackupRecord("txn_sms:101", "manual_cash_1", 0L, 1_765_900_005_000L),
+                    // Unresolved refund SMS endpoint
+                    PassbookRefundLinkBackupRecord(
+                        refundTransactionId = "txn_sms:777",
+                        debitTransactionId = "manual_cash_1",
+                        appliedAmountPaise = 5000L,
+                        updatedAtEpochMillis = 1_765_900_006_000L,
+                        refundSourceMessageFingerprint = "fp-missing-refund",
+                        refundProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                    ),
+                    // Unresolved debit SMS endpoint
+                    PassbookRefundLinkBackupRecord(
+                        refundTransactionId = "txn_sms:101",
+                        debitTransactionId = "txn_sms:888",
+                        appliedAmountPaise = 5000L,
+                        updatedAtEpochMillis = 1_765_900_007_000L,
+                        refundSourceMessageFingerprint = "fp-refund-sms-101",
+                        refundProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                        debitSourceMessageFingerprint = "fp-missing-debit",
+                        debitProtocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                    ),
+                )
+
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { targetDb },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = dispatcherProvider,
+                )
+            val newDeviceLookup =
+                mapOf(
+                    "fp-refund-sms-101" to 901L,
+                    "fp-debit-sms-202" to 902L,
+                    "fp-refund-sms-103" to 903L,
+                )
+            val restoredCount =
+                restoreStore.restorePassbookRefundLinksBatch(
+                    refundLinks = listOf(smsToSms, smsToManualCash) + invalidLinks,
+                    resolveSmsProviderId = { fp -> newDeviceLookup[fp] },
+                )
+
+            assertEquals(2, restoredCount)
+            val restored =
+                PassbookLocalMetadataJsonCodec
+                    .decodeRefundLinks(
+                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS)?.metadataValue,
+                    ).associateBy { it.refundTransactionId }
+            assertEquals(2, restored.size)
+            assertEquals("txn_sms:902", restored.getValue("txn_sms:901").debitTransactionId)
+            assertEquals(49900L, restored.getValue("txn_sms:901").appliedAmountPaise)
+            assertEquals("manual_cash_42", restored.getValue("txn_sms:903").debitTransactionId)
+            assertEquals(12000L, restored.getValue("txn_sms:903").appliedAmountPaise)
+        }
+
+    @Test
+    fun restore_withIncludeFinanceFalse_skipsAnnotationSpendFieldsAndRefundLinks() =
+        runBlocking {
+            val now = 1_765_950_000_000L
+            seedPassbookLocalMetadata(
+                db = sourceDb,
+                expenses = emptyList(),
+                annotations =
+                    listOf(
+                        PassbookTransactionAnnotationBackupRecord(
+                            transactionId = "txn_sms:601",
+                            excludedFromSpend = true,
+                            updatedAtEpochMillis = now,
+                        ),
+                    ),
+                now = now,
+            )
+            seedPassbookRefundLinks(
+                db = sourceDb,
+                refundLinks =
+                    listOf(
+                        PassbookRefundLinkWireRecord(
+                            refundTransactionId = "txn_sms:602",
+                            debitTransactionId = "manual_cash_99",
+                            appliedAmountPaise = 9900L,
+                            updatedAtEpochMillis = now,
+                        ),
+                    ),
+                now = now,
+            )
+
+            val passphrase = "skip-finance-gate-pass!".toCharArray()
+            val archiveFile = writeArchiveFromSourceDb(sourceDb, passphrase, now)
+
+            val outcome =
+                restoreArchiveToTargetDb(
+                    archiveFile = archiveFile,
+                    passphrase = passphrase,
+                    db = targetDb,
+                    contentSelection = RestoreContentSelection(includeFinance = false),
+                )
+            assertEquals(0, outcome.organizationCounts.passbookTransactionAnnotationsRestored)
+            assertEquals(0, outcome.organizationCounts.passbookRefundLinksRestored)
+            assertNull(targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS))
+            assertNull(targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS))
+        }
+
+    private suspend fun seedPassbookRefundLinks(
+        db: PrivateSmsDatabase,
+        refundLinks: List<PassbookRefundLinkWireRecord>,
+        now: Long,
+    ) {
+        db.appMetadataDao().upsert(
+            AppMetadataEntity(
+                metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS,
+                metadataValue = PassbookLocalMetadataJsonCodec.encodeRefundLinks(refundLinks),
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+        )
+    }
+
     private suspend fun seedPassbookAccountMetadata(
         db: PrivateSmsDatabase,
         hiddenAccountIds: Set<String>,
@@ -591,6 +1036,8 @@ class PassbookLocalMetadataBackupRestoreTest {
                     note = item.note,
                     tags = item.tags,
                     updatedAtEpochMillis = item.updatedAtEpochMillis,
+                    excludedFromSpend = item.excludedFromSpend,
+                    personalSharePaise = item.personalSharePaise,
                 )
             }
         db.appMetadataDao().upsertAll(
@@ -656,6 +1103,9 @@ class PassbookLocalMetadataBackupRestoreTest {
                 ds.passbookAccountNicknames().collect { nickname ->
                     writer.writeRecord(NdjsonArchiveRecord.PassbookAccountNickname(nickname))
                 }
+                ds.passbookRefundLinks().collect { refundLink ->
+                    writer.writeRecord(NdjsonArchiveRecord.PassbookRefundLink(refundLink))
+                }
                 writer.flush()
             }
         }
@@ -667,6 +1117,7 @@ class PassbookLocalMetadataBackupRestoreTest {
         passphrase: CharArray,
         db: PrivateSmsDatabase,
         conflictPolicy: ConflictResolutionPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+        contentSelection: RestoreContentSelection = RestoreContentSelection(),
     ): RestoreOutcome.Completed {
         val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
         val restoreStore =
@@ -687,6 +1138,7 @@ class PassbookLocalMetadataBackupRestoreTest {
             openArchiveStream = { archiveFile.inputStream() },
             credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
             conflictPolicy = conflictPolicy,
+            contentSelection = contentSelection,
         ) as RestoreOutcome.Completed
     }
 

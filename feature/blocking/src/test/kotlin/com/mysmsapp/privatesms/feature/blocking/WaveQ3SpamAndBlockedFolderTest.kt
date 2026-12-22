@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -321,10 +322,20 @@ class WaveQ3SpamAndBlockedFolderTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("quarantined_review_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("blocking_confirm_delete_message_confirm").performClick()
+        confirmWithTalkBackDescription("blocking_confirm_delete_message_confirm", "Delete permanently: Delete quarantined message?")
         assertEquals("sms-1", deletedId)
 
         assertBannerAndTabs(onCheckSelectedTab = { assertEquals(BlockingTab.BLOCK_RULES, selectedTab) })
+    }
+
+    private fun confirmWithTalkBackDescription(
+        tag: String,
+        expectedDescription: String,
+    ) {
+        composeRule
+            .onNodeWithTag(tag)
+            .assertContentDescriptionEquals(expectedDescription)
+            .performClick()
     }
 
     private fun sampleSpamItem(): QuarantinedMessageItem =
