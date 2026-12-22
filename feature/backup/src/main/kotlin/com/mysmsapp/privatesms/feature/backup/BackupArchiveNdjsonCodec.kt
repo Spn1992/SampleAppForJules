@@ -208,6 +208,12 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("passbook_refund_link")
+    data class PassbookRefundLink(
+        val record: PassbookRefundLinkBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("saved_offer_bookmark")
     data class SavedOfferBookmark(
         val record: SavedOfferBookmarkBackupRecord,

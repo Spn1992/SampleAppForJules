@@ -564,6 +564,18 @@ class SqlCipherTelephonySmsBatchIngestor(
         runCatching {
             val openBillEntities = coordinator.getOpenBillRemindersForReconciliation()
             if (openBillEntities.isEmpty()) return@runCatching
+            val billSmsIds =
+                openBillEntities
+                    .mapNotNull { entity -> entity.sourceMessageId?.takeIf { it > 0L }?.let { "sms:$it" } }
+                    .distinct()
+            val billSmsTimestampsById =
+                if (billSmsIds.isEmpty()) {
+                    emptyMap()
+                } else {
+                    offlinePassbookRepository
+                        .getSmsByIds(billSmsIds)
+                        .associate { record -> record.smsId to record.timestampEpochMillis }
+                }
             val candidates =
                 openBillEntities.map { entity ->
                     val status =
@@ -572,7 +584,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                     val billSmsTimestamp =
                         entity.sourceMessageId
                             ?.takeIf { it > 0L }
-                            ?.let { msgId -> offlinePassbookRepository.getSmsById("sms:$msgId")?.timestampEpochMillis }
+                            ?.let { msgId -> billSmsTimestampsById["sms:$msgId"] }
                             ?: entity.createdAtEpochMillis
                     OpenBillReminderCandidate(
                         reminderId = entity.reminderId,

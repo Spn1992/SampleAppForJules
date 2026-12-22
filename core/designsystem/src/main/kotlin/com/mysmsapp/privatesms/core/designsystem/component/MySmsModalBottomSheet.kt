@@ -1,9 +1,13 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +44,11 @@ import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
  * trapped in a modal sheet (WCAG 2.2 SC 2.1.2 / Technique G21). Setting
  * [allowScrimDismiss] to `false` prevents accidental scrim-tap or drag-to-dismiss gestures
  * on high-stakes consent sheets while keeping explicit Back/Escape cancellation active.
+ *
+ * Set [scrollable] to `true` for non-lazy sheet content so rows and actions remain reachable
+ * via vertical scroll at 200% font scale and in landscape viewports (WCAG 2.2 SC 1.4.4 &
+ * SC 1.4.10). Defaults to `false` so callers hosting a `LazyColumn` or custom scroll container
+ * do not receive infinite vertical constraints.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +71,7 @@ fun MySmsModalBottomSheet(
     scrimColor: Color = BottomSheetDefaults.ScrimColor,
     dragHandle: (@Composable () -> Unit)? = { BottomSheetDefaults.DragHandle() },
     securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
+    scrollable: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val sheetFocusRequester = remember { FocusRequester() }
@@ -103,6 +113,17 @@ fun MySmsModalBottomSheet(
         LaunchedEffect(Unit) {
             runCatching { sheetFocusRequester.requestFocus() }
         }
-        content()
+        if (scrollable) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+            ) {
+                content()
+            }
+        } else {
+            content()
+        }
     }
 }

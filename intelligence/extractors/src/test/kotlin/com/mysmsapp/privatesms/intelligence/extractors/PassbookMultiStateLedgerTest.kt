@@ -1010,4 +1010,63 @@ class PassbookMultiStateLedgerTest {
         assertNull(restoredCredit.counterpartyLast4)
         assertTrue(restoredCredit.countsTowardMonthlyIncome)
     }
+
+    @Test
+    fun `open upcoming mandates filter strictly to target month across historical months and month-boundary pre-debit notices`() {
+        val messages =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "NOV30-NOTICE-DEC01",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "Pre-debit notification: INR 649.00 will be debited on 01 Dec 2026 " +
+                            "from HDFC Bank A/c XX1234 towards Netflix AutoPay. Mandate Ref: UMN8801@okhdfcbank.",
+                    timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 9, 0),
+                ),
+                PassbookSmsRecord(
+                    smsId = "DEC01-NOTICE-DEC02",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "Pre-debit notification: INR 499.00 will be debited on 02 Dec 2026 " +
+                            "from HDFC Bank A/c XX1234 towards Spotify AutoPay. Mandate Ref: UMN8802@okhdfcbank.",
+                    timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 9, 0),
+                ),
+            )
+        val novMonthEndRef = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 22, 0)
+        val novCurrentSummary =
+            engine.processCorpus(messages, referenceTimeEpochMillis = novMonthEndRef, monthLabelOverride = null)
+        assertEquals(listOf("NOV30-NOTICE-DEC01"), novCurrentSummary.openUpcomingMandates.map { it.sourceSmsId })
+
+        val refTime = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 12, 0)
+
+        val novSummary = engine.processCorpus(messages, referenceTimeEpochMillis = refTime, monthLabelOverride = "Nov 2026")
+        assertTrue(novSummary.openUpcomingMandates.isEmpty())
+        assertEquals(2, novSummary.syncedReminders.size)
+
+        val decSummary = engine.processCorpus(messages, referenceTimeEpochMillis = refTime, monthLabelOverride = "Dec 2026")
+        assertEquals(listOf("NOV30-NOTICE-DEC01", "DEC01-NOTICE-DEC02"), decSummary.openUpcomingMandates.map { it.sourceSmsId })
+
+        val fallbackMandate =
+            decSummary.allTransactions.first { it.sourceSmsId == "NOV30-NOTICE-DEC01" }.copy(
+                scheduledDebitEpochMillis = null,
+            )
+        val novFallback =
+            engine.buildSummaryFromPersistedRows(
+                transactions = listOf(fallbackMandate),
+                accounts = decSummary.accounts,
+                reminders = decSummary.syncedReminders,
+                referenceTimeEpochMillis = refTime,
+                monthLabelOverride = "Nov 2026",
+            )
+        val decFallback =
+            engine.buildSummaryFromPersistedRows(
+                transactions = listOf(fallbackMandate),
+                accounts = decSummary.accounts,
+                reminders = decSummary.syncedReminders,
+                referenceTimeEpochMillis = refTime,
+                monthLabelOverride = "Dec 2026",
+            )
+        assertEquals(listOf("NOV30-NOTICE-DEC01"), novFallback.openUpcomingMandates.map { it.sourceSmsId })
+        assertTrue(decFallback.openUpcomingMandates.isEmpty())
+    }
 }

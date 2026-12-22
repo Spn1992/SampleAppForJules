@@ -91,6 +91,7 @@ import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -171,6 +172,15 @@ object SettingsTestTags {
     const val SETTINGS_SIMPLE_CHARACTERS_SWITCH = "settings_simple_characters_switch"
     const val SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH = "settings_hide_notification_previews_switch"
     const val SETTINGS_PER_SIM_NOTIFICATION_CHANNELS_SWITCH = "settings_per_sim_notification_channels_switch"
+    const val SETTINGS_QUIET_HOURS_SECTION = "settings_quiet_hours_section"
+    const val SETTINGS_QUIET_HOURS_SWITCH = "settings_quiet_hours_switch"
+    const val SETTINGS_QUIET_HOURS_SUMMARY = "settings_quiet_hours_summary"
+    const val SETTINGS_QUIET_HOURS_START_BUTTON = "settings_quiet_hours_start_button"
+    const val SETTINGS_QUIET_HOURS_END_BUTTON = "settings_quiet_hours_end_button"
+    const val SETTINGS_QUIET_HOURS_TIME_EDITOR = "settings_quiet_hours_time_editor"
+    const val SETTINGS_QUIET_HOURS_TIME_EDITOR_DONE = "settings_quiet_hours_time_editor_done"
+    const val SETTINGS_QUIET_HOURS_ALLOW_OTP_SWITCH = "settings_quiet_hours_allow_otp_switch"
+    const val SETTINGS_QUIET_HOURS_ALLOW_VIP_SWITCH = "settings_quiet_hours_allow_vip_switch"
     const val SETTINGS_ASK_SIM_EVERY_TIME_CARD = "settings_ask_sim_every_time_card"
     const val SETTINGS_ASK_SIM_EVERY_TIME_SWITCH = "settings_ask_sim_every_time_switch"
     const val SETTINGS_SPAM_AND_BLOCKED_CARD = "settings_spam_and_blocked_card"
@@ -654,6 +664,7 @@ fun SettingsRoute(
             onSelectRepeatUnreadIntervalMinutes = viewModel::onSelectRepeatUnreadIntervalMinutes,
             onSelectRepeatUnreadMaxCount = viewModel::onSelectRepeatUnreadMaxCount,
             onTogglePerSimNotificationChannels = viewModel::onTogglePerSimNotificationChannels,
+            onUpdateQuietHours = viewModel::onUpdateQuietHours,
             onToggleAskSimEveryTime = viewModel::onToggleAskSimEveryTime,
             onSelectChatFontSize = viewModel::onSelectChatFontSize,
             onToggleSimpleCharacters = viewModel::onToggleSimpleCharacters,
@@ -799,6 +810,7 @@ fun SettingsScreen(
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
     onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
+    onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
     onToggleAskSimEveryTime: (Boolean) -> Unit = {},
     onSelectChatFontSize: (ChatFontSizeOption) -> Unit = {},
     onToggleSimpleCharacters: (Boolean) -> Unit = {},
@@ -1230,6 +1242,7 @@ fun SettingsScreen(
                         onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
                         onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
                         onTogglePerSimNotificationChannels = onTogglePerSimNotificationChannels,
+                        onUpdateQuietHours = onUpdateQuietHours,
                         onSelectOemSkin = onSelectOemSkin,
                         onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,

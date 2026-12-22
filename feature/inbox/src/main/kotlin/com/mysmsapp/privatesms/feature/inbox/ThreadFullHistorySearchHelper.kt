@@ -67,17 +67,6 @@ internal object ThreadFullHistorySearchHelper {
         return tokens.joinToString(" ") { "$it*" }
     }
 
-    suspend fun searchFullThreadHistory(
-        request: ThreadFullHistorySearchRequest,
-        boundedMessageQueryDao: BoundedMessageQueryDao?,
-        telephonyThreadRepository: TelephonyThreadRepository,
-    ): List<String> =
-        searchFullThreadHistoryWithMetadata(
-            request = request,
-            boundedMessageQueryDao = boundedMessageQueryDao,
-            telephonyThreadRepository = telephonyThreadRepository,
-        ).matchIds
-
     suspend fun searchFullThreadHistoryWithMetadata(
         request: ThreadFullHistorySearchRequest,
         boundedMessageQueryDao: BoundedMessageQueryDao?,

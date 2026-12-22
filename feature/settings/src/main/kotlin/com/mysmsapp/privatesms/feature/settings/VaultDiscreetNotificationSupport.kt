@@ -14,6 +14,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.flowOf
 
 @EntryPoint
@@ -75,5 +76,66 @@ internal fun rememberDiscreetVaultNotificationControls(
         store = effectiveDiscreetStore,
         preferences = discreetPreferences,
         clearNotificationAction = clearDiscreetNotificationAction,
+    )
+}
+
+@Suppress("LongParameterList")
+internal fun toggleDiscreetVaultNotifications(
+    enabled: Boolean,
+    store: DiscreetVaultNotificationPreferencesStore?,
+    clearDiscreetNotificationAction: () -> Unit,
+    scope: CoroutineScope,
+    feedback: VaultRouteFeedbackCoordinator,
+    enabledStatusMsg: String,
+    disabledStatusMsg: String,
+    unavailableErrorMsg: String,
+    saveErrorMsg: String,
+    retryLabel: String,
+) {
+    if (store == null) {
+        feedback.showErrorFeedback(message = unavailableErrorMsg)
+        return
+    }
+    launchGuardedVaultMutation(
+        scope = scope,
+        feedback = feedback,
+        errorMessage = saveErrorMsg,
+        retryLabel = retryLabel,
+        mutation = { store.setEnabled(enabled) },
+        onSuccess = {
+            if (!enabled) {
+                clearDiscreetNotificationAction()
+            }
+            feedback.showTransientFeedback(
+                if (enabled) enabledStatusMsg else disabledStatusMsg,
+            )
+        },
+    )
+}
+
+@Suppress("LongParameterList")
+internal fun saveDiscreetVaultNotificationLabel(
+    label: String,
+    store: DiscreetVaultNotificationPreferencesStore?,
+    scope: CoroutineScope,
+    feedback: VaultRouteFeedbackCoordinator,
+    savedStatusMsg: String,
+    unavailableErrorMsg: String,
+    saveErrorMsg: String,
+    retryLabel: String,
+) {
+    if (store == null) {
+        feedback.showErrorFeedback(message = unavailableErrorMsg)
+        return
+    }
+    launchGuardedVaultMutation(
+        scope = scope,
+        feedback = feedback,
+        errorMessage = saveErrorMsg,
+        retryLabel = retryLabel,
+        mutation = { store.setCustomLabel(label) },
+        onSuccess = {
+            feedback.showTransientFeedback(savedStatusMsg)
+        },
     )
 }
