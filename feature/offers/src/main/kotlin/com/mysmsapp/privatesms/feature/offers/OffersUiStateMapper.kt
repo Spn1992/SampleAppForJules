@@ -31,6 +31,7 @@ internal data class MappedOffersSnapshot(
     val expiringTonightFeatured: OfferCardItem?,
     val availableBrands: List<OfferBrandOption> = emptyList(),
     val availableCategories: List<OfferCategory> = emptyList(),
+    val expiredItems: List<OfferCardItem> = emptyList(),
 ) {
     val activeCount: Int
         get() = activeItems.size
@@ -41,9 +42,13 @@ internal data class MappedOffersSnapshot(
     val usedCount: Int
         get() = usedItems.size
 
+    val expiredCount: Int
+        get() = expiredItems.size
+
     fun findById(offerId: String): OfferCardItem? =
         activeItems.firstOrNull { it.offerId == offerId }
             ?: usedItems.firstOrNull { it.offerId == offerId }
+            ?: expiredItems.firstOrNull { it.offerId == offerId }
 }
 
 internal data class FilteredOffersSnapshot(
@@ -159,6 +164,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
             expiringSoonCount = snapshot.expiringSoonCount,
             savedCount = filtered.savedCount,
             usedCount = snapshot.usedCount,
+            expiredCount = snapshot.expiredCount,
             selectedOffer = selectedOffer,
             errorMessage = inputs.errorMessage,
             canRetryLastMutation = inputs.canRetryLastMutation,
@@ -191,6 +197,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
         val activeItems = ArrayList<OfferCardItem>()
         val expiringSoonItems = ArrayList<OfferCardItem>()
         val usedItems = ArrayList<OfferCardItem>()
+        val expiredItems = ArrayList<OfferCardItem>()
         var expiringTonightFeatured: OfferCardItem? = null
         val brandsByKey = LinkedHashMap<String, OfferBrandOption>()
         val categoriesPresent = LinkedHashSet<OfferCategory>()
@@ -209,7 +216,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
                 recordOfferMetadata(item, brandsByKey, categoriesPresent)
                 continue
             }
-            if (!isLiveActiveOffer(entity, nowMillis)) continue
+            if (entity.status != ExtractedOfferStatus.ACTIVE) continue
             val item =
                 entity.toCardItem(
                     nowMillis = nowMillis,
@@ -218,6 +225,10 @@ internal object OffersUiStateMapper : OffersStateMapper {
                     locale = locale,
                     resources = resources,
                 )
+            if (!isLiveActiveOffer(entity, nowMillis)) {
+                expiredItems.add(item)
+                continue
+            }
             activeItems.add(item)
             recordOfferMetadata(item, brandsByKey, categoriesPresent)
             if (item.isExpiringSoon) expiringSoonItems.add(item)
@@ -231,6 +242,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
             expiringTonightFeatured = expiringTonightFeatured,
             availableBrands = brandsByKey.values.sortedBy { it.displayName.lowercase(locale) },
             availableCategories = OfferCategory.entries.filter { it in categoriesPresent },
+            expiredItems = expiredItems,
         )
     }
 
@@ -498,6 +510,7 @@ private fun resolveBaseOffers(
                     snapshot.usedItems.filter { it.offerId in bookmarkedOfferIds }
             }
         OfferFilterTab.USED -> snapshot.usedItems
+        OfferFilterTab.EXPIRED -> snapshot.expiredItems
     }
 
 private fun applySecondaryFilters(
@@ -520,6 +533,7 @@ private fun resolveFeaturedBanner(
     val showBanner =
         criteria.selectedFilter != OfferFilterTab.USED &&
             criteria.selectedFilter != OfferFilterTab.SAVED &&
+            criteria.selectedFilter != OfferFilterTab.EXPIRED &&
             !criteria.hasSecondaryFilters
     if (!showBanner) return null
     return snapshot.expiringTonightFeatured?.withBookmarkState(criteria.bookmarkedOfferIds)

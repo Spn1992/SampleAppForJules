@@ -37,6 +37,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
@@ -47,19 +51,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,8 +86,11 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -110,6 +122,10 @@ object OffersTestTags {
     const val FILTER_EXPIRING_SOON = "offers_filter_expiring_soon"
     const val FILTER_SAVED = "offers_filter_saved"
     const val FILTER_USED = "offers_filter_used"
+    const val FILTER_EXPIRED = "offers_filter_expired"
+    const val FILTER_EXPIRED_BADGE = "offers_filter_expired_badge"
+    const val CLEAR_EXPIRED_BUTTON = "offers_clear_expired_button"
+    const val AUTO_REMIND_TOGGLE = "offers_auto_remind_toggle"
     const val BRAND_FILTER_CHIP = "offers_brand_filter_chip"
     const val BRAND_FILTER_SHEET = "offers_brand_filter_sheet"
     const val CATEGORY_FILTERS_ROW = "offers_category_filters_row"
@@ -166,9 +182,17 @@ fun OffersRoute(
     viewModel: OffersViewModel = hiltViewModel(),
     modifier: Modifier = Modifier,
     onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
+    onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    SideEffect {
+        viewModel.attachReminderBridge(
+            onScheduleExpiryReminder = onScheduleExpiryReminder,
+            onCancelExpiryReminder = onCancelExpiryReminder,
+        )
+    }
 
     LifecycleResumeEffect(viewModel) {
         viewModel.onRefreshClock()
@@ -188,8 +212,12 @@ fun OffersRoute(
         onOpenSourceSms = onOpenSourceSms,
         modifier = modifier,
         events = viewModel.events,
+        expiredClearEvents = viewModel.expiredClearEvents,
         onUndoStatusChange = viewModel::undoStatusChange,
         onUndoBookmarkRemoval = viewModel::undoBookmarkRemoval,
+        onClearExpiredOffers = viewModel::clearExpiredOffers,
+        onUndoClearExpiredOffers = viewModel::undoClearExpiredOffers,
+        onToggleAutoRemindBookmarkedOffers = viewModel::setAutoRemindBookmarkedOffers,
         onDismissError = viewModel::clearError,
         onRetryError = viewModel::retryError,
         onSelectBrand = viewModel::onSelectBrand,
@@ -215,8 +243,12 @@ fun OffersScreen(
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
     modifier: Modifier = Modifier,
     events: Flow<OffersUiEvent> = emptyFlow(),
+    expiredClearEvents: Flow<ExpiredOffersClearedEvent> = emptyFlow(),
     onUndoStatusChange: (offerId: String, previousStatus: String) -> Unit = { _, _ -> },
     onUndoBookmarkRemoval: (offerId: String) -> Unit = {},
+    onClearExpiredOffers: () -> Unit = {},
+    onUndoClearExpiredOffers: (offerIds: List<String>) -> Unit = {},
+    onToggleAutoRemindBookmarkedOffers: (Boolean) -> Unit = {},
     onDismissError: () -> Unit = {},
     onRetryError: () -> Unit = {},
     onSelectBrand: (String?) -> Unit = {},
@@ -274,6 +306,30 @@ fun OffersScreen(
         onUndoBookmarkRemoval = onUndoBookmarkRemoval,
     )
 
+    val latestUndoClearExpired by rememberUpdatedState(onUndoClearExpiredOffers)
+    val undoLabel = stringResource(R.string.offers_dismissed_undo)
+    LaunchedEffect(expiredClearEvents) {
+        expiredClearEvents.collect { event ->
+            val count = event.clearedOfferIds.size
+            if (count <= 0) return@collect
+            val message = resources.getQuantityString(R.plurals.offers_cleared_expired_snackbar, count, count)
+            activeSnackbarJob?.cancel()
+            snackbarHostState.currentSnackbarData?.dismiss()
+            activeSnackbarJob =
+                scope.launch {
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = message,
+                            actionLabel = undoLabel,
+                            duration = SnackbarDuration.Long,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        latestUndoClearExpired(event.clearedOfferIds)
+                    }
+                }
+        }
+    }
+
     SearchFilterBackHandler(
         hasActiveQuery = state.query.isNotBlank(),
         hasActiveFilters = state.hasActiveBackFilters(),
@@ -297,7 +353,20 @@ fun OffersScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            OffersTopBar(onBackClick = onBackClick)
+            OffersTopBar(
+                onBackClick = onBackClick,
+                autoRemindBookmarkedOffers = state.autoRemindBookmarkedOffers,
+                onToggleAutoRemindBookmarkedOffers = { enabled ->
+                    onToggleAutoRemindBookmarkedOffers(enabled)
+                    val messageRes =
+                        if (enabled) {
+                            R.string.offers_auto_remind_enabled_snackbar
+                        } else {
+                            R.string.offers_auto_remind_disabled_snackbar
+                        }
+                    showTransientSnackbar(resources.getString(messageRes))
+                },
+            )
         },
     ) { innerPadding ->
         Column(
@@ -315,6 +384,7 @@ fun OffersScreen(
 
             OffersFilterRow(
                 selectedFilter = state.selectedFilter,
+                expiredCount = state.expiredCount,
                 onSelectFilter = onSelectFilter,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
@@ -348,6 +418,7 @@ fun OffersScreen(
                 state = state,
                 onQueryChange = onQueryChange,
                 onClearFilters = onClearFilters,
+                onClearExpiredOffers = onClearExpiredOffers,
                 onRetryError = onRetryError,
                 onSelectOffer = onSelectOffer,
                 onCopyCode = triggerCopyWithConfirmation,
@@ -397,6 +468,7 @@ private fun OffersBodyContent(
     state: OffersUiState,
     onQueryChange: (String) -> Unit,
     onClearFilters: () -> Unit,
+    onClearExpiredOffers: () -> Unit,
     onRetryError: () -> Unit,
     onSelectOffer: (String?) -> Unit,
     onCopyCode: (String) -> Unit,
@@ -424,17 +496,31 @@ private fun OffersBodyContent(
         }
 
         state.expiringTonightFeatured == null && state.visibleOffers.isEmpty() -> {
-            OffersEmptyState(
-                selectedFilter = state.selectedFilter,
-                hasSearchQuery = state.query.isNotBlank(),
-                onClearSearch = { onQueryChange("") },
-                hasActiveFilters = state.hasActiveFilters,
-                onClearFilters = onClearFilters,
-                modifier =
-                    modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-            )
+            if (state.selectedFilter == OfferFilterTab.EXPIRED && !state.hasActiveFilters) {
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Empty,
+                    title = stringResource(R.string.offers_empty_expired_title),
+                    message = stringResource(R.string.offers_empty_expired_body),
+                    icon = Icons.Outlined.History,
+                    modifier =
+                        modifier
+                            .fillMaxWidth()
+                            .padding(24.dp)
+                            .testTag(OffersTestTags.EMPTY_STATE),
+                )
+            } else {
+                OffersEmptyState(
+                    selectedFilter = state.selectedFilter,
+                    hasSearchQuery = state.query.isNotBlank(),
+                    onClearSearch = { onQueryChange("") },
+                    hasActiveFilters = state.hasActiveFilters,
+                    onClearFilters = onClearFilters,
+                    modifier =
+                        modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                )
+            }
         }
 
         else -> {
@@ -447,6 +533,7 @@ private fun OffersBodyContent(
                 onToggleBookmark = onToggleBookmark,
                 onShareOffer = onShareOffer,
                 onOpenSourceSms = onOpenSourceSms,
+                onClearExpiredOffers = onClearExpiredOffers,
                 modifier = modifier,
             )
         }
@@ -593,6 +680,8 @@ internal fun OffersTopBar(
     onBackClick: () -> Unit,
     title: String = stringResource(R.string.offers_title),
     subtitle: String = stringResource(R.string.offers_subtitle),
+    autoRemindBookmarkedOffers: Boolean = true,
+    onToggleAutoRemindBookmarkedOffers: ((Boolean) -> Unit)? = null,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Row(
@@ -600,7 +689,7 @@ internal fun OffersTopBar(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
+                .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)
                 .testTag(OffersTestTags.TOP_BAR),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -629,6 +718,41 @@ internal fun OffersTopBar(
                 style = MaterialTheme.typography.bodySmall,
                 color = extendedColors.subtleText,
             )
+        }
+        if (onToggleAutoRemindBookmarkedOffers != null) {
+            val toggleCd =
+                if (autoRemindBookmarkedOffers) {
+                    stringResource(R.string.offers_auto_remind_enabled_cd)
+                } else {
+                    stringResource(R.string.offers_auto_remind_disabled_cd)
+                }
+            IconButton(
+                onClick = { onToggleAutoRemindBookmarkedOffers(!autoRemindBookmarkedOffers) },
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics {
+                            role = Role.Switch
+                            toggleableState = ToggleableState(autoRemindBookmarkedOffers)
+                            contentDescription = toggleCd
+                        }.testTag(OffersTestTags.AUTO_REMIND_TOGGLE),
+            ) {
+                Icon(
+                    imageVector =
+                        if (autoRemindBookmarkedOffers) {
+                            Icons.Outlined.NotificationsActive
+                        } else {
+                            Icons.Outlined.NotificationsOff
+                        },
+                    contentDescription = null,
+                    tint =
+                        if (autoRemindBookmarkedOffers) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                )
+            }
         }
     }
 }
@@ -666,6 +790,7 @@ private fun OffersSearchBar(
 @Composable
 private fun OffersFilterRow(
     selectedFilter: OfferFilterTab,
+    expiredCount: Int,
     onSelectFilter: (OfferFilterTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -676,69 +801,25 @@ private fun OffersFilterRow(
     ) {
         OfferFilterTab.entries.forEach { tab ->
             val isSelected = selectedFilter == tab
-            val tabLabel =
-                when (tab) {
-                    OfferFilterTab.ALL_ACTIVE -> stringResource(R.string.offers_filter_all_active)
-                    OfferFilterTab.EXPIRING_SOON -> stringResource(R.string.offers_filter_expiring_soon)
-                    OfferFilterTab.SAVED -> stringResource(R.string.offers_filter_saved)
-                    OfferFilterTab.USED -> stringResource(R.string.offers_filter_used)
+            val tabLabel = stringResource(tab.labelRes)
+            val filterCd =
+                if (tab == OfferFilterTab.EXPIRED && expiredCount > 0) {
+                    stringResource(R.string.offers_filter_expired_cd, expiredCount)
+                } else {
+                    stringResource(R.string.offers_filter_cd, tabLabel)
                 }
-            val filterCd = stringResource(R.string.offers_filter_cd, tabLabel)
-            val tag =
-                when (tab) {
-                    OfferFilterTab.ALL_ACTIVE -> OffersTestTags.FILTER_ALL_ACTIVE
-                    OfferFilterTab.EXPIRING_SOON -> OffersTestTags.FILTER_EXPIRING_SOON
-                    OfferFilterTab.SAVED -> OffersTestTags.FILTER_SAVED
-                    OfferFilterTab.USED -> OffersTestTags.FILTER_USED
-                }
+            val tag = offerFilterTabTestTag(tab)
             RadioChip(
                 selected = isSelected,
                 onClick = { onSelectFilter(tab) },
                 shape = CircleShape,
-                leadingIcon =
-                    when (tab) {
-                        OfferFilterTab.EXPIRING_SOON -> {
-                            {
-                                Icon(
-                                    imageVector = Icons.Outlined.Schedule,
-                                    contentDescription = null,
-                                    tint =
-                                        resolveOfferFilterChipLeadingIconTint(
-                                            tab = tab,
-                                            isSelected = isSelected,
-                                            selectedContentColor = LocalContentColor.current,
-                                            expiringSoonUnselectedColor = extendedColors.onAutoPayBadgeContainer,
-                                            savedUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-
-                        OfferFilterTab.SAVED -> {
-                            {
-                                Icon(
-                                    imageVector = Icons.Outlined.BookmarkBorder,
-                                    contentDescription = null,
-                                    tint =
-                                        resolveOfferFilterChipLeadingIconTint(
-                                            tab = tab,
-                                            isSelected = isSelected,
-                                            selectedContentColor = LocalContentColor.current,
-                                            expiringSoonUnselectedColor = extendedColors.onAutoPayBadgeContainer,
-                                            savedUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-
-                        else -> null
-                    },
+                leadingIcon = offerFilterLeadingIcon(tab = tab, isSelected = isSelected),
                 label = {
-                    Text(
-                        text = tabLabel,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    OfferFilterChipLabel(
+                        tab = tab,
+                        tabLabel = tabLabel,
+                        expiredCount = expiredCount,
+                        isSelected = isSelected,
                     )
                 },
                 colors =
@@ -767,6 +848,89 @@ private fun OffersFilterRow(
     }
 }
 
+private fun offerFilterTabTestTag(tab: OfferFilterTab): String =
+    when (tab) {
+        OfferFilterTab.ALL_ACTIVE -> OffersTestTags.FILTER_ALL_ACTIVE
+        OfferFilterTab.EXPIRING_SOON -> OffersTestTags.FILTER_EXPIRING_SOON
+        OfferFilterTab.SAVED -> OffersTestTags.FILTER_SAVED
+        OfferFilterTab.USED -> OffersTestTags.FILTER_USED
+        OfferFilterTab.EXPIRED -> OffersTestTags.FILTER_EXPIRED
+    }
+
+@Composable
+private fun offerFilterLeadingIcon(
+    tab: OfferFilterTab,
+    isSelected: Boolean,
+): (@Composable () -> Unit)? {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val iconVector =
+        when (tab) {
+            OfferFilterTab.EXPIRING_SOON -> Icons.Outlined.Schedule
+            OfferFilterTab.SAVED -> Icons.Outlined.BookmarkBorder
+            else -> return null
+        }
+    return {
+        Icon(
+            imageVector = iconVector,
+            contentDescription = null,
+            tint =
+                resolveOfferFilterChipLeadingIconTint(
+                    tab = tab,
+                    isSelected = isSelected,
+                    selectedContentColor = LocalContentColor.current,
+                    expiringSoonUnselectedColor = extendedColors.onAutoPayBadgeContainer,
+                    savedUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun OfferFilterChipLabel(
+    tab: OfferFilterTab,
+    tabLabel: String,
+    expiredCount: Int,
+    isSelected: Boolean,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = tabLabel,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        )
+        if (tab == OfferFilterTab.EXPIRED && expiredCount > 0) {
+            Surface(
+                shape = CircleShape,
+                color =
+                    if (isSelected) {
+                        extendedColors.primaryAction.content.copy(alpha = 0.2f)
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+            ) {
+                Text(
+                    text = expiredCount.toString(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color =
+                        if (isSelected) {
+                            extendedColors.primaryAction.content
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                    modifier =
+                        Modifier
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .testTag(OffersTestTags.FILTER_EXPIRED_BADGE),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 @Suppress("LongParameterList")
 private fun OffersContentGrid(
@@ -778,6 +942,7 @@ private fun OffersContentGrid(
     onToggleBookmark: (String) -> Unit,
     onShareOffer: (OfferCardItem) -> Unit,
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
+    onClearExpiredOffers: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val totalCountForHeader =
@@ -788,7 +953,12 @@ private fun OffersContentGrid(
             OfferFilterTab.EXPIRING_SOON -> stringResource(R.string.offers_section_expiring_soon, totalCountForHeader)
             OfferFilterTab.SAVED -> stringResource(R.string.offers_section_saved, totalCountForHeader)
             OfferFilterTab.USED -> stringResource(R.string.offers_section_used, totalCountForHeader)
+            OfferFilterTab.EXPIRED -> stringResource(R.string.offers_section_expired, totalCountForHeader)
         }
+    val showClearExpiredAction =
+        state.selectedFilter == OfferFilterTab.EXPIRED && state.expiredCount > 0
+    val clearExpiredCd = stringResource(R.string.offers_clear_expired_cd, state.expiredCount)
+    val extendedColors = LocalPrivateSmsExtendedColors.current
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 168.dp),
@@ -818,12 +988,42 @@ private fun OffersContentGrid(
             key = "section_header",
             span = { GridItemSpan(maxLineSpan) },
         ) {
-            SectionHeader(
-                title = sectionTitle,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
-            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionHeader(
+                    title = sectionTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (showClearExpiredAction) {
+                    OutlinedButton(
+                        onClick = onClearExpiredOffers,
+                        border = BorderStroke(1.dp, extendedColors.controlBorder),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = clearExpiredCd
+                                }.testTag(OffersTestTags.CLEAR_EXPIRED_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteSweep,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.offers_clear_expired_action),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                }
+            }
         }
 
         itemsIndexed(
