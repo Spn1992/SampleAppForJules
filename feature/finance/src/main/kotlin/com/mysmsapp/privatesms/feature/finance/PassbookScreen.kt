@@ -201,6 +201,7 @@ fun PassbookScreen(
     onUnlinkRefund: ((String, String) -> Unit)? = null,
     onToggleCurrencyFilter: ((String) -> Unit)? = null,
     onSetBudgetAlertNotificationsEnabled: ((Boolean) -> Unit)? = null,
+    onSetFinancialMonthStartDay: ((Int) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -381,6 +382,25 @@ fun PassbookScreen(
     var hasLocalAmountFilter by remember { mutableStateOf(false) }
     var showCustomRangeDialog by remember { mutableStateOf(false) }
     var showAmountFilterDialog by remember { mutableStateOf(false) }
+    var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
+    var showFinancialMonthStartDayDialog by remember { mutableStateOf(false) }
+    val effectiveFinancialMonthStartDay =
+        SmsDateFormatter.normalizeFinancialMonthStartDay(
+            if (onSetFinancialMonthStartDay != null) {
+                state.financialMonthStartDay
+            } else {
+                localFinancialMonthStartDay ?: state.financialMonthStartDay
+            },
+        )
+    val effectiveOnSetFinancialMonthStartDay: (Int) -> Unit = { startDay ->
+        val normalized = SmsDateFormatter.normalizeFinancialMonthStartDay(startDay)
+        if (onSetFinancialMonthStartDay != null) {
+            onSetFinancialMonthStartDay(normalized)
+        } else {
+            localFinancialMonthStartDay = normalized
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).setFinancialMonthStartDay(normalized)
+        }
+    }
     val effectivePeriodScope =
         if (onSelectPeriodScope != null) state.periodScope else (localPeriodScope ?: state.periodScope)
     val effectiveMinAmountPaise =
@@ -431,6 +451,7 @@ fun PassbookScreen(
         remember(
             state,
             effectivePeriodScope,
+            effectiveFinancialMonthStartDay,
             effectiveMinAmountPaise,
             effectiveMaxAmountPaise,
             effectiveSelectedCurrencyCode,
@@ -443,6 +464,7 @@ fun PassbookScreen(
             val merged =
                 state.copy(
                     periodScope = effectivePeriodScope,
+                    financialMonthStartDay = effectiveFinancialMonthStartDay,
                     minAmountPaise = effectiveMinAmountPaise,
                     maxAmountPaise = effectiveMaxAmountPaise,
                     selectedCurrencyCode = effectiveSelectedCurrencyCode,
@@ -1040,6 +1062,8 @@ fun PassbookScreen(
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         NetSpendHeroCard(
                             monthLabel = summary.monthLabel,
+                            financialCycleDateRange = effectiveState.activeFinancialCycleDateRange,
+                            financialMonthStartDay = effectiveState.financialMonthStartDay,
                             periodScope = effectiveState.periodScope,
                             netSpendPaise = effectiveState.activePeriodNetSpendPaise,
                             totalIncomePaise = effectiveState.activePeriodTotalIncomePaise,
@@ -1054,6 +1078,7 @@ fun PassbookScreen(
                             onNextMonthClick = effectiveOnNextPeriodClick,
                             onSelectPeriodScopeKind = effectiveOnSelectPeriodScopeKind,
                             onEditCustomRangeClick = { showCustomRangeDialog = true },
+                            onOpenCycleStartDayPicker = { showFinancialMonthStartDayDialog = true },
                             isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
                             overallBudgetProgress = budgetSummary.overallProgress,
                             hasAnyBudget = budgetSummary.hasAnyBudget,
@@ -1269,6 +1294,25 @@ fun PassbookScreen(
                     )
                 }
             }
+        }
+
+        if (showFinancialMonthStartDayDialog && !state.isFinanceLocked) {
+            val previewYearMonth =
+                effectiveState.selectedYearMonth
+                    ?: effectiveState.availableYearMonths.lastOrNull()
+                    ?: SmsDateFormatter.financialCycleYearMonthOf(
+                        effectiveState.referenceTimeMillis,
+                        effectiveState.financialMonthStartDay,
+                    )
+            PassbookFinancialMonthStartDayDialog(
+                initialStartDay = effectiveState.financialMonthStartDay,
+                previewYearMonth = previewYearMonth,
+                onDismiss = { showFinancialMonthStartDayDialog = false },
+                onApply = { selectedDay ->
+                    showFinancialMonthStartDayDialog = false
+                    effectiveOnSetFinancialMonthStartDay(selectedDay)
+                },
+            )
         }
 
         if (showBudgetEditor && !state.isFinanceLocked) {
@@ -1750,6 +1794,7 @@ private fun LockedPassbookCard(
 @Composable
 private fun NetSpendMonthHeaderRow(
     monthLabel: String,
+    financialCycleDateRange: String? = null,
     periodScope: PassbookPeriodScope,
     canNavigatePreviousMonth: Boolean,
     canNavigateNextMonth: Boolean,
@@ -1759,7 +1804,8 @@ private fun NetSpendMonthHeaderRow(
 ) {
     val activePeriodLabel =
         when (periodScope) {
-            PassbookPeriodScope.Month -> monthLabel.trim()
+            PassbookPeriodScope.Month ->
+                financialCycleDateRange?.takeIf { it.isNotBlank() } ?: monthLabel.trim()
             is PassbookPeriodScope.Quarter ->
                 stringResource(R.string.passbook_period_quarter_label, periodScope.quarter, periodScope.year)
             is PassbookPeriodScope.Year ->
@@ -1912,10 +1958,156 @@ private fun PassbookCustomDateRangeDialog(
     }
 }
 
+@Suppress("LongMethod")
+@Composable
+private fun PassbookFinancialMonthStartDayDialog(
+    initialStartDay: Int,
+    previewYearMonth: YearMonth,
+    onDismiss: () -> Unit,
+    onApply: (Int) -> Unit,
+) {
+    var selectedDay by remember(initialStartDay) {
+        mutableStateOf(SmsDateFormatter.normalizeFinancialMonthStartDay(initialStartDay))
+    }
+    val previewRange =
+        if (selectedDay == SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY) {
+            PassbookDateFormatters.formatMonthYear(SmsDateFormatter.monthEpochBounds(previewYearMonth).first)
+        } else {
+            PassbookDateFormatters.formatFinancialCycleRange(previewYearMonth, selectedDay)
+        }
+    PrivateSmsAlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("passbook_cycle_start_day_dialog"),
+        title = stringResource(R.string.passbook_cycle_start_day_dialog_title),
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_cycle_start_day_dialog_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_cycle_start_day_preview, previewRange),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("passbook_cycle_start_day_preview"),
+                    )
+                }
+                FlowRow(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .selectableGroup()
+                            .testTag("passbook_cycle_start_day_grid"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (day in SmsDateFormatter.MIN_FINANCIAL_MONTH_START_DAY..SmsDateFormatter.MAX_FINANCIAL_MONTH_START_DAY) {
+                        val isSelected = selectedDay == day
+                        val dayCd = stringResource(R.string.passbook_cycle_start_day_option_cd, day)
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                            border =
+                                BorderStroke(
+                                    width = 1.dp,
+                                    color =
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            LocalPrivateSmsExtendedColors.current.controlBorder
+                                        },
+                                ),
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .selectable(
+                                        selected = isSelected,
+                                        role = Role.RadioButton,
+                                        onClick = { selectedDay = day },
+                                    ).semantics {
+                                        contentDescription = dayCd
+                                    }.testTag("passbook_cycle_day_$day"),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = day.toString(),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color =
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (selectedDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY) {
+                    TextButton(
+                        onClick = { selectedDay = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("passbook_cycle_start_day_reset_btn"),
+                    ) {
+                        Text(stringResource(R.string.passbook_cycle_start_day_reset))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onApply(selectedDay) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_cycle_start_day_apply_btn"),
+            ) {
+                Text(stringResource(R.string.passbook_cycle_start_day_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_cycle_start_day_cancel_btn"),
+            ) {
+                Text(stringResource(R.string.passbook_cancel))
+            }
+        },
+    )
+}
+
 @Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun NetSpendHeroCard(
     monthLabel: String,
+    financialCycleDateRange: String? = null,
+    financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
     netSpendPaise: Long,
     totalIncomePaise: Long = 0L,
@@ -1930,6 +2122,7 @@ private fun NetSpendHeroCard(
     onNextMonthClick: () -> Unit = {},
     onSelectPeriodScopeKind: (PassbookPeriodScopeKind) -> Unit = {},
     onEditCustomRangeClick: () -> Unit = {},
+    onOpenCycleStartDayPicker: () -> Unit = {},
     isMonthlyBudgetScope: Boolean = true,
     overallBudgetProgress: PassbookBudgetProgress? = null,
     hasAnyBudget: Boolean = false,
@@ -1953,6 +2146,7 @@ private fun NetSpendHeroCard(
         ) {
             NetSpendMonthHeaderRow(
                 monthLabel = monthLabel,
+                financialCycleDateRange = financialCycleDateRange,
                 periodScope = periodScope,
                 canNavigatePreviousMonth = canNavigatePreviousMonth,
                 canNavigateNextMonth = canNavigateNextMonth,
@@ -1983,6 +2177,31 @@ private fun NetSpendHeroCard(
                         label = { Text(stringResource(labelRes)) },
                         role = Role.RadioButton,
                         modifier = Modifier.testTag("passbook_period_scope_${kind.name}"),
+                    )
+                }
+                if (periodScope is PassbookPeriodScope.Month) {
+                    val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
+                    val cycleChipCd =
+                        stringResource(R.string.passbook_cycle_start_day_chip_cd, normalizedStartDay)
+                    PrivateSmsFilterChip(
+                        selected = normalizedStartDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+                        onClick = onOpenCycleStartDayPicker,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.DateRange,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = {
+                            Text(stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay))
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = cycleChipCd
+                                }.testTag("passbook_cycle_start_day_chip"),
                     )
                 }
             }

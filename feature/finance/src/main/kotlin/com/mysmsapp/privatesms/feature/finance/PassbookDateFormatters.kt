@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -107,6 +108,15 @@ internal object PassbookDateFormatters {
                 "${startDate.format(dayMonthFormatter(locale))} – ${endDate.format(cashDateFormatter(locale))}"
             else -> "${formatLocalDate(startDate, locale)} – ${formatLocalDate(endDate, locale)}"
         }
+
+    fun formatFinancialCycleRange(
+        cycleYearMonth: YearMonth,
+        startDay: Int,
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val (startDate, endDate) = SmsDateFormatter.financialCycleDateRange(cycleYearMonth, startDay)
+        return formatDateRange(startDate, endDate, locale)
+    }
 
     fun quarterOf(yearMonth: YearMonth): Int = ((yearMonth.monthValue - 1) / 3) + 1
 

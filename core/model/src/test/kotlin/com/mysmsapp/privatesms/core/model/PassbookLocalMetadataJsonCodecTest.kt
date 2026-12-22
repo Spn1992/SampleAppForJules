@@ -440,4 +440,30 @@ class PassbookLocalMetadataJsonCodecTest {
             ).countsTowardMonthlyIncome,
         )
     }
+
+    @Test
+    fun financialMonthStartDay_codecEncodesDecodesAndNormalizesWithin1To28() {
+        assertEquals(
+            "passbook_local_financial_month_start_day",
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY,
+        )
+        assertEquals("1", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(0))
+        assertEquals("1", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(-5))
+        assertEquals("1", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(1))
+        assertEquals("25", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(25))
+        assertEquals("28", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(28))
+        assertEquals("28", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(31))
+
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(null))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(""))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("   "))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("not-a-number"))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("0"))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("-3"))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("29"))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("31"))
+        assertEquals(15, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(" 15 "))
+        assertEquals(25, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("25"))
+        assertEquals(28, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("28"))
+    }
 }
