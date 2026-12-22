@@ -19,6 +19,18 @@
     <string name="compose_subject_requires_mms_note">Messages with a subject send as MMS.</string>
     <string name="compose_mms_mode_label">MMS</string>
     <string name="compose_long_sms_auto_mms_note">Long message will send as MMS.</string>
+    <plurals name="compose_long_sms_auto_mms_carrier_segment_note">
+        <item quantity="one">Long message will send as MMS (carrier %1$d-message limit).</item>
+        <item quantity="other">Long message will send as MMS (carrier %1$d-message limit).</item>
+    </plurals>
+    <plurals name="compose_long_sms_auto_mms_carrier_length_note">
+        <item quantity="one">Long message will send as MMS (carrier %1$d-character limit).</item>
+        <item quantity="other">Long message will send as MMS (carrier %1$d-character limit).</item>
+    </plurals>
+    <plurals name="compose_long_sms_auto_mms_custom_segment_note">
+        <item quantity="one">Long message will send as MMS (custom %1$d-message limit).</item>
+        <item quantity="other">Long message will send as MMS (custom %1$d-message limit).</item>
+    </plurals>
     <string name="compose_send_as_sms_override_cta">Send as SMS</string>
     <string name="compose_send_as_sms_override_cd">Send as SMS instead of MMS</string>
     <string name="compose_signature_hidden_label">Signature hidden</string>

@@ -45,13 +45,14 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMessagePage
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeSnapshot
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
-import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -194,10 +195,14 @@ class WaveV1InboxMmsSubjectLongSmsAndContrastTest {
                             selectedMessageId = null,
                             activeSheetMode = ActiveSheetMode.NONE,
                             replyDraft = "A".repeat(165),
-                            smsToMmsThreshold =
-                                CarrierSmsToMmsThreshold(
-                                    textThresholdParts = 2,
-                                    textLengthThresholdChars = -1,
+                            outgoingSendMode =
+                                OutgoingSendModeSnapshot(
+                                    carrierConfig =
+                                        MmsCarrierConfig(
+                                            subscriptionId = 1,
+                                            smsToMmsTextThreshold = 2,
+                                            smsToMmsTextLengthThreshold = -1,
+                                        ),
                                 ),
                             actionBridge =
                                 ConversationActionBridge(

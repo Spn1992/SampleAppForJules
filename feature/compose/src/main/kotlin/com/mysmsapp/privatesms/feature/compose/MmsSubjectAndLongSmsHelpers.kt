@@ -1,10 +1,5 @@
 package com.mysmsapp.privatesms.feature.compose
 
-import android.os.Bundle
-import android.telephony.SmsManager
-import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
-import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
-
 /**
  * Carrier-safe MMS subject length cap matching AOSP's default `MmsConfig.DEFAULT_MAX_SUBJECT_LENGTH`.
  */
@@ -50,69 +45,5 @@ fun stripDuplicatedMmsSubjectFromBody(
         body.startsWith(middotPrefix) -> body.removePrefix(middotPrefix)
         trimmedBody.startsWith(middotPrefix) -> trimmedBody.removePrefix(middotPrefix)
         else -> body
-    }
-}
-
-/**
- * Normalized carrier SMS-to-MMS conversion thresholds for the active SIM subscription.
- * Non-positive or missing carrier values are normalized to [DISABLED] (`-1`).
- */
-data class CarrierSmsToMmsThreshold(
-    val textThresholdParts: Int = DISABLED,
-    val textLengthThresholdChars: Int = DISABLED,
-) {
-    val isEnabled: Boolean
-        get() = textThresholdParts > 0 || textLengthThresholdChars > 0
-
-    fun exceedsThreshold(text: String): Boolean {
-        if (!isEnabled || text.isBlank()) return false
-        if (textLengthThresholdChars > 0 && text.length >= textLengthThresholdChars) {
-            return true
-        }
-        if (textThresholdParts > 0) {
-            val metrics = SmsSegmentCounter.calculate(text)
-            if (metrics.segmentCount >= textThresholdParts) {
-                return true
-            }
-        }
-        return false
-    }
-
-    companion object {
-        const val DISABLED: Int = -1
-        val None: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold()
-    }
-}
-
-/**
- * Reads carrier SMS-to-MMS part and character-length thresholds from `SmsManager.getCarrierConfigValues`
- * via [MmsSmsManagerGateway] without modifying `:core:telephony`.
- */
-object CarrierSmsToMmsThresholdResolver {
-    fun fromCarrierConfigBundle(bundle: Bundle?): CarrierSmsToMmsThreshold {
-        if (bundle == null) return CarrierSmsToMmsThreshold.None
-        val rawParts =
-            bundle.getInt(
-                SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD,
-                CarrierSmsToMmsThreshold.DISABLED,
-            )
-        val rawLength =
-            bundle.getInt(
-                SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_LENGTH_THRESHOLD,
-                CarrierSmsToMmsThreshold.DISABLED,
-            )
-        return CarrierSmsToMmsThreshold(
-            textThresholdParts = rawParts.takeIf { it > 0 } ?: CarrierSmsToMmsThreshold.DISABLED,
-            textLengthThresholdChars = rawLength.takeIf { it > 0 } ?: CarrierSmsToMmsThreshold.DISABLED,
-        )
-    }
-
-    fun resolve(
-        gateway: MmsSmsManagerGateway?,
-        subscriptionId: Int,
-    ): CarrierSmsToMmsThreshold {
-        if (gateway == null) return CarrierSmsToMmsThreshold.None
-        val bundle = runCatching { gateway.getCarrierConfigValues(subscriptionId) }.getOrNull()
-        return fromCarrierConfigBundle(bundle)
     }
 }

@@ -56,6 +56,8 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsPolicy
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
@@ -68,7 +70,6 @@ import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
-import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -297,9 +298,15 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
                     simpleCharactersEnabled = false,
                     isMms = false,
                 )
-            val threshold = CarrierSmsToMmsThreshold(textThresholdParts = 2)
-            assertTrue("Expected quote + draft to reach 2 SMS segments", threshold.exceedsThreshold(combined))
-            assertTrue("Draft alone should remain within 1 SMS segment", !threshold.exceedsThreshold(replyDraft))
+            val carrierConfig = MmsCarrierConfig(subscriptionId = 1, smsToMmsTextThreshold = 2)
+            assertTrue(
+                "Expected quote + draft to reach 2 SMS segments",
+                LongSmsToMmsPolicy.evaluate(combined, carrierConfig).shouldConvertToMms,
+            )
+            assertTrue(
+                "Draft alone should remain within 1 SMS segment",
+                !LongSmsToMmsPolicy.evaluate(replyDraft, carrierConfig).shouldConvertToMms,
+            )
 
             // Verify MMS send failure preserves draft and quote target.
             viewModel.onToggleSubjectFieldVisibility()
@@ -975,7 +982,7 @@ private fun createTestScheduledDispatcher(
             database.scheduledMessageLedgerDao()
         }
     lateinit var coordinator: DirectBootScheduleCoordinator
-    val dispatcherCtor = ScheduledSmsRadioDispatcher::class.java.constructors.first { it.parameterCount == 16 }
+    val dispatcherCtor = ScheduledSmsRadioDispatcher::class.java.constructors.first { it.parameterCount == 17 }
     val dispatcher =
         dispatcherCtor.newInstance(
             context,
@@ -990,6 +997,7 @@ private fun createTestScheduledDispatcher(
             Dispatchers.Unconfined,
             TelephonyMetadataPreferenceReader.defaultDisabled(),
             EmptyActiveSimProvider,
+            null,
             null,
             null,
             null,

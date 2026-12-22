@@ -67,6 +67,8 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionReason
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsDecision
 
 internal val ComposeAttachPickerMenuTestTags =
     AttachmentPickerMenuTestTags(
@@ -364,8 +366,23 @@ internal fun ComposeScheduleSubjectNote() {
 }
 
 @Composable
-internal fun ComposeLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
+internal fun ComposeLongSmsAutoMmsRow(
+    decision: LongSmsToMmsDecision? = null,
+    onSendAsSmsClick: (() -> Unit)?,
+) {
     val overrideCd = stringResource(R.string.compose_send_as_sms_override_cd)
+    val segmentLimit = decision?.effectiveSegmentThreshold
+    val lengthLimit = decision?.effectiveTextLengthThreshold
+    val noteText =
+        when {
+            decision?.reason == LongSmsToMmsConversionReason.CUSTOM_SEGMENT_THRESHOLD && segmentLimit != null ->
+                pluralStringResource(R.plurals.compose_long_sms_auto_mms_custom_segment_note, segmentLimit, segmentLimit)
+            decision?.reason == LongSmsToMmsConversionReason.CARRIER_SEGMENT_THRESHOLD && segmentLimit != null ->
+                pluralStringResource(R.plurals.compose_long_sms_auto_mms_carrier_segment_note, segmentLimit, segmentLimit)
+            decision?.reason == LongSmsToMmsConversionReason.CARRIER_TEXT_LENGTH_THRESHOLD && lengthLimit != null ->
+                pluralStringResource(R.plurals.compose_long_sms_auto_mms_carrier_length_note, lengthLimit, lengthLimit)
+            else -> stringResource(R.string.compose_long_sms_auto_mms_note)
+        }
     FlowRow(
         modifier =
             Modifier
@@ -376,7 +393,7 @@ internal fun ComposeLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = stringResource(R.string.compose_long_sms_auto_mms_note),
+            text = noteText,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier =

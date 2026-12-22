@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeContract
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -101,25 +102,21 @@ class MmsAutoDownloadPreferencesStore
         companion object {
             const val KEY_MMS_AUTO_DOWNLOAD_ENABLED = "mms_auto_download_enabled"
             const val KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED = "mms_auto_download_roaming_enabled"
-            const val KEY_MULTI_RECIPIENT_SEND_MODE = "multi_recipient_send_mode"
+            const val KEY_MULTI_RECIPIENT_SEND_MODE = OutgoingSendModeContract.KEY_MULTI_RECIPIENT_SEND_MODE
             private val ALL_KEYS: List<String> =
                 listOf(
                     KEY_MMS_AUTO_DOWNLOAD_ENABLED,
                     KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
                     KEY_MULTI_RECIPIENT_SEND_MODE,
                 )
-            const val MODE_GROUP_MMS = "GROUP_MMS"
-            const val MODE_MASS_SMS = "MASS_SMS"
+            const val MODE_GROUP_MMS = OutgoingSendModeContract.MULTI_RECIPIENT_MODE_GROUP_MMS
+            const val MODE_MASS_SMS = OutgoingSendModeContract.MULTI_RECIPIENT_MODE_MASS_SMS
             const val DEFAULT_AUTO_DOWNLOAD_MMS = true
             const val DEFAULT_AUTO_DOWNLOAD_MMS_ROAMING = false
-            const val DEFAULT_MULTI_RECIPIENT_SEND_MODE = MODE_GROUP_MMS
+            const val DEFAULT_MULTI_RECIPIENT_SEND_MODE = OutgoingSendModeContract.DEFAULT_MULTI_RECIPIENT_SEND_MODE
             const val DEFAULT_GROUP_MMS_ENABLED = true
 
             fun normalizeMultiRecipientSendMode(raw: String?): String =
-                when {
-                    raw.equals(MODE_MASS_SMS, ignoreCase = true) -> MODE_MASS_SMS
-                    raw.equals(MODE_GROUP_MMS, ignoreCase = true) -> MODE_GROUP_MMS
-                    else -> DEFAULT_MULTI_RECIPIENT_SEND_MODE
-                }
+                OutgoingSendModeContract.normalizeMultiRecipientSendModeStorageValue(raw)
         }
     }

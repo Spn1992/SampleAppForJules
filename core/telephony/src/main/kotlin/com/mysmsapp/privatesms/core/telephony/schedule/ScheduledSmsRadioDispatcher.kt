@@ -39,6 +39,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -377,6 +378,7 @@ class ScheduledSmsRadioDispatcher(
     private val scheduledMmsAttachmentStore: ScheduledMmsAttachmentStore? = null,
     private val mmsProviderPersistenceAdapterProvider: Provider<MmsProviderPersistenceAdapter>? = null,
     private val vaultTrashDaoProvider: Provider<VaultTrashDao>? = null,
+    private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
 ) {
     @Inject
     constructor(
@@ -395,6 +397,7 @@ class ScheduledSmsRadioDispatcher(
         scheduledMmsAttachmentStore: ScheduledMmsAttachmentStore,
         mmsProviderPersistenceAdapterProvider: Provider<MmsProviderPersistenceAdapter>,
         vaultTrashDaoProvider: Provider<VaultTrashDao>,
+        outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
     ) : this(
         context = context,
         ledgerDaoProvider = ledgerDaoProvider,
@@ -412,6 +415,7 @@ class ScheduledSmsRadioDispatcher(
         scheduledMmsAttachmentStore = scheduledMmsAttachmentStore,
         mmsProviderPersistenceAdapterProvider = mmsProviderPersistenceAdapterProvider,
         vaultTrashDaoProvider = vaultTrashDaoProvider,
+        outgoingSendModeCoordinator = outgoingSendModeCoordinator,
     )
 
     private class RefCountedMutex {
@@ -913,6 +917,23 @@ class ScheduledSmsRadioDispatcher(
             }
         }
 
+    private suspend fun shouldConvertScheduledSmsToMms(
+        current: ScheduledMessageWithParts,
+        effectiveSubId: Int?,
+    ): Boolean {
+        val coordinator = outgoingSendModeCoordinator ?: return false
+        if (mmsTransportCoordinatorProvider == null) return false
+        if (current.orderedParts.any { it.state != ScheduledMessagePartState.QUEUED.name }) {
+            return false
+        }
+        val resolvedSubId = effectiveSubId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        return coordinator
+            .evaluateLongSms(
+                body = current.message.bodyText,
+                subscriptionId = resolvedSubId,
+            ).shouldConvertToMms
+    }
+
     private fun resolveUpdatedMmsSubject(
         updateMmsSubject: Boolean,
         mmsSubject: String?,
@@ -981,6 +1002,15 @@ class ScheduledSmsRadioDispatcher(
             return false
         }
         val effectiveSubId = subIdResolution.subscriptionId
+        if (shouldConvertScheduledSmsToMms(current = current, effectiveSubId = effectiveSubId)) {
+            return dispatchDueMmsLocked(
+                dao = dao,
+                canonicalUuid = canonicalUuid,
+                current = current,
+                queuedParts = queuedParts,
+                nowEpochMillis = nowEpochMillis,
+            )
+        }
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
         val rematerialized =

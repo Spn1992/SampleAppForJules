@@ -125,9 +125,15 @@ import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsDecision
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingMultiRecipientSendMode
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModePreferences
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeSnapshot
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
@@ -424,7 +430,7 @@ data class ComposeUiState(
     val simHighlightColors: Map<Int, Int> = emptyMap(),
     val subject: String = "",
     val isSubjectFieldVisible: Boolean = false,
-    val smsToMmsThreshold: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold.None,
+    val outgoingSendMode: OutgoingSendModeSnapshot = OutgoingSendModeSnapshot(),
     val forceSmsForLongDraft: Boolean = false,
     val smsSendDelaySeconds: Int = 0,
     val pendingSmsSendCountdownSeconds: Int? = null,
@@ -535,6 +541,9 @@ data class ComposeUiState(
                 !hasSubject &&
                 effectiveMultiRecipientSendMode == MultiRecipientSendMode.MASS_SMS
 
+    val longSmsConversionDecision: LongSmsToMmsDecision
+        get() = outgoingSendMode.evaluateLongSms(smsBodyWithSignature)
+
     val isLongSmsAutoMms: Boolean
         get() =
             !isEditingScheduledSms &&
@@ -542,7 +551,7 @@ data class ComposeUiState(
                 !hasAnyAttachments &&
                 !hasSubject &&
                 !forceSmsForLongDraft &&
-                smsToMmsThreshold.exceedsThreshold(smsBodyWithSignature)
+                longSmsConversionDecision.shouldConvertToMms
 
     val isMmsMode: Boolean
         get() =
@@ -662,6 +671,7 @@ class ComposeViewModel(
     private val inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
     private val boundedMessageQueryDao: BoundedMessageQueryDao? = null,
     private val mmsSmsManagerGateway: MmsSmsManagerGateway? = null,
+    private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -682,6 +692,7 @@ class ComposeViewModel(
         contactsResolver: ContactsResolver,
         boundedMessageQueryDao: BoundedMessageQueryDao,
         mmsSmsManagerGateway: MmsSmsManagerGateway,
+        outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -701,6 +712,7 @@ class ComposeViewModel(
         inboxThreadSummaryDao = null,
         boundedMessageQueryDao = boundedMessageQueryDao,
         mmsSmsManagerGateway = mmsSmsManagerGateway,
+        outgoingSendModeCoordinator = outgoingSendModeCoordinator,
     )
 
     private var contactSearchJob: Job? = null
@@ -756,14 +768,24 @@ class ComposeViewModel(
                 ),
             tickMillisProvider = { sendDelayTickMillis },
         )
+    private val effectiveSendModeCoordinator: OutgoingSendModeCoordinator =
+        outgoingSendModeCoordinator
+            ?: OutgoingSendModeCoordinator(
+                appMetadataDao = appMetadataDao,
+                carrierConfigResolver =
+                    mmsCarrierConfigResolver
+                        ?: mmsSmsManagerGateway?.let(::AndroidMmsCarrierConfigResolver),
+            )
     private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
     private var hasUserToggledSignature: Boolean = false
     private var hasUserToggledSimpleCharacters: Boolean = false
+    private var hasManualMultiRecipientSendModeOverride: Boolean = false
 
     init {
         loadSignatureSettings()
         loadRecentContacts()
         loadSavedRecipientLists()
+        observeOutgoingSendModePreferences()
         refreshCarrierGroupMmsCapability()
         if (initialScheduleUuid != null) {
             loadScheduledMessageForEdit(initialScheduleUuid)
@@ -848,38 +870,63 @@ class ComposeViewModel(
         }
     }
 
-    private fun refreshCarrierGroupMmsCapability(subscriptionId: Int = _uiState.value.selectedSubscriptionId) {
-        val resolver = mmsCarrierConfigResolver
-        val gateway = mmsSmsManagerGateway
-        if (resolver == null && gateway == null) return
-        val effectiveSubId =
-            if (subscriptionId >= 0) {
-                subscriptionId
-            } else {
-                SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-            }
+    private fun observeOutgoingSendModePreferences() {
         viewModelScope.launch {
-            val (groupMmsEnabled, smsToMmsThreshold) =
+            effectiveSendModeCoordinator
+                .observePreferences()
+                .flowOn(ioDispatcher)
+                .collect { preferences ->
+                    applyOutgoingSendModePreferences(preferences)
+                }
+        }
+    }
+
+    private fun applyOutgoingSendModePreferences(preferences: OutgoingSendModePreferences) {
+        _uiState.update { current ->
+            val nextSnapshot = current.outgoingSendMode.copy(preferences = preferences)
+            val nextMultiMode =
+                if (hasManualMultiRecipientSendModeOverride || current.isEditingScheduledSms) {
+                    current.multiRecipientSendMode
+                } else {
+                    nextSnapshot.effectiveDefaultMultiRecipientSendMode.toComposeMultiRecipientSendMode()
+                }
+            current.copy(
+                outgoingSendMode = nextSnapshot,
+                isCarrierGroupMmsEnabled = nextSnapshot.isCarrierGroupMmsEnabled,
+                multiRecipientSendMode = nextMultiMode,
+            )
+        }
+    }
+
+    private fun OutgoingMultiRecipientSendMode.toComposeMultiRecipientSendMode(): MultiRecipientSendMode =
+        when (this) {
+            OutgoingMultiRecipientSendMode.GROUP_MMS -> MultiRecipientSendMode.GROUP_MMS
+            OutgoingMultiRecipientSendMode.MASS_SMS -> MultiRecipientSendMode.MASS_SMS
+        }
+
+    private fun refreshCarrierGroupMmsCapability(subscriptionId: Int = _uiState.value.selectedSubscriptionId) {
+        val effectiveSubId = OutgoingSendModeCoordinator.normalizeSubscriptionId(subscriptionId)
+        viewModelScope.launch {
+            val carrierConfig =
                 withContext(ioDispatcher) {
-                    val groupEnabled =
-                        if (resolver != null) {
-                            runCatching { resolver.resolveForSubscription(effectiveSubId).groupMmsEnabled }
-                                .getOrDefault(true)
-                        } else {
-                            _uiState.value.isCarrierGroupMmsEnabled
-                        }
-                    val threshold =
-                        if (gateway != null) {
-                            CarrierSmsToMmsThresholdResolver.resolve(gateway, effectiveSubId)
-                        } else {
-                            _uiState.value.smsToMmsThreshold
-                        }
-                    groupEnabled to threshold
+                    effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId)
                 }
             _uiState.update { current ->
+                val nextSnapshot =
+                    current.outgoingSendMode.copy(
+                        subscriptionId = effectiveSubId,
+                        carrierConfig = carrierConfig,
+                    )
+                val nextMultiMode =
+                    if (hasManualMultiRecipientSendModeOverride || current.isEditingScheduledSms) {
+                        current.multiRecipientSendMode
+                    } else {
+                        nextSnapshot.effectiveDefaultMultiRecipientSendMode.toComposeMultiRecipientSendMode()
+                    }
                 current.copy(
-                    isCarrierGroupMmsEnabled = groupMmsEnabled,
-                    smsToMmsThreshold = smsToMmsThreshold,
+                    outgoingSendMode = nextSnapshot,
+                    isCarrierGroupMmsEnabled = nextSnapshot.isCarrierGroupMmsEnabled,
+                    multiRecipientSendMode = nextMultiMode,
                 )
             }
         }
@@ -937,6 +984,7 @@ class ComposeViewModel(
 
     fun setMultiRecipientSendMode(mode: MultiRecipientSendMode) {
         if (_uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
+        hasManualMultiRecipientSendModeOverride = true
         _uiState.update { current ->
             val effectiveMode =
                 if (!current.isCarrierGroupMmsEnabled && mode == MultiRecipientSendMode.GROUP_MMS) {
@@ -1633,6 +1681,7 @@ class ComposeViewModel(
             return
         }
         contactSearchJob?.cancel()
+        hasManualMultiRecipientSendModeOverride = true
         _uiState.update { current ->
             var nextChips = current.selectedRecipients
             for (member in savedList.members) {
@@ -4161,6 +4210,7 @@ fun ComposeScreen(
 
                 if (uiState.isLongSmsAutoMms) {
                     ComposeLongSmsAutoMmsRow(
+                        decision = uiState.longSmsConversionDecision,
                         onSendAsSmsClick = onForceSmsForLongDraftClick,
                     )
                 }

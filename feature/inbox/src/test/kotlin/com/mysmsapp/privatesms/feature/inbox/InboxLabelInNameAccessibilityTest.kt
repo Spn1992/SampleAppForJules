@@ -14,7 +14,8 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureReason
-import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeSnapshot
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -160,10 +161,14 @@ class InboxLabelInNameAccessibilityTest {
                             selectedMessageId = null,
                             activeSheetMode = ActiveSheetMode.NONE,
                             replyDraft = "A".repeat(165),
-                            smsToMmsThreshold =
-                                CarrierSmsToMmsThreshold(
-                                    textThresholdParts = 2,
-                                    textLengthThresholdChars = -1,
+                            outgoingSendMode =
+                                OutgoingSendModeSnapshot(
+                                    carrierConfig =
+                                        MmsCarrierConfig(
+                                            subscriptionId = 1,
+                                            smsToMmsTextThreshold = 2,
+                                            smsToMmsTextLengthThreshold = -1,
+                                        ),
                                 ),
                             actionBridge =
                                 ConversationActionBridge(
