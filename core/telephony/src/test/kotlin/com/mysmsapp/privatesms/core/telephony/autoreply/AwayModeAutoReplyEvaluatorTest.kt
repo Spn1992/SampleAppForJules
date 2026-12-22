@@ -19,6 +19,8 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -610,6 +612,51 @@ class AwayModeAutoReplyEvaluatorTest {
             assertNull(store.loadSettings().expiresAtEpochMillis)
             assertTrue(statusNotifier.cancelCount >= 1)
             assertNotNull(store.loadSettings())
+        }
+
+    @Test
+    fun `NotificationActionReceiver blocks turning off Away Mode while Whole-App Lock is locked and allows when unlocked`() =
+        runTest {
+            val now = 1_750_000_000_000L
+            val expiresAt = now + 3_600_000L
+            store.setEnabled(true, nowMillis = now)
+            store.setExpiresAtEpochMillis(expiresAt, nowMillis = now)
+
+            val authSessionManager =
+                VaultAuthSessionManager().apply {
+                    setAppLockEnabled(true)
+                    lockSession()
+                }
+            assertTrue(authSessionManager.isWholeAppLocked())
+
+            val receiver =
+                NotificationActionReceiver(
+                    vaultAuthSessionManagerOverride = authSessionManager,
+                    awayModePreferencesStoreOverride = store,
+                    awayModeStatusNotifierOverride = statusNotifier,
+                    userUnlockedOverride = { true },
+                )
+            val intent =
+                Intent(context, NotificationActionReceiver::class.java).apply {
+                    action = AwayModeStatusNotifier.ACTION_TURN_OFF_AWAY_MODE
+                }
+
+            receiver.onReceive(context, intent)
+            receiver.lastAsyncJob?.join()
+
+            assertTrue(store.loadSettings().isEnabled)
+            assertEquals(expiresAt, store.loadSettings().expiresAtEpochMillis)
+            assertEquals(0, statusNotifier.cancelCount)
+
+            authSessionManager.setAppLockEnabled(false)
+            assertFalse(authSessionManager.isWholeAppLocked())
+
+            receiver.onReceive(context, intent)
+            receiver.lastAsyncJob?.join()
+
+            assertFalse(store.loadSettings().isEnabled)
+            assertNull(store.loadSettings().expiresAtEpochMillis)
+            assertEquals(1, statusNotifier.cancelCount)
         }
 
     private fun createEvaluator(
