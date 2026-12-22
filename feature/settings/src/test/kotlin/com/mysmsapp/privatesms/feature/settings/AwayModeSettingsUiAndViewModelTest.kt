@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -67,6 +68,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -311,6 +319,71 @@ class AwayModeSettingsUiAndViewModelTest {
             assertFalse(viewModel.uiState.value.awayModeSettings.isEnabled)
             assertTrue(statusNotifier.cancelCount >= 1)
         }
+
+    @Test
+    @Config(qualifiers = "en-rUS")
+    fun `SettingsAwayModeCard formats expiry timestamp with localized short date time in US locale`() {
+        assertAwayModeExpiryFormattedForLocale(Locale.US)
+    }
+
+    @Test
+    @Config(qualifiers = "de-rDE")
+    fun `SettingsAwayModeCard formats expiry timestamp with localized short date time in German locale`() {
+        assertAwayModeExpiryFormattedForLocale(Locale.GERMANY)
+    }
+
+    private fun assertAwayModeExpiryFormattedForLocale(locale: Locale) {
+        val originalTimeZone = TimeZone.getDefault()
+        val utc = ZoneId.of("UTC")
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val expiresAtMs = ZonedDateTime.of(2026, 5, 15, 14, 30, 0, 0, utc).toInstant().toEpochMilli()
+            val settings =
+                AwayModeSettings(
+                    isEnabled = true,
+                    carrierCostAcknowledged = true,
+                    expiresAtEpochMillis = expiresAtMs,
+                )
+            val context = ApplicationProvider.getApplicationContext<Context>()
+
+            composeRule.setContent {
+                MySmsTheme {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        SettingsAwayModeCard(
+                            settings = settings,
+                            activeSims = emptyList(),
+                            onToggleEnabled = {},
+                            onConfirmCarrierCostAndEnable = {},
+                            onSelectPreset = {},
+                            onSavePresetMessage = { _, _ -> },
+                            onSetExpiryDurationMinutes = {},
+                            onSelectAudienceScope = {},
+                            onAddDoNotReplyExclusion = {},
+                            onRemoveDoNotReplyExclusion = {},
+                            onSelectCooldownMinutes = {},
+                            onTogglePauseWhileRoaming = {},
+                            onToggleSimEnabled = { _, _ -> },
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            val expectedFormatted =
+                Instant
+                    .ofEpochMilli(expiresAtMs)
+                    .atZone(utc)
+                    .format(
+                        DateTimeFormatter
+                            .ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.SHORT)
+                            .withLocale(locale),
+                    )
+            val expectedText = context.getString(R.string.settings_auto_reply_expiry_active_format, expectedFormatted)
+            composeRule.onNodeWithText(expectedText).performScrollTo().assertIsDisplayed()
+        } finally {
+            TimeZone.setDefault(originalTimeZone)
+        }
+    }
 
     private fun createSettingsViewModel(
         awayModePreferencesStore: AwayModePreferencesStore,
