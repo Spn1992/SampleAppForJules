@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,10 +38,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,12 +55,10 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
-import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationLabelSanitizer
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 
@@ -91,10 +84,6 @@ fun VaultAndRecycleBinScreen(
     authFeedbackMessage: String? = null,
     onDismissAuthFeedback: (() -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
-    discreetVaultNotificationsEnabled: Boolean = false,
-    discreetVaultNotificationLabel: String = "",
-    onToggleDiscreetVaultNotifications: (Boolean) -> Unit = {},
-    onSaveDiscreetVaultNotificationLabel: (String) -> Unit = {},
     unacknowledgedIntrusionCount: Int = 0,
     intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
     onDismissIntrusionAlert: () -> Unit = {},
@@ -194,15 +183,6 @@ fun VaultAndRecycleBinScreen(
                     onReviewClick = onReviewRecycleBinClick,
                     onEmptyBinClick = onEmptyRecycleBinClick,
                 )
-
-                if (!effectiveLoading) {
-                    DiscreetVaultNotificationsCard(
-                        enabled = discreetVaultNotificationsEnabled,
-                        savedCustomLabel = discreetVaultNotificationLabel,
-                        onToggleEnabled = onToggleDiscreetVaultNotifications,
-                        onSaveCustomLabel = onSaveDiscreetVaultNotificationLabel,
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -382,73 +362,6 @@ private fun PrivateVaultInventoryCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscreetVaultNotificationsCard(
-    enabled: Boolean,
-    savedCustomLabel: String,
-    onToggleEnabled: (Boolean) -> Unit,
-    onSaveCustomLabel: (String) -> Unit,
-) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    var draftLabel by remember(savedCustomLabel) { mutableStateOf(savedCustomLabel) }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = extended.surfaceLowest,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("vault_discreet_alerts_card"),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PrivateSmsToggleRow(
-                title = stringResource(R.string.vault_discreet_alerts_toggle_title),
-                subtitle = stringResource(R.string.vault_discreet_alerts_toggle_subtitle),
-                checked = enabled,
-                onCheckedChange = onToggleEnabled,
-                modifier = Modifier.testTag("vault_discreet_alerts_switch"),
-            )
-            if (enabled) {
-                OutlinedTextField(
-                    value = draftLabel,
-                    onValueChange = { updated ->
-                        draftLabel = updated.take(DiscreetVaultNotificationLabelSanitizer.MAX_LABEL_LENGTH)
-                    },
-                    label = { Text(stringResource(R.string.vault_discreet_alerts_label_field_label)) },
-                    placeholder = { Text(stringResource(R.string.vault_discreet_alerts_label_placeholder)) },
-                    supportingText = {
-                        Text(
-                            text = stringResource(R.string.vault_discreet_alerts_label_guidance),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    },
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_discreet_alerts_label_input"),
-                )
-                OutlinedButton(
-                    onClick = { onSaveCustomLabel(draftLabel) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("vault_discreet_alerts_label_save_button"),
-                    shape = CircleShape,
-                ) {
-                    Text(
-                        text = stringResource(R.string.vault_discreet_alerts_label_save_cta),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
             }
         }
     }

@@ -95,14 +95,6 @@ fun VaultAndRecycleBinStatefulRoute(
     val discreetEnabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_enabled)
     val discreetDisabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_disabled)
     val discreetLabelSavedStatusMsg = stringResource(R.string.vault_discreet_alerts_status_label_saved)
-    val discreetControls =
-        rememberDiscreetVaultNotificationControls(
-            discreetVaultNotificationStore = discreetVaultNotificationStore,
-            onClearDiscreetVaultNotification = onClearDiscreetVaultNotification,
-        )
-    val effectiveDiscreetStore = discreetControls.store
-    val discreetPreferences = discreetControls.preferences
-    val clearDiscreetNotificationAction = discreetControls.clearNotificationAction
     val feedback = remember(scope) { VaultRouteFeedbackCoordinator(scope = scope) }
     val authCoordinator =
         remember(context, dao, authSessionManager, biometricAuthenticator, feedback, strings) {
@@ -148,6 +140,16 @@ fun VaultAndRecycleBinStatefulRoute(
             destination = destination,
             vaultSessionMode = vaultSessionMode,
         )
+    val discreetControls =
+        rememberDiscreetVaultNotificationControls(
+            discreetVaultNotificationStore = discreetVaultNotificationStore,
+            onClearDiscreetVaultNotification = onClearDiscreetVaultNotification,
+            destination = destination,
+            vaultSessionMode = vaultSessionMode,
+        )
+    val effectiveDiscreetStore = discreetControls.store
+    val discreetPreferences = discreetControls.preferences
+    val clearDiscreetNotificationAction = discreetControls.clearNotificationAction
 
     val isBiometricAvailable =
         biometricAuthenticator.checkAvailability(
@@ -282,31 +284,37 @@ fun VaultAndRecycleBinStatefulRoute(
         discreetPreferences = discreetPreferences,
         onToggleDiscreetVaultNotifications = { enabled ->
             authSessionManager.onVaultUserInteraction()
-            toggleDiscreetVaultNotifications(
-                enabled = enabled,
-                store = effectiveDiscreetStore,
-                clearDiscreetNotificationAction = clearDiscreetNotificationAction,
-                scope = scope,
-                feedback = feedback,
-                enabledStatusMsg = discreetEnabledStatusMsg,
-                disabledStatusMsg = discreetDisabledStatusMsg,
-                unavailableErrorMsg = strings.discreetUnavailableErrorMsg,
-                saveErrorMsg = strings.discreetSaveErrorMsg,
-                retryLabel = strings.retryActionLabel,
-            )
+            if (authSessionManager.isUnlocked.value) {
+                toggleDiscreetVaultNotifications(
+                    enabled = enabled,
+                    store = effectiveDiscreetStore,
+                    clearDiscreetNotificationAction = clearDiscreetNotificationAction,
+                    scope = scope,
+                    feedback = feedback,
+                    enabledStatusMsg = discreetEnabledStatusMsg,
+                    disabledStatusMsg = discreetDisabledStatusMsg,
+                    unavailableErrorMsg = strings.discreetUnavailableErrorMsg,
+                    saveErrorMsg = strings.discreetSaveErrorMsg,
+                    retryLabel = strings.retryActionLabel,
+                    isUnlocked = { authSessionManager.isUnlocked.value },
+                )
+            }
         },
         onSaveDiscreetVaultNotificationLabel = { label ->
             authSessionManager.onVaultUserInteraction()
-            saveDiscreetVaultNotificationLabel(
-                label = label,
-                store = effectiveDiscreetStore,
-                scope = scope,
-                feedback = feedback,
-                savedStatusMsg = discreetLabelSavedStatusMsg,
-                unavailableErrorMsg = strings.discreetUnavailableErrorMsg,
-                saveErrorMsg = strings.discreetSaveErrorMsg,
-                retryLabel = strings.retryActionLabel,
-            )
+            if (authSessionManager.isUnlocked.value) {
+                saveDiscreetVaultNotificationLabel(
+                    label = label,
+                    store = effectiveDiscreetStore,
+                    scope = scope,
+                    feedback = feedback,
+                    savedStatusMsg = discreetLabelSavedStatusMsg,
+                    unavailableErrorMsg = strings.discreetUnavailableErrorMsg,
+                    saveErrorMsg = strings.discreetSaveErrorMsg,
+                    retryLabel = strings.retryActionLabel,
+                    isUnlocked = { authSessionManager.isUnlocked.value },
+                )
+            }
         },
         modifier = modifier,
     )
@@ -650,10 +658,6 @@ private fun VaultDestinationContent(
                         }
                     feedback.showStatusBanner(statusMsg, AccessibleStatusBannerSeverity.Info)
                 },
-                discreetVaultNotificationsEnabled = discreetPreferences.enabled,
-                discreetVaultNotificationLabel = discreetPreferences.customLabel,
-                onToggleDiscreetVaultNotifications = onToggleDiscreetVaultNotifications,
-                onSaveDiscreetVaultNotificationLabel = onSaveDiscreetVaultNotificationLabel,
                 modifier = modifier,
             )
         }
@@ -790,6 +794,10 @@ private fun VaultDestinationContent(
                 onCloseDecoyPinSheet = onCloseDecoyPinSheet,
                 onConfigureDecoyPin = onConfigureDecoyPin,
                 onRemoveDecoyPin = onRemoveDecoyPin,
+                discreetVaultNotificationsEnabled = discreetPreferences.enabled,
+                discreetVaultNotificationLabel = discreetPreferences.customLabel,
+                onToggleDiscreetVaultNotifications = onToggleDiscreetVaultNotifications,
+                onSaveDiscreetVaultNotificationLabel = onSaveDiscreetVaultNotificationLabel,
                 snackbarHostState = feedback.snackbarHostState,
                 modifier = modifier,
             )

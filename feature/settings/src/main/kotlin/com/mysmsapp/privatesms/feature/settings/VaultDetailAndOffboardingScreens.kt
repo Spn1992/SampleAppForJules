@@ -323,6 +323,10 @@ fun PrivateVaultManagementScreen(
     onUserInteraction: () -> Unit = {},
     searchQuery: String? = null,
     onSearchQueryChange: ((String) -> Unit)? = null,
+    discreetVaultNotificationsEnabled: Boolean = false,
+    discreetVaultNotificationLabel: String = "",
+    onToggleDiscreetVaultNotifications: (Boolean) -> Unit = {},
+    onSaveDiscreetVaultNotificationLabel: (String) -> Unit = {},
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -738,6 +742,15 @@ fun PrivateVaultManagementScreen(
                             onToggleHideVaultEntryPoints = onToggleHideVaultEntryPoints,
                             onConfigureDecoyPinClick = onOpenDecoyPinSheet,
                             onRemoveDecoyPinClick = onRemoveDecoyPin,
+                        )
+                    }
+                    item(key = "vault_discreet_alerts_controls") {
+                        DiscreetVaultNotificationsCard(
+                            enabled = discreetVaultNotificationsEnabled,
+                            savedCustomLabel = discreetVaultNotificationLabel,
+                            onToggleEnabled = onToggleDiscreetVaultNotifications,
+                            onSaveCustomLabel = onSaveDiscreetVaultNotificationLabel,
+                            onUserInteraction = onUserInteraction,
                         )
                     }
                 }
