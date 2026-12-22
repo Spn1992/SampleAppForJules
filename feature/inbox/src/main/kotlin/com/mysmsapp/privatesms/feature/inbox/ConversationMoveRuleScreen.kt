@@ -901,6 +901,12 @@ fun ConversationMoveRuleScreen(
             launchSendEmailIntent(context, email)?.let(reportActionFeedback)
         }
     }
+    val handleAddToCalendar: (ExtractedCalendarEvent) -> Unit = { event ->
+        launchAddToCalendarIntent(context, event)?.let(reportActionFeedback)
+    }
+    val handleOpenInMaps: (String) -> Unit = { addressQuery ->
+        launchOpenInMapsIntent(context, addressQuery)?.let(reportActionFeedback)
+    }
     val handleBubbleUrlClick: (String, Boolean) -> Unit = { url, isOtpMessage ->
         val assessment =
             ConversationLinkDetector.assessLinkSafety(
@@ -1904,6 +1910,8 @@ fun ConversationMoveRuleScreen(
     val currentHandleBubbleUrlClick by rememberUpdatedState(handleBubbleUrlClick)
     val currentHandleBubblePhoneClick by rememberUpdatedState(handleBubblePhoneClick)
     val currentHandleBubbleEmailClick by rememberUpdatedState(handleBubbleEmailClick)
+    val currentHandleAddToCalendar by rememberUpdatedState(handleAddToCalendar)
+    val currentHandleOpenInMaps by rememberUpdatedState(handleOpenInMaps)
     val currentHandleStartQuotedReply by rememberUpdatedState(handleStartQuotedReply)
     val currentHandleJumpToMessage by rememberUpdatedState(handleJumpToMessageFromGallery)
     val currentMessages by rememberUpdatedState(state.messages)
@@ -1963,6 +1971,8 @@ fun ConversationMoveRuleScreen(
                 onUrlClick = { url, isOtp -> currentHandleBubbleUrlClick(url, isOtp) },
                 onPhoneClick = { phone, isOtp -> currentHandleBubblePhoneClick(phone, isOtp) },
                 onEmailClick = { email, isOtp -> currentHandleBubbleEmailClick(email, isOtp) },
+                onAddToCalendar = { event -> currentHandleAddToCalendar(event) },
+                onOpenInMaps = { addressQuery -> currentHandleOpenInMaps(addressQuery) },
                 onReactionClick = { id -> localReactionDetailMessageId = id },
             )
         }
@@ -2596,6 +2606,7 @@ fun ConversationMoveRuleScreen(
                                             searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
                                             chatFontScale = localChatFontScale,
                                             chatBubblePalette = chatBubblePalette,
+                                            suppressEntityActionChips = state.isSpamThread || hasPhishingBanner,
                                             swipeToReplyEnabled = !effectiveMultiSelectActive,
                                             callbacks = rowCallbacks,
                                         )
@@ -3546,6 +3557,8 @@ private data class ConversationRowCallbacks(
     val onUrlClick: (String, Boolean) -> Unit,
     val onPhoneClick: (String, Boolean) -> Unit,
     val onEmailClick: (String, Boolean) -> Unit,
+    val onAddToCalendar: (ExtractedCalendarEvent) -> Unit = {},
+    val onOpenInMaps: (String) -> Unit = {},
     val onReactionClick: (String) -> Unit,
 )
 
@@ -4516,6 +4529,7 @@ private fun IncomingSmsBubble(
     isHighlighted: Boolean,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
+    suppressEntityActionChips: Boolean = false,
     swipeToReplyEnabled: Boolean = true,
     callbacks: ConversationRowCallbacks,
 ) {
@@ -4731,6 +4745,33 @@ private fun IncomingSmsBubble(
                         bubbleContainerColor = bgColor,
                         resolvedSimColors = resolvedSimColors,
                     )
+                    val defaultCalendarEventTitle = stringResource(R.string.inbox_calendar_event_default_title)
+                    val entityActionChips =
+                        remember(
+                            displayBody,
+                            item.sms.timestampEpochMs,
+                            isOtpMessage,
+                            suppressEntityActionChips,
+                            defaultCalendarEventTitle,
+                        ) {
+                            ConversationDateAddressExtractor.extract(
+                                body = displayBody,
+                                messageTimestampEpochMs = item.sms.timestampEpochMs,
+                                isOtpMessage = isOtpMessage,
+                                isSpamThread = suppressEntityActionChips,
+                                hasPhishingBanner = suppressEntityActionChips,
+                                defaultEventTitle = defaultCalendarEventTitle,
+                            )
+                        }
+                    if (!entityActionChips.isEmpty) {
+                        MessageEntityActionChipsRow(
+                            messageId = messageId,
+                            candidates = entityActionChips,
+                            isOutbound = false,
+                            onAddToCalendarClick = callbacks.onAddToCalendar,
+                            onOpenInMapsClick = callbacks.onOpenInMaps,
+                        )
+                    }
                 }
             }
         }
@@ -4757,6 +4798,7 @@ private fun OutboundSmsBubble(
     isHighlighted: Boolean = false,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
+    suppressEntityActionChips: Boolean = false,
     swipeToReplyEnabled: Boolean = true,
     callbacks: ConversationRowCallbacks,
 ) {
@@ -4932,6 +4974,33 @@ private fun OutboundSmsBubble(
                         callbacks = callbacks,
                         onRetryClick = onRetryClick,
                     )
+                    val defaultCalendarEventTitle = stringResource(R.string.inbox_calendar_event_default_title)
+                    val entityActionChips =
+                        remember(
+                            displayBody,
+                            item.sms.timestampEpochMs,
+                            isOtpMessage,
+                            suppressEntityActionChips,
+                            defaultCalendarEventTitle,
+                        ) {
+                            ConversationDateAddressExtractor.extract(
+                                body = displayBody,
+                                messageTimestampEpochMs = item.sms.timestampEpochMs,
+                                isOtpMessage = isOtpMessage,
+                                isSpamThread = suppressEntityActionChips,
+                                hasPhishingBanner = suppressEntityActionChips,
+                                defaultEventTitle = defaultCalendarEventTitle,
+                            )
+                        }
+                    if (!entityActionChips.isEmpty) {
+                        MessageEntityActionChipsRow(
+                            messageId = messageId,
+                            candidates = entityActionChips,
+                            isOutbound = true,
+                            onAddToCalendarClick = callbacks.onAddToCalendar,
+                            onOpenInMapsClick = callbacks.onOpenInMaps,
+                        )
+                    }
                 }
             }
         }
@@ -5678,6 +5747,7 @@ private fun ConversationMessageSelectionSlot(
     searchQuery: String,
     chatFontScale: Float,
     chatBubblePalette: ResolvedChatBubblePalette?,
+    suppressEntityActionChips: Boolean = false,
     swipeToReplyEnabled: Boolean = true,
     callbacks: ConversationRowCallbacks,
 ) {
@@ -5698,6 +5768,7 @@ private fun ConversationMessageSelectionSlot(
         searchQuery = searchQuery,
         chatFontScale = chatFontScale,
         chatBubblePalette = chatBubblePalette,
+        suppressEntityActionChips = suppressEntityActionChips,
         swipeToReplyEnabled = swipeToReplyEnabled,
         callbacks = callbacks,
     )
@@ -5717,6 +5788,7 @@ private fun ConversationMessageListItem(
     searchQuery: String,
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
+    suppressEntityActionChips: Boolean = false,
     swipeToReplyEnabled: Boolean = true,
     callbacks: ConversationRowCallbacks,
 ) {
@@ -5739,6 +5811,7 @@ private fun ConversationMessageListItem(
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
+                suppressEntityActionChips = suppressEntityActionChips,
                 swipeToReplyEnabled = swipeToReplyEnabled,
                 callbacks = callbacks,
             )
@@ -5755,6 +5828,7 @@ private fun ConversationMessageListItem(
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
+                suppressEntityActionChips = suppressEntityActionChips,
                 swipeToReplyEnabled = swipeToReplyEnabled,
                 callbacks = callbacks,
             )
