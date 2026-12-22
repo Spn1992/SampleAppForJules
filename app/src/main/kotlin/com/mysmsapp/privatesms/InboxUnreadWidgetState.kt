@@ -15,9 +15,11 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 internal const val MAX_WIDGET_UNREAD_ROWS = 5
 private const val WIDGET_BADGE_MAX_DISPLAY = 99
@@ -323,11 +325,27 @@ private fun formatWidgetBadgeCount(
         count.coerceAtLeast(1).toString()
     }
 
+private val WIDGET_TIME_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private val WIDGET_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
 private fun formatWidgetTimestamp(
     timestampEpochMs: Long,
     nowEpochMs: Long,
 ): String {
     if (timestampEpochMs <= 0L) return ""
-    val pattern = if (nowEpochMs - timestampEpochMs < MILLIS_PER_DAY) "HH:mm" else "MMM d"
-    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampEpochMs))
+    val locale = Locale.getDefault()
+    val formatter =
+        if (nowEpochMs - timestampEpochMs < MILLIS_PER_DAY) {
+            WIDGET_TIME_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+                DateTimeFormatter.ofPattern("HH:mm", targetLocale)
+            }
+        } else {
+            WIDGET_DATE_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+                DateTimeFormatter.ofPattern("MMM d", targetLocale)
+            }
+        }
+    return Instant
+        .ofEpochMilli(timestampEpochMs)
+        .atZone(ZoneId.systemDefault())
+        .format(formatter)
 }

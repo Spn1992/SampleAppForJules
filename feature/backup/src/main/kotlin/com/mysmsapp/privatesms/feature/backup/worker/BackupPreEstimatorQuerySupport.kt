@@ -241,13 +241,19 @@ internal suspend fun accumulateVaultTrashEstimate(
     database: PrivateSmsDatabase,
     scopeFilter: BackupScopeFilter,
     includeMmsAttachments: Boolean,
+    includeVaultMetadata: Boolean,
     acc: MutableEstimateAccumulator,
 ) {
     val dao = database.vaultTrashDao()
     var lastId = 0L
     while (true) {
         currentCoroutineContext().ensureActive()
-        val page = dao.getHiddenMessageMetasPage(lastId, VAULT_ESTIMATE_PAGE_SIZE)
+        val page =
+            if (includeVaultMetadata) {
+                dao.getHiddenMessageMetasPage(lastId, VAULT_ESTIMATE_PAGE_SIZE)
+            } else {
+                dao.getNonVaultTrashedMessageMetasPage(lastId, VAULT_ESTIMATE_PAGE_SIZE)
+            }
         if (page.isEmpty()) break
         lastId = page.last().messageMetaId
         val matched = page.filter { scopeFilter.matchesMessage(it.timestampMillis, it.threadId) }
@@ -307,13 +313,19 @@ internal suspend fun collectTelephonyMmsConversations(
 
 internal suspend fun collectVaultTrashConversations(
     database: PrivateSmsDatabase,
+    includeVaultMetadata: Boolean,
     byThread: MutableMap<Long, MutableConversationSummary>,
 ) {
     val dao = database.vaultTrashDao()
     var lastId = 0L
     while (true) {
         currentCoroutineContext().ensureActive()
-        val page: List<MessageMetaEntity> = dao.getHiddenMessageMetasPage(lastId, VAULT_ESTIMATE_PAGE_SIZE)
+        val page: List<MessageMetaEntity> =
+            if (includeVaultMetadata) {
+                dao.getHiddenMessageMetasPage(lastId, VAULT_ESTIMATE_PAGE_SIZE)
+            } else {
+                dao.getNonVaultTrashedMessageMetasPage(lastId, VAULT_ESTIMATE_PAGE_SIZE)
+            }
         if (page.isEmpty()) break
         for (meta in page) {
             lastId = meta.messageMetaId

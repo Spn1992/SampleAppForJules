@@ -38,6 +38,7 @@ fun MySmsModalDialog(
     allowDismiss: Boolean = true,
     securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
     fullScreen: Boolean = false,
+    usePlatformDefaultWidth: Boolean = !fullScreen,
     testTag: String? = null,
     shape: Shape = if (fullScreen) RectangleShape else MaterialTheme.shapes.extraLarge,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -57,7 +58,7 @@ fun MySmsModalDialog(
                 dismissOnBackPress = allowDismiss,
                 dismissOnClickOutside = allowDismiss,
                 securePolicy = securePolicy,
-                usePlatformDefaultWidth = !fullScreen,
+                usePlatformDefaultWidth = usePlatformDefaultWidth,
             ),
     ) {
         val baseModifier =

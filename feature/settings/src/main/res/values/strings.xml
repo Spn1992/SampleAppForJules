@@ -1023,4 +1023,40 @@
     <string name="settings_status_auto_reply_message_saved">Auto-reply message saved.</string>
     <string name="settings_status_auto_reply_exclusion_added">Added to Do Not Reply list.</string>
     <string name="settings_status_auto_reply_exclusion_removed">Removed from Do Not Reply list.</string>
+
+    <!-- Quiet Hours scheduler -->
+    <string name="settings_quiet_hours_title">Quiet Hours</string>
+    <string name="settings_quiet_hours_subtitle">Silence or suppress incoming message alerts during scheduled hours in your device time zone. Messages always arrive safely in your inbox.</string>
+    <string name="settings_quiet_hours_enable_title">Enable Quiet Hours</string>
+    <string name="settings_quiet_hours_enable_subtitle">Automatically quiet notifications on your chosen days and times</string>
+    <string name="settings_quiet_hours_summary_off">Quiet Hours is off.</string>
+    <string name="settings_quiet_hours_summary_active_format">Active %1$s – %2$s (%3$s)</string>
+    <string name="settings_quiet_hours_start_label">Start: %1$s</string>
+    <string name="settings_quiet_hours_end_label">End: %1$s</string>
+    <string name="settings_quiet_hours_editor_start_title">Edit start time</string>
+    <string name="settings_quiet_hours_editor_end_title">Edit end time</string>
+    <string name="settings_quiet_hours_hour_label">Hour</string>
+    <string name="settings_quiet_hours_minute_label">Minute</string>
+    <string name="settings_quiet_hours_decrease_format">Decrease %1$s</string>
+    <string name="settings_quiet_hours_increase_format">Increase %1$s</string>
+    <string name="settings_quiet_hours_editor_done">Done</string>
+    <string name="settings_quiet_hours_days_heading">Active days</string>
+    <string name="settings_quiet_hours_day_mon">Mon</string>
+    <string name="settings_quiet_hours_day_tue">Tue</string>
+    <string name="settings_quiet_hours_day_wed">Wed</string>
+    <string name="settings_quiet_hours_day_thu">Thu</string>
+    <string name="settings_quiet_hours_day_fri">Fri</string>
+    <string name="settings_quiet_hours_day_sat">Sat</string>
+    <string name="settings_quiet_hours_day_sun">Sun</string>
+    <string name="settings_quiet_hours_mode_heading">Notification behavior</string>
+    <string name="settings_quiet_hours_mode_silent_title">Deliver silently</string>
+    <string name="settings_quiet_hours_mode_silent_subtitle">Post quietly in the notification shade without sound or vibration</string>
+    <string name="settings_quiet_hours_mode_suppress_title">Suppress notifications</string>
+    <string name="settings_quiet_hours_mode_suppress_subtitle">Hide notification alerts during Quiet Hours. All SMS and MMS stay safely in your inbox.</string>
+    <string name="settings_quiet_hours_exceptions_heading">Exceptions</string>
+    <string name="settings_quiet_hours_allow_otp_title">Allow OTP &amp; verification codes</string>
+    <string name="settings_quiet_hours_allow_otp_subtitle">Let one-time passcodes alert normally during Quiet Hours</string>
+    <string name="settings_quiet_hours_allow_vip_title">Allow VIP &amp; priority conversations</string>
+    <string name="settings_quiet_hours_allow_vip_subtitle">Let priority conversations alert normally during Quiet Hours</string>
+    <string name="settings_status_quiet_hours_updated">Quiet Hours schedule updated.</string>
 </resources>
