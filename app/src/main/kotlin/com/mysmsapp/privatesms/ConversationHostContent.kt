@@ -481,6 +481,21 @@ internal fun ConversationHostContent(
             onEmptySpam = onEmptySpam,
             onSetCustomScheduleEpochMillis = conversationViewModel::onSetCustomScheduleEpochMillis,
             onEditScheduledMessage = conversationViewModel::onEditScheduledMessage,
+            onEditScheduledMessageWithRecurrence = {
+                scheduleUuid,
+                updatedBody,
+                updatedEpochMillis,
+                recurrenceRule,
+                updateRecurrenceRule,
+                ->
+                conversationViewModel.onEditScheduledMessage(
+                    scheduleUuid = scheduleUuid,
+                    updatedBody = updatedBody,
+                    updatedEpochMillis = updatedEpochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                )
+            },
             onSendScheduledMessageNow = conversationViewModel::onSendScheduledMessageNow,
             onCancelScheduledMessage = conversationViewModel::onCancelScheduledMessage,
             onToggleMuteChat = conversationViewModel::setChatMuted,

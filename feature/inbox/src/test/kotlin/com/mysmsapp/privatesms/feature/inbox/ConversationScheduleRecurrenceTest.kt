@@ -379,6 +379,151 @@ class ConversationScheduleRecurrenceTest {
 
     @Test
     @Suppress("LongMethod")
+    fun `ConversationMoveRuleScreen routes recurrence updates and removals to actionBridge even when onEditScheduledMessage is passed`() {
+        val futureEpoch = System.currentTimeMillis() + 7_200_000L
+        val initialScheduled =
+            InlineScheduledMessageUiModel(
+                scheduleUuid = "uuid-screen-edit-both",
+                bodyText = "Monthly rent transfer",
+                scheduledForEpochMillis = futureEpoch,
+                recurrenceRule = "FREQ=MONTHLY;INTERVAL=1",
+            )
+        var currentScheduled by mutableStateOf(initialScheduled)
+        val recurrenceEdits = mutableListOf<Triple<String, String?, Boolean>>()
+        val legacyEdits = mutableListOf<Triple<String, String, Long>>()
+        val bridge =
+            createTestBridge(
+                onEditScheduledMessageWithRecurrence = { uuid, body, epochMillis, rule, updateRecurrence ->
+                    recurrenceEdits += Triple(uuid, rule, updateRecurrence)
+                    currentScheduled =
+                        currentScheduled.copy(
+                            bodyText = body,
+                            scheduledForEpochMillis = epochMillis,
+                            recurrenceRule = if (updateRecurrence) rule else currentScheduled.recurrenceRule,
+                        )
+                },
+            )
+
+        composeRule.setContent {
+            val state =
+                ConversationMoveUiState(
+                    threadHeader = TraiHeaderParser.parse("Landlord"),
+                    messages = emptyList(),
+                    selectedMessageId = null,
+                    activeSheetMode = ActiveSheetMode.NONE,
+                    pendingScheduledMessages = listOf(currentScheduled),
+                    actionBridge = bridge,
+                )
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state = state,
+                    onBackClick = {},
+                    onSelectMessage = {},
+                    onSelectDestination = {},
+                    onSelectScope = {},
+                    onApplyScopedMove = {},
+                    onJustThisMessageClick = {},
+                    onOpenWhyIsThisHere = {},
+                    onEditRuleFromWhySheet = {},
+                    onDeleteActiveRule = {},
+                    onDismissSheet = {},
+                    onEditScheduledMessage = { uuid, body, epochMillis ->
+                        legacyEdits += Triple(uuid, body, epochMillis)
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Update recurrence from Monthly to Yearly
+        composeRule
+            .onNodeWithTag("inline_scheduled_edit_uuid-screen-edit-both")
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(InboxScheduleSendTestTags.repeatMonthly)
+            .performScrollTo()
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag(InboxScheduleSendTestTags.repeatYearly)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("inline_scheduled_edit_save_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, legacyEdits.size)
+        assertEquals(
+            listOf(Triple("uuid-screen-edit-both", "FREQ=YEARLY;INTERVAL=1", true)),
+            recurrenceEdits,
+        )
+
+        // 2. Remove recurrence back to Never
+        composeRule
+            .onNodeWithTag("inline_scheduled_edit_uuid-screen-edit-both")
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(InboxScheduleSendTestTags.repeatYearly)
+            .performScrollTo()
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag(InboxScheduleSendTestTags.repeatNever)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("inline_scheduled_edit_save_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, legacyEdits.size)
+        assertEquals(
+            listOf(
+                Triple("uuid-screen-edit-both", "FREQ=YEARLY;INTERVAL=1", true),
+                Triple("uuid-screen-edit-both", null, true),
+            ),
+            recurrenceEdits,
+        )
+    }
+
+    @Test
+    fun `EditScheduledMessageDialog hides recurrence selector when onConfirmEditWithRecurrence is null`() {
+        val futureEpoch = System.currentTimeMillis() + 7_200_000L
+        val scheduled =
+            InlineScheduledMessageUiModel(
+                scheduleUuid = "uuid-edit-legacy",
+                bodyText = "Legacy one-time edit",
+                scheduledForEpochMillis = futureEpoch,
+                recurrenceRule = "FREQ=WEEKLY;INTERVAL=1",
+            )
+        var capturedBody: String? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                EditScheduledMessageDialog(
+                    scheduled = scheduled,
+                    onConfirmEdit = { body, _ -> capturedBody = body },
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("inline_scheduled_edit_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxScheduleSendTestTags.repeatGroup).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxScheduleSendTestTags.repeatNever).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("inline_scheduled_edit_save_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Legacy one-time edit", capturedBody)
+    }
+
+    @Test
+    @Suppress("LongMethod")
     fun `LiveConversationViewModel syncs selectedScheduleRecurrenceRule with uiState and forwards bridge edits`() =
         runBlocking {
             val now = System.currentTimeMillis()
