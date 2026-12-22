@@ -12,6 +12,7 @@ import android.os.Looper
 import android.provider.BaseColumns
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -2204,16 +2205,8 @@ class AndroidTelephonyThreadRepository(
             return sb.toString()
         }
 
-        internal fun normalizeAddressForMatch(address: String): String {
-            val trimmed = address.trim()
-            if (trimmed.isEmpty()) return ""
-            val digitsOnly = trimmed.filter { it.isDigit() }
-            return if (digitsOnly.length >= 10 && trimmed.none { it.isLetter() }) {
-                digitsOnly.takeLast(10)
-            } else {
-                trimmed.uppercase(Locale.ROOT)
-            }
-        }
+        internal fun normalizeAddressForMatch(address: String): String =
+            SenderAddressNormalizer.normalizeForGrouping(address, blankFallback = "")
 
         private const val BULK_PROVIDER_IN_CHUNK_SIZE = 500
     }

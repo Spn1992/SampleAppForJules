@@ -1840,34 +1840,12 @@ class LiveConversationViewModel(
         threadId: Long,
         address: String,
     ): List<String> =
-        buildSet {
-            if (threadId > 0L) {
-                add("thread:$threadId")
-            }
-            val trimmed = address.trim()
-            if (trimmed.isNotEmpty()) {
-                val groupingKey = normalizeSenderForGrouping(trimmed)
-                if (groupingKey.isNotEmpty() && groupingKey != "unknown") {
-                    add("sender:$groupingKey")
-                }
-                val canonicalKey = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
-                if (canonicalKey.isNotEmpty()) {
-                    add("sender:$canonicalKey")
-                }
-                add("sender:${trimmed.lowercase(Locale.ROOT)}")
-            }
-        }.toList()
-
-    private fun normalizeSenderForGrouping(sender: String): String {
-        val trimmed = sender.trim()
-        if (trimmed.isEmpty()) return "unknown"
-        val digitsOnly = trimmed.filter { it.isDigit() }
-        return if (digitsOnly.length >= GROUPING_PHONE_DIGITS && trimmed.none { it.isLetter() }) {
-            digitsOnly.takeLast(GROUPING_PHONE_DIGITS)
-        } else {
-            trimmed.uppercase(Locale.ROOT)
-        }
-    }
+        SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+            threadId = threadId,
+            senderAddress = address,
+            includeSenderKeysWithThreadId = true,
+            includeLowercaseRawSender = true,
+        )
 
     private fun buildEvalSignature(sms: IncomingSms): MessageEvalSignature =
         MessageEvalSignature(
@@ -6615,7 +6593,6 @@ class LiveConversationViewModel(
 
     companion object {
         private const val MAX_GALLERY_PART_SIZE_CACHE_ENTRIES = 1024
-        private const val GROUPING_PHONE_DIGITS = 10
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
         private const val DEFAULT_SEND_DELAY_TICK_MS = 1_000L
         private const val CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS = 150L

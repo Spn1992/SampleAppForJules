@@ -513,7 +513,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     val normalizedKey =
                         normalizedFallback
                             .takeIf { it.isNotEmpty() }
-                            ?.let(::normalizeSenderForGrouping)
+                            ?.let { SenderAddressNormalizer.normalizeForGrouping(it) }
                             .orEmpty()
                     Triple(target.threadId, normalizedFallback, normalizedKey)
                 }
@@ -1497,7 +1497,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             if (tid > 0L) {
                                 "thread:$tid"
                             } else {
-                                "sender:${normalizeSenderForGrouping(addr)}"
+                                "sender:${SenderAddressNormalizer.normalizeForGrouping(addr)}"
                             }
                         unreadByKey[key] = (unreadByKey[key] ?: 0) + 1
                     }
@@ -1592,7 +1592,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             } else {
                                 val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
                                 val sender = if (mmsId > 0L) queryMmsSenderAddress(mmsId) else ""
-                                "sender:${normalizeSenderForGrouping(sender)}"
+                                "sender:${SenderAddressNormalizer.normalizeForGrouping(sender)}"
                             }
                         unreadByKey[key] = (unreadByKey[key] ?: 0) + 1
                     }
@@ -2869,7 +2869,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     return true
                 }
                 if (normalizedFallbackKey.isNotEmpty() &&
-                    normalizeSenderForGrouping(latest.sender) == normalizedFallbackKey
+                    SenderAddressNormalizer.normalizeForGrouping(latest.sender) == normalizedFallbackKey
                 ) {
                     return true
                 }
@@ -3085,7 +3085,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 if (threadId > 0L) {
                     "thread:$threadId"
                 } else {
-                    "sender:${normalizeSenderForGrouping(sender)}"
+                    "sender:${SenderAddressNormalizer.normalizeForGrouping(sender)}"
                 }
 
         val stableSmsId: String
@@ -3176,17 +3176,6 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 Telephony.Mms.Part.CONTENT_TYPE,
                 Telephony.Mms.Part.TEXT,
             )
-
-        internal fun normalizeSenderForGrouping(sender: String): String {
-            val trimmed = sender.trim()
-            if (trimmed.isEmpty()) return "unknown"
-            val digitsOnly = trimmed.filter { it.isDigit() }
-            return if (digitsOnly.length >= 10 && trimmed.none { it.isLetter() }) {
-                digitsOnly.takeLast(10)
-            } else {
-                trimmed.uppercase(Locale.ROOT)
-            }
-        }
 
         internal fun computeAvatarInitials(displayTitle: String): String {
             val cleaned = displayTitle.trim()

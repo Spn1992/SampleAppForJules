@@ -32,7 +32,6 @@ import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundar
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -641,7 +640,6 @@ class SqlCipherTelephonySmsBatchIngestor(
     }
 }
 
-private const val GROUPING_PHONE_DIGITS = 10
 private const val TRIAGE_UPSERT_CHUNK_SIZE = 500
 
 private fun buildMaxTimestampByThreadKey(messages: List<IngestedTelephonyMessage>): Map<String, Long> {
@@ -657,34 +655,13 @@ private fun buildMaxTimestampByThreadKey(messages: List<IngestedTelephonyMessage
     return maxTimestampByKey
 }
 
-private fun resolveCandidateThreadKeysForMessage(msg: IngestedTelephonyMessage): List<String> {
-    if (msg.threadId > 0L) {
-        return listOf("thread:${msg.threadId}")
-    }
-    val trimmed = msg.senderAddress.trim()
-    if (trimmed.isEmpty()) return emptyList()
-    return buildSet {
-        val groupingKey = normalizeSenderForGrouping(trimmed)
-        if (groupingKey.isNotEmpty() && groupingKey != "unknown") {
-            add("sender:$groupingKey")
-        }
-        val canonicalKey = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
-        if (canonicalKey.isNotEmpty()) {
-            add("sender:$canonicalKey")
-        }
-    }.toList()
-}
-
-private fun normalizeSenderForGrouping(sender: String): String {
-    val trimmed = sender.trim()
-    if (trimmed.isEmpty()) return "unknown"
-    val digitsOnly = trimmed.filter { it.isDigit() }
-    return if (digitsOnly.length >= GROUPING_PHONE_DIGITS && trimmed.none { it.isLetter() }) {
-        digitsOnly.takeLast(GROUPING_PHONE_DIGITS)
-    } else {
-        trimmed.uppercase(Locale.ROOT)
-    }
-}
+private fun resolveCandidateThreadKeysForMessage(msg: IngestedTelephonyMessage): List<String> =
+    SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+        threadId = msg.threadId,
+        senderAddress = msg.senderAddress,
+        includeSenderKeysWithThreadId = false,
+        includeLowercaseRawSender = false,
+    )
 
 private suspend fun loadIncrementalReconciliationCandidates(
     repository: OfflinePassbookRepository,
