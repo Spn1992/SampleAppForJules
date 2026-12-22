@@ -15,14 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -56,7 +54,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
@@ -559,46 +556,16 @@ internal fun PassbookBudgetEditorDialog(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
-            SectionHeader(
-                title = stringResource(R.string.passbook_budget_dialog_scope_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            PassbookCategoryRadioSelector(
+                sectionTitle = stringResource(R.string.passbook_budget_dialog_scope_label),
+                nullOptionLabel = stringResource(R.string.passbook_budget_dialog_scope_overall),
+                selectedCategoryKey = selectedCategoryKey,
+                onSelectCategoryKey = { selectedCategoryKey = it },
+                customCategories = customCategories,
+                nullOptionTestTag = PassbookBudgetTestTags.scopeChip(null),
+                builtInCategoryTestTag = PassbookBudgetTestTags::scopeChip,
+                customCategoryTestTag = PassbookBudgetTestTags::scopeChipByKey,
             )
-            FlowRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PrivateSmsFilterChip(
-                    selected = selectedCategoryKey == null,
-                    onClick = { selectedCategoryKey = null },
-                    label = { Text(stringResource(R.string.passbook_budget_dialog_scope_overall)) },
-                    role = Role.RadioButton,
-                    modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChip(null)),
-                )
-                PassbookExpenseCategory.entries.forEach { category ->
-                    val builtInKey = PassbookCategoryKey.of(category)
-                    PrivateSmsFilterChip(
-                        selected = selectedCategoryKey == builtInKey,
-                        onClick = { selectedCategoryKey = builtInKey },
-                        label = { Text(stringResource(category.labelResId)) },
-                        role = Role.RadioButton,
-                        modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChip(category)),
-                    )
-                }
-                customCategories.forEach { custom ->
-                    PrivateSmsFilterChip(
-                        selected = selectedCategoryKey == custom.key,
-                        onClick = { selectedCategoryKey = custom.key },
-                        label = { Text(custom.label) },
-                        role = Role.RadioButton,
-                        modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChipByKey(custom.key)),
-                    )
-                }
-            }
 
             PassbookPrivacyAmountField(
                 state = amountState,
@@ -711,43 +678,25 @@ internal fun PassbookBudgetEditorDialog(
                 }
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = requestDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookBudgetTestTags.BUDGET_CANCEL_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_cancel))
-                }
-                Button(
-                    onClick = {
-                        val paise = amountState.resolveRequiredPaise()
-                        if (paise == null) {
-                            showAmountError = true
+            PassbookSheetActionFooter(
+                primaryLabel = stringResource(R.string.passbook_budget_dialog_save),
+                onDismiss = requestDismiss,
+                onPrimaryClick = {
+                    val paise = amountState.resolveRequiredPaise()
+                    if (paise == null) {
+                        showAmountError = true
+                    } else {
+                        if (onSaveByKey != null) {
+                            onSaveByKey(selectedCategoryKey, paise, monthOnly)
                         } else {
-                            if (onSaveByKey != null) {
-                                onSaveByKey(selectedCategoryKey, paise, monthOnly)
-                            } else {
-                                onSave(selectedCategoryKey?.builtInOrNull, paise, monthOnly)
-                            }
-                            onDismiss()
+                            onSave(selectedCategoryKey?.builtInOrNull, paise, monthOnly)
                         }
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_budget_dialog_save))
-                }
-            }
+                        onDismiss()
+                    }
+                },
+                cancelButtonTestTag = PassbookBudgetTestTags.BUDGET_CANCEL_BUTTON,
+                primaryButtonTestTag = PassbookBudgetTestTags.BUDGET_SAVE_BUTTON,
+            )
         }
     }
 
