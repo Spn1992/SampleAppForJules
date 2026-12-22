@@ -4,13 +4,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -19,8 +23,10 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -141,6 +147,63 @@ class QuietHoursSettingsUiTest {
         composeRule.waitForIdle()
         assertFalse(latestConfig.allowOtpExceptions)
         assertTrue(latestConfig.allowVipExceptions)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun `SettingsQuietHoursSection inline time editor stacks steppers without overflow at 320dp and 200 percent scale`() {
+        var latestConfig = QuietHoursConfig(enabled = true)
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    var state by remember { mutableStateOf(latestConfig) }
+                    Column(
+                        modifier =
+                            Modifier
+                                .width(320.dp)
+                                .verticalScroll(rememberScrollState())
+                                .testTag("quiet_hours_320_container"),
+                    ) {
+                        SettingsQuietHoursSection(
+                            config = state,
+                            onUpdateConfig = { updated ->
+                                state = updated
+                                latestConfig = updated
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_QUIET_HOURS_START_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val containerBounds = composeRule.onNodeWithTag("quiet_hours_320_container").fetchSemanticsNode().boundsInRoot
+        val hourLabelBounds =
+            composeRule.onNodeWithText(context.getString(R.string.settings_quiet_hours_hour_label)).fetchSemanticsNode().boundsInRoot
+        val hourDecBounds = composeRule.onNodeWithTag("settings_quiet_hours_hour_dec").fetchSemanticsNode().boundsInRoot
+        val hourIncBounds = composeRule.onNodeWithTag("settings_quiet_hours_hour_inc").fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Expected Hour stepper controls stacked below label", hourDecBounds.top >= hourLabelBounds.bottom)
+        assertTrue("Expected Hour stepper within 320dp bounds", hourIncBounds.right <= containerBounds.right + 1f)
+
+        composeRule
+            .onNodeWithTag("settings_quiet_hours_hour_inc")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag("settings_quiet_hours_minute_inc")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(23 * 60 + 15, latestConfig.startMinutesOfDay)
     }
 
     private fun setQuietHoursContent(

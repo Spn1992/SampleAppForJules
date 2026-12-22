@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.inbox
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -10,10 +11,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -23,6 +26,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -39,6 +44,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -139,6 +145,57 @@ class WaveN125ChatExportBottomSheetTest {
 
         composeRule.onNodeWithTag("export_format_confirm_button").performClick()
         composeRule.waitForIdle()
+        assertEquals(1, confirmClicks)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun `ChatExportFormatDialog footer actions reflow without clipping at 320dp and 200 percent scale`() {
+        var dismissClicks = 0
+        var confirmClicks = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    ChatExportFormatDialog(
+                        conversationTitle = "Alex Rivera",
+                        messageCount = 48,
+                        hasMoreOlderMessages = true,
+                        selectedScope = ChatExportScope.FULL_CONVERSATION,
+                        onSelectScope = {},
+                        allowShare = true,
+                        selectedDelivery = ChatExportDelivery.SHARE,
+                        onSelectDelivery = {},
+                        selectedFormat = ChatExportFormat.PDF,
+                        onSelectFormat = {},
+                        onConfirmExport = { confirmClicks += 1 },
+                        onDismiss = { dismissClicks += 1 },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val dialogBounds = composeRule.onNodeWithTag("chat_export_format_dialog").fetchSemanticsNode().boundsInRoot
+        val cancelBounds = composeRule.onNodeWithTag("export_format_cancel_button").fetchSemanticsNode().boundsInRoot
+        val confirmBounds = composeRule.onNodeWithTag("export_format_confirm_button").fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Expected Cancel button within dialog bounds", cancelBounds.right <= dialogBounds.right + 1f)
+        assertTrue("Expected Confirm button within dialog bounds", confirmBounds.right <= dialogBounds.right + 1f)
+        composeRule
+            .onNodeWithTag("export_format_cancel_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag("export_format_confirm_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("Share PDF")
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, dismissClicks)
         assertEquals(1, confirmClicks)
     }
 

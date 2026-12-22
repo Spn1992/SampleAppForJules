@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -13,7 +15,10 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -257,6 +262,61 @@ class TimedMuteSettingsSheetAndViewModelTest {
         assertEquals(TimedMuteDurationOption.CUSTOM, capturedOption)
         assertNotNull(capturedCustomMillis)
         assertTrue((capturedCustomMillis ?: 0L) > fixedNow)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun `ChatNotificationSettingsSheet stacks mute banner and custom steppers without overflow at 320dp and 200 percent scale`() {
+        var toggledMuteValue: Boolean? = null
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    ChatNotificationSettingsSheet(
+                        isMuted = true,
+                        isSnoozed = false,
+                        mutedUntilEpochMillis = null,
+                        notificationMode = ChatNotificationMode.DEFAULT,
+                        onToggleMute = { toggledMuteValue = it },
+                        onSelectTimedMuteDuration = { _, _ -> },
+                        onSelectNotificationMode = {},
+                        onOpenSnoozeSheet = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bannerBounds = composeRule.onNodeWithTag("chat_notif_mute_expiry_banner").fetchSemanticsNode().boundsInRoot
+        val statusBounds =
+            composeRule
+                .onNodeWithText(context.getString(R.string.inbox_notif_mute_indefinite), useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val unmuteBounds = composeRule.onNodeWithTag("chat_notif_unmute_btn").fetchSemanticsNode().boundsInRoot
+
+        composeRule
+            .onNodeWithTag("chat_notif_mute_expiry_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertTrue("Expected Unmute stacked below status text", unmuteBounds.top >= statusBounds.bottom)
+        assertTrue("Expected Unmute within banner bounds", unmuteBounds.right <= bannerBounds.right + 1f)
+        composeRule.onNodeWithTag("chat_notif_unmute_btn").assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(false, toggledMuteValue)
+
+        composeRule.onNodeWithTag("chat_notif_mute_duration_CUSTOM").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        val pickerBounds = composeRule.onNodeWithTag("chat_notif_mute_custom_picker").fetchSemanticsNode().boundsInRoot
+        val dayLabelBounds =
+            composeRule.onNodeWithText(context.getString(R.string.inbox_notif_custom_mute_day_label)).fetchSemanticsNode().boundsInRoot
+        val dayDecBounds = composeRule.onNodeWithTag("chat_notif_custom_day_dec").fetchSemanticsNode().boundsInRoot
+        val dayIncBounds = composeRule.onNodeWithTag("chat_notif_custom_day_inc").fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected Day stepper controls stacked below label", dayDecBounds.top >= dayLabelBounds.bottom)
+        assertTrue("Expected Day stepper within picker bounds", dayIncBounds.right <= pickerBounds.right + 1f)
+        composeRule.onNodeWithTag("chat_notif_custom_day_inc").performScrollTo().assertHeightIsAtLeast(48.dp)
     }
 
     @Test
