@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -51,6 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -697,7 +699,7 @@ internal fun OutboundSentFooter(
     val colors = MaterialTheme.colorScheme
     val isDarkTheme = colors.surface.luminance() < 0.5f
     val deliverySpec = resolveOutboundDeliveryIndicator(meta)
-    val baseTextColor = if (deliverySpec.isError) colors.error else metaColor
+    val baseTextColor = if (deliverySpec.isError) colors.onErrorContainer else metaColor
     val simLabel = meta.simLabel?.takeIf { it.isNotBlank() }
     val effectiveSimColors =
         simLabel?.let { label ->
@@ -712,7 +714,7 @@ internal fun OutboundSentFooter(
         }
     val simTextColor =
         if (deliverySpec.isError) {
-            colors.error
+            colors.onErrorContainer
         } else {
             InboxSimColorResolver.resolveContrastTextColor(
                 simColors = effectiveSimColors,
@@ -759,34 +761,82 @@ internal fun OutboundSentFooter(
                         .testTag("starred_indicator_${item.sms.messageId}"),
             )
         }
-        if (simLabel != null) {
-            Icon(
-                imageVector = Icons.Outlined.SimCard,
-                contentDescription = null,
-                tint = simTextColor,
+        if (deliverySpec.isError) {
+            Surface(
+                color = colors.errorContainer,
+                shape = CircleShape,
+                border = if (isDarkTheme) BorderStroke(1.dp, colors.error) else null,
                 modifier =
                     Modifier
-                        .padding(end = 3.dp)
-                        .size(13.dp)
-                        .testTag("outbound_sim_indicator_${item.sms.messageId}"),
+                        .weight(1f, fill = false)
+                        .testTag("delivery_error_pill_${item.sms.messageId}"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutboundSentDeliveryMetadataContent(
+                        messageId = item.sms.messageId,
+                        simLabel = simLabel,
+                        simTextColor = simTextColor,
+                        annotatedMeta = annotatedMeta,
+                        baseTextColor = baseTextColor,
+                        deliverySpec = deliverySpec,
+                        textModifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+            }
+        } else {
+            OutboundSentDeliveryMetadataContent(
+                messageId = item.sms.messageId,
+                simLabel = simLabel,
+                simTextColor = simTextColor,
+                annotatedMeta = annotatedMeta,
+                baseTextColor = baseTextColor,
+                deliverySpec = deliverySpec,
             )
         }
-        Text(
-            text = annotatedMeta,
-            style = MaterialTheme.typography.labelSmall,
-            color = baseTextColor,
-        )
+    }
+}
+
+@Composable
+private fun RowScope.OutboundSentDeliveryMetadataContent(
+    messageId: String,
+    simLabel: String?,
+    simTextColor: Color,
+    annotatedMeta: AnnotatedString,
+    baseTextColor: Color,
+    deliverySpec: OutboundDeliveryIndicatorSpec,
+    textModifier: Modifier = Modifier,
+) {
+    if (simLabel != null) {
         Icon(
-            imageVector = deliverySpec.icon,
+            imageVector = Icons.Outlined.SimCard,
             contentDescription = null,
-            tint = baseTextColor,
+            tint = simTextColor,
             modifier =
                 Modifier
-                    .padding(start = 4.dp)
-                    .size(14.dp)
-                    .testTag("delivery_status_indicator_${item.sms.messageId}"),
+                    .padding(end = 3.dp)
+                    .size(13.dp)
+                    .testTag("outbound_sim_indicator_$messageId"),
         )
     }
+    Text(
+        text = annotatedMeta,
+        style = MaterialTheme.typography.labelSmall,
+        color = baseTextColor,
+        modifier = textModifier,
+    )
+    Icon(
+        imageVector = deliverySpec.icon,
+        contentDescription = null,
+        tint = baseTextColor,
+        modifier =
+            Modifier
+                .padding(start = 4.dp)
+                .size(14.dp)
+                .testTag("delivery_status_indicator_$messageId"),
+    )
 }
 
 internal fun outboundBubbleBorder(

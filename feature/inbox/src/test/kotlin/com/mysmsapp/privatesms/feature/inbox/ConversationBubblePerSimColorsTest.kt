@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isRoot
@@ -19,17 +21,20 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -426,6 +431,67 @@ class ConversationBubblePerSimColorsTest {
 
         composeRule.onNodeWithText("Single SIM message").assertIsDisplayed()
         composeRule.onNodeWithTag("incoming_sim_indicator_sms:single-in").assertDoesNotExist()
+    }
+
+    @Test
+    fun `OutboundSentFooter error pill meets WCAG AA contrast across Light Dark AMOLED and all Light ChatThemeColor presets`() {
+        val errorPillContrasts = mutableMapOf<ThemePreference, Float>()
+        val themes = listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED)
+        val failedMeta =
+            OutboundMessageMeta(
+                providerUri = "content://sms/fail",
+                status = OutboundMessageStatus.SENT,
+                deliveryReportStatus = SmsDeliveryReportStatus.FAILED,
+                simLabel = "SIM 1",
+                subscriptionId = 1,
+                simIconTint = sim1Teal.iconTintArgb,
+                simSlotIndex = 0,
+            )
+        val cases =
+            ChatThemeColor.entries.map { Triple("out-fail-${it.name}", it, failedMeta) } +
+                Triple("out-normal", ChatThemeColor.DEFAULT, failedMeta.copy(deliveryReportStatus = SmsDeliveryReportStatus.DELIVERED)) +
+                Triple("out-large", ChatThemeColor.DEFAULT, failedMeta.copy(simLabel = "SIM 2 · Work"))
+        composeRule.setContent {
+            Column(modifier = Modifier.width(288.dp)) {
+                themes.forEach { pref ->
+                    MySmsTheme(themePreference = pref) {
+                        val s = MaterialTheme.colorScheme
+                        errorPillContrasts[pref] = SimColorResolver.contrastRatio(s.onErrorContainer, s.errorContainer)
+                    }
+                }
+                MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                    cases.forEach { (id, preset, meta) ->
+                        val palette = resolveChatBubblePalette(preset)
+                        val density = if (id == "out-large") Density(LocalDensity.current.density, 2f) else LocalDensity.current
+                        CompositionLocalProvider(LocalDensity provides density) {
+                            Surface(color = palette.outboundContainer, modifier = Modifier.width(288.dp)) {
+                                OutboundSentFooter(
+                                    item = sampleEvaluatedSms(id = id, body = id, time = "10:20 AM"),
+                                    meta = meta,
+                                    isStarred = id == "out-fail-DEFAULT" || id == "out-large",
+                                    metaColor = palette.outboundContent,
+                                    bubbleContainerColor = palette.outboundContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        themes.forEach { pref ->
+            val ratio = requireNotNull(errorPillContrasts[pref])
+            assertTrue("Expected >= 4.5:1 & >= 3.0:1 for $pref, got $ratio", ratio >= SimColorResolver.MIN_TEXT_CONTRAST_RATIO)
+        }
+        ChatThemeColor.entries.forEach { preset ->
+            listOf("delivery_error_pill", "delivery_status_indicator", "outbound_sim_indicator").forEach { tag ->
+                composeRule.onNodeWithTag("${tag}_out-fail-${preset.name}").assertIsDisplayed()
+            }
+        }
+        composeRule.onNodeWithTag("starred_indicator_out-fail-DEFAULT").assertIsDisplayed()
+        composeRule.onNodeWithTag("delivery_error_pill_out-normal").assertDoesNotExist()
+        val largeBounds = composeRule.onNodeWithTag("delivery_status_indicator_out-large").getUnclippedBoundsInRoot()
+        assertTrue("Error icon must not clip past 288.dp bubble (right=${largeBounds.right})", largeBounds.right <= 288.dp)
     }
 
     private fun sampleEvaluatedSms(
