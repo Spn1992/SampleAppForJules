@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -345,6 +346,8 @@ fun RemindersRoute(
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenSourceSms: (String) -> Unit = {},
     onUnlockFinanceClick: (() -> Unit)? = null,
+    focusedReminderId: String? = null,
+    onFocusedReminderConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -498,6 +501,8 @@ fun RemindersRoute(
         onRetryErrorClick = viewModel::onRetryLastError,
         onDismissErrorClick = viewModel::onDismissError,
         onUnlockFinanceClick = onUnlockFinanceClick,
+        focusedReminderId = focusedReminderId,
+        onFocusedReminderConsumed = onFocusedReminderConsumed,
         snackbarHostState = snackbarHostState,
         capabilities = capabilities,
         modifier = modifier,
@@ -546,6 +551,8 @@ fun RemindersScreen(
     onCopyPnrClick: ((String) -> Unit)? = null,
     onSearchQueryChange: (String) -> Unit = {},
     onClearCompletedRemindersClick: () -> Unit = {},
+    focusedReminderId: String? = null,
+    onFocusedReminderConsumed: () -> Unit = {},
 ) {
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
     var editingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -554,6 +561,7 @@ fun RemindersScreen(
     var showClearCompletedDialog by rememberSaveable { mutableStateOf(false) }
     var selectedFilterName by rememberSaveable { mutableStateOf(ReminderFilterCategory.ALL.name) }
     var showAutoPayRecoveryGuidance by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
     val selectedFilter =
@@ -668,6 +676,56 @@ fun RemindersScreen(
                 )
         }
     val showFullErrorState = !state.isLoading && state.hasLoadError && isVisibleContentEmpty
+    val focusListLayout =
+        FocusedReminderListLayout(
+            hasErrorBanner = hasErrorMessage && !showFullErrorState,
+            canScheduleExactAlarms = state.canScheduleExactAlarms,
+            isDirectBootReady = state.isDirectBootReady,
+            needsAttentionCount = visibleNeedsAttention.size,
+            filteredSuggested = filteredSuggested,
+            showLockedAutoPayNotice = showLockedAutoPayNotice,
+            visibleAutoPayCount = visibleAutoPay.size,
+            showUnpaidBillsSummary = showUnpaidBillsSummary,
+            overdueActiveBills = overdueActiveBills,
+            upcomingFilteredActive = upcomingFilteredActive,
+        )
+
+    LaunchedEffect(
+        focusedReminderId,
+        state.isLoading,
+        state.searchQuery,
+        selectedFilter,
+        focusListLayout,
+    ) {
+        val targetId = focusedReminderId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (state.isLoading) return@LaunchedEffect
+        if (state.searchQuery.isNotBlank()) {
+            onSearchQueryChange("")
+            return@LaunchedEffect
+        }
+        val matchingReminder =
+            state.activeReminders.firstOrNull { it.reminderId == targetId }
+                ?: state.suggestedReminders.firstOrNull { it.reminderId == targetId }
+        if (matchingReminder == null) {
+            onFocusedReminderConsumed()
+            return@LaunchedEffect
+        }
+        val desiredFilter =
+            if (matchingReminder.reminderType == ReminderType.BILL) {
+                ReminderFilterCategory.BILLS
+            } else {
+                ReminderFilterCategory.ALL
+            }
+        if (selectedFilter != desiredFilter) {
+            selectedFilterName = desiredFilter.name
+            return@LaunchedEffect
+        }
+        val targetIndex = computeFocusedReminderListIndex(targetId, focusListLayout)
+        if (targetIndex != null) {
+            listState.animateScrollToItem(targetIndex)
+        }
+        onFocusedReminderConsumed()
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
@@ -697,6 +755,7 @@ fun RemindersScreen(
             },
         ) { innerPadding ->
             LazyColumn(
+                state = listState,
                 modifier =
                     Modifier
                         .fillMaxSize()
@@ -2657,6 +2716,54 @@ private fun shouldShowEmptyRemindersState(
         filteredSuggested.isEmpty() &&
         needsAttention.isEmpty() &&
         visibleAutoPay.isEmpty()
+
+private data class FocusedReminderListLayout(
+    val hasErrorBanner: Boolean,
+    val canScheduleExactAlarms: Boolean,
+    val isDirectBootReady: Boolean,
+    val needsAttentionCount: Int,
+    val filteredSuggested: List<ReminderCardUiModel>,
+    val showLockedAutoPayNotice: Boolean,
+    val visibleAutoPayCount: Int,
+    val showUnpaidBillsSummary: Boolean,
+    val overdueActiveBills: List<ReminderCardUiModel>,
+    val upcomingFilteredActive: List<ReminderCardUiModel>,
+)
+
+private fun computeFocusedReminderListIndex(
+    targetReminderId: String,
+    layout: FocusedReminderListLayout,
+): Int? {
+    var index = 1 // reminders_search_and_filters
+    if (layout.hasErrorBanner) index += 1
+    if (!layout.canScheduleExactAlarms) index += 1
+    if (layout.isDirectBootReady) index += 1
+    if (layout.needsAttentionCount > 0) index += 1 + layout.needsAttentionCount
+    if (layout.filteredSuggested.isNotEmpty()) {
+        index += 1
+        val suggestedIdx = layout.filteredSuggested.indexOfFirst { it.reminderId == targetReminderId }
+        if (suggestedIdx >= 0) return index + suggestedIdx
+        index += layout.filteredSuggested.size
+    }
+    if (layout.showLockedAutoPayNotice) {
+        index += 2
+    } else if (layout.visibleAutoPayCount > 0) {
+        index += 1 + layout.visibleAutoPayCount
+    }
+    if (layout.showUnpaidBillsSummary) index += 1
+    if (layout.overdueActiveBills.isNotEmpty()) {
+        index += 1
+        val overdueIdx = layout.overdueActiveBills.indexOfFirst { it.reminderId == targetReminderId }
+        if (overdueIdx >= 0) return index + overdueIdx
+        index += layout.overdueActiveBills.size
+    }
+    if (layout.upcomingFilteredActive.isNotEmpty()) {
+        index += 1
+        val upcomingIdx = layout.upcomingFilteredActive.indexOfFirst { it.reminderId == targetReminderId }
+        if (upcomingIdx >= 0) return index + upcomingIdx
+    }
+    return null
+}
 
 internal fun reminderIconFor(item: ReminderCardUiModel): ImageVector {
     if (item.reminderType == ReminderType.TRAVEL) {

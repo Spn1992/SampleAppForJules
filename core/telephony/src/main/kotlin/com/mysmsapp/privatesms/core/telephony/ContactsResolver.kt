@@ -68,6 +68,18 @@ data class ContactSummary(
 }
 
 /**
+ * Read-only summary of an Android contact label (`ContactsContract.Groups`) and its phone-bearing members.
+ */
+data class ContactLabelGroup(
+    val groupId: Long,
+    val title: String,
+    val members: List<ContactSummary>,
+) {
+    val memberCount: Int
+        get() = members.size
+}
+
+/**
  * Resolves saved Android contacts by phone number, search query, or picked contact URI
  * when `READ_CONTACTS` is granted, degrading safely to no-op when permission is denied.
  */
@@ -82,6 +94,13 @@ interface ContactsResolver {
     ): List<ContactSummary>
 
     fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary>
+
+    /**
+     * Queries non-empty Android contact labels (`ContactsContract.Groups`) and their phone-bearing
+     * members via read-only `ContactsContract.CommonDataKinds.GroupMembership` queries when
+     * `READ_CONTACTS` is granted. Degrades safely to an empty list when permission is denied.
+     */
+    fun queryContactLabels(limit: Int = DEFAULT_CONTACT_LABELS_LIMIT): List<ContactLabelGroup> = emptyList()
 
     fun clearCache() {}
 
@@ -144,6 +163,7 @@ interface ContactsResolver {
 
     companion object {
         const val DEFAULT_SEARCH_LIMIT = 5
+        const val DEFAULT_CONTACT_LABELS_LIMIT = 100
     }
 }
 
@@ -402,6 +422,13 @@ class AndroidContactsResolver internal constructor(
             fallbackPhotoUri = photoUri,
             fallbackLookupKey = lookupKey,
         )
+    }
+
+    override fun queryContactLabels(limit: Int): List<ContactLabelGroup> {
+        if (!hasReadContactsPermission() || limit <= 0) {
+            return emptyList()
+        }
+        return ContactLabelQueryHelper.queryContactLabels(context, limit)
     }
 
     override fun clearCache() {

@@ -692,6 +692,326 @@ class PassbookMultiStateLedgerTest {
     }
 
     @Test
+    @Suppress("LongMethod")
+    fun `pairs UPI IMPS and NEFT bank self-transfers updates both balances and excludes spend and income`() {
+        val baseTime = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 10, 0)
+        val hourMs = 60L * 60L * 1000L
+        val messages =
+            listOf(
+                // 1. UPI self-transfer matched by exact 12-digit RRN (HDFC -> SBI)
+                PassbookSmsRecord(
+                    smsId = "SELF-UPI-DEBIT",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "INR 12,500.00 debited from HDFC Bank A/c XX1234 to Self SBI via UPI. " +
+                            "UPI Ref 631011223344. Avl Bal: INR 87,500.00.",
+                    timestampEpochMillis = baseTime,
+                ),
+                PassbookSmsRecord(
+                    smsId = "SELF-UPI-CREDIT",
+                    senderAddress = "VM-SBIINB-T",
+                    body =
+                        "INR 12,500.00 credited to SBI A/c XX5678 via UPI. " +
+                            "UPI Ref 631011223344. Avl Bal: INR 42,500.00.",
+                    timestampEpochMillis = baseTime + 2 * 60_000L,
+                ),
+                // 2. IMPS self-transfer matched by 24h time window fallback (no RRN, ICICI -> Axis)
+                PassbookSmsRecord(
+                    smsId = "SELF-IMPS-DEBIT",
+                    senderAddress = "AD-ICICIB-T",
+                    body =
+                        "INR 8,000.00 debited from ICICI Bank A/c XX3344 via IMPS to Self Axis. " +
+                            "Avl Bal: INR 32,000.00.",
+                    timestampEpochMillis = baseTime + 2 * hourMs,
+                ),
+                PassbookSmsRecord(
+                    smsId = "SELF-IMPS-CREDIT",
+                    senderAddress = "AD-AXISBK-T",
+                    body =
+                        "INR 8,000.00 credited to Axis Bank A/c XX7788 via IMPS from Self ICICI. " +
+                            "Avl Bal: INR 18,000.00.",
+                    timestampEpochMillis = baseTime + 3 * hourMs,
+                ),
+                // 3. NEFT self-transfer arriving in reverse order (credit before debit within 24h)
+                PassbookSmsRecord(
+                    smsId = "SELF-NEFT-CREDIT",
+                    senderAddress = "VM-SBIINB-T",
+                    body =
+                        "INR 25,000.00 credited to SBI A/c XX5678 via NEFT from HDFC Self. " +
+                            "Avl Bal: INR 67,500.00.",
+                    timestampEpochMillis = baseTime + 6 * hourMs,
+                ),
+                PassbookSmsRecord(
+                    smsId = "SELF-NEFT-DEBIT",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "INR 25,000.00 debited from HDFC Bank A/c XX1234 via NEFT to SBI Self. " +
+                            "Avl Bal: INR 62,500.00.",
+                    timestampEpochMillis = baseTime + 6 * hourMs + 5 * 60_000L,
+                ),
+            )
+
+        val summary =
+            engine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = baseTime + 12 * hourMs,
+                monthLabelOverride = "Nov 2026",
+            )
+
+        // Zero net spend, zero income credits, and only 3 visible primary rows (secondary credit legs hidden)
+        assertEquals(0L, summary.netSpendPaise)
+        assertEquals(0, summary.settledExpenseCount)
+        assertEquals(0, summary.allTransactions.count { it.countsTowardMonthlyIncome })
+        assertEquals(3, summary.allTransactions.size)
+        assertEquals(4_550_000L, summary.excludedInternalTransferPaise)
+
+        val upiPrimary = summary.allTransactions.first { it.sourceSmsId == "SELF-UPI-DEBIT" }
+        assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, upiPrimary.state)
+        assertEquals("SELF-UPI-CREDIT", upiPrimary.pairedSourceSmsId)
+        assertEquals("5678", upiPrimary.counterpartyLast4)
+        assertNotNull(upiPrimary.counterpartyAccountId)
+
+        val impsPrimary = summary.allTransactions.first { it.sourceSmsId == "SELF-IMPS-DEBIT" }
+        assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, impsPrimary.state)
+        assertEquals("SELF-IMPS-CREDIT", impsPrimary.pairedSourceSmsId)
+        assertEquals("7788", impsPrimary.counterpartyLast4)
+
+        val neftPrimary = summary.allTransactions.first { it.sourceSmsId == "SELF-NEFT-DEBIT" }
+        assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, neftPrimary.state)
+        assertEquals("SELF-NEFT-CREDIT", neftPrimary.pairedSourceSmsId)
+        assertEquals("5678", neftPrimary.counterpartyLast4)
+
+        // All 4 bank accounts retain their latest reportedBalancePaise even though secondary credit rows are hidden
+        val balancesByLast4 = summary.accounts.associate { it.last4 to it.reportedBalancePaise }
+        assertEquals(6_250_000L, balancesByLast4["1234"])
+        assertEquals(6_750_000L, balancesByLast4["5678"])
+        assertEquals(3_200_000L, balancesByLast4["3344"])
+        assertEquals(1_800_000L, balancesByLast4["7788"])
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `bank self-transfer pairing rejects false-positive boundaries`() {
+        val baseTime = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 10, 0)
+        val hourMs = 60L * 60L * 1000L
+
+        // 1. Different amount
+        val diffAmount =
+            engine.processCorpus(
+                messages =
+                    listOf(
+                        PassbookSmsRecord(
+                            smsId = "FP-AMT-D",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "INR 5,000.00 debited from HDFC Bank A/c XX1234 via UPI. Avl Bal: INR 45,000.00.",
+                            timestampEpochMillis = baseTime,
+                        ),
+                        PassbookSmsRecord(
+                            smsId = "FP-AMT-C",
+                            senderAddress = "VM-SBIINB-T",
+                            body = "INR 5,001.00 credited to SBI A/c XX5678 via UPI. Avl Bal: INR 55,001.00.",
+                            timestampEpochMillis = baseTime + 60_000L,
+                        ),
+                    ),
+                referenceTimeEpochMillis = baseTime + hourMs,
+            )
+        assertEquals(2, diffAmount.allTransactions.size)
+        assertEquals(500_000L, diffAmount.netSpendPaise)
+        assertTrue(diffAmount.allTransactions.all { it.state == FinancialTransactionState.POSTED_EXPENSE })
+
+        // 2. Different currency
+        val diffCurrency =
+            engine.processCorpus(
+                messages =
+                    listOf(
+                        PassbookSmsRecord(
+                            smsId = "FP-CUR-D",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "USD 100.00 debited from HDFC Bank A/c XX1234 via UPI.",
+                            timestampEpochMillis = baseTime,
+                        ),
+                        PassbookSmsRecord(
+                            smsId = "FP-CUR-C",
+                            senderAddress = "VM-SBIINB-T",
+                            body = "INR 100.00 credited to SBI A/c XX5678 via UPI.",
+                            timestampEpochMillis = baseTime + 60_000L,
+                        ),
+                    ),
+                referenceTimeEpochMillis = baseTime + hourMs,
+            )
+        assertEquals(2, diffCurrency.allTransactions.size)
+        assertTrue(diffCurrency.allTransactions.all { it.state == FinancialTransactionState.POSTED_EXPENSE })
+
+        // 3. > 24 hours apart without shared 12-digit RRN
+        val over24h =
+            engine.processCorpus(
+                messages =
+                    listOf(
+                        PassbookSmsRecord(
+                            smsId = "FP-24H-D",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "INR 4,000.00 debited from HDFC Bank A/c XX1234 via IMPS.",
+                            timestampEpochMillis = baseTime,
+                        ),
+                        PassbookSmsRecord(
+                            smsId = "FP-24H-C",
+                            senderAddress = "VM-SBIINB-T",
+                            body = "INR 4,000.00 credited to SBI A/c XX5678 via IMPS.",
+                            timestampEpochMillis = baseTime + 24 * hourMs + 60_000L,
+                        ),
+                    ),
+                referenceTimeEpochMillis = baseTime + 30 * hourMs,
+            )
+        assertEquals(2, over24h.allTransactions.size)
+        assertEquals(400_000L, over24h.netSpendPaise)
+        assertTrue(over24h.allTransactions.all { it.state == FinancialTransactionState.POSTED_EXPENSE })
+
+        // 4. Same bank account debit and credit
+        val sameAccount =
+            engine.processCorpus(
+                messages =
+                    listOf(
+                        PassbookSmsRecord(
+                            smsId = "FP-SAME-D",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "INR 3,000.00 debited from HDFC Bank A/c XX1234 via UPI. UPI Ref 631022334455.",
+                            timestampEpochMillis = baseTime,
+                        ),
+                        PassbookSmsRecord(
+                            smsId = "FP-SAME-C",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "INR 3,000.00 credited to HDFC Bank A/c XX1234 via UPI. UPI Ref 631022334455.",
+                            timestampEpochMillis = baseTime + 60_000L,
+                        ),
+                    ),
+                referenceTimeEpochMillis = baseTime + hourMs,
+            )
+        assertEquals(2, sameAccount.allTransactions.size)
+        assertEquals(300_000L, sameAccount.netSpendPaise)
+        assertTrue(sameAccount.allTransactions.all { it.state == FinancialTransactionState.POSTED_EXPENSE })
+
+        // 5. Refund / reversal credit must never pair as self-transfer
+        val refundCredit =
+            engine.processCorpus(
+                messages =
+                    listOf(
+                        PassbookSmsRecord(
+                            smsId = "FP-REF-D",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "INR 1,500.00 debited from HDFC Bank A/c XX1234 to Amazon via UPI.",
+                            timestampEpochMillis = baseTime,
+                        ),
+                        PassbookSmsRecord(
+                            smsId = "FP-REF-C",
+                            senderAddress = "VM-SBIINB-T",
+                            body = "INR 1,500.00 credited to SBI A/c XX5678 from Amazon Refund via UPI.",
+                            timestampEpochMillis = baseTime + 10 * 60_000L,
+                        ),
+                    ),
+                referenceTimeEpochMillis = baseTime + hourMs,
+            )
+        assertEquals(2, refundCredit.allTransactions.size)
+        assertEquals(150_000L, refundCredit.netSpendPaise)
+        assertTrue(refundCredit.allTransactions.all { it.state == FinancialTransactionState.POSTED_EXPENSE })
+
+        // 6. Conflicting 12-digit RRNs within 24h must not pair
+        val conflictingRrns =
+            engine.processCorpus(
+                messages =
+                    listOf(
+                        PassbookSmsRecord(
+                            smsId = "FP-RRN-D",
+                            senderAddress = "AD-HDFCBK-T",
+                            body = "INR 2,000.00 debited from HDFC Bank A/c XX1234 via UPI. UPI Ref 631099001122.",
+                            timestampEpochMillis = baseTime,
+                        ),
+                        PassbookSmsRecord(
+                            smsId = "FP-RRN-C",
+                            senderAddress = "VM-SBIINB-T",
+                            body = "INR 2,000.00 credited to SBI A/c XX5678 via UPI. UPI Ref 631099009999.",
+                            timestampEpochMillis = baseTime + 5 * 60_000L,
+                        ),
+                    ),
+                referenceTimeEpochMillis = baseTime + hourMs,
+            )
+        assertEquals(2, conflictingRrns.allTransactions.size)
+        assertEquals(200_000L, conflictingRrns.netSpendPaise)
+        assertTrue(conflictingRrns.allTransactions.all { it.state == FinancialTransactionState.POSTED_EXPENSE })
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `user override reclassifying paired bank self-transfer unlinks pair and restores spend and income`() {
+        val baseTime = SamplePassbookCorpus.istEpochMillis(2026, 11, 12, 11, 0)
+        val messages =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "OVR-SELF-D",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "INR 7,500.00 debited from HDFC Bank A/c XX1234 to Self SBI via UPI. " +
+                            "UPI Ref 631255667788. Avl Bal: INR 42,500.00.",
+                    timestampEpochMillis = baseTime,
+                ),
+                PassbookSmsRecord(
+                    smsId = "OVR-SELF-C",
+                    senderAddress = "VM-SBIINB-T",
+                    body =
+                        "INR 7,500.00 credited to SBI A/c XX5678 via UPI. " +
+                            "UPI Ref 631255667788. Avl Bal: INR 27,500.00.",
+                    timestampEpochMillis = baseTime + 60_000L,
+                ),
+            )
+
+        val pairedSummary = engine.processCorpus(messages = messages, referenceTimeEpochMillis = baseTime + 3_600_000L)
+        assertEquals(0L, pairedSummary.netSpendPaise)
+        assertEquals(1, pairedSummary.allTransactions.size)
+        val pairedTxn = pairedSummary.allTransactions.single()
+        assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, pairedTxn.state)
+        assertEquals("OVR-SELF-C", pairedTxn.pairedSourceSmsId)
+        assertEquals("5678", pairedTxn.counterpartyLast4)
+
+        val overrides =
+            mapOf(
+                pairedTxn.id to
+                    UserTransactionOverride(
+                        transactionId = pairedTxn.id,
+                        overriddenState = FinancialTransactionState.POSTED_EXPENSE,
+                        overriddenMerchantName = null,
+                        updatedAtEpochMillis = baseTime + 3_600_000L,
+                    ),
+            )
+        val unlinkedSummary =
+            engine.processCorpus(
+                messages = messages,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = baseTime + 3_600_000L,
+            )
+
+        assertEquals(750_000L, unlinkedSummary.netSpendPaise)
+        assertEquals(1, unlinkedSummary.settledExpenseCount)
+        assertEquals(0L, unlinkedSummary.excludedInternalTransferPaise)
+        assertEquals(2, unlinkedSummary.allTransactions.size)
+
+        val restoredDebit = unlinkedSummary.allTransactions.first { it.sourceSmsId == "OVR-SELF-D" }
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, restoredDebit.state)
+        assertEquals(TransactionDirection.DEBIT, restoredDebit.direction)
+        assertNull(restoredDebit.pairedSourceSmsId)
+        assertNull(restoredDebit.counterpartyAccountId)
+        assertNull(restoredDebit.counterpartyLast4)
+        assertTrue(restoredDebit.userOverridden)
+        assertTrue(restoredDebit.countsTowardMonthlySpend)
+
+        val restoredCredit = unlinkedSummary.allTransactions.first { it.sourceSmsId == "OVR-SELF-C" }
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, restoredCredit.state)
+        assertEquals(TransactionDirection.CREDIT, restoredCredit.direction)
+        assertNull(restoredCredit.pairedSourceSmsId)
+        assertNull(restoredCredit.counterpartyAccountId)
+        assertNull(restoredCredit.counterpartyLast4)
+        assertTrue(restoredCredit.countsTowardMonthlyIncome)
+    }
+
+    @Test
     fun `open upcoming mandates filter strictly to target month across historical months and month-boundary pre-debit notices`() {
         val messages =
             listOf(

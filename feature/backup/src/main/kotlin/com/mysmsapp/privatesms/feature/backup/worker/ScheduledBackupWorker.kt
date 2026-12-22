@@ -1,6 +1,15 @@
 package com.mysmsapp.privatesms.feature.backup.worker
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -12,7 +21,9 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
+import com.mysmsapp.privatesms.feature.backup.ui.sanitizeBackupErrorMessage
 import dagger.Lazy
 import java.time.Duration
 import java.time.ZonedDateTime
@@ -25,29 +36,125 @@ class ScheduledBackupWorker(
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
 ) : CoroutineWorker(appContext, workerParams) {
     override suspend fun doWork(): Result {
+        val nowEpochMs = clockEpochMs()
         val hasSafFolder = orchestrator.hasConfiguredSafFolder()
-        if (!hasSafFolder || orchestrator.isManualSchedule()) {
+        val isManual = orchestrator.isManualSchedule()
+        if (!hasSafFolder || isManual) {
             if (!hasSafFolder) {
                 SafBackupFolderManager.releasePersistedTreeUriPermissions(applicationContext.contentResolver)
+                if (!isManual) {
+                    orchestrator.recordScheduledBackupFailure(
+                        nowEpochMs = nowEpochMs,
+                        failureCategory = BackupOrchestrator.FAILURE_CATEGORY_FOLDER_NOT_CONFIGURED,
+                    )
+                    postScheduledBackupFailureNotification(
+                        context = applicationContext,
+                        message =
+                            applicationContext.getString(
+                                R.string.backup_notification_failure_folder_missing,
+                            ),
+                    )
+                }
             }
             BackupDataErasureCleanup.cancelScheduledBackupWork(applicationContext)
             return Result.failure()
         }
         return try {
-            orchestrator.runBackupNow(clockEpochMs())
+            orchestrator.runBackupNow(nowEpochMs, trigger = BackupRunTrigger.SCHEDULED)
             Result.success()
         } catch (_: SecurityException) {
             // SAF permission revoked; user action needed rather than infinite retry loop.
+            postScheduledBackupFailureNotification(
+                context = applicationContext,
+                message = applicationContext.getString(R.string.backup_notification_failure_permission_revoked),
+            )
             Result.failure()
         } catch (_: IllegalStateException) {
+            postScheduledBackupFailureNotification(
+                context = applicationContext,
+                message = applicationContext.getString(R.string.backup_notification_failure_folder_missing),
+            )
             Result.failure()
         } catch (_: Exception) {
+            postScheduledBackupFailureNotification(
+                context = applicationContext,
+                message = applicationContext.getString(R.string.backup_notification_failure_transient),
+            )
             Result.retry()
         }
     }
 
     companion object {
         const val UNIQUE_PERIODIC_WORK_NAME = "privatesms_scheduled_saf_backup"
+        const val CHANNEL_ID_BACKUP_ALERTS = "backup_alerts"
+        const val NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED = 9104
+
+        internal fun canPostBackupAlertNotification(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted =
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) return false
+            }
+            return NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+
+        internal fun postScheduledBackupFailureNotification(
+            context: Context,
+            message: String,
+        ): Boolean {
+            if (!canPostBackupAlertNotification(context)) return false
+            val notificationManager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return false
+
+            val channel =
+                NotificationChannel(
+                    CHANNEL_ID_BACKUP_ALERTS,
+                    context.getString(R.string.backup_notification_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = context.getString(R.string.backup_notification_channel_description)
+                }
+            notificationManager.createNotificationChannel(channel)
+
+            val fallbackMessage = context.getString(R.string.backup_notification_failure_transient)
+            val safeMessage = sanitizeBackupErrorMessage(message, fallbackMessage)
+            val title = context.getString(R.string.backup_notification_failure_title)
+
+            val contentIntent =
+                context.packageManager
+                    .getLaunchIntentForPackage(context.packageName)
+                    ?.let { launchIntent ->
+                        PendingIntent.getActivity(
+                            context,
+                            NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED,
+                            launchIntent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        )
+                    }
+
+            val notification =
+                NotificationCompat
+                    .Builder(context, CHANNEL_ID_BACKUP_ALERTS)
+                    .setSmallIcon(android.R.drawable.stat_notify_error)
+                    .setContentTitle(title)
+                    .setContentText(safeMessage)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(safeMessage))
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .apply {
+                        if (contentIntent != null) {
+                            setContentIntent(contentIntent)
+                        }
+                    }.build()
+
+            notificationManager.notify(NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED, notification)
+            return true
+        }
     }
 }
 

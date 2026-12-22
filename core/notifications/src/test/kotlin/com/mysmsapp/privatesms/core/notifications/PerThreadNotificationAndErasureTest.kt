@@ -8,6 +8,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
@@ -30,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -293,5 +296,145 @@ class PerThreadNotificationAndErasureTest {
                     messageBody = "Secret",
                 ),
             )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `reconcileChatSnoozeState batches candidate keys into one getByKeys call for active and expired snoozes`() =
+        runTest {
+            val now = 1_800_000_000_000L
+            val threadId = 501L
+            val sender = "+919820150101"
+            val snoozeKeys = PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(threadId, sender)
+            val realMetadataDao = database.appMetadataDao()
+            val triageDao = database.threadTriageStateDao()
+            val prefDao = database.conversationNotificationPreferenceDao()
+
+            // Case 1: Active snooze alongside an expired legacy key -> single getByKeys, returns ACTIVE, no deletion
+            realMetadataDao.upsertValue(snoozeKeys[0], (now - 60_000L).toString(), now - 120_000L)
+            realMetadataDao.upsertValue(snoozeKeys[1], (now + 600_000L).toString(), now)
+
+            val activeGetByKeyCount = AtomicInteger(0)
+            val activeGetByKeysCount = AtomicInteger(0)
+            val activeCountingDao =
+                object : AppMetadataDao by realMetadataDao {
+                    override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        activeGetByKeyCount.incrementAndGet()
+                        return realMetadataDao.getByKey(key)
+                    }
+
+                    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+                        activeGetByKeysCount.incrementAndGet()
+                        return realMetadataDao.getByKeys(keys)
+                    }
+                }
+
+            val activeStatus =
+                PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+                    appMetadataDao = activeCountingDao,
+                    threadTriageStateDao = triageDao,
+                    conversationNotificationPreferenceDao = prefDao,
+                    threadId = threadId,
+                    sender = sender,
+                    nowMillis = now,
+                )
+            assertEquals(ChatSnoozeStatus.ACTIVE, activeStatus)
+            assertEquals(0, activeGetByKeyCount.get())
+            assertEquals(1, activeGetByKeysCount.get())
+            assertNotNull(realMetadataDao.getByKey(snoozeKeys[0]))
+            assertNotNull(realMetadataDao.getByKey(snoozeKeys[1]))
+
+            // Case 2: All snooze keys expired -> single getByKeys, deletes expired keys and clears leaked mute state
+            realMetadataDao.upsertValue(snoozeKeys[1], (now - 1_000L).toString(), now)
+            triageDao.upsert(ThreadTriageStateEntity(threadKey = "thread:$threadId", isMuted = true, updatedAtMillis = now - 5_000L))
+            prefDao.upsert(
+                ConversationNotificationPreferenceEntity(
+                    threadKey = "thread:$threadId",
+                    alertLevel = ConversationAlertLevel.MUTED.name,
+                    isMuted = true,
+                    updatedAtEpochMillis = now - 5_000L,
+                ),
+            )
+
+            val expiredGetByKeyCount = AtomicInteger(0)
+            val expiredGetByKeysCount = AtomicInteger(0)
+            val expiredCountingDao =
+                object : AppMetadataDao by realMetadataDao {
+                    override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        expiredGetByKeyCount.incrementAndGet()
+                        return realMetadataDao.getByKey(key)
+                    }
+
+                    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+                        expiredGetByKeysCount.incrementAndGet()
+                        return realMetadataDao.getByKeys(keys)
+                    }
+                }
+
+            val expiredStatus =
+                PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+                    appMetadataDao = expiredCountingDao,
+                    threadTriageStateDao = triageDao,
+                    conversationNotificationPreferenceDao = prefDao,
+                    threadId = threadId,
+                    sender = sender,
+                    nowMillis = now,
+                )
+            assertEquals(ChatSnoozeStatus.EXPIRED_AND_CLEARED, expiredStatus)
+            assertEquals(0, expiredGetByKeyCount.get())
+            assertEquals(1, expiredGetByKeysCount.get())
+            assertNull(realMetadataDao.getByKey(snoozeKeys[0]))
+            assertNull(realMetadataDao.getByKey(snoozeKeys[1]))
+            assertFalse(triageDao.getByThreadKey("thread:$threadId")?.isMuted ?: false)
+            assertFalse(prefDao.getByThreadKey("thread:$threadId")?.isMuted ?: false)
+        }
+
+    @Test
+    fun `resolveEffectivePreferenceForConversation batches metadata lookup into one getByKeys call and preserves key precedence`() =
+        runTest {
+            val now = 1_800_000_000_000L
+            val threadId = 502L
+            val sender = "+919820150202"
+            val realMetadataDao = database.appMetadataDao()
+            val prefDao = database.conversationNotificationPreferenceDao()
+
+            // Seed both lower-priority sender key (SILENT) and higher-priority thread key (PRIORITY)
+            val candidates =
+                PerThreadNotificationChannelManager.candidateNotificationModeMetadataKeys(
+                    threadId = threadId,
+                    sender = sender,
+                )
+            val highPriorityKey = candidates.first().first
+            val lowPriorityKey = candidates.last().first
+            realMetadataDao.upsertValue(lowPriorityKey, "SILENT", now + 10_000L)
+            realMetadataDao.upsertValue(highPriorityKey, "PRIORITY", now)
+
+            val getByKeyCount = AtomicInteger(0)
+            val getByKeysCount = AtomicInteger(0)
+            val countingDao =
+                object : AppMetadataDao by realMetadataDao {
+                    override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        getByKeyCount.incrementAndGet()
+                        return realMetadataDao.getByKey(key)
+                    }
+
+                    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+                        getByKeysCount.incrementAndGet()
+                        return realMetadataDao.getByKeys(keys)
+                    }
+                }
+
+            val resolved =
+                PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
+                    preferenceDao = prefDao,
+                    appMetadataDao = countingDao,
+                    threadId = threadId,
+                    sender = sender,
+                )
+            assertNotNull(resolved)
+            assertEquals(ConversationAlertLevel.HIGH_PRIORITY.name, resolved!!.alertLevel)
+            assertEquals("thread:$threadId", resolved.threadKey)
+            assertEquals(0, getByKeyCount.get())
+            assertEquals(1, getByKeysCount.get())
         }
 }

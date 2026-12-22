@@ -772,25 +772,6 @@ fun PassbookScreen(
             }
         }
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
-    val refundDisplayInfoByTxnId =
-        remember(
-            summary.allTransactions,
-            state.messages,
-            state.refundLinks,
-            state.transactionAnnotations,
-        ) {
-            val excludedIncomeSmsIds =
-                state.messages
-                    .asSequence()
-                    .filter { isRefundOrReversalSmsBody(it.body) }
-                    .mapTo(HashSet()) { it.smsId }
-            PassbookRefundMatchRanker.buildDisplayInfoMap(
-                transactions = summary.allTransactions,
-                refundLinks = state.refundLinks,
-                annotations = state.transactionAnnotations,
-                excludedIncomeSmsIds = excludedIncomeSmsIds,
-            )
-        }
 
     Box(
         modifier =
@@ -1163,7 +1144,7 @@ fun PassbookScreen(
                     categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
                     merchantCategoryRules = effectiveState.merchantCategoryRules,
                     transactionAnnotations = effectiveState.transactionAnnotations,
-                    refundDisplayInfoByTxnId = refundDisplayInfoByTxnId,
+                    refundDisplayInfoByTxnId = effectiveState.refundDisplayInfoByTxnId,
                     minAmountPaise = effectiveState.minAmountPaise,
                     maxAmountPaise = effectiveState.maxAmountPaise,
                     hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
@@ -2889,6 +2870,49 @@ private fun TransactionDetailOverlay(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.passbook_detail_close_cd),
                     )
+                }
+            }
+
+            if (
+                transaction.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                transaction.counterpartyLast4 != null
+            ) {
+                val validatedCounterpartyLast4 = AccountMaskValidator.requireMaskedLast4(transaction.counterpartyLast4!!)
+                val routeText =
+                    if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                        "${transaction.institution} to ··$validatedCounterpartyLast4"
+                    } else {
+                        val validatedSourceLast4 = AccountMaskValidator.requireMaskedLast4(transaction.last4)
+                        stringResource(
+                            R.string.passbook_subtitle_transfer_to,
+                            transaction.institution,
+                            validatedSourceLast4,
+                            validatedCounterpartyLast4,
+                        )
+                    }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_paired_transfer_route"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_badge_internal_transfer),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = routeText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
 

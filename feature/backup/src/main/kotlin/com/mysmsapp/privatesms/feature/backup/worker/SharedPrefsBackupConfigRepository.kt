@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
+import com.mysmsapp.privatesms.feature.backup.ui.sanitizeBackupErrorMessage
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -42,6 +43,7 @@ class SharedPrefsBackupConfigRepository(
             encodeDefaults = true
         }
     private val secretLock = Any()
+    private val historyLock = Any()
     private val erasureListener: () -> Unit = {
         clearAll()
         directBootTriggerIndexStore?.clear()
@@ -114,6 +116,36 @@ class SharedPrefsBackupConfigRepository(
 
     override fun updateContentSelection(selection: BackupContentSelection) {
         prefs.edit().putString(KEY_CONTENT_SELECTION, json.encodeToString(selection)).apply()
+    }
+
+    override fun getBackupRunHistory(): List<BackupRunHistoryEntry> =
+        synchronized(historyLock) {
+            val raw = prefs.getString(KEY_BACKUP_RUN_HISTORY, null) ?: return emptyList()
+            runCatching { json.decodeFromString<List<BackupRunHistoryEntry>>(raw) }
+                .getOrDefault(emptyList())
+                .take(MAX_BACKUP_RUN_HISTORY_ENTRIES)
+        }
+
+    override fun appendBackupRunHistoryEntry(entry: BackupRunHistoryEntry) {
+        synchronized(historyLock) {
+            val sanitizedEntry =
+                entry.copy(
+                    archiveFileName = entry.archiveFileName?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
+                    failureCategory =
+                        entry.failureCategory?.let { raw ->
+                            sanitizeBackupErrorMessage(
+                                raw = raw,
+                                fallback = BackupOrchestrator.FAILURE_CATEGORY_UNEXPECTED,
+                            )
+                        },
+                )
+            val existing = getBackupRunHistory()
+            val updated =
+                (listOf(sanitizedEntry) + existing)
+                    .sortedByDescending { it.timestampEpochMs }
+                    .take(MAX_BACKUP_RUN_HISTORY_ENTRIES)
+            prefs.edit().putString(KEY_BACKUP_RUN_HISTORY, json.encodeToString(updated)).apply()
+        }
     }
 
     override fun getPassphraseChars(): CharArray =
@@ -272,6 +304,8 @@ class SharedPrefsBackupConfigRepository(
         private const val KEY_DRIVE_STATUS = "drive_sync_status"
         internal const val KEY_SCHEDULE_CONFIG = "backup_schedule_config"
         private const val KEY_CONTENT_SELECTION = "backup_content_selection"
+        internal const val KEY_BACKUP_RUN_HISTORY = "backup_run_history"
+        const val MAX_BACKUP_RUN_HISTORY_ENTRIES = 20
         const val KEY_DEFAULT_PASSPHRASE = "backup_passphrase_slot"
         const val KEY_RECOVERY_KEY = "printable_recovery_key"
         const val KEY_OAUTH_ACCESS_TOKEN = "drive_oauth_token"

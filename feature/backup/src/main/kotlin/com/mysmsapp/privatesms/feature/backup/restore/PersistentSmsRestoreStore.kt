@@ -11,8 +11,10 @@ import android.provider.Telephony
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
@@ -1840,10 +1842,13 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (senders.isEmpty()) return 0
         return withRestoreIoContext {
             val dao = databaseProvider.get().trustedSenderDao()
-            val existingByNormalized = dao.getAll().associateBy { it.normalizedAddress }
+            val existingByNormalized =
+                dao
+                    .getAll()
+                    .associateByTo(mutableMapOf()) { BlockRuleMatcher.normalizeTrustedSenderAddress(it.normalizedAddress) }
             var restored = 0
             for (record in senders) {
-                val normalized = record.normalizedAddress.trim()
+                val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(record.normalizedAddress)
                 val display = record.displayAddress.trim()
                 val trustedId = record.trustedId.trim()
                 if (normalized.isEmpty() || display.isEmpty() || trustedId.isEmpty()) continue
@@ -1851,7 +1856,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
                     continue
                 }
-                dao.upsert(
+                val entity =
                     TrustedSenderEntity(
                         trustedId = existing?.trustedId ?: trustedId,
                         displayAddress = display,
@@ -1859,8 +1864,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         note = record.note,
                         createdAtEpochMillis = existing?.createdAtEpochMillis ?: record.createdAtEpochMillis,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
-                    ),
-                )
+                    )
+                dao.upsert(entity)
+                existingByNormalized[normalized] = entity
                 restored++
             }
             restored
@@ -2324,6 +2330,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 userOverridden = tx.userOverridden,
                 createdAt = tx.timestampEpochMs,
                 updatedAt = tx.timestampEpochMs,
+                currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(tx.currency),
             )
         return meta to entity
     }

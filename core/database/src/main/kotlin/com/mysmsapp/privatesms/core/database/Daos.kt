@@ -331,6 +331,22 @@ interface PassbookDao {
     @Query(
         """
         SELECT * FROM financial_transactions
+        WHERE state = 'POSTED_EXPENSE'
+          AND accountKind = 'BANK_ACCOUNT'
+          AND direction IN ('DEBIT', 'CREDIT')
+          AND pairedSourceSmsId IS NULL
+          AND occurredAtEpochMillis BETWEEN :minTimestampMillis AND :maxTimestampMillis
+        ORDER BY occurredAtEpochMillis ASC
+        """,
+    )
+    suspend fun getBankSelfTransferCandidatesInWindow(
+        minTimestampMillis: Long,
+        maxTimestampMillis: Long,
+    ): List<FinancialTransactionEntity>
+
+    @Query(
+        """
+        SELECT * FROM financial_transactions
         WHERE state = 'INTERNAL_TRANSFER'
           AND accountKind = 'BANK_ACCOUNT'
           AND counterpartyLast4 IN (:counterpartyLast4Values)
