@@ -49,9 +49,16 @@ data class VaultPinRecord(
     val inactivityTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
     val unacknowledgedFailedAttempts: Int = 0,
     val intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
+    val hideVaultEntryPoints: Boolean = false,
+    val decoySaltBase64: String? = null,
+    val decoyPinHashBase64: String? = null,
+    val decoyPbkdf2Iterations: Int = VaultAuthSessionManager.DEFAULT_PBKDF2_ITERATIONS,
 ) {
     val isPinConfigured: Boolean
         get() = !saltBase64.isNullOrBlank() && !pinHashBase64.isNullOrBlank()
+
+    val isDecoyPinConfigured: Boolean
+        get() = !decoySaltBase64.isNullOrBlank() && !decoyPinHashBase64.isNullOrBlank()
 }
 
 interface VaultPinStore {

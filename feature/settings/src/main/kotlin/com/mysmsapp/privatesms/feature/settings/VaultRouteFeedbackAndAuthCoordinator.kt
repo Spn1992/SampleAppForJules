@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -181,6 +182,13 @@ internal data class VaultRouteStrings(
     val discreetSaveErrorMsg: String,
     val vaultSearchLoadErrorMsg: String,
     val vaultReaderLoadErrorMsg: String,
+    val stealthEnabledStatusMsg: String,
+    val stealthDisabledStatusMsg: String,
+    val stealthRequiresRealUnlockMsg: String,
+    val decoyPinSavedStatusMsg: String,
+    val decoyPinRemovedStatusMsg: String,
+    val decoyPinMatchesPrimaryErrorMsg: String,
+    val decoyPinSaveErrorMsg: String,
 )
 
 @Composable
@@ -215,16 +223,27 @@ internal fun rememberVaultRouteStrings(): VaultRouteStrings =
         discreetSaveErrorMsg = stringResource(R.string.vault_discreet_alerts_error_save_failed),
         vaultSearchLoadErrorMsg = stringResource(R.string.vault_error_search_load_failed),
         vaultReaderLoadErrorMsg = stringResource(R.string.vault_error_reader_load_failed),
+        stealthEnabledStatusMsg = stringResource(R.string.vault_stealth_status_enabled),
+        stealthDisabledStatusMsg = stringResource(R.string.vault_stealth_status_disabled),
+        stealthRequiresRealUnlockMsg = stringResource(R.string.vault_stealth_error_requires_real_unlock),
+        decoyPinSavedStatusMsg = stringResource(R.string.vault_decoy_pin_saved_status),
+        decoyPinRemovedStatusMsg = stringResource(R.string.vault_decoy_pin_removed_status),
+        decoyPinMatchesPrimaryErrorMsg = stringResource(R.string.vault_decoy_pin_error_matches_primary),
+        decoyPinSaveErrorMsg = stringResource(R.string.vault_decoy_pin_error_save_failed),
     )
 
 internal data class VaultAuthUiSnapshot(
     val isVaultUnlocked: Boolean,
+    val isDecoyUnlocked: Boolean = false,
     val isAuthStateHydrated: Boolean,
     val isAppLockEnabled: Boolean,
     val isPinConfigured: Boolean,
+    val isDecoyPinConfigured: Boolean = false,
+    val isHideVaultEntryPointsEnabled: Boolean = false,
     val hasPinStorageReadError: Boolean,
     val isBiometricAvailable: Boolean,
     val showPinSheet: Boolean,
+    val showDecoyPinSheet: Boolean = false,
     val remainingThrottleSeconds: Long,
     val isVerifyingPin: Boolean,
 )
@@ -257,6 +276,8 @@ internal class VaultRouteAuthCoordinator(
     private val scope: CoroutineScope get() = feedback.scope
     var showPinSheet by mutableStateOf(false)
         private set
+    var showDecoyPinSheet by mutableStateOf(false)
+        private set
     var pendingEmptyBinSource by mutableStateOf<VaultSettingsDestination?>(null)
         private set
     var pendingEmptyBinAfterUnlockSource by mutableStateOf<VaultSettingsDestination?>(null)
@@ -271,7 +292,96 @@ internal class VaultRouteAuthCoordinator(
     fun setPinSheetVisible(visible: Boolean) {
         pinSheetGeneration += 1L
         showPinSheet = visible
+        if (visible) {
+            showDecoyPinSheet = false
+        }
         isVerifyingPin = false
+    }
+
+    fun setDecoyPinSheetVisible(visible: Boolean) {
+        pinSheetGeneration += 1L
+        showDecoyPinSheet = visible && authSessionManager.isUnlocked.value
+        if (showDecoyPinSheet) {
+            showPinSheet = false
+            feedback.dismissAuthFeedback()
+        }
+        isVerifyingPin = false
+    }
+
+    fun toggleHideVaultEntryPoints(enabled: Boolean) {
+        authSessionManager.onVaultUserInteraction()
+        if (!authSessionManager.isUnlocked.value) {
+            feedback.showErrorFeedback(strings.stealthRequiresRealUnlockMsg)
+            return
+        }
+        runCatching {
+            authSessionManager.setHideVaultEntryPoints(enabled)
+        }.onSuccess {
+            feedback.showTransientFeedback(
+                if (enabled) strings.stealthEnabledStatusMsg else strings.stealthDisabledStatusMsg,
+            )
+        }.onFailure {
+            feedback.showErrorFeedback(strings.stealthRequiresRealUnlockMsg)
+        }
+    }
+
+    fun configureDecoyPin(pin: CharArray) {
+        if (isVerifyingPin || !authSessionManager.isUnlocked.value) {
+            SecretMemory.zeroize(pin)
+            if (!authSessionManager.isUnlocked.value) {
+                feedback.showAuthFeedback(strings.decoyPinSaveErrorMsg)
+                setDecoyPinSheetVisible(false)
+            }
+            return
+        }
+        val requestGeneration = pinSheetGeneration
+        isVerifyingPin = true
+        scope.launch(Dispatchers.Main.immediate) {
+            try {
+                val result =
+                    withContext(Dispatchers.Default) {
+                        runCatching { authSessionManager.configureDecoyVaultPin(pin) }
+                    }
+                if (pinSheetGeneration == requestGeneration) {
+                    result.fold(
+                        onSuccess = {
+                            feedback.dismissAuthFeedback()
+                            setDecoyPinSheetVisible(false)
+                            feedback.showTransientFeedback(strings.decoyPinSavedStatusMsg)
+                        },
+                        onFailure = { error ->
+                            val msg =
+                                if (error is IllegalArgumentException) {
+                                    strings.decoyPinMatchesPrimaryErrorMsg
+                                } else {
+                                    strings.decoyPinSaveErrorMsg
+                                }
+                            feedback.showAuthFeedback(msg)
+                        },
+                    )
+                }
+            } finally {
+                SecretMemory.zeroize(pin)
+                if (pinSheetGeneration == requestGeneration) {
+                    isVerifyingPin = false
+                }
+            }
+        }
+    }
+
+    fun removeDecoyPin() {
+        authSessionManager.onVaultUserInteraction()
+        if (!authSessionManager.isUnlocked.value) {
+            feedback.showErrorFeedback(strings.decoyPinSaveErrorMsg)
+            return
+        }
+        runCatching {
+            authSessionManager.clearDecoyVaultPin()
+        }.onSuccess {
+            feedback.showTransientFeedback(strings.decoyPinRemovedStatusMsg)
+        }.onFailure {
+            feedback.showErrorFeedback(strings.decoyPinSaveErrorMsg)
+        }
     }
 
     fun clearPendingEmptyBin() {
@@ -290,6 +400,7 @@ internal class VaultRouteAuthCoordinator(
     ) {
         pendingPinSetupAfterAuth = false
         pendingEmptyBinAfterUnlockSource = null
+        showDecoyPinSheet = false
         if (hasPinStorageReadError || (!isPinConfigured && !canBootstrapInitialPin)) {
             setPinSheetVisible(false)
         }
@@ -488,12 +599,12 @@ internal class VaultRouteAuthCoordinator(
         isVerifyingPin = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
-                val matched =
+                val mode =
                     withContext(Dispatchers.Default) {
-                        authSessionManager.unlockVaultWithPin(pin)
+                        authSessionManager.unlockVaultWithPinForMode(pin)
                     }
                 if (pinSheetGeneration == requestGeneration) {
-                    applyPinUnlockResult(matched)
+                    applyPinUnlockResult(mode)
                 }
             } finally {
                 SecretMemory.zeroize(pin)
@@ -504,18 +615,28 @@ internal class VaultRouteAuthCoordinator(
         }
     }
 
-    private fun applyPinUnlockResult(matched: Boolean) {
-        if (matched) {
-            val resumeEmptySource = pendingEmptyBinAfterUnlockSource
-            pendingEmptyBinAfterUnlockSource = null
-            feedback.dismissAuthFeedback()
-            setPinSheetVisible(false)
-            if (resumeEmptySource != null) {
-                pendingEmptyBinSource = resumeEmptySource
+    private fun applyPinUnlockResult(mode: VaultSessionMode) {
+        when (mode) {
+            VaultSessionMode.UNLOCKED_REAL -> {
+                val resumeEmptySource = pendingEmptyBinAfterUnlockSource
+                pendingEmptyBinAfterUnlockSource = null
+                feedback.dismissAuthFeedback()
+                setPinSheetVisible(false)
+                if (resumeEmptySource != null) {
+                    pendingEmptyBinSource = resumeEmptySource
+                }
             }
-        } else {
-            remainingThrottleSeconds = computeThrottleSeconds(authSessionManager, clockMillis())
-            feedback.showAuthFeedback(strings.invalidPinMsg)
+
+            VaultSessionMode.UNLOCKED_DECOY -> {
+                pendingEmptyBinAfterUnlockSource = null
+                feedback.dismissAuthFeedback()
+                setPinSheetVisible(false)
+            }
+
+            VaultSessionMode.LOCKED -> {
+                remainingThrottleSeconds = computeThrottleSeconds(authSessionManager, clockMillis())
+                feedback.showAuthFeedback(strings.invalidPinMsg)
+            }
         }
     }
 
@@ -587,9 +708,9 @@ internal fun buildHubInventory(
             }
         }
     return VaultTrashInventory(
-        vaultConversationCount = metrics.vaultConversationCount,
-        vaultMessageCount = metrics.vaultMessageCount,
-        vaultMmsPhotoCount = metrics.vaultMmsPhotoCount,
+        vaultConversationCount = if (isBiometricLocked) 0 else metrics.vaultConversationCount,
+        vaultMessageCount = if (isBiometricLocked) 0 else metrics.vaultMessageCount,
+        vaultMmsPhotoCount = if (isBiometricLocked) 0 else metrics.vaultMmsPhotoCount,
         isVaultBiometricLocked = isBiometricLocked,
         recycleBinMessageCount = metrics.recycleBinMessageCount,
         recycleBinMmsCount = metrics.recycleBinMmsCount,

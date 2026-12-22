@@ -5,8 +5,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Typed Vault unlock mode separating real Private Vault access from an isolated empty decoy view.
+ */
+enum class VaultSessionMode {
+    LOCKED,
+    UNLOCKED_REAL,
+    UNLOCKED_DECOY,
+}
 
 /**
  * Authentication gate for Private Conversations (`VAULT_OWNED` UI access), completely decoupled
@@ -17,7 +27,7 @@ import javax.inject.Singleton
  * `noBackupFilesDir`.
  */
 @Singleton
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class VaultAuthSessionManager(
     private val pinStore: VaultPinStore = InMemoryVaultPinStore(),
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
@@ -41,13 +51,28 @@ class VaultAuthSessionManager(
     private var lastAppActivityMillis: Long = 0L
     private var persistedAppLockEnabled: Boolean = false
     private var persistedInactivityTimeoutMillis: Long = inactivityTimeoutMillis
+    private var persistedHideVaultEntryPoints: Boolean = false
+    private var storedDecoySalt: ByteArray? = null
+    private var storedDecoyPinHash: ByteArray? = null
+    private var storedDecoyIterations: Int = pbkdf2Iterations
     private var appLockMutatedBeforeHydration: Boolean = false
     private var timeoutMutatedBeforeHydration: Boolean = false
+    private var hideVaultEntryMutatedBeforeHydration: Boolean = false
+    private var decoyPinMutatedBeforeHydration: Boolean = false
     private var sessionUnlockedBeforeHydration: Boolean = false
     private var pinConfigurationAuthorized: Boolean = false
 
+    private val _vaultSessionMode = MutableStateFlow(VaultSessionMode.LOCKED)
+    val vaultSessionMode: StateFlow<VaultSessionMode> = _vaultSessionMode.asStateFlow()
+
     private val _isUnlocked = MutableStateFlow(false)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
+
+    private val _isHideVaultEntryPointsEnabled = MutableStateFlow(false)
+    val isHideVaultEntryPointsEnabled: StateFlow<Boolean> = _isHideVaultEntryPointsEnabled.asStateFlow()
+
+    private val _isDecoyPinConfigured = MutableStateFlow(false)
+    val isDecoyPinConfigured: StateFlow<Boolean> = _isDecoyPinConfigured.asStateFlow()
 
     private val _biometricLockEnabled = MutableStateFlow(true)
     val biometricLockEnabled: StateFlow<Boolean> = _biometricLockEnabled.asStateFlow()
@@ -76,6 +101,17 @@ class VaultAuthSessionManager(
     val unacknowledgedFailedAttempts: StateFlow<Int> = sessionCore.unacknowledgedFailedAttempts
     val intrusionAuditEntries: StateFlow<List<PinIntrusionAuditEntry>> = sessionCore.intrusionAuditEntries
     val isAuthStateHydrated: StateFlow<Boolean> = sessionCore.isAuthStateHydrated
+
+    private val isVaultSessionActiveLocked: Boolean
+        get() = _vaultSessionMode.value != VaultSessionMode.LOCKED
+
+    private val hasDecoyPinMaterialLocked: Boolean
+        get() = storedDecoySalt != null && storedDecoyPinHash != null
+
+    private fun setVaultSessionModeLocked(mode: VaultSessionMode) {
+        _vaultSessionMode.value = mode
+        _isUnlocked.value = mode == VaultSessionMode.UNLOCKED_REAL
+    }
 
     fun acknowledgeIntrusionAlerts() {
         sessionCore.acknowledgeIntrusionAlerts()
@@ -119,9 +155,33 @@ class VaultAuthSessionManager(
         }
     }
 
+    fun setHideVaultEntryPoints(enabled: Boolean) {
+        sessionCore.mutateDomainAndEnqueueWrite {
+            check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
+                "Unlock Private Vault with your primary credential before changing Stealth Entry."
+            }
+            persistedHideVaultEntryPoints = enabled
+            if (!sessionCore.isHydratedOnceLocked) {
+                hideVaultEntryMutatedBeforeHydration = true
+            }
+        }
+    }
+
+    fun recoverHiddenVaultEntryPointsAfterBiometricVerification() {
+        sessionCore.recordBiometricSuccess { _ ->
+            // Do not unlock Private Vault; only restore visible entry points.
+        }
+        sessionCore.mutateDomainAndEnqueueWrite {
+            persistedHideVaultEntryPoints = false
+            if (!sessionCore.isHydratedOnceLocked) {
+                hideVaultEntryMutatedBeforeHydration = true
+            }
+        }
+    }
+
     fun lockVaultSession() {
         sessionCore.withStateLock {
-            _isUnlocked.value = false
+            setVaultSessionModeLocked(VaultSessionMode.LOCKED)
         }
     }
 
@@ -141,6 +201,7 @@ class VaultAuthSessionManager(
         hasExistingProtectedVaultItems: Boolean = false,
     ) {
         var isInitialBootstrap = false
+        val collidesWithExistingDecoy = matchesDecoyPinWithoutZeroizingInput(pin)
         sessionCore.configurePin(
             pin = pin,
             domainLabel = "Vault PIN",
@@ -153,15 +214,116 @@ class VaultAuthSessionManager(
             },
             onCommittedLocked = {
                 pinConfigurationAuthorized = false
+                if (collidesWithExistingDecoy) {
+                    clearDecoyPinMaterialLocked()
+                    if (!sessionCore.isHydratedOnceLocked) {
+                        decoyPinMutatedBeforeHydration = true
+                    }
+                }
                 if (isInitialBootstrap) {
                     val now = clockMillis()
                     lastVaultActivityMillis = now
                     lastAppActivityMillis = now
-                    _isUnlocked.value = true
+                    setVaultSessionModeLocked(VaultSessionMode.UNLOCKED_REAL)
                     _isAppUnlocked.value = true
                 }
             },
         )
+        if (collidesWithExistingDecoy) {
+            sessionCore.mutateDomainAndEnqueueWrite {
+                clearDecoyPinMaterialLocked()
+            }
+        }
+    }
+
+    fun configureDecoyVaultPin(pin: CharArray) {
+        var committed = false
+        var decoySalt: ByteArray? = null
+        var decoyHash: ByteArray? = null
+        try {
+            PinAuthSessionCore.validatePinFormat(pin = pin, domainLabel = "Decoy Vault PIN")
+            sessionCore.withStateLock {
+                requireRealVaultUnlockedForDecoyConfigLocked()
+            }
+            require(!sessionCore.matchesPrimaryPinWithoutZeroizingInput(pin)) {
+                "Decoy PIN must be different from your primary Vault PIN."
+            }
+            val salt = sessionCore.generateSalt().also { decoySalt = it }
+            val hash = PinAuthSessionCore.derivePinHash(pin, salt, pbkdf2Iterations).also { decoyHash = it }
+            val encoder = Base64.getEncoder()
+            sessionCore.commitDomainStateAtomically(
+                buildCandidateLocked = {
+                    requireRealVaultUnlockedForDecoyConfigLocked()
+                    sessionCore.buildCurrentRecordLocked().copy(
+                        decoySaltBase64 = encoder.encodeToString(salt),
+                        decoyPinHashBase64 = encoder.encodeToString(hash),
+                        decoyPbkdf2Iterations = pbkdf2Iterations,
+                    )
+                },
+                onCommittedLocked = {
+                    clearDecoyPinMaterialLocked()
+                    storedDecoySalt = salt
+                    storedDecoyPinHash = hash
+                    storedDecoyIterations = pbkdf2Iterations
+                    if (!sessionCore.isHydratedOnceLocked) {
+                        decoyPinMutatedBeforeHydration = true
+                    }
+                    committed = true
+                },
+            )
+        } finally {
+            SecretMemory.zeroize(pin)
+            if (!committed) {
+                decoySalt?.let { SecretMemory.zeroize(it) }
+                decoyHash?.let { SecretMemory.zeroize(it) }
+            }
+        }
+    }
+
+    fun clearDecoyVaultPin() {
+        sessionCore.mutateDomainAndEnqueueWrite {
+            check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
+                "Unlock Private Vault with your primary credential before removing the Decoy PIN."
+            }
+            clearDecoyPinMaterialLocked()
+            if (!sessionCore.isHydratedOnceLocked) {
+                decoyPinMutatedBeforeHydration = true
+            }
+        }
+    }
+
+    private fun requireRealVaultUnlockedForDecoyConfigLocked() {
+        check(_vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL) {
+            "Unlock Private Vault with your primary credential before configuring a Decoy PIN."
+        }
+        check(!sessionCore.hasReadErrorLocked && sessionCore.hasPinMaterialLocked) {
+            "Set up a primary Vault PIN before configuring a Decoy PIN."
+        }
+    }
+
+    private fun clearDecoyPinMaterialLocked() {
+        storedDecoySalt?.let { SecretMemory.zeroize(it) }
+        storedDecoyPinHash?.let { SecretMemory.zeroize(it) }
+        storedDecoySalt = null
+        storedDecoyPinHash = null
+        storedDecoyIterations = pbkdf2Iterations
+    }
+
+    private fun matchesDecoyPinWithoutZeroizingInput(pin: CharArray): Boolean {
+        val decoyCopy =
+            sessionCore.withStateLock {
+                val salt = storedDecoySalt ?: return@withStateLock null
+                val hash = storedDecoyPinHash ?: return@withStateLock null
+                SecondaryPinCredential(salt = salt.copyOf(), hash = hash.copyOf(), iterations = storedDecoyIterations)
+            } ?: return false
+        val candidate = PinAuthSessionCore.derivePinHash(pin, decoyCopy.salt, decoyCopy.iterations)
+        return try {
+            SecretMemory.constantTimeEquals(decoyCopy.hash, candidate)
+        } finally {
+            SecretMemory.zeroize(candidate)
+            SecretMemory.zeroize(decoyCopy.salt)
+            SecretMemory.zeroize(decoyCopy.hash)
+        }
     }
 
     private fun canBootstrapInitialPinLocked(hasExistingProtectedVaultItems: Boolean): Boolean =
@@ -183,7 +345,49 @@ class VaultAuthSessionManager(
 
     fun unlockVaultWithBiometricSuccess() = handleBiometricSuccessInternal(PinVerificationScope.VAULT)
 
-    fun unlockVaultWithPin(pin: CharArray): Boolean = verifyPinInternal(pin, PinVerificationScope.VAULT)
+    fun unlockVaultWithPinForMode(pin: CharArray): VaultSessionMode {
+        val outcome =
+            sessionCore.verifyPinWithSecondary(
+                pin = pin,
+                surface = PinIntrusionSurface.VAULT,
+                evaluateSecondaryWhenAbsent = true,
+                secondaryCredentialProviderLocked = {
+                    val salt = storedDecoySalt
+                    val hash = storedDecoyPinHash
+                    if (salt != null && hash != null) {
+                        SecondaryPinCredential(salt = salt, hash = hash, iterations = storedDecoyIterations)
+                    } else {
+                        null
+                    }
+                },
+            ) { matchOutcome, postNow ->
+                if (!sessionCore.isHydratedOnceLocked && matchOutcome != DualPinMatchOutcome.NO_MATCH) {
+                    sessionUnlockedBeforeHydration = true
+                }
+                when (matchOutcome) {
+                    DualPinMatchOutcome.PRIMARY -> {
+                        lastVaultActivityMillis = postNow
+                        setVaultSessionModeLocked(VaultSessionMode.UNLOCKED_REAL)
+                    }
+
+                    DualPinMatchOutcome.SECONDARY -> {
+                        lastVaultActivityMillis = postNow
+                        setVaultSessionModeLocked(VaultSessionMode.UNLOCKED_DECOY)
+                    }
+
+                    DualPinMatchOutcome.NO_MATCH -> {
+                        setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                    }
+                }
+            }
+        return when (outcome) {
+            DualPinMatchOutcome.PRIMARY -> VaultSessionMode.UNLOCKED_REAL
+            DualPinMatchOutcome.SECONDARY -> VaultSessionMode.UNLOCKED_DECOY
+            DualPinMatchOutcome.NO_MATCH -> VaultSessionMode.LOCKED
+        }
+    }
+
+    fun unlockVaultWithPin(pin: CharArray): Boolean = unlockVaultWithPinForMode(pin) == VaultSessionMode.UNLOCKED_REAL
 
     fun unlockAppWithBiometricSuccess() = handleBiometricSuccessInternal(PinVerificationScope.APP)
 
@@ -232,7 +436,7 @@ class VaultAuthSessionManager(
                 applyScopeUnlockLocked(scope = scope, nowMillis = postNow)
             } else {
                 when (scope) {
-                    PinVerificationScope.VAULT -> _isUnlocked.value = false
+                    PinVerificationScope.VAULT -> setVaultSessionModeLocked(VaultSessionMode.LOCKED)
                     PinVerificationScope.APP -> _isAppUnlocked.value = false
                     PinVerificationScope.ACTION_ONLY -> Unit
                 }
@@ -246,7 +450,7 @@ class VaultAuthSessionManager(
         when (scope) {
             PinVerificationScope.VAULT -> {
                 lastVaultActivityMillis = nowMillis
-                _isUnlocked.value = true
+                setVaultSessionModeLocked(VaultSessionMode.UNLOCKED_REAL)
             }
 
             PinVerificationScope.APP -> {
@@ -267,9 +471,9 @@ class VaultAuthSessionManager(
     fun onVaultUserInteraction() {
         sessionCore.withStateLock {
             val now = clockMillis()
-            if (_isUnlocked.value) {
+            if (isVaultSessionActiveLocked) {
                 if (now - lastVaultActivityMillis > persistedInactivityTimeoutMillis) {
-                    _isUnlocked.value = false
+                    setVaultSessionModeLocked(VaultSessionMode.LOCKED)
                 } else {
                     lastVaultActivityMillis = now
                 }
@@ -296,9 +500,9 @@ class VaultAuthSessionManager(
     fun onUserInteraction() {
         sessionCore.withStateLock {
             val now = clockMillis()
-            if (_isUnlocked.value) {
+            if (isVaultSessionActiveLocked) {
                 if (now - lastVaultActivityMillis > persistedInactivityTimeoutMillis) {
-                    _isUnlocked.value = false
+                    setVaultSessionModeLocked(VaultSessionMode.LOCKED)
                 } else {
                     lastVaultActivityMillis = now
                 }
@@ -316,8 +520,8 @@ class VaultAuthSessionManager(
     fun checkVaultAutoLockOnTimeout() {
         sessionCore.withStateLock {
             val now = clockMillis()
-            if (_isUnlocked.value && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
-                _isUnlocked.value = false
+            if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
+                setVaultSessionModeLocked(VaultSessionMode.LOCKED)
             }
         }
     }
@@ -338,8 +542,8 @@ class VaultAuthSessionManager(
     fun checkAutoLockOnTimeout() {
         sessionCore.withStateLock {
             val now = clockMillis()
-            if (_isUnlocked.value && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
-                _isUnlocked.value = false
+            if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
+                setVaultSessionModeLocked(VaultSessionMode.LOCKED)
             }
             if (_isAppUnlocked.value && now - lastAppActivityMillis >= persistedInactivityTimeoutMillis) {
                 _isAppUnlocked.value = false
@@ -352,7 +556,7 @@ class VaultAuthSessionManager(
             val now = clockMillis()
             val timeout = persistedInactivityTimeoutMillis
             var smallestRemaining: Long? = null
-            if (_isUnlocked.value) {
+            if (isVaultSessionActiveLocked) {
                 val remaining = (timeout - (now - lastVaultActivityMillis)).coerceAtLeast(0L)
                 smallestRemaining = remaining
             }
@@ -367,7 +571,7 @@ class VaultAuthSessionManager(
     fun lockSession() {
         sessionCore.withStateLock {
             pinConfigurationAuthorized = false
-            _isUnlocked.value = false
+            setVaultSessionModeLocked(VaultSessionMode.LOCKED)
             _isAppUnlocked.value = false
         }
     }
@@ -378,13 +582,17 @@ class VaultAuthSessionManager(
             lastAppActivityMillis = 0L
             persistedAppLockEnabled = false
             persistedInactivityTimeoutMillis = defaultInactivityTimeoutMillis
+            persistedHideVaultEntryPoints = false
+            clearDecoyPinMaterialLocked()
             pinConfigurationAuthorized = false
             if (!sessionCore.isHydratedOnceLocked) {
                 appLockMutatedBeforeHydration = true
                 timeoutMutatedBeforeHydration = true
+                hideVaultEntryMutatedBeforeHydration = true
+                decoyPinMutatedBeforeHydration = true
                 sessionUnlockedBeforeHydration = true
             }
-            _isUnlocked.value = false
+            setVaultSessionModeLocked(VaultSessionMode.LOCKED)
             _isAppUnlocked.value = false
         }
     }
@@ -407,8 +615,9 @@ class VaultAuthSessionManager(
                 intrusionAuditEntries = record.intrusionAuditEntries,
             )
 
-        override fun buildRecord(snapshot: PinCredentialSnapshot): VaultPinRecord =
-            VaultPinRecord(
+        override fun buildRecord(snapshot: PinCredentialSnapshot): VaultPinRecord {
+            val encoder = Base64.getEncoder()
+            return VaultPinRecord(
                 saltBase64 = snapshot.saltBase64,
                 pinHashBase64 = snapshot.pinHashBase64,
                 pbkdf2Iterations = snapshot.pbkdf2Iterations,
@@ -418,14 +627,22 @@ class VaultAuthSessionManager(
                 inactivityTimeoutMillis = persistedInactivityTimeoutMillis,
                 unacknowledgedFailedAttempts = snapshot.unacknowledgedFailedAttempts,
                 intrusionAuditEntries = snapshot.intrusionAuditEntries,
+                hideVaultEntryPoints = persistedHideVaultEntryPoints,
+                decoySaltBase64 = storedDecoySalt?.let { encoder.encodeToString(it) },
+                decoyPinHashBase64 = storedDecoyPinHash?.let { encoder.encodeToString(it) },
+                decoyPbkdf2Iterations = storedDecoyIterations,
             )
+        }
 
         override fun onHydratedFailureLocked() {
             if (!appLockMutatedBeforeHydration) {
                 persistedAppLockEnabled = true
             }
+            if (!decoyPinMutatedBeforeHydration) {
+                clearDecoyPinMaterialLocked()
+            }
             if (!sessionUnlockedBeforeHydration) {
-                _isUnlocked.value = false
+                setVaultSessionModeLocked(VaultSessionMode.LOCKED)
                 _isAppUnlocked.value = false
             }
         }
@@ -447,8 +664,33 @@ class VaultAuthSessionManager(
                             ?: DEFAULT_INACTIVITY_TIMEOUT_MILLIS
                 }
             }
+            if (!hideVaultEntryMutatedBeforeHydration) {
+                persistedHideVaultEntryPoints = record.hideVaultEntryPoints
+            }
+            if (!decoyPinMutatedBeforeHydration) {
+                hydrateDecoyPinLocked(record = record, hasPrimaryReadError = hasReadError)
+            }
             if (!sessionUnlockedBeforeHydration) {
                 _isAppUnlocked.value = false
+            }
+        }
+
+        private fun hydrateDecoyPinLocked(
+            record: VaultPinRecord,
+            hasPrimaryReadError: Boolean,
+        ) {
+            clearDecoyPinMaterialLocked()
+            if (hasPrimaryReadError) return
+            val saltBase64 = record.decoySaltBase64
+            val hashBase64 = record.decoyPinHashBase64
+            if (saltBase64.isNullOrBlank() || hashBase64.isNullOrBlank()) return
+            val decodedSalt = runCatching { Base64.getDecoder().decode(saltBase64) }.getOrNull()
+            val decodedHash = runCatching { Base64.getDecoder().decode(hashBase64) }.getOrNull()
+            if (decodedSalt != null && decodedHash != null) {
+                storedDecoySalt = decodedSalt
+                storedDecoyPinHash = decodedHash
+                storedDecoyIterations =
+                    if (record.decoyPbkdf2Iterations > 0) record.decoyPbkdf2Iterations else pbkdf2Iterations
             }
         }
 
@@ -461,6 +703,8 @@ class VaultAuthSessionManager(
             // Fail closed: storage/decryption read errors must never reset isAppLockEnabled to false.
             _isAppLockEnabled.value = hasReadError || persistedAppLockEnabled
             _inactivityTimeoutMillis.value = persistedInactivityTimeoutMillis
+            _isHideVaultEntryPointsEnabled.value = persistedHideVaultEntryPoints
+            _isDecoyPinConfigured.value = !hasReadError && hasDecoyPinMaterialLocked
         }
     }
 

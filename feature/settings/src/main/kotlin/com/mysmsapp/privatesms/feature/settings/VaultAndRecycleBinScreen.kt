@@ -302,19 +302,23 @@ private fun PrivateVaultInventoryCard(
     val isLoading = inventory == null
     val countSubtitle =
         if (inventory != null) {
-            val conversationsLabel =
-                pluralStringResource(
-                    R.plurals.private_vault_conversations_count,
-                    inventory.vaultConversationCount,
-                    inventory.vaultConversationCount,
-                )
-            val mmsPhotosLabel =
-                pluralStringResource(
-                    R.plurals.private_vault_mms_photos_count,
-                    inventory.vaultMmsPhotoCount,
-                    inventory.vaultMmsPhotoCount,
-                )
-            stringResource(R.string.private_vault_counts_format, conversationsLabel, mmsPhotosLabel)
+            if (inventory.isVaultBiometricLocked) {
+                stringResource(R.string.private_vault_counts_locked_masked)
+            } else {
+                val conversationsLabel =
+                    pluralStringResource(
+                        R.plurals.private_vault_conversations_count,
+                        inventory.vaultConversationCount,
+                        inventory.vaultConversationCount,
+                    )
+                val mmsPhotosLabel =
+                    pluralStringResource(
+                        R.plurals.private_vault_mms_photos_count,
+                        inventory.vaultMmsPhotoCount,
+                        inventory.vaultMmsPhotoCount,
+                    )
+                stringResource(R.string.private_vault_counts_format, conversationsLabel, mmsPhotosLabel)
+            }
         } else {
             null
         }

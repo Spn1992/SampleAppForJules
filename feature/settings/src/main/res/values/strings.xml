@@ -20,8 +20,32 @@
     <string name="private_vault_badge_locked">Biometric locked</string>
     <string name="private_vault_badge_unlocked">Unlocked session</string>
     <string name="private_vault_badge_loading">Loading vault status</string>
+    <string name="private_vault_counts_locked_masked">Protected · Authenticate to view items</string>
     <string name="private_vault_description">Removed from Android SMS storage and OS backups</string>
     <string name="private_vault_manage_cta">Manage vault</string>
+
+    <string name="vault_stealth_card_title">Stealth Entry &amp; Decoy PIN</string>
+    <string name="vault_stealth_toggle_title">Hide Private Vault entry points</string>
+    <string name="vault_stealth_toggle_subtitle">Hides the inbox lock icon, Privacy settings card, and settings search item. Long-press the app title in your inbox to open Private Vault.</string>
+    <string name="vault_stealth_status_enabled">Stealth Entry enabled. Long-press the app title in your inbox to open Private Vault, or use App Lock settings to recover access.</string>
+    <string name="vault_stealth_status_disabled">Visible Private Vault entry points restored.</string>
+    <string name="vault_stealth_error_requires_real_unlock">Unlock Private Vault with your primary credential before changing Stealth Entry.</string>
+    <string name="vault_decoy_pin_title">Decoy Vault PIN</string>
+    <string name="vault_decoy_pin_status_configured">Active · Entering this PIN opens an empty Private Vault without exposing your real messages.</string>
+    <string name="vault_decoy_pin_status_unconfigured">Optional · Set a separate PIN that opens an empty Private Vault under coercion.</string>
+    <string name="vault_decoy_pin_requires_primary_pin">Set up a primary Vault PIN before adding a Decoy PIN.</string>
+    <string name="vault_decoy_pin_setup_cta">Set up Decoy PIN</string>
+    <string name="vault_decoy_pin_change_cta">Change Decoy PIN</string>
+    <string name="vault_decoy_pin_remove_cta">Remove Decoy PIN</string>
+    <string name="vault_decoy_pin_sheet_title_create">Create Decoy PIN</string>
+    <string name="vault_decoy_pin_sheet_title_confirm">Confirm Decoy PIN</string>
+    <string name="vault_decoy_pin_sheet_subtitle_create">Choose a 4 to 8 digit PIN different from your primary Vault PIN. Entering it opens an empty Private Vault.</string>
+    <string name="vault_decoy_pin_sheet_subtitle_confirm">Re-enter your Decoy PIN to confirm.</string>
+    <string name="vault_decoy_pin_submit_save">Save Decoy PIN</string>
+    <string name="vault_decoy_pin_saved_status">Decoy PIN saved.</string>
+    <string name="vault_decoy_pin_removed_status">Decoy PIN removed.</string>
+    <string name="vault_decoy_pin_error_matches_primary">Decoy PIN must be different from your primary Vault PIN.</string>
+    <string name="vault_decoy_pin_error_save_failed">Could not save Decoy PIN. Unlock Private Vault with your primary credential and try again.</string>
 
     <string name="recycle_bin_title">Recycle Bin</string>
     <plurals name="recycle_bin_counts_format">

@@ -585,6 +585,11 @@ fun SettingsRoute(
         }
     }
 
+    val hideVaultEntryPoints =
+        authSessionManager?.isHideVaultEntryPointsEnabled?.collectAsStateWithLifecycle()?.value ?: false
+    val effectiveOnOpenVaultAndRecycleBinClick =
+        if (hideVaultEntryPoints) null else onOpenVaultAndRecycleBinClick
+
     Box(modifier = Modifier.fillMaxSize()) {
         SettingsScreen(
             uiState = uiState,
@@ -596,7 +601,8 @@ fun SettingsRoute(
             onSelectOemSkin = viewModel::onSelectOemSkin,
             onSelectThemePreference = viewModel::onSelectThemePreference,
             onToggleDynamicColor = viewModel::onToggleDynamicColor,
-            onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+            onOpenVaultAndRecycleBinClick = effectiveOnOpenVaultAndRecycleBinClick,
+            hideVaultEntryPoints = hideVaultEntryPoints,
             onOpenBackupClick = onOpenBackupClick,
             onOpenAppLockClick = onOpenAppLockClick,
             onSelectLeftSwipeAction = viewModel::onSelectLeftSwipeAction,
@@ -749,6 +755,7 @@ fun SettingsScreen(
     onToggleDynamicColor: (Boolean) -> Unit = {},
     showDynamicColorToggle: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
+    hideVaultEntryPoints: Boolean = false,
     onOpenBackupClick: (() -> Unit)? = null,
     onOpenAppLockClick: (() -> Unit)? = null,
     onSelectLeftSwipeAction: (InboxSwipeAction) -> Unit = {},
@@ -989,12 +996,13 @@ fun SettingsScreen(
         }
         val summaries = SettingsHubSummaries(uiState = uiState)
 
+        val effectiveVaultAndBinClick = if (hideVaultEntryPoints) null else onOpenVaultAndRecycleBinClick
         val visibility =
             evaluateSettingsSearchVisibility(
                 searchQuery = searchQuery,
                 uiState = uiState,
                 hasAppLockCallback = onOpenAppLockClick != null,
-                hasVaultAndBinCallback = onOpenVaultAndRecycleBinClick != null,
+                hasVaultAndBinCallback = effectiveVaultAndBinClick != null,
                 hasSpamAndBlockedCallback = onOpenSpamAndBlockedClick != null,
                 hasBackupCallback = onOpenBackupClick != null,
             )
@@ -1003,7 +1011,7 @@ fun SettingsScreen(
                 buildSettingsSearchResults(
                     visibility = visibility,
                     onOpenAppLockClick = onOpenAppLockClick,
-                    onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+                    onOpenVaultAndRecycleBinClick = effectiveVaultAndBinClick,
                     onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
                     onOpenBackupClick = onOpenBackupClick,
                 )
@@ -1251,7 +1259,7 @@ fun SettingsScreen(
                         onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
                         onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
                         onOpenAppLockClick = onOpenAppLockClick,
-                        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+                        onOpenVaultAndRecycleBinClick = effectiveVaultAndBinClick,
                         onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
                     )
                 }

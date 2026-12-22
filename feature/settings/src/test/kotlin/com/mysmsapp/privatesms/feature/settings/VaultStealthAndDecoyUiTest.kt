@@ -1,0 +1,256 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.DistributionFlavor
+import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
+import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class VaultStealthAndDecoyUiTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = FragmentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<FragmentActivity>()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var db: PrivateSmsDatabase
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun settingsScreen_hidesPrivacyVaultEntryAndSearchResultWhenStealthEnabled() {
+        val healthyState =
+            SettingsUiState(
+                isSmsRoleHeld = true,
+                isNotificationsGranted = true,
+                isContactsGranted = true,
+                rootTamperStatus = RootTamperStatus(indicators = emptyList()),
+                installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+                distributionFlavor = DistributionFlavor.OFFLINE,
+                appVersionLabel = "2.0.0 (20)",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState = healthyState,
+                    onBackClick = {},
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onOpenVaultAndRecycleBinClick = {},
+                    hideVaultEntryPoints = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Search for "Vault" on the Settings hub -> vault_and_bin result must be hidden.
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("Vault")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_search_result_vault_and_bin").assertDoesNotExist()
+
+        // Clear search and open Privacy category -> Vault & Recycle Bin card must not exist.
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextClearance()
+        composeRule.waitForIdle()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_open_vault_recycle_bin_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun vaultRoute_decoyPinOpensEmptyVaultWithoutQueryingVaultRows_andResetsOnStop() {
+        val fixture = createDecoyVaultFixture()
+
+        composeRule.setContent {
+            MySmsTheme {
+                VaultAndRecycleBinStatefulRoute(
+                    stateMachine = fixture.stateMachine,
+                    dao = fixture.recordingDao,
+                    authSessionManager = fixture.authSession,
+                    roleController = DefaultSmsRoleController(fixture.context),
+                    biometricAuthenticator = fixture.fakeBiometric,
+                    onNavigateUpFromHub = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
+                    onRequestEncryptedSafBackup = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Hub masks exact counts while locked.
+        composeRule.onNodeWithText("Protected · Authenticate to view items").assertIsDisplayed()
+        composeRule.onNodeWithText("1 conversation · 0 MMS photos").assertDoesNotExist()
+
+        // Navigate to Private Vault and unlock with Decoy PIN ("9999").
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        submitVaultPin("9999")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_DECOY
+        }
+        composeRule.waitForIdle()
+
+        // Decoy mode shows empty Private Vault, never queries VAULT_OWNED rows, and hides stealth/decoy controls.
+        assertEquals(0, fixture.recordingDao.observeVaultCalls.get())
+        assertFalse(fixture.authSession.isUnlocked.value)
+        composeRule.onNodeWithTag("private_vault_empty_state").assertIsDisplayed()
+        composeRule.onNodeWithText("Secret Contact").assertDoesNotExist()
+        composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_AND_DECOY_CARD).assertDoesNotExist()
+
+        // Backgrounding (ON_STOP) resets decoy session to LOCKED.
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.LOCKED
+        }
+        composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Authenticate to open Private Vault").assertIsDisplayed()
+
+        // Real PIN ("1234") unlocks UNLOCKED_REAL and reveals both real message and Stealth/Decoy controls.
+        submitVaultPin("1234")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            fixture.authSession.vaultSessionMode.value == VaultSessionMode.UNLOCKED_REAL &&
+                composeRule.onAllNodesWithTag(VaultStealthTestTags.STEALTH_AND_DECOY_CARD).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(fixture.authSession.isUnlocked.value)
+        assertTrue(fixture.recordingDao.observeVaultCalls.get() > 0)
+        composeRule.onNodeWithText("Secret Contact").assertIsDisplayed()
+        composeRule.onNodeWithTag(VaultStealthTestTags.STEALTH_ENTRY_SWITCH).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(fixture.authSession.isHideVaultEntryPointsEnabled.value)
+    }
+
+    private fun createDecoyVaultFixture(): DecoyVaultFixture {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val provider = UiTestTelephonyProvider()
+        val vaultSms = provider.seedSms("Secret Contact", "Confidential real vault message")
+        val baseDao = db.vaultTrashDao()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("decoy_ui"), EphemeralAesGcmKeyWrapper())
+        val setupStateMachine = VaultTrashStateMachine(baseDao, provider, crypto)
+        val reconciler = TelephonySyncReconciler(baseDao, provider, setupStateMachine)
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockVaultWithBiometricSuccess()
+                configureVaultPin("1234".toCharArray())
+                configureDecoyVaultPin("9999".toCharArray())
+                lockVaultSession()
+            }
+        runBlocking {
+            reconciler.reconcileWithProvider()
+            val v1 = baseDao.findByProviderMessage(MessageProtocol.SMS, vaultSms)!!.messageMetaId
+            setupStateMachine.lockToVault(listOf(v1))
+        }
+        val recordingDao = DecoyRecordingVaultTrashDao(baseDao)
+        return DecoyVaultFixture(
+            context = context,
+            recordingDao = recordingDao,
+            stateMachine = VaultTrashStateMachine(recordingDao, provider, crypto),
+            authSession = authSession,
+            fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Cancelled),
+        )
+    }
+
+    private fun submitVaultPin(digits: String) {
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
+        digits.forEach { digit ->
+            composeRule.onNodeWithTag("vault_pin_key_$digit").performClick()
+        }
+        composeRule.onNodeWithTag("vault_pin_submit_btn").performClick()
+    }
+
+    private class DecoyVaultFixture(
+        val context: Context,
+        val recordingDao: DecoyRecordingVaultTrashDao,
+        val stateMachine: VaultTrashStateMachine,
+        val authSession: VaultAuthSessionManager,
+        val fakeBiometric: FakeVaultBiometricAuthenticator,
+    )
+
+    private class DecoyRecordingVaultTrashDao(
+        private val delegate: VaultTrashDao,
+    ) : VaultTrashDao by delegate {
+        val observeVaultCalls = AtomicInteger(0)
+
+        override fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>> {
+            if (state == MessageStorageState.VAULT_OWNED) {
+                observeVaultCalls.incrementAndGet()
+            }
+            return delegate.observeMessagesByState(state)
+        }
+    }
+}

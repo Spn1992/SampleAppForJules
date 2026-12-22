@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -332,6 +333,7 @@ object AppRoutes {
 @Suppress("TooManyFunctions")
 object InboxTestTags {
     const val LOADING_GATE = "main_onboarding_loading_gate"
+    const val TOP_BAR_TITLE = "inbox_top_bar_title"
     const val OPEN_SETTINGS_BUTTON = "inbox_open_settings_button"
     const val OPEN_BLOCKING_BUTTON = "inbox_open_blocking_card"
     const val MORE_MENU_BUTTON = "inbox_more_menu_button"
@@ -672,6 +674,7 @@ class MainActivity : FragmentActivity() {
                 val vaultLockPinSetupHandoff by pendingVaultLockPinSetupHandoff.collectAsStateWithLifecycle()
                 val authSessionManager = remember { vaultAuthSessionManager.get() }
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
+                val hideVaultEntryPoints by authSessionManager.isHideVaultEntryPointsEnabled.collectAsStateWithLifecycle()
                 val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
                 val otpClipboardAutoClearSeconds by securityPreferencesStore.otpClipboardAutoClearSeconds.collectAsStateWithLifecycle()
                 val databaseRecoveryState by databaseRecoveryController.recoveryState.collectAsStateWithLifecycle()
@@ -1701,6 +1704,7 @@ class MainActivity : FragmentActivity() {
                                                 launchSingleTop = true
                                             }
                                         },
+                                        hideVaultEntryPoints = hideVaultEntryPoints,
                                         onOpenComposeClick = {
                                             navController.navigate(ComposeDestination.ROUTE) {
                                                 launchSingleTop = true
@@ -2537,9 +2541,12 @@ class MainActivity : FragmentActivity() {
                                     SettingsRoute(
                                         viewModel = vm,
                                         onBackClick = { navController.popBackStack() },
-                                        onOpenVaultAndRecycleBinClick = {
-                                            navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
-                                        },
+                                        onOpenVaultAndRecycleBinClick =
+                                            if (hideVaultEntryPoints) {
+                                                null
+                                            } else {
+                                                { navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) }
+                                            },
                                         onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
                                         onOpenAppLockClick = { navController.navigate(AppRoutes.APP_LOCK) },
                                         onOpenSpamAndBlockedClick = {
@@ -3386,6 +3393,7 @@ internal fun MainWorkspaceShell(
     onOpenSettingsClick: () -> Unit,
     onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
+    hideVaultEntryPoints: Boolean = false,
     threads: List<InboxThreadSummary> = emptyList(),
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
@@ -3496,6 +3504,7 @@ internal fun MainWorkspaceShell(
                                 capabilities = capabilities,
                                 onOpenSettingsClick = onOpenSettingsClick,
                                 onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+                                hideVaultEntryPoints = hideVaultEntryPoints,
                                 onOpenComposeClick = onOpenComposeClick,
                                 onOpenOffersClick = onOpenOffersClick,
                                 onOpenSchedulerClick = onOpenSchedulerClick,
@@ -3601,6 +3610,7 @@ fun InboxHomeScreen(
     sortingState: InboxSortingState,
     onOpenSettingsClick: () -> Unit,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
+    hideVaultEntryPoints: Boolean = false,
     onOpenSampleConversationClick: () -> Unit = {},
     onOpenOffersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
@@ -4081,11 +4091,24 @@ fun InboxHomeScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val stealthTitleModifier =
+                        if (hideVaultEntryPoints && onOpenVaultAndRecycleBinClick != null) {
+                            Modifier.combinedClickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                                onLongClick = onOpenVaultAndRecycleBinClick,
+                            )
+                        } else {
+                            Modifier
+                        }
                     Text(
                         text = appName,
                         modifier =
                             Modifier
                                 .padding(end = 8.dp)
+                                .then(stealthTitleModifier)
+                                .testTag(InboxTestTags.TOP_BAR_TITLE)
                                 .semantics { heading() },
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -4134,7 +4157,7 @@ fun InboxHomeScreen(
                                 )
                             }
                         }
-                        if (onOpenVaultAndRecycleBinClick != null) {
+                        if (onOpenVaultAndRecycleBinClick != null && !hideVaultEntryPoints) {
                             IconButton(
                                 onClick = onOpenVaultAndRecycleBinClick,
                                 modifier =

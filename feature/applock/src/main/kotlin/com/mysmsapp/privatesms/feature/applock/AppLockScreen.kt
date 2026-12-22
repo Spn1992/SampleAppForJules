@@ -94,6 +94,8 @@ object AppLockTestTags {
     const val STATUS_TEXT = "app_lock_status_text"
     const val TIMEOUT_CARD = "app_lock_timeout_card"
     const val SETUP_PIN_BUTTON = "app_lock_setup_pin_button"
+    const val RECOVER_HIDDEN_VAULT_CARD = "app_lock_recover_hidden_vault_card"
+    const val RECOVER_HIDDEN_VAULT_BUTTON = "app_lock_recover_hidden_vault_button"
     const val FEEDBACK_BANNER = "app_lock_feedback_banner"
     const val FEEDBACK_DISMISS_BUTTON = "app_lock_feedback_dismiss_button"
     const val FEEDBACK_ERROR_ICON = "app_lock_feedback_error_icon"
@@ -466,6 +468,58 @@ private class AppLockRouteController(
     }
 }
 
+private fun launchHiddenVaultRecoveryAuth(
+    orchestrator: VaultAuthOrchestrator,
+    authSessionManager: VaultAuthSessionManager,
+    resources: Resources,
+    onFeedback: (String, AppLockFeedbackSeverity) -> Unit,
+) {
+    orchestrator.authenticateWithBiometrics(
+        request =
+            VaultBiometricPromptRequest(
+                title = resources.getString(R.string.applock_biometric_recover_vault_title),
+                subtitle = resources.getString(R.string.applock_biometric_recover_vault_subtitle),
+                negativeButtonText = resources.getString(R.string.applock_biometric_negative_cancel),
+                allowDeviceCredentialFallback = true,
+            ),
+        onActivityUnavailable = {
+            onFeedback(
+                resources.getString(R.string.applock_recover_vault_verification_unavailable),
+                AppLockFeedbackSeverity.ERROR,
+            )
+        },
+        onResult = { result ->
+            when (result) {
+                VaultBiometricAuthResult.Succeeded -> {
+                    authSessionManager.recoverHiddenVaultEntryPointsAfterBiometricVerification()
+                    onFeedback(
+                        resources.getString(R.string.applock_recover_vault_restored_feedback),
+                        AppLockFeedbackSeverity.INFO,
+                    )
+                }
+
+                VaultBiometricAuthResult.Unavailable ->
+                    onFeedback(
+                        resources.getString(R.string.applock_recover_vault_verification_unavailable),
+                        AppLockFeedbackSeverity.ERROR,
+                    )
+
+                VaultBiometricAuthResult.Cancelled ->
+                    onFeedback(
+                        resources.getString(R.string.applock_recover_vault_verification_cancelled),
+                        AppLockFeedbackSeverity.ERROR,
+                    )
+
+                is VaultBiometricAuthResult.Failed ->
+                    onFeedback(
+                        resources.getString(R.string.applock_recover_vault_verification_failed),
+                        AppLockFeedbackSeverity.ERROR,
+                    )
+            }
+        },
+    )
+}
+
 private fun describeInitialBootstrapBlockedReason(
     authSessionManager: VaultAuthSessionManager,
     hasExistingProtectedVaultItems: Boolean,
@@ -518,6 +572,7 @@ fun AppLockRoute(
     val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
+    val isHideVaultEntryPointsEnabled by authSessionManager.isHideVaultEntryPointsEnabled.collectAsStateWithLifecycle()
 
     Box(modifier = modifier.fillMaxSize()) {
         val currentFeedback = controller.feedback
@@ -525,6 +580,7 @@ fun AppLockRoute(
             isAppLockEnabled = isAppLockEnabled,
             isPinConfigured = isPinConfigured,
             inactivityTimeoutMillis = inactivityTimeoutMillis,
+            isHideVaultEntryPointsEnabled = isHideVaultEntryPointsEnabled,
             feedbackMessage = currentFeedback?.message,
             feedbackSeverity = currentFeedback?.severity ?: AppLockFeedbackSeverity.INFO,
             onDismissFeedback = { controller.updateFeedback(null) },
@@ -543,6 +599,14 @@ fun AppLockRoute(
                 )
             },
             onSetupPinClick = { controller.onSetupPinClick(isVaultUnlocked, isPinConfigured) },
+            onRecoverHiddenVaultAccessClick = {
+                launchHiddenVaultRecoveryAuth(
+                    orchestrator = orchestrator,
+                    authSessionManager = authSessionManager,
+                    resources = latestResources.value,
+                    onFeedback = controller::updateFeedback,
+                )
+            },
         )
 
         val purpose = controller.activePinPurpose
@@ -668,6 +732,8 @@ fun AppLockScreen(
     onSetupPinClick: () -> Unit,
     inactivityTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
     onSelectInactivityTimeout: (Long) -> Unit = {},
+    isHideVaultEntryPointsEnabled: Boolean = false,
+    onRecoverHiddenVaultAccessClick: () -> Unit = {},
     feedbackSeverity: AppLockFeedbackSeverity = AppLockFeedbackSeverity.INFO,
     onDismissFeedback: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -845,6 +911,77 @@ fun AppLockScreen(
                         )
                     }
                 }
+            }
+
+            if (isHideVaultEntryPointsEnabled) {
+                RecoverHiddenVaultAccessCard(
+                    onRecoverHiddenVaultAccessClick = onRecoverHiddenVaultAccessClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecoverHiddenVaultAccessCard(onRecoverHiddenVaultAccessClick: () -> Unit) {
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(AppLockTestTags.RECOVER_HIDDEN_VAULT_CARD),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = stringResource(R.string.applock_recover_hidden_vault_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+            Text(
+                text = stringResource(R.string.applock_recover_hidden_vault_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = onRecoverHiddenVaultAccessClick,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                colors =
+                    ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(AppLockTestTags.RECOVER_HIDDEN_VAULT_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Shield,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.applock_recover_hidden_vault_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
         }
     }
