@@ -11,6 +11,11 @@
     <string name="backup_saf_permission_lost_badge">Folder access lost · Choose folder again</string>
     <string name="backup_saf_no_folder_selected">No folder selected</string>
     <string name="backup_now_in_progress">Backing up…</string>
+    <string name="backup_now_progress_cd">Creating encrypted backup</string>
+    <string name="backup_drive_authorizing_progress_cd">Authorizing Google Drive sync</string>
+    <string name="backup_deleting_all_cloud_progress_cd">Deleting cloud backups from Google Drive</string>
+    <string name="backup_importing_xml_progress_cd">Importing XML backup</string>
+    <string name="backup_exporting_plaintext_progress_cd">Exporting unencrypted messages</string>
     <string name="backup_now_button">Back up now</string>
     <string name="backup_choose_folder">Choose folder</string>
     <string name="backup_change_folder">Change folder</string>

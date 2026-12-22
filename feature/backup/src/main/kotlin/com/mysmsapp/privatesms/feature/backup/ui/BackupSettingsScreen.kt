@@ -687,6 +687,10 @@ fun BackupSettingsRoute(
                 } else {
                     null
                 },
+            onDismissRecoveryAuthError = {
+                recoveryAuthError = null
+                offerPinSetupInBanner = false
+            },
             onClickRestoreFile = {
                 openBackupDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
             },
@@ -957,6 +961,7 @@ fun BackupSettingsScreen(
     onDismissRecoveryKeyDialog: () -> Unit = {},
     recoveryAuthError: String? = null,
     onSetupVaultPinForRecovery: (() -> Unit)? = null,
+    onDismissRecoveryAuthError: () -> Unit = {},
     onClickRestoreFile: () -> Unit = {},
     onClickRestoreFolder: () -> Unit = {},
     onDismissSafRestorePicker: () -> Unit = {},
@@ -1045,12 +1050,19 @@ fun BackupSettingsScreen(
                     RecoveryAuthErrorBanner(
                         recoveryAuthError = recoveryAuthError,
                         onSetupVaultPinForRecovery = onSetupVaultPinForRecovery,
+                        onDismiss = onDismissRecoveryAuthError,
                     )
                 }
 
                 if (state.statusMessage != null) {
                     val isErrorStatus = isBackupStatusError(state)
                     val canRetryOperation = isErrorStatus && canRetryFailedBackupOperation(state)
+                    val dismissTextColor =
+                        if (isErrorStatus) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
                     AccessibleStatusBanner(
                         message = state.statusMessage,
                         severity =
@@ -1064,46 +1076,41 @@ fun BackupSettingsScreen(
                             Modifier
                                 .padding(horizontal = 4.dp)
                                 .testTag("status_feedback_text"),
-                        actionsContent =
-                            if (isErrorStatus) {
-                                {
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        actionsContent = {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TextButton(
+                                    onClick = onDismissStatusMessage,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("status_error_dismiss_button"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.backup_status_dismiss),
+                                        color = dismissTextColor,
+                                    )
+                                }
+                                if (canRetryOperation) {
+                                    TextButton(
+                                        onClick = { onRetryFailedOperation?.invoke() ?: onBackUpNow() },
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("status_error_retry_button"),
                                     ) {
-                                        TextButton(
-                                            onClick = onDismissStatusMessage,
-                                            modifier =
-                                                Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("status_error_dismiss_button"),
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.backup_status_dismiss),
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                            )
-                                        }
-                                        if (canRetryOperation) {
-                                            TextButton(
-                                                onClick = { onRetryFailedOperation?.invoke() ?: onBackUpNow() },
-                                                modifier =
-                                                    Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("status_error_retry_button"),
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.backup_status_retry),
-                                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                )
-                                            }
-                                        }
+                                        Text(
+                                            text = stringResource(R.string.backup_status_retry),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
                                     }
                                 }
-                            } else {
-                                null
-                            },
+                            }
+                        },
                     )
                 }
 
@@ -1185,6 +1192,18 @@ fun BackupSettingsScreen(
                                             stringResource(R.string.backup_delete_all_cloud_btn)
                                         },
                                     style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                            if (state.isDeletingDriveBackups) {
+                                AccessibleProgressIndicator(
+                                    contentDescription = stringResource(R.string.backup_deleting_all_cloud_progress_cd),
+                                    variant = AccessibleProgressIndicatorVariant.Linear,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .testTag("delete_cloud_backups_progress_indicator"),
+                                    color = LocalPrivateSmsExtendedColors.current.accentForeground,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 )
                             }
                         }
@@ -2021,6 +2040,19 @@ private fun PrimarySafBackupCard(
                     )
                 }
             }
+
+            if (state.isBackingUp) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.backup_now_progress_cd),
+                    variant = AccessibleProgressIndicatorVariant.Linear,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_progress_indicator"),
+                    color = extendedColors.accentForeground,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+            }
         }
     }
 }
@@ -2033,6 +2065,7 @@ private fun OptionalDriveSyncCard(
     onReconnectDriveOAuth: () -> Unit,
 ) {
     val driveEnabled = state.driveStatus.enabled && state.isDriveSupportedInFlavor
+    val canToggleDrive = state.isDriveSupportedInFlavor && !state.isAuthorizingDrive
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -2054,7 +2087,7 @@ private fun OptionalDriveSyncCard(
                         .clip(MaterialTheme.shapes.small)
                         .toggleable(
                             value = driveEnabled,
-                            enabled = state.isDriveSupportedInFlavor,
+                            enabled = canToggleDrive,
                             role = Role.Switch,
                             onValueChange = onToggleDriveSync,
                         ).testTag("drive_sync_switch"),
@@ -2077,7 +2110,7 @@ private fun OptionalDriveSyncCard(
                 PrivateSmsSwitch(
                     checked = driveEnabled,
                     onCheckedChange = null,
-                    enabled = state.isDriveSupportedInFlavor,
+                    enabled = canToggleDrive,
                     thumbContent =
                         if (driveEnabled) {
                             {
@@ -2094,6 +2127,19 @@ private fun OptionalDriveSyncCard(
                 )
             }
 
+            if (state.isAuthorizingDrive) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.backup_drive_authorizing_progress_cd),
+                    variant = AccessibleProgressIndicatorVariant.Linear,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("drive_auth_progress_indicator"),
+                    color = LocalPrivateSmsExtendedColors.current.accentForeground,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+            }
+
             Column(
                 modifier =
                     Modifier
@@ -2107,7 +2153,7 @@ private fun OptionalDriveSyncCard(
                     DriveScopeRadioRow(
                         mode = mode,
                         selected = selected,
-                        enabled = driveEnabled,
+                        enabled = driveEnabled && !state.isAuthorizingDrive,
                         onClick = { onSelectDriveScope(mode) },
                     )
                 }
@@ -2133,6 +2179,7 @@ private fun OptionalDriveSyncCard(
                     trailingContent = {
                         TextButton(
                             onClick = onReconnectDriveOAuth,
+                            enabled = !state.isAuthorizingDrive,
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
@@ -3004,44 +3051,60 @@ internal fun shouldAutoScrollBackupStatusToTop(
 private fun RecoveryAuthErrorBanner(
     recoveryAuthError: String,
     onSetupVaultPinForRecovery: (() -> Unit)?,
+    onDismiss: () -> Unit,
 ) {
     AccessibleStatusBanner(
         message = recoveryAuthError,
         severity = AccessibleStatusBannerSeverity.Error,
         leadingIcon = Icons.Filled.Warning,
         modifier = Modifier.testTag("recovery_auth_error_banner"),
-        actionsContent =
+        actionsContent = {
             if (onSetupVaultPinForRecovery != null) {
-                {
-                    OutlinedButton(
-                        onClick = onSetupVaultPinForRecovery,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
-                        colors =
-                            ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("backup_setup_vault_pin_btn"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.backup_setup_vault_pin),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+                OutlinedButton(
+                    onClick = onSetupVaultPinForRecovery,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
+                    colors =
+                        ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("backup_setup_vault_pin_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.backup_setup_vault_pin),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
-            } else {
-                null
-            },
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("recovery_auth_error_dismiss_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.backup_status_dismiss),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        },
     )
 }
 

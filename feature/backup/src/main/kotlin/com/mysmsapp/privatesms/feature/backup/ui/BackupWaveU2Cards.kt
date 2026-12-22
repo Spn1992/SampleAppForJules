@@ -41,6 +41,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
@@ -66,7 +68,9 @@ object BackupWaveU2TestTags {
     const val DELETE_ALL_CLOUD_CONFIRM_BTN = "backup_delete_all_cloud_confirm_btn"
     const val IMPORT_EXPORT_CARD = "backup_import_export_card"
     const val IMPORT_XML_BTN = "backup_import_xml_btn"
+    const val IMPORT_XML_PROGRESS_INDICATOR = "backup_import_xml_progress_indicator"
     const val EXPORT_PLAINTEXT_BTN = "backup_export_plaintext_btn"
+    const val EXPORT_PLAINTEXT_PROGRESS_INDICATOR = "backup_export_plaintext_progress_indicator"
     const val EXPORT_PLAINTEXT_CANCEL_BTN = "backup_export_plaintext_cancel_btn"
     const val EXPORT_PLAINTEXT_DIALOG = "backup_export_plaintext_dialog"
     const val EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX = "backup_export_plaintext_include_vault_checkbox"
@@ -268,6 +272,19 @@ internal fun BackupImportAndPlaintextExportCard(
                 )
             }
 
+            if (isImportingXml) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.backup_importing_xml_progress_cd),
+                    variant = AccessibleProgressIndicatorVariant.Linear,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(BackupWaveU2TestTags.IMPORT_XML_PROGRESS_INDICATOR),
+                    color = extendedColors.accentForeground,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+            }
+
             if (!xmlImportProgressLabel.isNullOrBlank()) {
                 Text(
                     text = xmlImportProgressLabel,
@@ -296,6 +313,19 @@ internal fun BackupImportAndPlaintextExportCard(
                             stringResource(R.string.backup_export_plaintext_btn)
                         },
                     style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            if (isExportingPlaintext) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.backup_exporting_plaintext_progress_cd),
+                    variant = AccessibleProgressIndicatorVariant.Linear,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_PROGRESS_INDICATOR),
+                    color = extendedColors.accentForeground,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 )
             }
 
