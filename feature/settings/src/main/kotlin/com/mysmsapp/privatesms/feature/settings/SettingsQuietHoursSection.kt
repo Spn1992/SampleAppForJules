@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,7 +48,6 @@ private enum class QuietHoursTimeTarget {
     END,
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 @Suppress("LongMethod")
 internal fun SettingsQuietHoursSection(
@@ -176,7 +174,6 @@ internal fun SettingsQuietHoursSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuietHoursTimeBoundaryButtons(
     editingTarget: QuietHoursTimeTarget?,
@@ -303,7 +300,6 @@ private fun QuietHoursStepperRow(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuietHoursWeekdaySelector(
     activeDays: Set<DayOfWeek>,

@@ -2115,7 +2115,7 @@ class PassbookViewModel(
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     )
 
-    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    @OptIn(FlowPreview::class)
     private fun startObservingLedger(showLoading: Boolean = true) {
         val repo = repository ?: return
         ledgerLoadJob?.cancel()

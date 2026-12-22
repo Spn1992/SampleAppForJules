@@ -27,7 +27,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
@@ -409,7 +408,6 @@ internal fun deleteWrittenTinkAttachments(
     }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 private fun resolvePipeBridgeDispatcher(ioDispatcher: CoroutineDispatcher): CoroutineDispatcher {
     // Single-threaded test dispatchers would deadlock a blocking PipedInputStream/PipedOutputStream
     // bridge when payloads exceed the 64 KiB pipe buffer.
