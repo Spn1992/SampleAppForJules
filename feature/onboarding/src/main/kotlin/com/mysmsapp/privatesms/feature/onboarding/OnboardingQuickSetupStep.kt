@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
@@ -72,96 +73,113 @@ internal fun QuickSetupStepScreen(
     modifier: Modifier = Modifier,
 ) {
     val prefs = uiState.quickSetup
-    OnboardingStepScaffold(
-        stepLabel = uiState.stepLabel.asString(),
-        headline = stringResource(R.string.onboarding_quick_setup_headline),
-        body = stringResource(R.string.onboarding_quick_setup_body),
-        statusAnnouncement = uiState.statusAnnouncement?.asString(),
-        statusTestTag = OnboardingTestTags.QUICK_SETUP_STATUS,
-        onBackClick = callbacks.onBackClick,
-        modifier = modifier,
-        bottomBar = {
-            QuickSetupBottomBar(
-                onFinishClick = callbacks.onFinishClick,
-                onSkipClick = callbacks.onSkipClick,
-            )
-        },
-    ) {
-        QuickSetupChoiceCard(
-            title = stringResource(R.string.onboarding_quick_setup_theme_title),
-            subtitle = stringResource(R.string.onboarding_quick_setup_theme_subtitle),
-            groupContentDescription = stringResource(R.string.onboarding_quick_setup_theme_group_cd),
-            options = ThemePreference.entries,
-            selectedOption = prefs.themePreference,
-            optionLabel = { it.localizedThemeLabel() },
-            optionTestTag = { OnboardingTestTags.quickSetupThemeOption(it) },
-            onSelectOption = callbacks.onSelectThemePreference,
-            cardTestTag = OnboardingTestTags.QUICK_SETUP_THEME_CARD,
-        )
-
-        QuickSetupChoiceCard(
-            title = stringResource(R.string.onboarding_quick_setup_default_tab_title),
-            subtitle = stringResource(R.string.onboarding_quick_setup_default_tab_subtitle),
-            groupContentDescription = stringResource(R.string.onboarding_quick_setup_default_tab_group_cd),
-            options = QUICK_SETUP_INBOX_TAB_OPTIONS,
-            selectedOption = prefs.defaultInboxTab,
-            optionLabel = { it.localizedLabel() },
-            optionTestTag = { OnboardingTestTags.quickSetupDefaultTabOption(it) },
-            onSelectOption = callbacks.onSelectDefaultInboxTab,
-            cardTestTag = OnboardingTestTags.QUICK_SETUP_DEFAULT_TAB_CARD,
-        )
-
-        QuickSetupChoiceCard(
-            title = stringResource(R.string.onboarding_quick_setup_otp_title),
-            subtitle = stringResource(R.string.onboarding_quick_setup_otp_subtitle),
-            groupContentDescription = stringResource(R.string.onboarding_quick_setup_otp_group_cd),
-            options = OtpRetentionWindow.entries,
-            selectedOption = prefs.otpRetentionWindow,
-            optionLabel = { it.localizedOtpRetentionLabel() },
-            optionTestTag = { OnboardingTestTags.quickSetupOtpRetentionOption(it) },
-            onSelectOption = callbacks.onSelectOtpRetentionWindow,
-            cardTestTag = OnboardingTestTags.QUICK_SETUP_OTP_RETENTION_CARD,
-        )
-
-        QuickSetupSectionCard(
-            title = stringResource(R.string.onboarding_quick_setup_privacy_title),
-            subtitle = stringResource(R.string.onboarding_quick_setup_privacy_subtitle),
-            modifier = Modifier.testTag(OnboardingTestTags.QUICK_SETUP_PRIVACY_CARD),
+    MySmsTheme(themePreference = prefs.themePreference) {
+        OnboardingStepScaffold(
+            stepLabel = uiState.stepLabel.asString(),
+            headline = stringResource(R.string.onboarding_quick_setup_headline),
+            body = stringResource(R.string.onboarding_quick_setup_body),
+            statusAnnouncement = uiState.statusAnnouncement?.asString(),
+            statusTestTag = OnboardingTestTags.QUICK_SETUP_STATUS,
+            onBackClick = callbacks.onBackClick,
+            modifier = modifier,
+            bottomBar = {
+                QuickSetupBottomBar(
+                    hasUnsavedChanges = uiState.hasUnsavedQuickSetupChanges,
+                    onFinishClick = callbacks.onFinishClick,
+                    onSkipClick = callbacks.onSkipClick,
+                )
+            },
         ) {
-            QuickSetupToggleRow(
-                title = stringResource(R.string.onboarding_quick_setup_hide_notifications_title),
-                subtitle = stringResource(R.string.onboarding_quick_setup_hide_notifications_body),
-                checked = prefs.hideNotificationPreviews,
-                onCheckedChange = callbacks.onToggleHideNotificationPreviews,
-                testTag = OnboardingTestTags.QUICK_SETUP_HIDE_NOTIFICATIONS_SWITCH,
+            QuickSetupChoiceCard(
+                title = stringResource(R.string.onboarding_quick_setup_theme_title),
+                subtitle = stringResource(R.string.onboarding_quick_setup_theme_subtitle),
+                groupContentDescription = stringResource(R.string.onboarding_quick_setup_theme_group_cd),
+                options = ThemePreference.entries,
+                selectedOption = prefs.themePreference,
+                optionLabel = { it.localizedThemeLabel() },
+                optionTestTag = { OnboardingTestTags.quickSetupThemeOption(it) },
+                onSelectOption = callbacks.onSelectThemePreference,
+                cardTestTag = OnboardingTestTags.QUICK_SETUP_THEME_CARD,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            QuickSetupToggleRow(
-                title = stringResource(R.string.onboarding_quick_setup_flag_secure_title),
-                subtitle = stringResource(R.string.onboarding_quick_setup_flag_secure_body),
-                checked = prefs.wholeAppFlagSecureEnabled,
-                onCheckedChange = callbacks.onToggleWholeAppFlagSecure,
-                testTag = OnboardingTestTags.QUICK_SETUP_FLAG_SECURE_SWITCH,
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            QuickSetupToggleRow(
-                title = stringResource(R.string.onboarding_quick_setup_hide_passbook_balances_title),
-                subtitle = stringResource(R.string.onboarding_quick_setup_hide_passbook_balances_body),
-                checked = prefs.hidePassbookBalances,
-                onCheckedChange = callbacks.onToggleHidePassbookBalances,
-                testTag = OnboardingTestTags.QUICK_SETUP_HIDE_PASSBOOK_BALANCES_SWITCH,
-            )
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            QuickSetupChoiceCard(
+                title = stringResource(R.string.onboarding_quick_setup_default_tab_title),
+                subtitle = stringResource(R.string.onboarding_quick_setup_default_tab_subtitle),
+                groupContentDescription = stringResource(R.string.onboarding_quick_setup_default_tab_group_cd),
+                options = QUICK_SETUP_INBOX_TAB_OPTIONS,
+                selectedOption = prefs.defaultInboxTab,
+                optionLabel = { it.localizedLabel() },
+                optionTestTag = { OnboardingTestTags.quickSetupDefaultTabOption(it) },
+                onSelectOption = callbacks.onSelectDefaultInboxTab,
+                cardTestTag = OnboardingTestTags.QUICK_SETUP_DEFAULT_TAB_CARD,
+            )
+
+            QuickSetupChoiceCard(
+                title = stringResource(R.string.onboarding_quick_setup_otp_title),
+                subtitle = stringResource(R.string.onboarding_quick_setup_otp_subtitle),
+                groupContentDescription = stringResource(R.string.onboarding_quick_setup_otp_group_cd),
+                options = OtpRetentionWindow.entries,
+                selectedOption = prefs.otpRetentionWindow,
+                optionLabel = { it.localizedOtpRetentionLabel() },
+                optionTestTag = { OnboardingTestTags.quickSetupOtpRetentionOption(it) },
+                onSelectOption = callbacks.onSelectOtpRetentionWindow,
+                cardTestTag = OnboardingTestTags.QUICK_SETUP_OTP_RETENTION_CARD,
+            )
+
+            QuickSetupSectionCard(
+                title = stringResource(R.string.onboarding_quick_setup_privacy_title),
+                subtitle = stringResource(R.string.onboarding_quick_setup_privacy_subtitle),
+                modifier = Modifier.testTag(OnboardingTestTags.QUICK_SETUP_PRIVACY_CARD),
+            ) {
+                QuickSetupToggleRow(
+                    title = stringResource(R.string.onboarding_quick_setup_hide_notifications_title),
+                    subtitle = stringResource(R.string.onboarding_quick_setup_hide_notifications_body),
+                    checked = prefs.hideNotificationPreviews,
+                    onCheckedChange = callbacks.onToggleHideNotificationPreviews,
+                    testTag = OnboardingTestTags.QUICK_SETUP_HIDE_NOTIFICATIONS_SWITCH,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                QuickSetupToggleRow(
+                    title = stringResource(R.string.onboarding_quick_setup_flag_secure_title),
+                    subtitle = stringResource(R.string.onboarding_quick_setup_flag_secure_body),
+                    checked = prefs.wholeAppFlagSecureEnabled,
+                    onCheckedChange = callbacks.onToggleWholeAppFlagSecure,
+                    testTag = OnboardingTestTags.QUICK_SETUP_FLAG_SECURE_SWITCH,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                QuickSetupToggleRow(
+                    title = stringResource(R.string.onboarding_quick_setup_hide_passbook_balances_title),
+                    subtitle = stringResource(R.string.onboarding_quick_setup_hide_passbook_balances_body),
+                    checked = prefs.hidePassbookBalances,
+                    onCheckedChange = callbacks.onToggleHidePassbookBalances,
+                    testTag = OnboardingTestTags.QUICK_SETUP_HIDE_PASSBOOK_BALANCES_SWITCH,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
     }
 }
 
 @Composable
 private fun QuickSetupBottomBar(
+    hasUnsavedChanges: Boolean,
     onFinishClick: () -> Unit,
     onSkipClick: () -> Unit,
 ) {
+    val finishLabelRes =
+        if (hasUnsavedChanges) {
+            R.string.onboarding_quick_setup_save_and_finish_cta
+        } else {
+            R.string.onboarding_quick_setup_finish_cta
+        }
+    val skipLabelRes =
+        if (hasUnsavedChanges) {
+            R.string.onboarding_quick_setup_skip_without_saving_cta
+        } else {
+            R.string.onboarding_quick_setup_skip_cta
+        }
+
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(
             modifier =
@@ -186,7 +204,7 @@ private fun QuickSetupBottomBar(
                     ),
             ) {
                 Text(
-                    text = stringResource(R.string.onboarding_quick_setup_finish_cta),
+                    text = stringResource(finishLabelRes),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -201,7 +219,7 @@ private fun QuickSetupBottomBar(
                 shape = CircleShape,
             ) {
                 Text(
-                    text = stringResource(R.string.onboarding_quick_setup_skip_cta),
+                    text = stringResource(skipLabelRes),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )

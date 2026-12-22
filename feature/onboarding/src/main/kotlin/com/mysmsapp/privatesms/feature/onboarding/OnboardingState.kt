@@ -68,7 +68,11 @@ data class OnboardingUiState(
     val cloudBackupEnabled: Boolean = false,
     val includesContactsStep: Boolean = !isContactsGranted,
     val quickSetup: OnboardingQuickSetupPreferences = OnboardingQuickSetupPreferences(),
+    val quickSetupBaseline: OnboardingQuickSetupPreferences = quickSetup,
 ) {
+    val hasUnsavedQuickSetupChanges: Boolean
+        get() = quickSetup != quickSetupBaseline
+
     val hasContactsStep: Boolean
         get() = includesContactsStep || step == OnboardingStep.CONTACTS
 

@@ -116,7 +116,20 @@ class OnboardingViewModel private constructor(
         viewModelScope.launch {
             quickSetupPreferencesStore.preferences.collect { prefs ->
                 _uiState.update { current ->
-                    if (current.quickSetup == prefs) current else current.copy(quickSetup = prefs)
+                    if (current.hasUnsavedQuickSetupChanges) {
+                        if (current.quickSetupBaseline == prefs) {
+                            current
+                        } else {
+                            current.copy(quickSetupBaseline = prefs)
+                        }
+                    } else if (current.quickSetup == prefs && current.quickSetupBaseline == prefs) {
+                        current
+                    } else {
+                        current.copy(
+                            quickSetup = prefs,
+                            quickSetupBaseline = prefs,
+                        )
+                    }
                 }
             }
         }
@@ -420,10 +433,31 @@ class OnboardingViewModel private constructor(
     }
 
     fun onFinishQuickSetupClicked() {
-        completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
+        val snapshot = _uiState.value
+        val pendingPreferences = snapshot.quickSetup
+        val baselinePreferences = snapshot.quickSetupBaseline
+        completeOnboardingAndStartInboxSorting(
+            refreshContactTitles = shouldRefreshContactTitlesOnCompletion,
+            beforeComplete = {
+                persistQuickSetupChanges(
+                    baseline = baselinePreferences,
+                    updated = pendingPreferences,
+                )
+                _uiState.update { current ->
+                    current.copy(quickSetupBaseline = pendingPreferences)
+                }
+            },
+        )
     }
 
     fun onSkipQuickSetupClicked() {
+        _uiState.update { current ->
+            if (current.hasUnsavedQuickSetupChanges) {
+                current.copy(quickSetup = current.quickSetupBaseline)
+            } else {
+                current
+            }
+        }
         completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
     }
 
@@ -431,17 +465,11 @@ class OnboardingViewModel private constructor(
         _uiState.update { current ->
             current.copy(quickSetup = current.quickSetup.copy(themePreference = preference))
         }
-        viewModelScope.launch {
-            quickSetupPreferencesStore.setThemePreference(preference)
-        }
     }
 
     fun onSelectDefaultInboxTab(tab: InboxFilterTab) {
         _uiState.update { current ->
             current.copy(quickSetup = current.quickSetup.copy(defaultInboxTab = tab))
-        }
-        viewModelScope.launch {
-            quickSetupPreferencesStore.setDefaultInboxTab(tab)
         }
     }
 
@@ -449,17 +477,11 @@ class OnboardingViewModel private constructor(
         _uiState.update { current ->
             current.copy(quickSetup = current.quickSetup.copy(otpRetentionWindow = window))
         }
-        viewModelScope.launch {
-            quickSetupPreferencesStore.setOtpRetentionWindow(window)
-        }
     }
 
     fun onToggleHideNotificationPreviews(enabled: Boolean) {
         _uiState.update { current ->
             current.copy(quickSetup = current.quickSetup.copy(hideNotificationPreviews = enabled))
-        }
-        viewModelScope.launch {
-            quickSetupPreferencesStore.setHideNotificationPreviews(enabled)
         }
     }
 
@@ -467,17 +489,11 @@ class OnboardingViewModel private constructor(
         _uiState.update { current ->
             current.copy(quickSetup = current.quickSetup.copy(wholeAppFlagSecureEnabled = enabled))
         }
-        viewModelScope.launch {
-            quickSetupPreferencesStore.setWholeAppFlagSecureEnabled(enabled)
-        }
     }
 
     fun onToggleHidePassbookBalances(enabled: Boolean) {
         _uiState.update { current ->
             current.copy(quickSetup = current.quickSetup.copy(hidePassbookBalances = enabled))
-        }
-        viewModelScope.launch {
-            quickSetupPreferencesStore.setHidePassbookBalances(enabled)
         }
     }
 
@@ -530,12 +546,40 @@ class OnboardingViewModel private constructor(
         }
     }
 
-    private fun completeOnboardingAndStartInboxSorting(refreshContactTitles: Boolean = false) {
+    private suspend fun persistQuickSetupChanges(
+        baseline: OnboardingQuickSetupPreferences,
+        updated: OnboardingQuickSetupPreferences,
+    ) {
+        if (updated.themePreference != baseline.themePreference) {
+            quickSetupPreferencesStore.setThemePreference(updated.themePreference)
+        }
+        if (updated.defaultInboxTab != baseline.defaultInboxTab) {
+            quickSetupPreferencesStore.setDefaultInboxTab(updated.defaultInboxTab)
+        }
+        if (updated.otpRetentionWindow != baseline.otpRetentionWindow) {
+            quickSetupPreferencesStore.setOtpRetentionWindow(updated.otpRetentionWindow)
+        }
+        if (updated.hideNotificationPreviews != baseline.hideNotificationPreviews) {
+            quickSetupPreferencesStore.setHideNotificationPreviews(updated.hideNotificationPreviews)
+        }
+        if (updated.wholeAppFlagSecureEnabled != baseline.wholeAppFlagSecureEnabled) {
+            quickSetupPreferencesStore.setWholeAppFlagSecureEnabled(updated.wholeAppFlagSecureEnabled)
+        }
+        if (updated.hidePassbookBalances != baseline.hidePassbookBalances) {
+            quickSetupPreferencesStore.setHidePassbookBalances(updated.hidePassbookBalances)
+        }
+    }
+
+    private fun completeOnboardingAndStartInboxSorting(
+        refreshContactTitles: Boolean = false,
+        beforeComplete: (suspend () -> Unit)? = null,
+    ) {
         if (!smsRoleController.isSmsRoleHeld()) {
             onSmsRoleRequestResult()
             return
         }
         viewModelScope.launch {
+            beforeComplete?.invoke()
             onboardingStateStore.markOnboardingCompleted()
             backgroundInboxSorter.startInitialSortIfAuthorized()
             if (refreshContactTitles) {

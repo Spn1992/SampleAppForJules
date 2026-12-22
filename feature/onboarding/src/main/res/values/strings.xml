@@ -52,7 +52,9 @@
     <string name="onboarding_quick_setup_headline">Quick setup</string>
     <string name="onboarding_quick_setup_body">Pick your everyday defaults now, or skip and change them anytime in Settings. Everything stays 100% offline on your device.</string>
     <string name="onboarding_quick_setup_finish_cta">Finish setup</string>
+    <string name="onboarding_quick_setup_save_and_finish_cta">Save and finish</string>
     <string name="onboarding_quick_setup_skip_cta">Skip for now</string>
+    <string name="onboarding_quick_setup_skip_without_saving_cta">Skip without saving</string>
     <string name="onboarding_quick_setup_theme_title">Theme</string>
     <string name="onboarding_quick_setup_theme_subtitle">Changes preview live and apply across your inbox.</string>
     <string name="onboarding_quick_setup_theme_group_cd">Theme options</string>
