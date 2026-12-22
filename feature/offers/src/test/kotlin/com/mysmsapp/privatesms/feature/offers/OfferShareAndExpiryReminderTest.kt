@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.offers
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,6 +25,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +43,12 @@ class OfferShareAndExpiryReminderTest {
     val composeRule = createComposeRule()
 
     private val anchorNowMillis = 1_765_886_400_000L // 2026-12-16T12:00:00Z
+
+    @Before
+    fun setUp() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     @Test
     fun formatShareOfferText_includesMerchantDiscountCodeAndExpiry_withoutRawSmsMetadata() {

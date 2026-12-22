@@ -195,4 +195,8 @@
         <item quantity="one">Send delay extended to %1$d second.</item>
         <item quantity="other">Send delay extended to %1$d seconds.</item>
     </plurals>
+
+    <!-- NotificationPermissionGuard -->
+    <string name="notification_permission_blocked_default">Notifications are blocked in Android Settings. Allow notifications to receive alerts.</string>
+    <string name="notification_permission_open_settings">Open settings</string>
 </resources>
