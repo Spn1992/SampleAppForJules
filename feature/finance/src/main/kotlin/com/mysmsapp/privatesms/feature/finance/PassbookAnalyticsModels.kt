@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import java.time.YearMonth
@@ -484,6 +485,7 @@ object PassbookAnalyticsCalculator {
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         commitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+        cadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
     ): PassbookRecurringBillsSummary =
         PassbookRecurringCommitmentsEngine.computeSummary(
             summary = summary,
@@ -495,6 +497,7 @@ object PassbookAnalyticsCalculator {
             refundTotalsByDebitId = refundTotalsByDebitId,
             financialMonthStartDay = financialMonthStartDay,
             commitmentOverrides = commitmentOverrides,
+            cadenceHistory = cadenceHistory,
         )
 
     @Suppress("LongParameterList")

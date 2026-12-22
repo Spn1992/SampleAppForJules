@@ -38,6 +38,11 @@ interface PassbookRecurringCommitmentStore {
         remainingInstallments: Int?,
     )
 
+    fun setCadenceOverride(
+        merchantKey: String,
+        cadenceOverride: PassbookRecurringCadence?,
+    )
+
     fun upsertOverride(override: PassbookRecurringCommitmentOverride)
 
     fun updateCommitmentOverride(
@@ -52,6 +57,24 @@ interface PassbookRecurringCommitmentStore {
             existing.copy(
                 lifecycleState = lifecycleState,
                 remainingInstallments = remainingInstallments?.coerceAtLeast(0),
+            ),
+        )
+    }
+
+    fun updateCommitmentOverride(
+        merchantKey: String,
+        lifecycleState: PassbookCommitmentLifecycleState,
+        remainingInstallments: Int?,
+        cadenceOverride: PassbookRecurringCadence?,
+    ) {
+        val normalized = merchantKey.trim()
+        if (normalized.isEmpty()) return
+        val existing = overrides.value[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
+        upsertOverride(
+            existing.copy(
+                lifecycleState = lifecycleState,
+                remainingInstallments = remainingInstallments?.coerceAtLeast(0),
+                cadenceOverride = cadenceOverride,
             ),
         )
     }
@@ -87,6 +110,18 @@ class InMemoryPassbookRecurringCommitmentStore(
         _overrides.update { current ->
             val existing = current[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
             current + (normalized to existing.copy(remainingInstallments = sanitized))
+        }
+    }
+
+    override fun setCadenceOverride(
+        merchantKey: String,
+        cadenceOverride: PassbookRecurringCadence?,
+    ) {
+        val normalized = merchantKey.trim()
+        if (normalized.isEmpty()) return
+        _overrides.update { current ->
+            val existing = current[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
+            current + (normalized to existing.copy(cadenceOverride = cadenceOverride))
         }
     }
 
@@ -155,6 +190,16 @@ class RoomPassbookRecurringCommitmentStore(
         if (normalized.isEmpty()) return
         val existing = _overrides.value[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
         upsertOverride(existing.copy(remainingInstallments = remainingInstallments?.coerceAtLeast(0)))
+    }
+
+    override fun setCadenceOverride(
+        merchantKey: String,
+        cadenceOverride: PassbookRecurringCadence?,
+    ) {
+        val normalized = merchantKey.trim()
+        if (normalized.isEmpty()) return
+        val existing = _overrides.value[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
+        upsertOverride(existing.copy(cadenceOverride = cadenceOverride))
     }
 
     override fun upsertOverride(override: PassbookRecurringCommitmentOverride) {

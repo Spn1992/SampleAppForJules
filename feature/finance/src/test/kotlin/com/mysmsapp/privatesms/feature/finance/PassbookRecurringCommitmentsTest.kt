@@ -530,6 +530,7 @@ class PassbookRecurringCommitmentsTest {
             .performTextInput("12")
         composeRule
             .onNodeWithTag(PassbookRecurringSheetTestTags.SAVE_BUTTON)
+            .performScrollTo()
             .performClick()
 
         assertEquals(PassbookCommitmentLifecycleState.PAUSED, savedState)
