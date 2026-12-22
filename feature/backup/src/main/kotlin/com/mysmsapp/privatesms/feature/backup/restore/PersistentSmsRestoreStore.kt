@@ -27,8 +27,10 @@ import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
@@ -39,6 +41,7 @@ import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -52,6 +55,7 @@ import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
@@ -63,12 +67,14 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
@@ -86,6 +92,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
@@ -100,11 +107,27 @@ import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.InputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -125,6 +148,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val logger: PrivacySafeLogger
     private val scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>?
     private val dispatcherProvider: DispatcherProvider
+    private val attachmentCrypto: TinkStreamingAttachmentCrypto?
     private val addressNormalizer = SenderAddressNormalizer()
     private val mmsAndVaultHelper: PersistentMmsAndVaultRestoreHelper
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor>
@@ -170,6 +194,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.logger = logger
         this.scheduleCoordinatorProvider = scheduleCoordinatorProvider
         this.dispatcherProvider = dispatcherProvider
+        this.attachmentCrypto = attachmentCrypto
         this.externalPreferencesContributors = externalPreferencesContributors
         this.mmsAndVaultHelper =
             PersistentMmsAndVaultRestoreHelper(
@@ -774,22 +799,48 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePendingScheduledSmsBatch(
         records: List<PendingScheduledSmsBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
-    ): Int {
-        if (records.isEmpty()) return 0
+    ): Int =
+        restorePendingScheduledSmsBatch(
+            records = records,
+            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            blobTable = emptyMap(),
+            blobSource = null,
+        ).restoredCount
+
+    @Suppress("TooGenericExceptionCaught")
+    override suspend fun restorePendingScheduledSmsBatch(
+        records: List<PendingScheduledSmsBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): ScheduledSmsBatchRestoreResult {
+        if (records.isEmpty()) return ScheduledSmsBatchRestoreResult()
         return withRestoreIoContext {
             val dao = databaseProvider.get().scheduledMessageLedgerDao()
+            val nowMs = System.currentTimeMillis()
             var restoredCount = 0
+            var armedScheduledCount = 0
+            var attachmentsRestored = 0
+            var missingAttachments = 0
+            val warnings = mutableListOf<String>()
+
             for (record in records) {
-                val (messageEntity, partEntities) =
-                    toRestoredScheduledEntities(record, resolveThreadIdByNormalizedAddress) ?: continue
-                if (partEntities.isNotEmpty()) {
-                    dao.replaceScheduledMessageWithParts(messageEntity, partEntities)
-                } else {
-                    dao.upsertMessage(messageEntity)
-                }
+                val restored =
+                    restoreSinglePendingScheduledRecord(
+                        record = record,
+                        dao = dao,
+                        resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                        blobTable = blobTable,
+                        blobSource = blobSource,
+                        nowMs = nowMs,
+                    ) ?: continue
                 restoredCount++
+                if (restored.armed) armedScheduledCount++
+                attachmentsRestored += restored.attachmentsRestored
+                missingAttachments += restored.missingAttachments
+                restored.warning?.let { warnings.add(it) }
             }
-            if (restoredCount > 0) {
+            if (armedScheduledCount > 0) {
                 scheduleCoordinatorProvider?.get()?.let { coordinator ->
                     runCatching {
                         coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED)
@@ -798,21 +849,194 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     }
                 }
             }
-            restoredCount
+            ScheduledSmsBatchRestoreResult(
+                restoredCount = restoredCount,
+                attachmentsRestored = attachmentsRestored,
+                missingAttachments = missingAttachments,
+                warnings = warnings,
+            )
         }
+    }
+
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    private suspend fun restoreSinglePendingScheduledRecord(
+        record: PendingScheduledSmsBackupRecord,
+        dao: com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        nowMs: Long,
+    ): SingleScheduledRestoreOutcome? {
+        if (record.scheduleUuid.isBlank() || record.recipientAddress.isBlank()) return null
+        val expectedAttachmentCount =
+            if (record.isMms) {
+                maxOf(record.attachmentCount, record.attachments.size)
+            } else {
+                0
+            }
+        val attachmentOutcome =
+            if (expectedAttachmentCount > 0) {
+                restoreScheduledMmsAttachments(
+                    record = record,
+                    expectedCount = expectedAttachmentCount,
+                    blobTable = blobTable,
+                    blobSource = blobSource,
+                    nowMs = nowMs,
+                )
+            } else {
+                ScheduledMmsAttachmentsRestoreOutcome()
+            }
+        val isFailedDueToMissingAttachments = attachmentOutcome.missingCount > 0
+        val (messageEntity, partEntities) =
+            toRestoredScheduledEntities(
+                record = record,
+                resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                expectedAttachmentCount = expectedAttachmentCount,
+                failedMissingAttachments = isFailedDueToMissingAttachments,
+                nowMs = nowMs,
+            ) ?: return null
+        val stagedAttachments = if (isFailedDueToMissingAttachments) emptyList() else attachmentOutcome.entities
+        try {
+            dao.replaceScheduledMessageWithPartsAndAttachments(messageEntity, partEntities, stagedAttachments)
+        } catch (t: Throwable) {
+            deleteWrittenTinkAttachments(attachmentCrypto, stagedAttachments.map { it.relativeFilePath })
+            throw t
+        }
+        return SingleScheduledRestoreOutcome(
+            armed = !isFailedDueToMissingAttachments,
+            attachmentsRestored = stagedAttachments.size,
+            missingAttachments = attachmentOutcome.missingCount,
+            warning =
+                if (isFailedDueToMissingAttachments) {
+                    "Scheduled MMS ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
+                        "was restored in FAILED state because ${attachmentOutcome.missingCount} " +
+                        "attachment blob(s) were unavailable."
+                } else {
+                    null
+                },
+        )
+    }
+
+    private suspend fun restoreScheduledMmsAttachments(
+        record: PendingScheduledSmsBackupRecord,
+        expectedCount: Int,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        nowMs: Long,
+    ): ScheduledMmsAttachmentsRestoreOutcome {
+        val crypto = attachmentCrypto
+        val ordered = record.attachments.sortedBy { it.sortOrder }
+        val canonicalScheduleUuid = record.scheduleUuid.trim().lowercase(Locale.ROOT)
+        val restored = ArrayList<ScheduledMessageAttachmentEntity>(ordered.size)
+        var missingCount = (expectedCount - ordered.size).coerceAtLeast(0)
+
+        for (att in ordered) {
+            val entity =
+                try {
+                    restoreSingleScheduledMmsAttachment(
+                        scheduleUuid = record.scheduleUuid,
+                        canonicalScheduleUuid = canonicalScheduleUuid,
+                        att = att,
+                        blobTable = blobTable,
+                        blobSource = blobSource,
+                        crypto = crypto,
+                        nowMs = nowMs,
+                    )
+                } catch (ce: CancellationException) {
+                    deleteWrittenTinkAttachments(crypto, restored.map { it.relativeFilePath })
+                    throw ce
+                }
+            if (entity == null) {
+                missingCount++
+            } else {
+                restored += entity
+            }
+        }
+        if (missingCount > 0) {
+            deleteWrittenTinkAttachments(crypto, restored.map { it.relativeFilePath })
+            return ScheduledMmsAttachmentsRestoreOutcome(entities = emptyList(), missingCount = missingCount)
+        }
+        return ScheduledMmsAttachmentsRestoreOutcome(entities = restored, missingCount = 0)
+    }
+
+    @Suppress("TooGenericExceptionCaught", "LongParameterList", "ReturnCount")
+    private suspend fun restoreSingleScheduledMmsAttachment(
+        scheduleUuid: String,
+        canonicalScheduleUuid: String,
+        att: PendingScheduledMmsAttachmentBackupRecord,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        crypto: TinkStreamingAttachmentCrypto?,
+        nowMs: Long,
+    ): ScheduledMessageAttachmentEntity? {
+        if (blobSource == null || crypto == null) return null
+        val sha =
+            att.blobSha256
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { it.length == SHA256_HEX_LEN }
+                ?: return null
+        val blobRef = blobTable[sha] ?: return null
+        if (!blobSource.blobExistsSuspend(sha)) return null
+
+        val attachmentUuid = UUID.randomUUID().toString().lowercase(Locale.ROOT)
+        val aad = "$SCHEDULED_MMS_AAD_PREFIX$canonicalScheduleUuid:$attachmentUuid"
+        val encrypted =
+            try {
+                streamSidecarBlobToScheduledMmsAttachment(
+                    blobSource = blobSource,
+                    blobRef = blobRef,
+                    blobSha256 = sha,
+                    attachmentCrypto = crypto,
+                    associatedData = aad,
+                    attachmentFileStem = "$SCHEDULED_MMS_FILE_STEM_PREFIX$attachmentUuid",
+                    ioDispatcher = dispatcherProvider.io,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return null
+            }
+        return ScheduledMessageAttachmentEntity(
+            attachmentUuid = attachmentUuid,
+            scheduleUuid = scheduleUuid,
+            sortOrder = att.sortOrder,
+            contentType = att.contentType,
+            displayName = att.displayName.takeIf { it.isNotBlank() } ?: DEFAULT_SCHEDULED_ATTACHMENT_NAME,
+            relativeFilePath = encrypted.relativeFilePath,
+            plaintextSha256 = encrypted.plaintextSha256,
+            ciphertextSha256 = encrypted.ciphertextSha256,
+            plaintextByteSize = encrypted.plaintextByteSize,
+            associatedData = encrypted.associatedData,
+            createdAtEpochMillis = nowMs,
+        )
     }
 
     private fun toRestoredScheduledEntities(
         record: PendingScheduledSmsBackupRecord,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
+        expectedAttachmentCount: Int = 0,
+        failedMissingAttachments: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
     ): Pair<ScheduledMessageEntity, List<ScheduledMessagePartEntity>>? {
         if (record.scheduleUuid.isBlank() || record.recipientAddress.isBlank()) return null
+        val groupRecipients = record.groupRecipients.map { it.trim() }.filter { it.isNotEmpty() }
         val normalizedAddr =
-            record.normalizedRecipientAddress?.trim()?.takeIf { it.isNotEmpty() }
-                ?: addressNormalizer.normalize(record.recipientAddress).takeIf { it.isNotEmpty() }
+            if (groupRecipients.size > 1) {
+                canonicalMmsThreadAddressKey(groupRecipients, addressNormalizer)
+            } else {
+                record.normalizedRecipientAddress?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: addressNormalizer.normalize(record.recipientAddress).takeIf { it.isNotEmpty() }
+            }
         val remappedConversationId =
             normalizedAddr?.let { resolveThreadIdByNormalizedAddress(it) }?.takeIf { it > 0L }
                 ?: record.conversationId
+        val targetState =
+            if (failedMissingAttachments) {
+                ScheduledMessageState.FAILED.name
+            } else {
+                ScheduledMessageState.SCHEDULED.name
+            }
         val messageEntity =
             ScheduledMessageEntity(
                 scheduleUuid = record.scheduleUuid,
@@ -824,33 +1048,69 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 simLabel = record.simLabel,
                 scheduledForEpochMillis = record.scheduledForEpochMillis,
                 exactAlarmGranted = record.exactAlarmGranted,
-                state = ScheduledMessageState.SCHEDULED.name,
+                state = targetState,
                 attemptCount = 0,
                 providerMessageUri = null,
                 createdAtEpochMillis = record.createdAtEpochMillis,
-                updatedAtEpochMillis = record.updatedAtEpochMillis,
+                updatedAtEpochMillis = if (failedMissingAttachments) nowMs else record.updatedAtEpochMillis,
                 recurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(record.recurrenceRule),
+                isMms = record.isMms,
+                mmsSubject = if (record.isMms) record.mmsSubject else null,
+                groupRecipientsJson = if (record.isMms) ScheduledMessageRecipientsCodec.encode(groupRecipients) else null,
+                attachmentCount = if (record.isMms) expectedAttachmentCount else 0,
             )
-        val partEntities =
-            record.parts.map { part ->
+        val partEntities = buildRestoredScheduledParts(record, failedMissingAttachments, nowMs)
+        return messageEntity to partEntities
+    }
+
+    private fun buildRestoredScheduledParts(
+        record: PendingScheduledSmsBackupRecord,
+        failedMissingAttachments: Boolean,
+        nowMs: Long,
+    ): List<ScheduledMessagePartEntity> {
+        if (record.parts.isEmpty() && failedMissingAttachments) {
+            return listOf(
                 ScheduledMessagePartEntity(
                     scheduleUuid = record.scheduleUuid,
-                    partIndex = part.partIndex,
-                    totalParts = part.totalParts,
-                    charStartOffset = part.charStartOffset,
-                    charEndOffset = part.charEndOffset,
-                    state = part.state,
-                    requestCode = part.requestCode,
+                    partIndex = 0,
+                    totalParts = 1,
+                    charStartOffset = 0,
+                    charEndOffset = record.bodyText.length,
+                    state = ScheduledMessagePartState.FAILED.name,
+                    requestCode = 0,
                     attemptCount = 0,
                     dispatchedAtEpochMillis = null,
-                    completedAtEpochMillis = null,
+                    completedAtEpochMillis = nowMs,
                     radioResultCode = null,
-                    failureReason = null,
-                    createdAtEpochMillis = part.createdAtEpochMillis,
-                    updatedAtEpochMillis = part.updatedAtEpochMillis,
-                )
-            }
-        return messageEntity to partEntities
+                    failureReason = ScheduledSmsRadioDispatcher.FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE,
+                    createdAtEpochMillis = record.createdAtEpochMillis,
+                    updatedAtEpochMillis = nowMs,
+                ),
+            )
+        }
+        return record.parts.map { part ->
+            ScheduledMessagePartEntity(
+                scheduleUuid = record.scheduleUuid,
+                partIndex = part.partIndex,
+                totalParts = part.totalParts,
+                charStartOffset = part.charStartOffset,
+                charEndOffset = part.charEndOffset,
+                state = if (failedMissingAttachments) ScheduledMessagePartState.FAILED.name else part.state,
+                requestCode = part.requestCode,
+                attemptCount = 0,
+                dispatchedAtEpochMillis = null,
+                completedAtEpochMillis = if (failedMissingAttachments) nowMs else null,
+                radioResultCode = null,
+                failureReason =
+                    if (failedMissingAttachments) {
+                        ScheduledSmsRadioDispatcher.FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE
+                    } else {
+                        null
+                    },
+                createdAtEpochMillis = part.createdAtEpochMillis,
+                updatedAtEpochMillis = if (failedMissingAttachments) nowMs else part.updatedAtEpochMillis,
+            )
+        }
     }
 
     private fun remapThreadTriageKey(
@@ -2597,6 +2857,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         private const val AUDIT_LOOKUP_CHUNK_SIZE = 500
         private const val THREAD_KEY_PREFIX = "thread:"
         private const val MAX_GROUP_NAME_LENGTH = 64
+        private const val SHA256_HEX_LEN = 64
+        private const val SCHEDULE_WARNING_UUID_PREFIX_LEN = 8
+        private const val SCHEDULED_MMS_AAD_PREFIX = "privatesms:scheduled-mms:"
+        private const val SCHEDULED_MMS_FILE_STEM_PREFIX = "sched_"
+        private const val DEFAULT_SCHEDULED_ATTACHMENT_NAME = "attachment"
 
         private val EMPTY_CHECK_PROJECTION = arrayOf(Telephony.Sms._ID)
         private val THREAD_ADDRESS_PROJECTION = arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS)
@@ -2612,5 +2877,171 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 Telephony.Sms.DATE_SENT,
                 Telephony.Sms.TYPE,
             )
+    }
+}
+
+private data class SingleScheduledRestoreOutcome(
+    val armed: Boolean,
+    val attachmentsRestored: Int = 0,
+    val missingAttachments: Int = 0,
+    val warning: String? = null,
+)
+
+private data class ScheduledMmsAttachmentsRestoreOutcome(
+    val entities: List<ScheduledMessageAttachmentEntity> = emptyList(),
+    val missingCount: Int = 0,
+)
+
+private const val SCHEDULED_PIPE_BUFFER_BYTES = 64 * 1024
+private const val SCHEDULED_PIPE_BRIDGE_PARALLELISM = 2
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun resolveScheduledPipeBridgeDispatcher(ioDispatcher: CoroutineDispatcher): CoroutineDispatcher {
+    val base =
+        if (ioDispatcher.javaClass.name.startsWith("kotlinx.coroutines.test.")) {
+            Dispatchers.IO
+        } else {
+            ioDispatcher
+        }
+    return base.limitedParallelism(SCHEDULED_PIPE_BRIDGE_PARALLELISM)
+}
+
+@Suppress("TooGenericExceptionCaught", "LongParameterList")
+private fun kotlinx.coroutines.CoroutineScope.launchScheduledSidecarDecryptProducer(
+    bridgeDispatcher: CoroutineDispatcher,
+    blobSource: SidecarBlobSource,
+    blobRef: SidecarBlobReference,
+    blobSha256: String,
+    originUuid: UUID,
+    pipedOut: PipedOutputStream,
+    activeEncryptedIn: AtomicReference<InputStream?>,
+    producerError: AtomicReference<Throwable?>,
+) = launch(bridgeDispatcher) {
+    try {
+        blobSource.openBlobInputStreamSuspend(blobSha256).use { encryptedIn ->
+            activeEncryptedIn.set(encryptedIn)
+            if (!isActive) {
+                runCatching { activeEncryptedIn.getAndSet(null)?.close() }
+                throw CancellationException("Scheduled MMS sidecar decrypt producer cancelled")
+            }
+            try {
+                SidecarBlobCipher.decryptBlob(
+                    ciphertextInput = encryptedIn,
+                    plaintextOutput = pipedOut,
+                    keyBase64 = blobRef.keyBase64,
+                    expectedSha256Hex = blobSha256,
+                    originBackupId = originUuid,
+                )
+            } finally {
+                activeEncryptedIn.compareAndSet(encryptedIn, null)
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (t: Throwable) {
+        producerError.set(t)
+    } finally {
+        runCatching { pipedOut.close() }
+    }
+}
+
+@Suppress("TooGenericExceptionCaught", "LongParameterList", "LongMethod")
+private suspend fun streamSidecarBlobToScheduledMmsAttachment(
+    blobSource: SidecarBlobSource,
+    blobRef: SidecarBlobReference,
+    blobSha256: String,
+    attachmentCrypto: TinkStreamingAttachmentCrypto,
+    associatedData: String,
+    attachmentFileStem: String,
+    ioDispatcher: CoroutineDispatcher,
+): EncryptedAttachmentMetadata {
+    val originUuid = UUID.fromString(blobRef.originBackupId)
+    val bridgeDispatcher = resolveScheduledPipeBridgeDispatcher(ioDispatcher)
+    val pipedOut = PipedOutputStream()
+    val pipedIn = PipedInputStream(pipedOut, SCHEDULED_PIPE_BUFFER_BYTES)
+    val producerError = AtomicReference<Throwable?>(null)
+    val activeEncryptedIn = AtomicReference<InputStream?>(null)
+    var metadata: EncryptedAttachmentMetadata? = null
+
+    return coroutineScope {
+        val cancelWatcher =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    runCatching { activeEncryptedIn.getAndSet(null)?.close() }
+                    runCatching { pipedIn.close() }
+                    runCatching { pipedOut.close() }
+                }
+            }
+        val producerJob =
+            launchScheduledSidecarDecryptProducer(
+                bridgeDispatcher = bridgeDispatcher,
+                blobSource = blobSource,
+                blobRef = blobRef,
+                blobSha256 = blobSha256,
+                originUuid = originUuid,
+                pipedOut = pipedOut,
+                activeEncryptedIn = activeEncryptedIn,
+                producerError = producerError,
+            )
+        try {
+            try {
+                withContext(bridgeDispatcher) {
+                    try {
+                        metadata =
+                            attachmentCrypto.encryptAndVerifyAttachment(
+                                plaintextSource = pipedIn,
+                                associatedData = associatedData,
+                                attachmentFileStem = attachmentFileStem,
+                                subdirectory = TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME,
+                            )
+                    } finally {
+                        runCatching { pipedIn.close() }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val upstreamBeforeClose = producerError.get()
+                runCatching { activeEncryptedIn.getAndSet(null)?.close() }
+                runCatching { pipedIn.close() }
+                runCatching { pipedOut.close() }
+                producerJob.cancel()
+                withContext(NonCancellable) {
+                    producerJob.join()
+                    metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
+                }
+                if (!coroutineContext.isActive) {
+                    coroutineContext.ensureActive()
+                }
+                val upstream = upstreamBeforeClose ?: producerError.get()
+                if (upstream != null) {
+                    upstream.addSuppressed(t)
+                    throw IOException("Failed to decrypt sidecar blob during scheduled MMS restore", upstream)
+                }
+                throw t
+            }
+            currentCoroutineContext().ensureActive()
+            producerJob.join()
+            val upstream = producerError.get()
+            if (upstream != null) {
+                metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
+                throw IOException("Sidecar blob integrity verification failed during scheduled MMS restore", upstream)
+            }
+            requireNotNull(metadata)
+        } catch (e: CancellationException) {
+            runCatching { activeEncryptedIn.getAndSet(null)?.close() }
+            runCatching { pipedIn.close() }
+            runCatching { pipedOut.close() }
+            producerJob.cancel()
+            withContext(NonCancellable) {
+                producerJob.join()
+                metadata?.let { runCatching { attachmentCrypto.deleteCiphertextAttachment(it.relativeFilePath) } }
+            }
+            throw e
+        } finally {
+            cancelWatcher.cancel()
+        }
     }
 }

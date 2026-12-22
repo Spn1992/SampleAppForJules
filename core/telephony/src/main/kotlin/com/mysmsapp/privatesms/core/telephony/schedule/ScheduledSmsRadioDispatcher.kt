@@ -1583,6 +1583,29 @@ class ScheduledSmsRadioDispatcher(
         }
         val decryptedAttachments =
             if (current.orderedAttachments.isEmpty()) {
+                if (current.message.attachmentCount > 0) {
+                    claimedParts.forEach { part ->
+                        dao.updatePartRadioOutcome(
+                            scheduleUuid = canonicalUuid,
+                            partIndex = part.partIndex,
+                            state = ScheduledMessagePartState.FAILED.name,
+                            completedAtEpochMillis = nowEpochMillis,
+                            radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                            failureReason = FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE,
+                        )
+                    }
+                    dao.updateMessageState(
+                        scheduleUuid = canonicalUuid,
+                        state = ScheduledMessageState.FAILED.name,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                    notificationHelper.postScheduledSmsOutcomeAlert(
+                        scheduleUuid = canonicalUuid,
+                        succeeded = false,
+                        summaryText = context.getString(R.string.telephony_scheduled_mms_failed_summary),
+                    )
+                    return false
+                }
                 emptyList()
             } else {
                 val store = scheduledMmsAttachmentStore
