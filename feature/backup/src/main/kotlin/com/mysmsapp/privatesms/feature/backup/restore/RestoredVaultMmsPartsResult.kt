@@ -235,6 +235,7 @@ internal suspend fun buildProviderMmsEnvelopeForRestore(
     blobTable: Map<String, SidecarBlobReference>,
     blobSource: SidecarBlobSource?,
     warnings: MutableList<String>,
+    plaintextAttachmentSource: PlaintextAttachmentSource? = null,
 ): Pair<MmsEnvelope, Int> {
     val dateSeconds = EpochMillis(record.timestampEpochMs).toMmsProviderSeconds()
     val addresses =
@@ -253,7 +254,15 @@ internal suspend fun buildProviderMmsEnvelopeForRestore(
     var missingAttachments = 0
     val parts =
         record.parts.mapIndexed { idx, part ->
-            val (entry, isMissing) = buildProviderMmsPartEntry(idx, part, blobTable, blobSource, warnings)
+            val (entry, isMissing) =
+                buildProviderMmsPartEntry(
+                    idx = idx,
+                    part = part,
+                    blobTable = blobTable,
+                    blobSource = blobSource,
+                    plaintextAttachmentSource = plaintextAttachmentSource,
+                    warnings = warnings,
+                )
             if (isMissing) missingAttachments++
             entry
         }
@@ -280,11 +289,13 @@ internal suspend fun buildProviderMmsEnvelopeForRestore(
     return envelope to missingAttachments
 }
 
+@Suppress("LongParameterList")
 private suspend fun buildProviderMmsPartEntry(
     idx: Int,
     part: MmsPartRecord,
     blobTable: Map<String, SidecarBlobReference>,
     blobSource: SidecarBlobSource?,
+    plaintextAttachmentSource: PlaintextAttachmentSource?,
     warnings: MutableList<String>,
 ): Pair<MmsPartEntry, Boolean> {
     val sha =
@@ -302,8 +313,9 @@ private suspend fun buildProviderMmsPartEntry(
         ) to false
     }
     val blobRef = blobTable[sha]
-    val available = blobRef != null && blobSource != null && blobSource.blobExistsSuspend(sha)
-    if (available) {
+    val encryptedAvailable = blobRef != null && blobSource != null && blobSource.blobExistsSuspend(sha)
+    val plaintextAvailable = !encryptedAvailable && plaintextAttachmentSource?.attachmentExists(sha) == true
+    if (encryptedAvailable || plaintextAvailable) {
         return MmsPartEntry(
             seqOrder = idx,
             seq = idx,

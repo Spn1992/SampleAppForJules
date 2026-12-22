@@ -500,6 +500,12 @@ fun BackupSettingsRoute(
             }
         }
 
+    val launchXmlImportPicker = {
+        if (viewModel.onRequestXmlImport()) {
+            openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+        }
+    }
+
     val createPlaintextExportLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("*/*"),
@@ -666,9 +672,7 @@ fun BackupSettingsRoute(
                 viewModel.onDismissDeleteAllDriveBackups()
                 launchBackupAuth(PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS)
             },
-            onClickImportXml = {
-                openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
-            },
+            onClickImportXml = launchXmlImportPicker,
             onClickExportPlaintext = { launchBackupAuth(PendingBackupAuthAction.EXPORT_PLAINTEXT) },
             canExportRealVault = canExportRealVault,
             showVaultPlaintextExportOption = showVaultPlaintextExportOption,
@@ -782,7 +786,7 @@ fun BackupSettingsRoute(
                         launchBackupAuth(PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE)
                     }
                     BackupRetryOperation.XmlImport ->
-                        openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+                        launchXmlImportPicker()
                     BackupRetryOperation.VerifyLatestBackup ->
                         viewModel.onVerifyLatestBackup()
                 }
@@ -1074,9 +1078,10 @@ fun BackupSettingsScreen(
 
                 if (state.statusMessage != null) {
                     val isErrorStatus = isBackupStatusError(state)
+                    val isWarningStatus = !isErrorStatus && state.statusKind == BackupStatusKind.WARNING
                     val canRetryOperation = isErrorStatus && canRetryFailedBackupOperation(state)
                     val dismissTextColor =
-                        if (isErrorStatus) {
+                        if (isErrorStatus || isWarningStatus) {
                             MaterialTheme.colorScheme.onErrorContainer
                         } else {
                             MaterialTheme.colorScheme.onSecondaryContainer
@@ -1084,12 +1089,12 @@ fun BackupSettingsScreen(
                     AccessibleStatusBanner(
                         message = state.statusMessage,
                         severity =
-                            if (isErrorStatus) {
-                                AccessibleStatusBannerSeverity.Error
-                            } else {
-                                AccessibleStatusBannerSeverity.Info
+                            when {
+                                isErrorStatus -> AccessibleStatusBannerSeverity.Error
+                                isWarningStatus -> AccessibleStatusBannerSeverity.Warning
+                                else -> AccessibleStatusBannerSeverity.Info
                             },
-                        leadingIcon = if (isErrorStatus) Icons.Filled.Warning else null,
+                        leadingIcon = if (isErrorStatus || isWarningStatus) Icons.Filled.Warning else null,
                         modifier =
                             Modifier
                                 .padding(horizontal = 4.dp)

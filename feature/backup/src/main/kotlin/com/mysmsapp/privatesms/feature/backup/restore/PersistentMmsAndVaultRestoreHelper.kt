@@ -68,6 +68,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
         record: MmsMessageRecord,
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
+        plaintextAttachmentSource: PlaintextAttachmentSource? = null,
     ): MmsRestoreRecordResult {
         val gateway = providerGateway ?: return MmsRestoreRecordResult()
         if (!smsRoleController.isSmsRoleHeld()) {
@@ -80,15 +81,28 @@ internal class PersistentMmsAndVaultRestoreHelper(
             return MmsRestoreRecordResult(inserted = false, duplicateSkipped = true)
         }
 
+        val sources =
+            MmsAttachmentSources(
+                blobTable = blobTable,
+                blobSource = blobSource,
+                plaintextAttachmentSource = plaintextAttachmentSource,
+            )
         val warnings = mutableListOf<String>()
-        val (envelope, missingAttachments) = buildProviderMmsEnvelopeForRestore(record, blobTable, blobSource, warnings)
+        val (envelope, missingAttachments) =
+            buildProviderMmsEnvelopeForRestore(
+                record = record,
+                blobTable = blobTable,
+                blobSource = blobSource,
+                warnings = warnings,
+                plaintextAttachmentSource = plaintextAttachmentSource,
+            )
         val preOpenedStreams = HashMap<Int, java.io.InputStream>()
         var attachmentsRestored = 0
         val inserted =
             try {
                 preOpenAttachmentStreams(envelope, blobTable, blobSource, preOpenedStreams)
                 gateway.insertMms(envelope) { partEntry, outputStream ->
-                    if (decryptMmsAttachmentPart(partEntry, outputStream, blobTable, blobSource, preOpenedStreams)) {
+                    if (writeMmsAttachmentPart(partEntry, outputStream, sources, preOpenedStreams)) {
                         attachmentsRestored++
                     }
                 }
@@ -120,30 +134,46 @@ internal class PersistentMmsAndVaultRestoreHelper(
         }
     }
 
-    private fun decryptMmsAttachmentPart(
+    private fun writeMmsAttachmentPart(
         partEntry: com.mysmsapp.privatesms.core.model.MmsPartEntry,
         outputStream: java.io.OutputStream,
-        blobTable: Map<String, SidecarBlobReference>,
-        blobSource: SidecarBlobSource?,
+        sources: MmsAttachmentSources,
         preOpenedStreams: MutableMap<Int, java.io.InputStream>,
     ): Boolean {
         val sha = partEntry.encryptedAttachment?.plaintextSha256 ?: return false
-        val blobRef = blobTable[sha] ?: return false
-        val encryptedIn =
-            preOpenedStreams.remove(partEntry.seqOrder)
-                ?: blobSource?.openBlobInputStream(sha)
-                ?: return false
-        encryptedIn.use { stream ->
-            SidecarBlobCipher.decryptBlob(
-                ciphertextInput = stream,
-                plaintextOutput = outputStream,
-                keyBase64 = blobRef.keyBase64,
-                expectedSha256Hex = sha,
-                originBackupId = UUID.fromString(blobRef.originBackupId),
-            )
+        val blobRef = sources.blobTable[sha]
+        if (blobRef != null) {
+            val encryptedIn =
+                preOpenedStreams.remove(partEntry.seqOrder)
+                    ?: sources.blobSource?.openBlobInputStream(sha)
+            if (encryptedIn != null) {
+                encryptedIn.use { stream ->
+                    SidecarBlobCipher.decryptBlob(
+                        ciphertextInput = stream,
+                        plaintextOutput = outputStream,
+                        keyBase64 = blobRef.keyBase64,
+                        expectedSha256Hex = sha,
+                        originBackupId = UUID.fromString(blobRef.originBackupId),
+                    )
+                }
+                return true
+            }
         }
-        return true
+        val plaintextSource = sources.plaintextAttachmentSource
+        if (plaintextSource != null && plaintextSource.attachmentExists(sha)) {
+            plaintextSource.openAttachmentInputStream(sha).use { stream ->
+                stream.copyTo(outputStream, bufferSize = ATTACHMENT_COPY_BUFFER_BYTES)
+            }
+            return true
+        }
+        return false
     }
+
+    private data class MmsAttachmentSources(
+        val blobTable: Map<String, SidecarBlobReference>,
+        val blobSource: SidecarBlobSource?,
+        val plaintextAttachmentSource: PlaintextAttachmentSource?,
+    )
 
     suspend fun restoreVaultTrashSms(record: VaultTrashSmsRecord): VaultTrashRestoreItemResult {
         val state = parseHiddenStorageState(record.storageState) ?: return VaultTrashRestoreItemResult()
@@ -518,6 +548,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
 
     companion object {
         private const val PAGE_SIZE = 200
+        private const val ATTACHMENT_COPY_BUFFER_BYTES = 8 * 1024
     }
 }
 

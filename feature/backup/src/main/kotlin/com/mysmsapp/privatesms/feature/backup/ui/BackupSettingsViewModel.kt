@@ -27,8 +27,10 @@ import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextMessageExporter
+import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
+import com.mysmsapp.privatesms.feature.backup.restore.XmlImportOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
@@ -1030,6 +1032,26 @@ class BackupSettingsViewModel
             }
         }
 
+        fun onRequestXmlImport(): Boolean {
+            if (_uiState.value.isImportingXml) return false
+            if (!restoreManager.canWriteSmsToDevice()) {
+                _uiState.update {
+                    it.copy(
+                        xmlImportProgressLabel = null,
+                        statusMessage =
+                            resources.resolveString(
+                                R.string.backup_xml_import_role_required,
+                                XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+                            ),
+                        statusKind = BackupStatusKind.ERROR,
+                        failedOperation = BackupRetryOperation.XmlImport,
+                    )
+                }
+                return false
+            }
+            return true
+        }
+
         fun onImportXmlStream(
             openInputStream: () -> InputStream?,
             overwriteExisting: Boolean = false,
@@ -1050,23 +1072,7 @@ class BackupSettingsViewModel
             }
             viewModelScope.launch {
                 try {
-                    val report = runXmlImport(openInputStream, overwriteExisting)
-                    val summary =
-                        BackupStatusMessageFormatter.xmlImportComplete(
-                            importedSms = report.importedSms,
-                            importedMms = report.importedMms,
-                            skippedDuplicates = report.skippedDuplicates,
-                            resources = resources,
-                        )
-                    _uiState.update {
-                        it.copy(
-                            isImportingXml = false,
-                            xmlImportProgressLabel = summary,
-                            statusMessage = summary,
-                            statusKind = BackupStatusKind.SUCCESS,
-                            failedOperation = null,
-                        )
-                    }
+                    applyXmlImportOutcome(runXmlImport(openInputStream, overwriteExisting))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1090,49 +1096,90 @@ class BackupSettingsViewModel
             }
         }
 
+        private fun applyXmlImportOutcome(outcome: XmlImportOutcome) {
+            when (outcome) {
+                is XmlImportOutcome.RoleRequired -> {
+                    val roleMessage =
+                        resources.resolveString(
+                            R.string.backup_xml_import_role_required,
+                            outcome.reason,
+                        )
+                    _uiState.update {
+                        it.copy(
+                            isImportingXml = false,
+                            xmlImportProgressLabel = null,
+                            statusMessage = roleMessage,
+                            statusKind = BackupStatusKind.ERROR,
+                            failedOperation = BackupRetryOperation.XmlImport,
+                        )
+                    }
+                }
+
+                is XmlImportOutcome.Completed -> {
+                    val report = outcome.report
+                    val summary = BackupStatusMessageFormatter.xmlImportComplete(report, resources)
+                    val kind = if (report.missingAttachments > 0) BackupStatusKind.WARNING else BackupStatusKind.SUCCESS
+                    _uiState.update {
+                        it.copy(
+                            isImportingXml = false,
+                            xmlImportProgressLabel = summary,
+                            statusMessage = summary,
+                            statusKind = kind,
+                            failedOperation = null,
+                        )
+                    }
+                }
+            }
+        }
+
         private suspend fun runXmlImport(
             openInputStream: () -> InputStream?,
             overwriteExisting: Boolean,
-        ) = withContext(effectiveIoDispatcher) {
-            val stream =
-                openInputStream()
-                    ?: throw IOException(
-                        resources.resolveString(
-                            R.string.backup_xml_open_file_error,
-                            "Could not open selected XML file",
-                        ),
+        ): XmlImportOutcome =
+            withContext(effectiveIoDispatcher) {
+                if (!restoreManager.canWriteSmsToDevice()) {
+                    return@withContext XmlImportOutcome.RoleRequired()
+                }
+                val stream =
+                    openInputStream()
+                        ?: throw IOException(
+                            resources.resolveString(
+                                R.string.backup_xml_open_file_error,
+                                "Could not open selected XML file",
+                            ),
+                        )
+                stream.use { input ->
+                    restoreManager.importSmsBackupRestoreXml(
+                        inputStream = input,
+                        overwriteExisting = overwriteExisting,
+                        stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
+                        onProgress = { progress ->
+                            val skippedText =
+                                resources?.getQuantityString(
+                                    R.plurals.backup_xml_import_duplicates_skipped,
+                                    progress.skippedDuplicates,
+                                    progress.skippedDuplicates,
+                                ) ?: "${progress.skippedDuplicates} " +
+                                    ChoiceFormat("0#duplicates|1#duplicate|2#duplicates").format(progress.skippedDuplicates)
+                            _uiState.update {
+                                it.copy(
+                                    xmlImportProgressLabel =
+                                        resources.resolveString(
+                                            R.string.backup_xml_import_progress,
+                                            "Processed ${progress.processedElements} · " +
+                                                "Imported ${progress.importedSms} SMS, ${progress.importedMms} MMS · " +
+                                                "Skipped $skippedText",
+                                            progress.processedElements,
+                                            progress.importedSms,
+                                            progress.importedMms,
+                                            skippedText,
+                                        ),
+                                )
+                            }
+                        },
                     )
-            stream.use { input ->
-                restoreManager.importSmsBackupRestoreXml(
-                    inputStream = input,
-                    overwriteExisting = overwriteExisting,
-                    onProgress = { progress ->
-                        val skippedText =
-                            resources?.getQuantityString(
-                                R.plurals.backup_xml_import_duplicates_skipped,
-                                progress.skippedDuplicates,
-                                progress.skippedDuplicates,
-                            ) ?: "${progress.skippedDuplicates} " +
-                                ChoiceFormat("0#duplicates|1#duplicate|2#duplicates").format(progress.skippedDuplicates)
-                        _uiState.update {
-                            it.copy(
-                                xmlImportProgressLabel =
-                                    resources.resolveString(
-                                        R.string.backup_xml_import_progress,
-                                        "Processed ${progress.processedElements} · " +
-                                            "Imported ${progress.importedSms} SMS, ${progress.importedMms} MMS · " +
-                                            "Skipped $skippedText",
-                                        progress.processedElements,
-                                        progress.importedSms,
-                                        progress.importedMms,
-                                        skippedText,
-                                    ),
-                            )
-                        }
-                    },
-                )
+                }
             }
-        }
 
         fun onPlaintextExportAuthenticated(financeVerified: Boolean = false) {
             val financeLocked =
@@ -2258,26 +2305,106 @@ private object BackupStatusMessageFormatter {
     }
 
     fun xmlImportComplete(
+        report: XmlImportReport,
+        resources: Resources?,
+    ): String {
+        val duplicatesText =
+            formatQuantity(resources, R.plurals.backup_xml_import_duplicates_skipped, report.skippedDuplicates, "duplicate", "duplicates")
+        val restoredText =
+            formatQuantity(
+                resources,
+                R.plurals.backup_xml_import_attachments_restored,
+                report.attachmentsRestored,
+                "attachment",
+                "attachments",
+            )
+        if (report.missingAttachments > 0) {
+            return xmlImportCompleteWithWarnings(report, resources, duplicatesText, restoredText)
+        }
+        return if (report.attachmentsRestored > 0) {
+            resources.resolveString(
+                R.string.backup_xml_import_complete_with_attachments,
+                "XML import complete: ${report.importedSms} SMS, ${report.importedMms} MMS, " +
+                    "and $restoredText imported, $duplicatesText skipped.",
+                report.importedSms,
+                report.importedMms,
+                restoredText,
+                duplicatesText,
+            )
+        } else {
+            resources.resolveString(
+                R.string.backup_xml_import_complete,
+                "XML import complete: ${report.importedSms} SMS and ${report.importedMms} MMS imported, $duplicatesText skipped.",
+                report.importedSms,
+                report.importedMms,
+                duplicatesText,
+            )
+        }
+    }
+
+    private fun xmlImportCompleteWithWarnings(
+        report: XmlImportReport,
+        resources: Resources?,
+        duplicatesText: String,
+        restoredText: String,
+    ): String {
+        val missingText =
+            formatQuantity(
+                resources,
+                R.plurals.backup_xml_import_attachments_missing,
+                report.missingAttachments,
+                "attachment could not be restored",
+                "attachments could not be restored",
+            )
+        return if (report.attachmentsRestored > 0) {
+            resources.resolveString(
+                R.string.backup_xml_import_complete_with_attachments_and_warnings,
+                "XML import complete with warnings: ${report.importedSms} SMS, ${report.importedMms} MMS, " +
+                    "and $restoredText imported; $missingText; $duplicatesText skipped.",
+                report.importedSms,
+                report.importedMms,
+                restoredText,
+                missingText,
+                duplicatesText,
+            )
+        } else {
+            resources.resolveString(
+                R.string.backup_xml_import_complete_with_warnings,
+                "XML import complete with warnings: ${report.importedSms} SMS and ${report.importedMms} MMS imported; " +
+                    "$missingText; $duplicatesText skipped.",
+                report.importedSms,
+                report.importedMms,
+                missingText,
+                duplicatesText,
+            )
+        }
+    }
+
+    private fun formatQuantity(
+        resources: Resources?,
+        pluralResId: Int,
+        count: Int,
+        singularFallback: String,
+        pluralFallback: String,
+    ): String =
+        resources?.getQuantityString(pluralResId, count, count)
+            ?: "$count ${ChoiceFormat("0#$pluralFallback|1#$singularFallback|2#$pluralFallback").format(count)}"
+
+    fun xmlImportComplete(
         importedSms: Int,
         importedMms: Int,
         skippedDuplicates: Int,
         resources: Resources?,
-    ): String {
-        val duplicatesText =
-            resources?.getQuantityString(
-                R.plurals.backup_xml_import_duplicates_skipped,
-                skippedDuplicates,
-                skippedDuplicates,
-            ) ?: "$skippedDuplicates " +
-                ChoiceFormat("0#duplicates|1#duplicate|2#duplicates").format(skippedDuplicates)
-        return resources.resolveString(
-            R.string.backup_xml_import_complete,
-            "XML import complete: $importedSms SMS and $importedMms MMS imported, $duplicatesText skipped.",
-            importedSms,
-            importedMms,
-            duplicatesText,
+    ): String =
+        xmlImportComplete(
+            report =
+                XmlImportReport(
+                    importedSms = importedSms,
+                    importedMms = importedMms,
+                    skippedDuplicates = skippedDuplicates,
+                ),
+            resources = resources,
         )
-    }
 }
 
 private fun validatePassphraseSaveRequest(

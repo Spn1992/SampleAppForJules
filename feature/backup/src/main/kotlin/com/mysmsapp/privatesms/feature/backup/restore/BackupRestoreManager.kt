@@ -100,6 +100,16 @@ interface SidecarBlobSource {
     suspend fun openBlobInputStreamSuspend(sha256Hex: String): InputStream = openBlobInputStream(sha256Hex)
 }
 
+/**
+ * Abstraction for resolving decoded plaintext MMS attachment streams keyed by lowercase SHA-256
+ * hex digest during XML import without `SidecarBlobCipher` encryption.
+ */
+interface PlaintextAttachmentSource {
+    fun attachmentExists(sha256Hex: String): Boolean
+
+    fun openAttachmentInputStream(sha256Hex: String): InputStream
+}
+
 class SafSidecarBlobSource(
     private val safStorage: SafBackupStorage,
     private val treeUri: String,
@@ -401,6 +411,7 @@ interface SmsRestoreStore {
         record: MmsMessageRecord,
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
+        plaintextAttachmentSource: PlaintextAttachmentSource? = null,
     ): MmsRestoreRecordResult = MmsRestoreRecordResult()
 
     suspend fun restoreVaultTrashSms(record: VaultTrashSmsRecord): VaultTrashRestoreItemResult = VaultTrashRestoreItemResult()
@@ -653,6 +664,22 @@ sealed interface RestoreOutcome {
     }
 }
 
+sealed interface XmlImportOutcome {
+    data class Completed(
+        val report: XmlImportReport,
+    ) : XmlImportOutcome
+
+    data class RoleRequired(
+        val reason: String = DEFAULT_ROLE_REQUIRED_MESSAGE,
+    ) : XmlImportOutcome
+
+    companion object {
+        const val DEFAULT_ROLE_REQUIRED_MESSAGE: String =
+            "Default SMS app role (ROLE_SMS) is required to import messages. " +
+                "Set MySMSApp as your default SMS app and retry."
+    }
+}
+
 object MessageDeduplicator {
     private val addressNormalizer = SenderAddressNormalizer()
     private val fingerprinter = RestoreFingerprinter(addressNormalizer)
@@ -753,23 +780,35 @@ class BackupRestoreManager(
     private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     private val simMetadataProvider: BackupSimMetadataProvider = BackupSimMetadataProvider { emptyList() },
 ) {
+    fun canWriteSmsToDevice(): Boolean = store.canWriteSmsToDevice()
+
     /**
      * Streams a standard *SMS Backup & Restore* `.xml` file (`<sms>` and `<mms>` elements) into
      * [store] with [RestoreFingerprinter] deduplication so existing messages are never duplicated
      * or overwritten unless [overwriteExisting] is explicitly true.
+     *
+     * Checks [SmsRestoreStore.canWriteSmsToDevice] before parsing and returns
+     * [XmlImportOutcome.RoleRequired] with zero writes when the Default SMS role is not held.
      */
     suspend fun importSmsBackupRestoreXml(
         inputStream: InputStream,
         overwriteExisting: Boolean = false,
+        stagingDirectory: File? = null,
         onProgress: ((XmlImportProgress) -> Unit)? = null,
-    ): XmlImportReport =
+    ): XmlImportOutcome =
         withContext(dispatcherProvider.io) {
-            SmsBackupRestoreXmlImporter().importStream(
-                inputStream = inputStream,
-                restoreStore = store,
-                overwriteExisting = overwriteExisting,
-                onProgress = onProgress,
-            )
+            if (!store.canWriteSmsToDevice()) {
+                logger.warn(event = "xml_import_blocked_not_default_role")
+                return@withContext XmlImportOutcome.RoleRequired()
+            }
+            val report =
+                SmsBackupRestoreXmlImporter(stagingDirectory = stagingDirectory).importStream(
+                    inputStream = inputStream,
+                    restoreStore = store,
+                    overwriteExisting = overwriteExisting,
+                    onProgress = onProgress,
+                )
+            XmlImportOutcome.Completed(report)
         }
 
     /**
