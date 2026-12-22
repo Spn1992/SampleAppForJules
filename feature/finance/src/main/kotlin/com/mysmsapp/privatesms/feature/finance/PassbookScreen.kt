@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -688,6 +689,13 @@ fun PassbookScreen(
             }
         }
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
+    val canShowFinanceIntrusionAudit = state.isFinanceLockEnabled && !state.isFinanceLocked
+    var showIntrusionLogSheet by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(canShowFinanceIntrusionAudit, intrusionAuditEntries.isEmpty()) {
+        if (!canShowFinanceIntrusionAudit || intrusionAuditEntries.isEmpty()) {
+            showIntrusionLogSheet = false
+        }
+    }
 
     Box(
         modifier =
@@ -834,6 +842,14 @@ fun PassbookScreen(
                 if (state.isFinanceLockEnabled) {
                     item(key = "finance_lock_banner") {
                         FinanceLockActiveBanner(
+                            intrusionAuditCount =
+                                if (canShowFinanceIntrusionAudit) intrusionAuditEntries.size else 0,
+                            onOpenIntrusionLog =
+                                if (canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
+                                    { showIntrusionLogSheet = true }
+                                } else {
+                                    null
+                                },
                             modifier =
                                 Modifier
                                     .padding(horizontal = 16.dp)
@@ -842,28 +858,18 @@ fun PassbookScreen(
                     }
                 }
 
-                val canShowFinanceIntrusionAudit = state.isFinanceLockEnabled && !state.isFinanceLocked
                 if (canShowFinanceIntrusionAudit && unacknowledgedIntrusionCount > 0) {
                     item(key = "finance_intrusion_alert_banner") {
                         FinanceIntrusionAlertBannerSection(
                             isAuthenticated = true,
                             unacknowledgedCount = unacknowledgedIntrusionCount,
                             onDismiss = onDismissIntrusionAlert,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 16.dp)
-                                    .padding(bottom = 12.dp),
-                        )
-                    }
-                }
-
-                if (canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
-                    item(key = "finance_intrusion_history_card") {
-                        FinanceIntrusionHistoryCardSection(
-                            isAuthenticated = true,
-                            entries = intrusionAuditEntries,
-                            onClearHistory = onClearIntrusionHistory,
-                            formatTimestamp = formatIntrusionTimestamp,
+                            onReviewLog =
+                                if (intrusionAuditEntries.isNotEmpty()) {
+                                    { showIntrusionLogSheet = true }
+                                } else {
+                                    null
+                                },
                             modifier =
                                 Modifier
                                     .padding(horizontal = 16.dp)
@@ -1521,6 +1527,15 @@ fun PassbookScreen(
             )
         }
 
+        if (showIntrusionLogSheet && canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
+            FinanceIntrusionHistorySheet(
+                entries = intrusionAuditEntries,
+                onClearHistory = onClearIntrusionHistory,
+                onDismiss = { showIntrusionLogSheet = false },
+                formatTimestamp = formatIntrusionTimestamp,
+            )
+        }
+
         val expensePendingDelete = pendingDeleteManualCashExpense
         if (expensePendingDelete != null && !state.isFinanceLocked) {
             ManualCashDeleteConfirmDialog(
@@ -1625,33 +1640,119 @@ private fun PassbookHeader(
 }
 
 @Composable
-private fun FinanceLockActiveBanner(modifier: Modifier = Modifier) {
+private fun FinanceLockActiveBanner(
+    modifier: Modifier = Modifier,
+    intrusionAuditCount: Int = 0,
+    onOpenIntrusionLog: (() -> Unit)? = null,
+) {
+    val hasLogTrigger = intrusionAuditCount > 0 && onOpenIntrusionLog != null
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
         modifier =
             modifier
                 .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
+                .semantics(mergeDescendants = !hasLogTrigger) {
                     liveRegion = LiveRegionMode.Polite
                 }.testTag("finance_lock_active_banner"),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Fingerprint,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = stringResource(R.string.passbook_lock_active_banner),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
+        if (hasLogTrigger) {
+            val triggerCd =
+                pluralStringResource(
+                    R.plurals.passbook_intrusion_log_chip_cd,
+                    intrusionAuditCount,
+                    intrusionAuditCount,
+                )
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fingerprint,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_lock_active_banner),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = triggerCd,
+                                onClick = onOpenIntrusionLog,
+                            ).semantics(mergeDescendants = true) {
+                                contentDescription = triggerCd
+                            }.testTag(FinanceIntrusionTestTags.LOG_TRIGGER_BUTTON),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.passbook_intrusion_log_chip, intrusionAuditCount),
+                                style = TabularDisplayStyle.merge(MaterialTheme.typography.labelSmall),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Fingerprint,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.passbook_lock_active_banner),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
         }
     }
 }
