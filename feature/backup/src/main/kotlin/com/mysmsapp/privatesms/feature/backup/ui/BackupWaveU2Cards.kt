@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +75,7 @@ object BackupWaveU2TestTags {
     const val EXPORT_PLAINTEXT_CANCEL_BTN = "backup_export_plaintext_cancel_btn"
     const val EXPORT_PLAINTEXT_DIALOG = "backup_export_plaintext_dialog"
     const val EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX = "backup_export_plaintext_include_vault_checkbox"
+    const val EXPORT_PLAINTEXT_VAULT_LOCKED_HINT = "backup_export_plaintext_vault_locked_hint"
     const val EXPORT_PLAINTEXT_CONFIRM_BTN = "backup_export_plaintext_confirm_btn"
 }
 
@@ -363,10 +365,20 @@ internal fun BackupImportAndPlaintextExportCard(
 internal fun PlaintextExportConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: (format: PlaintextExportFormat, includeVaultAndTrash: Boolean) -> Unit,
+    canExportRealVault: Boolean = false,
+    showVaultExportControls: Boolean = true,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
     var includeVaultAndTrash by remember { mutableStateOf(false) }
+
+    LaunchedEffect(canExportRealVault, showVaultExportControls) {
+        if (!canExportRealVault || !showVaultExportControls) {
+            includeVaultAndTrash = false
+        }
+    }
+    val effectiveIncludeVaultAndTrash =
+        includeVaultAndTrash && canExportRealVault && showVaultExportControls
 
     PrivateSmsAlertDialog(
         modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_DIALOG),
@@ -420,42 +432,65 @@ internal fun PlaintextExportConfirmationDialog(
                     }
                 }
 
-                HorizontalDivider()
+                if (showVaultExportControls) {
+                    HorizontalDivider()
 
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .toggleable(
-                                value = includeVaultAndTrash,
-                                role = Role.Checkbox,
-                                onValueChange = { includeVaultAndTrash = it },
-                            ).testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = includeVaultAndTrash,
-                        onCheckedChange = null,
-                        colors =
-                            CheckboxDefaults.colors(
-                                checkedColor = extendedColors.primaryAction.container,
-                                checkmarkColor = extendedColors.primaryAction.content,
-                                uncheckedColor = extendedColors.controlBorder,
-                            ),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.backup_export_plaintext_include_vault),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .toggleable(
+                                    value = effectiveIncludeVaultAndTrash,
+                                    enabled = canExportRealVault,
+                                    role = Role.Checkbox,
+                                    onValueChange = { checked ->
+                                        if (canExportRealVault) {
+                                            includeVaultAndTrash = checked
+                                        }
+                                    },
+                                ).testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = effectiveIncludeVaultAndTrash,
+                            onCheckedChange = null,
+                            enabled = canExportRealVault,
+                            colors =
+                                CheckboxDefaults.colors(
+                                    checkedColor = extendedColors.primaryAction.container,
+                                    checkmarkColor = extendedColors.primaryAction.content,
+                                    uncheckedColor = extendedColors.controlBorder,
+                                ),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.backup_export_plaintext_include_vault),
+                            style = MaterialTheme.typography.bodySmall,
+                            color =
+                                if (canExportRealVault) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                        )
+                    }
+
+                    if (!canExportRealVault) {
+                        Text(
+                            text = stringResource(R.string.backup_export_plaintext_unlock_vault_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_VAULT_LOCKED_HINT),
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(selectedFormat, includeVaultAndTrash) },
+                onClick = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash) },
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
