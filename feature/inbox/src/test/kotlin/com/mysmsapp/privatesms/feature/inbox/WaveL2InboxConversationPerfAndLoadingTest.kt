@@ -70,6 +70,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -376,6 +377,67 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                 pendingEmissions.size,
             )
             collectorJob.cancel()
+        }
+
+    @Test
+    fun `observePendingScheduledMessages excludes vaulted formatted addresses and group MMS via Room SQL`() =
+        runBlocking {
+            val now = 1_710_000_000_000L
+            val db =
+                com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+                    .buildInMemoryForTest(context)
+            try {
+                db.vaultTrashDao().upsertVaultedThread(
+                    com.mysmsapp.privatesms.core.database.VaultedThreadEntity(
+                        threadId = 42L,
+                        normalizedAddressKey = "+15550100123",
+                        lockedAtMillis = now,
+                    ),
+                )
+                val dao = db.scheduledMessageLedgerDao()
+                dao.upsertMessage(
+                    sampleScheduledEntity("vaulted-formatted", 0L, "+1 (555) 010-0123", "Secret formatted", now + 60_000L),
+                )
+                dao.upsertMessage(
+                    sampleScheduledEntity("vaulted-group", 77L, "+15550199999", "Secret group", now + 60_000L).copy(
+                        isMms = true,
+                        groupRecipientsJson =
+                            com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
+                                .encode(listOf("+15550199999", "+1 (555) 010-0123")),
+                    ),
+                )
+                dao.upsertMessage(
+                    sampleScheduledEntity("public-control", 77L, "+15550199999", "Public control", now + 120_000L),
+                )
+
+                val vm =
+                    LiveConversationViewModel(
+                        scopedInboxRepository = scopedRepository,
+                        telephonyThreadRepository = FakeInMemoryTelephonyThreadRepository(sampleMoveRuleThreadRecords(77L), 77L),
+                        outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
+                        ioDispatcher = Dispatchers.Default,
+                        draftSaveDebounceMs = 0L,
+                        scheduledMessageLedgerDao = dao,
+                    )
+
+                vm.bindConversation(senderAddress = "+15550199999", threadId = 77L)
+                waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
+                assertEquals(
+                    listOf("public-control"),
+                    vm.uiState.value.pendingScheduledMessages
+                        .map { it.scheduleUuid },
+                )
+
+                vm.bindConversation(senderAddress = "+1 (555) 010-0123", threadId = -1L)
+                delay(100L)
+                assertTrue(
+                    "Vaulted formatted recipient must never surface in LiveConversationViewModel",
+                    vm.uiState.value.pendingScheduledMessages
+                        .isEmpty(),
+                )
+            } finally {
+                db.close()
+            }
         }
 
     @Test

@@ -506,7 +506,11 @@ class ScheduledSmsRadioDispatcher(
                     recurrenceRule = normalizedRecurrenceRule,
                 )
             dao.replaceScheduledMessageWithParts(message, parts)
-            syncDirectBootTrigger(canonicalUuid, scheduledForEpochMillis, hasQueuedParts, nowEpochMillis)
+            if (isMessageVaulted(dao, message)) {
+                suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+            } else {
+                syncDirectBootTrigger(canonicalUuid, scheduledForEpochMillis, hasQueuedParts, nowEpochMillis)
+            }
             ScheduledMessageWithParts(message = message, parts = parts)
         }
 
@@ -608,7 +612,11 @@ class ScheduledSmsRadioDispatcher(
             if (!existingBundle?.attachments.isNullOrEmpty()) {
                 scheduledMmsAttachmentStore?.deleteStagedAttachments(existingBundle.attachments)
             }
-            syncDirectBootTrigger(canonicalUuid, scheduledForEpochMillis, true, nowEpochMillis)
+            if (isMessageVaulted(dao, message)) {
+                suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+            } else {
+                syncDirectBootTrigger(canonicalUuid, scheduledForEpochMillis, true, nowEpochMillis)
+            }
             ScheduledMessageWithParts(message = message, parts = listOf(part), attachments = stagedAttachments)
         }
 
@@ -857,22 +865,26 @@ class ScheduledSmsRadioDispatcher(
                     dao.replaceScheduledMessageWithParts(updatedMessage, updatedParts)
                 }
 
-                val armedCount =
-                    directBootIndexStore.upsertEntry(
-                        entry =
-                            DirectBootTriggerEntry(
-                                scheduleUuid = canonicalUuid,
-                                triggerEpochMillis = scheduledForEpochMillis,
-                                itemType = DirectBootItemType.SCHEDULED_SMS,
-                            ),
+                if (isMessageVaulted(dao, updatedMessage)) {
+                    suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+                } else {
+                    val armedCount =
+                        directBootIndexStore.upsertEntry(
+                            entry =
+                                DirectBootTriggerEntry(
+                                    scheduleUuid = canonicalUuid,
+                                    triggerEpochMillis = scheduledForEpochMillis,
+                                    itemType = DirectBootItemType.SCHEDULED_SMS,
+                                ),
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    coordinatorProvider.get().armScheduledSmsTrigger(
+                        scheduleUuid = canonicalUuid,
+                        triggerEpochMillis = scheduledForEpochMillis,
                         nowEpochMillis = nowEpochMillis,
+                        armedDirectBootCount = armedCount,
                     )
-                coordinatorProvider.get().armScheduledSmsTrigger(
-                    scheduleUuid = canonicalUuid,
-                    triggerEpochMillis = scheduledForEpochMillis,
-                    nowEpochMillis = nowEpochMillis,
-                    armedDirectBootCount = armedCount,
-                )
+                }
                 ScheduledMessageWithParts(
                     message = updatedMessage,
                     parts = updatedParts,
@@ -1603,6 +1615,7 @@ class ScheduledSmsRadioDispatcher(
                         scheduleUuid = canonicalUuid,
                         succeeded = false,
                         summaryText = context.getString(R.string.telephony_scheduled_mms_failed_summary),
+                        isVaultedConversation = false,
                     )
                     return false
                 }
@@ -1924,7 +1937,7 @@ class ScheduledSmsRadioDispatcher(
         parts: List<ScheduledMessagePartEntity>,
         aggregate: ScheduledMessageState,
         nowEpochMillis: Long,
-        isVaultedConversation: Boolean = false,
+        isVaultedConversation: Boolean,
     ) {
         val providerUri = message.providerMessageUri?.let { Uri.parse(it) }
         when (aggregate) {
