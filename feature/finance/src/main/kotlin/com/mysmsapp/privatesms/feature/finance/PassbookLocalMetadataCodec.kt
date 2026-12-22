@@ -10,6 +10,15 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+internal enum class PassbookMetadataDomain {
+    MANUAL_EXPENSES,
+    ANNOTATIONS,
+    HIDDEN_ACCOUNTS,
+    ACCOUNT_NICKNAMES,
+    REFUND_LINKS,
+    FINANCIAL_MONTH_START_DAY,
+}
+
 internal data class PersistedPassbookLocalMetadata(
     val expenses: List<ManualCashExpense>,
     val annotations: Map<String, TransactionAnnotation>,
@@ -17,7 +26,19 @@ internal data class PersistedPassbookLocalMetadata(
     val accountNicknames: Map<String, String> = emptyMap(),
     val refundLinks: List<RefundLink> = emptyList(),
     val financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
-)
+) {
+    companion object {
+        val EMPTY: PersistedPassbookLocalMetadata =
+            PersistedPassbookLocalMetadata(
+                expenses = emptyList(),
+                annotations = emptyMap(),
+                hiddenAccountIds = emptySet(),
+                accountNicknames = emptyMap(),
+                refundLinks = emptyList(),
+                financialMonthStartDay = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
+            )
+    }
+}
 
 @Suppress("TooManyFunctions")
 internal object PassbookLocalMetadataCodec {
@@ -109,53 +130,77 @@ internal object PassbookLocalMetadataCodec {
         financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
         nowMillis: Long,
     ) {
-        val existingExpenses = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES)
-        val existingAnnotations = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)
-        val existingHidden = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS)
-        val existingNicknames = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)
-        val existingRefundLinks = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)
-        val existingStartDay = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY)
-        appMetadataDao.upsertAll(
-            listOf(
-                AppMetadataEntity(
-                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES,
-                    metadataValue = encodeManualExpenses(expenses),
-                    createdAtEpochMillis = existingExpenses?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
+        writeDomains(
+            appMetadataDao = appMetadataDao,
+            snapshot =
+                PersistedPassbookLocalMetadata(
+                    expenses = expenses,
+                    annotations = annotations,
+                    hiddenAccountIds = hiddenAccounts,
+                    accountNicknames = accountNicknames,
+                    refundLinks = refundLinks,
+                    financialMonthStartDay = financialMonthStartDay,
                 ),
-                AppMetadataEntity(
-                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS,
-                    metadataValue = encodeAnnotations(annotations),
-                    createdAtEpochMillis = existingAnnotations?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
-                AppMetadataEntity(
-                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS,
-                    metadataValue = encodeHiddenAccountIds(hiddenAccounts),
-                    createdAtEpochMillis = existingHidden?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
-                AppMetadataEntity(
-                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES,
-                    metadataValue = encodeAccountNicknames(accountNicknames),
-                    createdAtEpochMillis = existingNicknames?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
-                AppMetadataEntity(
-                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS,
-                    metadataValue = encodeRefundLinks(refundLinks),
-                    createdAtEpochMillis = existingRefundLinks?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
-                AppMetadataEntity(
-                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY,
-                    metadataValue = PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(financialMonthStartDay),
-                    createdAtEpochMillis = existingStartDay?.createdAtEpochMillis ?: nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
-            ),
+            domains = PassbookMetadataDomain.entries.toSet(),
+            nowMillis = nowMillis,
         )
     }
+
+    suspend fun writeDomains(
+        appMetadataDao: AppMetadataDao,
+        snapshot: PersistedPassbookLocalMetadata,
+        domains: Set<PassbookMetadataDomain>,
+        nowMillis: Long,
+    ) {
+        if (domains.isEmpty()) return
+        val entities = ArrayList<AppMetadataEntity>(domains.size)
+        PassbookMetadataDomain.entries.forEach { domain ->
+            if (domain in domains) {
+                val (key, encodedValue) = encodeDomain(domain, snapshot)
+                val existing = appMetadataDao.getByKey(key)
+                entities.add(
+                    AppMetadataEntity(
+                        metadataKey = key,
+                        metadataValue = encodedValue,
+                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                )
+            }
+        }
+        appMetadataDao.upsertAll(entities)
+    }
+
+    suspend fun deleteAllKeys(appMetadataDao: AppMetadataDao) {
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY)
+    }
+
+    private fun encodeDomain(
+        domain: PassbookMetadataDomain,
+        snapshot: PersistedPassbookLocalMetadata,
+    ): Pair<String, String> =
+        when (domain) {
+            PassbookMetadataDomain.MANUAL_EXPENSES ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES to encodeManualExpenses(snapshot.expenses)
+            PassbookMetadataDomain.ANNOTATIONS ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS to encodeAnnotations(snapshot.annotations)
+            PassbookMetadataDomain.HIDDEN_ACCOUNTS ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS to
+                    encodeHiddenAccountIds(snapshot.hiddenAccountIds)
+            PassbookMetadataDomain.ACCOUNT_NICKNAMES ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES to
+                    encodeAccountNicknames(snapshot.accountNicknames)
+            PassbookMetadataDomain.REFUND_LINKS ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS to encodeRefundLinks(snapshot.refundLinks)
+            PassbookMetadataDomain.FINANCIAL_MONTH_START_DAY ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY to
+                    PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(snapshot.financialMonthStartDay)
+        }
 
     fun encodeManualExpenses(expenses: List<ManualCashExpense>): String =
         PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(
