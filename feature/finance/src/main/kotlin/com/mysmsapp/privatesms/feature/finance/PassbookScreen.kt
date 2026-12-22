@@ -132,6 +132,7 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -215,6 +216,11 @@ fun PassbookScreen(
     onClearRecurringCommitmentOverride: ((String) -> Unit)? = null,
     selectedTab: PassbookTab? = null,
     onSelectTab: ((PassbookTab) -> Unit)? = null,
+    unacknowledgedIntrusionCount: Int = 0,
+    intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
+    onDismissIntrusionAlert: () -> Unit = {},
+    onClearIntrusionHistory: () -> Unit = {},
+    formatIntrusionTimestamp: ((Long) -> String)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -828,6 +834,36 @@ fun PassbookScreen(
                 if (state.isFinanceLockEnabled) {
                     item(key = "finance_lock_banner") {
                         FinanceLockActiveBanner(
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 12.dp),
+                        )
+                    }
+                }
+
+                val canShowFinanceIntrusionAudit = state.isFinanceLockEnabled && !state.isFinanceLocked
+                if (canShowFinanceIntrusionAudit && unacknowledgedIntrusionCount > 0) {
+                    item(key = "finance_intrusion_alert_banner") {
+                        FinanceIntrusionAlertBannerSection(
+                            isAuthenticated = true,
+                            unacknowledgedCount = unacknowledgedIntrusionCount,
+                            onDismiss = onDismissIntrusionAlert,
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 12.dp),
+                        )
+                    }
+                }
+
+                if (canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
+                    item(key = "finance_intrusion_history_card") {
+                        FinanceIntrusionHistoryCardSection(
+                            isAuthenticated = true,
+                            entries = intrusionAuditEntries,
+                            onClearHistory = onClearIntrusionHistory,
+                            formatTimestamp = formatIntrusionTimestamp,
                             modifier =
                                 Modifier
                                     .padding(horizontal = 16.dp)
