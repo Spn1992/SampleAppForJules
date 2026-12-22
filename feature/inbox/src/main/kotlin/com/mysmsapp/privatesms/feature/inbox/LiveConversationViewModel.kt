@@ -112,7 +112,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -442,20 +441,36 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val (loaded, persistedSimpleChars, persistedFontScale) =
                 withContext(ioDispatcher) {
+                    val subscriptionIds = _uiState.value.availableSims.map { it.subscriptionId }
+                    val keys =
+                        buildList {
+                            add(SmsSignatureResolver.KEY_SIGNATURE_ENABLED)
+                            add(SmsSignatureResolver.KEY_GLOBAL_SIGNATURE)
+                            subscriptionIds
+                                .filter { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                                .distinct()
+                                .forEach { subId -> add(SmsSignatureResolver.simSignatureKey(subId)) }
+                            add(TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED)
+                            add(KEY_CHAT_FONT_SCALE)
+                        }
+                    val valuesByKey =
+                        runCatching {
+                            dao
+                                .getByKeys(keys)
+                                .associateBy({ it.metadataKey }, { it.metadataValue })
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrDefault(emptyMap())
                     val sigSettings =
                         SmsSignatureResolver.loadSignatureSettings(
-                            subscriptionIds = _uiState.value.availableSims.map { it.subscriptionId },
-                            readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+                            subscriptionIds = subscriptionIds,
+                            readMetadata = { key -> valuesByKey[key] },
                         )
                     val simpleChars =
-                        dao
-                            .getByKey(TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED)
-                            ?.metadataValue
+                        valuesByKey[TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED]
                             ?.toBooleanStrictOrNull() ?: false
                     val fontScale =
-                        dao
-                            .getByKey(KEY_CHAT_FONT_SCALE)
-                            ?.metadataValue
+                        valuesByKey[KEY_CHAT_FONT_SCALE]
                             ?.toFloatOrNull()
                             ?.let(::sanitizeChatFontScale)
                             ?: CHAT_FONT_SCALE_DEFAULT
@@ -523,11 +538,22 @@ class LiveConversationViewModel(
         val subIdsToLoad =
             sims
                 .map { it.subscriptionId }
+                .filter { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
                 .distinct()
                 .filter { it !in overriddenPerSimSignatureIds }
+        if (subIdsToLoad.isEmpty()) return emptyMap()
+        val keys = subIdsToLoad.map { subId -> SmsSignatureResolver.simSignatureKey(subId) }
+        val valuesByKey =
+            runCatching {
+                dao
+                    .getByKeys(keys)
+                    .associateBy({ it.metadataKey }, { it.metadataValue })
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrDefault(emptyMap())
         return SmsSignatureResolver.loadPerSimSignatures(
             subscriptionIds = subIdsToLoad,
-            readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+            readMetadata = { key -> valuesByKey[key] },
         )
     }
 
@@ -968,8 +994,8 @@ class LiveConversationViewModel(
         threadId: Long,
         address: String,
     ) {
-        val restoredDraft = loadPersistedDraft(threadId = threadId, address = address).orEmpty()
-        val restoredSubject = loadPersistedSubjectDraft(threadId = threadId, address = address).orEmpty()
+        val (restoredDraft, restoredSubject) =
+            loadPersistedDraftAndSubject(threadId = threadId, address = address)
         if (restoredDraft.isBlank() && restoredSubject.isBlank()) return
         applyRestoredDraftToState(restoredDraft, restoredSubject)
     }
@@ -2114,16 +2140,27 @@ class LiveConversationViewModel(
         withContext(ioDispatcher) {
             val dao = appMetadataDao ?: return@withContext null
             val primaryKey = threadSimMetadataKey(threadId = threadId, address = address)
-            val primaryValue = primaryKey?.let { dao.getByKey(it)?.metadataValue?.toIntOrNull() }
+            val addressKey =
+                if (threadId > 0L) {
+                    threadSimMetadataKey(threadId = -1L, address = address)
+                } else {
+                    null
+                }
+            val keys = listOfNotNull(primaryKey, addressKey).distinct()
+            if (keys.isEmpty()) return@withContext null
+            val valuesByKey =
+                runCatching {
+                    dao.getByKeys(keys).associateBy({ it.metadataKey }, { it.metadataValue })
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrDefault(emptyMap())
+            val primaryValue = primaryKey?.let { valuesByKey[it]?.toIntOrNull() }
             if (primaryValue != null && primaryValue >= 0) {
                 return@withContext primaryValue
             }
-            if (threadId > 0L) {
-                val addressKey = threadSimMetadataKey(threadId = -1L, address = address)
-                val fallbackValue = addressKey?.let { dao.getByKey(it)?.metadataValue?.toIntOrNull() }
-                if (fallbackValue != null && fallbackValue >= 0) {
-                    return@withContext fallbackValue
-                }
+            val fallbackValue = addressKey?.let { valuesByKey[it]?.toIntOrNull() }
+            if (fallbackValue != null && fallbackValue >= 0) {
+                return@withContext fallbackValue
             }
             null
         }
@@ -2261,16 +2298,50 @@ class LiveConversationViewModel(
         }
     }
 
-    private suspend fun loadPersistedSubjectDraft(
+    private suspend fun loadPersistedDraftAndSubject(
         threadId: Long,
         address: String,
-    ): String? =
+    ): Pair<String, String> =
         withContext(ioDispatcher) {
-            val key = replySubjectDraftMetadataKey(threadId = threadId, address = address)
-            key
-                ?.let { appMetadataDao?.getByKey(it)?.metadataValue }
-                ?.let(::sanitizeMmsSubjectInput)
-                ?.takeIf { it.isNotBlank() }
+            val providerDraft =
+                telephonyThreadRepository.loadDraftForThread(
+                    threadId = threadId,
+                    fallbackAddress = address,
+                )
+            val draftKey =
+                if (providerDraft.isNullOrBlank()) {
+                    replyDraftMetadataKey(threadId = threadId, address = address)
+                } else {
+                    null
+                }
+            val subjectKey = replySubjectDraftMetadataKey(threadId = threadId, address = address)
+            val keys = listOfNotNull(draftKey, subjectKey).distinct()
+            val valuesByKey =
+                if (keys.isEmpty()) {
+                    emptyMap()
+                } else {
+                    runCatching {
+                        appMetadataDao
+                            ?.getByKeys(keys)
+                            .orEmpty()
+                            .associateBy({ it.metadataKey }, { it.metadataValue })
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrDefault(emptyMap())
+                }
+            val resolvedDraft =
+                if (!providerDraft.isNullOrBlank()) {
+                    providerDraft
+                } else {
+                    draftKey?.let { valuesByKey[it] }?.takeIf { it.isNotBlank() }.orEmpty()
+                }
+            val resolvedSubject =
+                subjectKey
+                    ?.let { valuesByKey[it] }
+                    ?.let(::sanitizeMmsSubjectInput)
+                    ?.takeIf { it.isNotBlank() }
+                    .orEmpty()
+            resolvedDraft to resolvedSubject
         }
 
     private suspend fun persistReplySubjectDraft(
@@ -2300,23 +2371,6 @@ class LiveConversationViewModel(
             }
         }
     }
-
-    private suspend fun loadPersistedDraft(
-        threadId: Long,
-        address: String,
-    ): String? =
-        withContext(ioDispatcher) {
-            val providerDraft =
-                telephonyThreadRepository.loadDraftForThread(
-                    threadId = threadId,
-                    fallbackAddress = address,
-                )
-            if (!providerDraft.isNullOrBlank()) {
-                return@withContext providerDraft
-            }
-            val key = replyDraftMetadataKey(threadId = threadId, address = address)
-            key?.let { appMetadataDao?.getByKey(it)?.metadataValue }?.takeIf { it.isNotBlank() }
-        }
 
     private suspend fun persistReplyDraft(
         threadId: Long,
@@ -6185,11 +6239,7 @@ class LiveConversationViewModel(
         val dao = trustedSenderDao ?: return false
         val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(address)
         if (normalized.isEmpty()) return false
-        if (dao.existsByNormalizedAddress(normalized)) return true
-        return dao.getAll().any { entry ->
-            BlockRuleMatcher.normalizeTrustedSenderAddress(entry.normalizedAddress) == normalized ||
-                BlockRuleMatcher.normalizeTrustedSenderAddress(entry.displayAddress) == normalized
-        }
+        return dao.existsByNormalizedAddress(normalized)
     }
 
     private suspend fun loadRestoredChatSettings(
@@ -6324,19 +6374,12 @@ class LiveConversationViewModel(
     private suspend fun loadMetadataValuesConcurrently(keys: Set<String>): Map<String, String?> {
         val dao = appMetadataDao ?: return emptyMap()
         if (keys.isEmpty()) return emptyMap()
-        return coroutineScope {
-            keys
-                .map { key ->
-                    async {
-                        val value =
-                            runCatching { dao.getByKey(key)?.metadataValue }
-                                .onFailure { if (it is CancellationException) throw it }
-                                .getOrNull()
-                        key to value
-                    }
-                }.awaitAll()
-                .toMap()
-        }
+        val entitiesByKey =
+            runCatching { dao.getByKeys(keys.toList()) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
+                .associateBy({ it.metadataKey }, { it.metadataValue })
+        return keys.associateWith { key -> entitiesByKey[key] }
     }
 
     private suspend fun loadTriageFlags(
