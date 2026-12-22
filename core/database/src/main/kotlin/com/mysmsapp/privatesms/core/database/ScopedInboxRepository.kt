@@ -6,7 +6,6 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
-import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -295,9 +294,12 @@ class ScopedInboxRepository(
         var resolvedSuppressedIds: Set<String>? = suppressedSmsIds
 
         for ((sms, decision) in decisions) {
+            if (isSyntheticOrBlankMessageId(sms.messageId)) {
+                continue
+            }
             val isOfferCandidate =
                 decision.phishingBanner == null &&
-                    (decision.category == SmsCategory.PROMOTIONS || MessageLabel.OFFER in decision.labels)
+                    decision.category == SmsCategory.PROMOTIONS
             if (!isOfferCandidate) {
                 ineligibleIds += sms.messageId
                 continue
@@ -374,21 +376,34 @@ class ScopedInboxRepository(
                     existingRuleIdToUpdate = existingRuleIdToUpdate,
                     nowEpochMs = nowEpochMs,
                 )
-            val anchorAudit =
-                materializeScopedAnchorAudits(
-                    anchorMessages = listOf(anchorSms),
-                    newRules = listOf(rule),
-                    nowEpochMs = nowEpochMs,
-                )
+            val canonicalAnchors = listOf(anchorSms).filterNot { isSyntheticOrBlankMessageId(it.messageId) }
+            val existingAudits = loadAuditRecordsForMessages(canonicalAnchors)
+            val previouslyFinancialIds = findPreviouslyFinancialIds(canonicalAnchors)
+            val anchorDecisions = materializeScopedAnchorDecisions(canonicalAnchors, listOf(rule))
+            val anchorAudits =
+                anchorDecisions.map { (_, decision) ->
+                    ClassificationAuditEntity.fromDecision(decision, nowEpochMs)
+                }
             database.withTransaction {
                 database.scopedMoveRuleDao().upsertRule(ScopedMoveRuleEntity.fromModel(rule))
-                // Clear any single-message override so the scoped rule cleanly governs this message too
-                database.singleMessageOverrideDao().deleteByMessageId(anchorSms.messageId)
-                database.classificationAuditDao().upsertAll(anchorAudit)
+                if (canonicalAnchors.isNotEmpty()) {
+                    // Clear any single-message override so the scoped rule cleanly governs this message too
+                    database.singleMessageOverrideDao().deleteByMessageId(anchorSms.messageId)
+                    database.classificationAuditDao().upsertAll(anchorAudits)
+                }
             }
-            rematerializeEffectiveCategories(
+            val anchorPassbookDirty =
+                syncDerivedArtifactsForDecisions(
+                    decisions = anchorDecisions,
+                    existingAudits = existingAudits,
+                    previouslyFinancialIds = previouslyFinancialIds,
+                    nowEpochMs = nowEpochMs,
+                    rebuildPassbookImmediately = false,
+                )
+            rematerializeEffectiveCategoriesInternal(
                 targetNormalizedSenders = setOf(rule.normalizedSender),
                 nowEpochMs = nowEpochMs,
+                initialPassbookDirty = anchorPassbookDirty,
             )
             rule
         }
@@ -429,21 +444,34 @@ class ScopedInboxRepository(
                     )
                 }
             val ruleEntities = rules.map { ScopedMoveRuleEntity.fromModel(it) }
-            val messageIds = anchorMessages.map { it.messageId }
+            val canonicalAnchors = anchorMessages.filterNot { isSyntheticOrBlankMessageId(it.messageId) }
+            val canonicalMessageIds = canonicalAnchors.map { it.messageId }
+            val existingAudits = loadAuditRecordsForMessages(canonicalAnchors)
+            val previouslyFinancialIds = findPreviouslyFinancialIds(canonicalAnchors)
+            val anchorDecisions = materializeScopedAnchorDecisions(canonicalAnchors, rules)
             val anchorAudits =
-                materializeScopedAnchorAudits(
-                    anchorMessages = anchorMessages,
-                    newRules = rules,
-                    nowEpochMs = nowEpochMs,
-                )
+                anchorDecisions.map { (_, decision) ->
+                    ClassificationAuditEntity.fromDecision(decision, nowEpochMs)
+                }
             database.withTransaction {
                 database.scopedMoveRuleDao().upsertRules(ruleEntities)
-                database.singleMessageOverrideDao().deleteByMessageIdsChunked(messageIds)
-                database.classificationAuditDao().upsertAll(anchorAudits)
+                if (canonicalMessageIds.isNotEmpty()) {
+                    database.singleMessageOverrideDao().deleteByMessageIdsChunked(canonicalMessageIds)
+                    database.classificationAuditDao().upsertAll(anchorAudits)
+                }
             }
-            rematerializeEffectiveCategories(
+            val anchorPassbookDirty =
+                syncDerivedArtifactsForDecisions(
+                    decisions = anchorDecisions,
+                    existingAudits = existingAudits,
+                    previouslyFinancialIds = previouslyFinancialIds,
+                    nowEpochMs = nowEpochMs,
+                    rebuildPassbookImmediately = false,
+                )
+            rematerializeEffectiveCategoriesInternal(
                 targetNormalizedSenders = rules.mapTo(HashSet()) { it.normalizedSender },
                 nowEpochMs = nowEpochMs,
+                initialPassbookDirty = anchorPassbookDirty,
             )
             rules
         }
@@ -454,8 +482,12 @@ class ScopedInboxRepository(
         customFolderName: String?,
         nowEpochMs: Long,
     ) {
+        val canonicalAnchors = anchorMessages.filterNot { isSyntheticOrBlankMessageId(it.messageId) }
+        if (canonicalAnchors.isEmpty()) return
+        val existingAudits = loadAuditRecordsForMessages(canonicalAnchors)
+        val previouslyFinancialIds = findPreviouslyFinancialIds(canonicalAnchors)
         val requestedOverrides =
-            anchorMessages.associate { anchorSms ->
+            canonicalAnchors.associate { anchorSms ->
                 anchorSms.messageId to
                     SingleMessageOverride(
                         messageId = anchorSms.messageId,
@@ -466,12 +498,12 @@ class ScopedInboxRepository(
             }
         val materialized =
             materializeSingleMessageDecisions(
-                messages = anchorMessages,
+                messages = canonicalAnchors,
                 overrides = requestedOverrides,
                 nowEpochMs = nowEpochMs,
             )
         val effectiveOverrides =
-            anchorMessages.zip(materialized) { anchorSms, (decision, _) ->
+            canonicalAnchors.zip(materialized) { anchorSms, (decision, _) ->
                 SingleMessageOverrideEntity.fromModel(
                     SingleMessageOverride(
                         messageId = anchorSms.messageId,
@@ -486,6 +518,14 @@ class ScopedInboxRepository(
             database.singleMessageOverrideDao().upsertOverrides(effectiveOverrides)
             database.classificationAuditDao().upsertAll(audits)
         }
+        val decisions = canonicalAnchors.zip(materialized) { sms, (decision, _) -> sms to decision }
+        syncDerivedArtifactsForDecisions(
+            decisions = decisions,
+            existingAudits = existingAudits,
+            previouslyFinancialIds = previouslyFinancialIds,
+            nowEpochMs = nowEpochMs,
+            rebuildPassbookImmediately = true,
+        )
     }
 
     private fun buildScopedMoveRule(
@@ -524,9 +564,13 @@ class ScopedInboxRepository(
         rescuedMessages: List<EvaluatedSmsMessage>,
         nowEpochMs: Long = System.currentTimeMillis(),
     ) = withContext(ioDispatcher) {
-        if (rescuedMessages.isEmpty()) return@withContext
+        val canonicalRescues = rescuedMessages.filterNot { isSyntheticOrBlankMessageId(it.sms.messageId) }
+        if (canonicalRescues.isEmpty()) return@withContext
+        val smsList = canonicalRescues.map { it.sms }
+        val existingAudits = loadAuditRecordsForMessages(smsList)
+        val previouslyFinancialIds = findPreviouslyFinancialIds(smsList)
         val overrides =
-            rescuedMessages.map { item ->
+            canonicalRescues.map { item ->
                 SingleMessageOverrideEntity.fromModel(
                     SingleMessageOverride(
                         messageId = item.sms.messageId,
@@ -536,14 +580,18 @@ class ScopedInboxRepository(
                     ),
                 )
             }
-        val audits =
-            rescuedMessages.map { item ->
-                val rescuedDecision =
+        val rescuedDecisions =
+            canonicalRescues.map { item ->
+                item.sms to
                     item.decision.copy(
                         category = SmsCategory.PERSONAL,
                         phishingBanner = null,
                         customFolderName = null,
+                        passbookEligible = false,
                     )
+            }
+        val audits =
+            rescuedDecisions.map { (_, rescuedDecision) ->
                 ClassificationAuditEntity.fromDecision(
                     decision = rescuedDecision,
                     evaluatedAtEpochMs = nowEpochMs,
@@ -553,6 +601,13 @@ class ScopedInboxRepository(
             database.singleMessageOverrideDao().upsertOverrides(overrides)
             database.classificationAuditDao().upsertAll(audits)
         }
+        syncDerivedArtifactsForDecisions(
+            decisions = rescuedDecisions,
+            existingAudits = existingAudits,
+            previouslyFinancialIds = previouslyFinancialIds,
+            nowEpochMs = nowEpochMs,
+            rebuildPassbookImmediately = true,
+        )
     }
 
     suspend fun deleteScopedRule(
@@ -723,32 +778,111 @@ class ScopedInboxRepository(
         nowEpochMs: Long = System.currentTimeMillis(),
     ): Int =
         withContext(ioDispatcher) {
-            val filter =
-                buildRematerializationFilter(
-                    targetNormalizedSenders = targetNormalizedSenders,
-                    targetCustomFolderName = targetCustomFolderName,
-                    targetWinningRuleId = targetWinningRuleId,
-                    targetWinningRuleIds = targetWinningRuleIds,
-                    targetKeywordSpecs = targetKeywordSpecs,
-                )
-            val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
-            val keywordRules = keywordSortingRuleDao.getEnabledSnapshot().map { it.toMatchSpec() }
-            if (filter.isKeywordOrRuleScopedOnly) {
-                var updatedCount = 0
-                filter.targetWinningRuleIds?.let { winningIds ->
-                    updatedCount += rematerializeByWinningRuleIds(winningIds, rules, keywordRules, nowEpochMs)
-                }
-                filter.targetKeywordSpecs?.let { specs ->
-                    updatedCount += rematerializeByKeywordSpecs(specs, rules, keywordRules, nowEpochMs)
-                }
-                updatedCount
-            } else {
-                var updatedCount = 0
-                updatedCount += rematerializeFromPassbookMeta(filter, rules, keywordRules, nowEpochMs)
-                updatedCount += rematerializeFromProviderBackedMeta(filter, rules, keywordRules, nowEpochMs)
-                updatedCount
-            }
+            rematerializeEffectiveCategoriesInternal(
+                targetNormalizedSenders = targetNormalizedSenders,
+                targetCustomFolderName = targetCustomFolderName,
+                targetWinningRuleId = targetWinningRuleId,
+                targetWinningRuleIds = targetWinningRuleIds,
+                targetKeywordSpecs = targetKeywordSpecs,
+                nowEpochMs = nowEpochMs,
+                initialPassbookDirty = false,
+            )
         }
+
+    /**
+     * Loads stored canonical messages from `sms_message_meta` and provider-backed `message_meta`
+     * + `message_search_fts` for inbox thread moves so real message bodies are used instead of
+     * truncated thread snippets.
+     */
+    suspend fun loadStoredMessagesByIds(canonicalIds: Collection<String>): Map<String, IncomingSms> =
+        withContext(ioDispatcher) {
+            val validIds = canonicalIds.map { it.trim() }.filterNot(::isSyntheticOrBlankMessageId).distinct()
+            if (validIds.isEmpty()) return@withContext emptyMap()
+            val passbookDao = database.passbookDao()
+            val boundedDao = database.boundedMessageQueryDao()
+            val resolved = LinkedHashMap<String, IncomingSms>(validIds.size)
+            for (row in passbookDao.getSmsByIds(validIds)) {
+                resolved[row.smsId] = row.toIncomingSms()
+            }
+            val missingSmsIds = ArrayList<Long>()
+            val missingMmsIds = ArrayList<Long>()
+            for (id in validIds) {
+                if (id in resolved) continue
+                when {
+                    id.startsWith(SMS_CANONICAL_PREFIX) ->
+                        id.removePrefix(SMS_CANONICAL_PREFIX).toLongOrNull()?.let(missingSmsIds::add)
+                    id.startsWith(MMS_CANONICAL_PREFIX) ->
+                        id.removePrefix(MMS_CANONICAL_PREFIX).toLongOrNull()?.let(missingMmsIds::add)
+                }
+            }
+            if (missingSmsIds.isNotEmpty()) {
+                val rows =
+                    boundedDao.getProviderBackedWithBodyByProtocolAndProviderIds(
+                        protocol = MessageProtocol.SMS,
+                        providerIds = missingSmsIds,
+                    )
+                for (row in rows) {
+                    row.toStoredIncomingSmsOrNull()?.let { sms -> resolved.putIfAbsent(sms.messageId, sms) }
+                }
+            }
+            if (missingMmsIds.isNotEmpty()) {
+                val rows =
+                    boundedDao.getProviderBackedWithBodyByProtocolAndProviderIds(
+                        protocol = MessageProtocol.MMS,
+                        providerIds = missingMmsIds,
+                    )
+                for (row in rows) {
+                    row.toStoredIncomingSmsOrNull()?.let { sms -> resolved.putIfAbsent(sms.messageId, sms) }
+                }
+            }
+            resolved
+        }
+
+    @Suppress("LongParameterList")
+    private suspend fun rematerializeEffectiveCategoriesInternal(
+        targetNormalizedSenders: Set<String>? = null,
+        targetCustomFolderName: String? = null,
+        targetWinningRuleId: String? = null,
+        targetWinningRuleIds: Set<String>? = null,
+        targetKeywordSpecs: List<KeywordRematerializationSpec>? = null,
+        nowEpochMs: Long = System.currentTimeMillis(),
+        initialPassbookDirty: Boolean = false,
+    ): Int {
+        val filter =
+            buildRematerializationFilter(
+                targetNormalizedSenders = targetNormalizedSenders,
+                targetCustomFolderName = targetCustomFolderName,
+                targetWinningRuleId = targetWinningRuleId,
+                targetWinningRuleIds = targetWinningRuleIds,
+                targetKeywordSpecs = targetKeywordSpecs,
+            )
+        val rules = database.scopedMoveRuleDao().getAllRules().map { it.toModel() }
+        val keywordRules = keywordSortingRuleDao.getEnabledSnapshot().map { it.toMatchSpec() }
+        val suppressedSmsIds = passbookRepository.getSuppressedPassbookSmsIds()
+        val state =
+            RematerializationState(
+                rules = rules,
+                keywordRules = keywordRules,
+                suppressedSmsIds = suppressedSmsIds,
+                nowEpochMs = nowEpochMs,
+                passbookDirty = initialPassbookDirty,
+            )
+        if (filter.isKeywordOrRuleScopedOnly) {
+            filter.targetWinningRuleIds?.let { winningIds ->
+                rematerializeByWinningRuleIds(winningIds, state)
+            }
+            filter.targetKeywordSpecs?.let { specs ->
+                rematerializeByKeywordSpecs(specs, state)
+            }
+        } else {
+            rematerializeFromPassbookMeta(filter, state)
+            rematerializeFromProviderBackedMeta(filter, state)
+        }
+        if (state.passbookDirty) {
+            rebuildPassbookDerivedLedger(nowEpochMs)
+        }
+        return state.updatedCount
+    }
 
     suspend fun getRulesRevisionToken(): String =
         withContext(ioDispatcher) {
@@ -780,11 +914,11 @@ class ScopedInboxRepository(
         }
     }
 
-    private suspend fun materializeScopedAnchorAudits(
+    private suspend fun materializeScopedAnchorDecisions(
         anchorMessages: List<IncomingSms>,
         newRules: List<ScopedMoveRule>,
-        nowEpochMs: Long,
-    ): List<ClassificationAuditEntity> {
+    ): List<Pair<IncomingSms, ClassificationDecision>> {
+        if (anchorMessages.isEmpty()) return emptyList()
         val newById = newRules.associateBy { it.ruleId }
         val existingRules =
             database
@@ -803,20 +937,139 @@ class ScopedInboxRepository(
                 includeTemplateHash = false,
             )
         return anchorMessages.zip(batchDecisions) { sms, base ->
-            val enriched = enrichmentPipeline.enrichDecision(sms, base)
-            ClassificationAuditEntity.fromDecision(enriched, nowEpochMs)
+            sms to enrichmentPipeline.enrichDecision(sms, base)
         }
+    }
+
+    private suspend fun findPreviouslyFinancialIds(messages: List<IncomingSms>): Set<String> {
+        val ids = messages.map { it.messageId }.filterNot(::isSyntheticOrBlankMessageId).distinct()
+        if (ids.isEmpty()) return emptySet()
+        return findPersistedPassbookDerivedSmsIds(ids)
+    }
+
+    private suspend fun findPersistedPassbookDerivedSmsIds(smsIds: List<String>): Set<String> {
+        val distinctIds = smsIds.filterNot(::isSyntheticOrBlankMessageId).distinct()
+        if (distinctIds.isEmpty()) return emptySet()
+        val passbookDao = database.passbookDao()
+        val requestedSet = distinctIds.toHashSet()
+        val matched = HashSet<String>()
+        for (chunk in distinctIds.chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
+            for (pair in passbookDao.getTransactionSourceSmsIdPairsBySmsIds(chunk)) {
+                if (pair.sourceSmsId in requestedSet) {
+                    matched += pair.sourceSmsId
+                }
+                val pairedId = pair.pairedSourceSmsId
+                if (pairedId != null && pairedId in requestedSet) {
+                    matched += pairedId
+                }
+            }
+            matched += passbookDao.getReminderSourceSmsIdsBySmsIds(chunk)
+        }
+        return matched
+    }
+
+    private suspend fun upsertPassbookSmsMeta(
+        decisions: List<Pair<IncomingSms, ClassificationDecision>>,
+        nowEpochMs: Long,
+        suppressedSmsIds: Set<String>,
+    ) {
+        val visibleSmsRecords =
+            decisions.mapNotNull { (sms, decision) ->
+                if (isSyntheticOrBlankMessageId(sms.messageId) || sms.messageId in suppressedSmsIds) {
+                    null
+                } else {
+                    PassbookSmsRecord(
+                        smsId = sms.messageId,
+                        senderAddress = sms.sender,
+                        body = sms.body,
+                        timestampEpochMillis = sms.timestampEpochMs,
+                        simSlot = sms.simSlot,
+                        category = decision.category.name,
+                    )
+                }
+            }
+        if (visibleSmsRecords.isNotEmpty()) {
+            passbookRepository.upsertSmsMessages(
+                messages = visibleSmsRecords,
+                nowMillis = nowEpochMs,
+            )
+        }
+    }
+
+    private suspend fun syncDerivedArtifactsForDecisions(
+        decisions: List<Pair<IncomingSms, ClassificationDecision>>,
+        existingAudits: Map<String, ClassificationAuditEntity>,
+        previouslyFinancialIds: Set<String>,
+        nowEpochMs: Long,
+        rebuildPassbookImmediately: Boolean,
+    ): Boolean {
+        val canonicalDecisions = decisions.filterNot { (sms, _) -> isSyntheticOrBlankMessageId(sms.messageId) }
+        if (canonicalDecisions.isEmpty()) return false
+        val suppressedSmsIds = passbookRepository.getSuppressedPassbookSmsIds()
+        upsertPassbookSmsMeta(
+            decisions = canonicalDecisions,
+            nowEpochMs = nowEpochMs,
+            suppressedSmsIds = suppressedSmsIds,
+        )
+        extractAndPersistOffers(
+            decisions = canonicalDecisions,
+            nowEpochMs = nowEpochMs,
+            suppressedSmsIds = suppressedSmsIds,
+        )
+        val passbookChanged =
+            hasPassbookEligibilityChange(
+                decisions = canonicalDecisions,
+                existingAudits = existingAudits,
+                previouslyFinancialIds = previouslyFinancialIds,
+                suppressedSmsIds = suppressedSmsIds,
+            )
+        if (passbookChanged && rebuildPassbookImmediately) {
+            rebuildPassbookDerivedLedger(nowEpochMs)
+        }
+        return passbookChanged
+    }
+
+    private fun hasPassbookEligibilityChange(
+        decisions: List<Pair<IncomingSms, ClassificationDecision>>,
+        existingAudits: Map<String, ClassificationAuditEntity>,
+        previouslyFinancialIds: Set<String>,
+        suppressedSmsIds: Set<String>,
+    ): Boolean =
+        decisions.any { (sms, decision) ->
+            val wasEligible =
+                isPassbookEligibleAudit(existingAudits[sms.messageId]) ||
+                    sms.messageId in previouslyFinancialIds
+            val nowEligible =
+                sms.messageId !in suppressedSmsIds && isPassbookEligibleDecision(decision)
+            wasEligible != nowEligible
+        }
+
+    private suspend fun rebuildPassbookDerivedLedger(nowEpochMs: Long) {
+        passbookRepository.pruneHiddenSuppressedMessages()
+        val financialMessages = passbookRepository.getFinancialEligibleMessagesSnapshot()
+        val overrides = passbookRepository.getUserOverridesSnapshot()
+        val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowEpochMs
+        val summary =
+            passbookLedgerEngine.processCorpus(
+                messages = financialMessages,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = referenceTime,
+                alreadyGated = true,
+            )
+        passbookRepository.persistDerivedLedgerOnly(
+            summary = summary,
+            nowMillis = nowEpochMs,
+            clearExistingDerived = true,
+            pruneHiddenSuppressed = false,
+        )
     }
 
     private suspend fun rematerializeByWinningRuleIds(
         winningRuleIds: Set<String>,
-        rules: List<ScopedMoveRule>,
-        keywordRules: List<KeywordRuleMatchSpec>,
-        nowEpochMs: Long,
-    ): Int {
+        state: RematerializationState,
+    ) {
         val boundedDao = database.boundedMessageQueryDao()
         val passbookDao = database.passbookDao()
-        var updatedCount = 0
         for (ruleIdChunk in winningRuleIds.toList().chunked(OVERRIDE_LOOKUP_CHUNK_SIZE)) {
             var afterMessageId = ""
             while (true) {
@@ -829,12 +1082,11 @@ class ScopedInboxRepository(
                 if (idPage.isEmpty()) break
                 afterMessageId = idPage.last()
                 val batch = loadMessagesByCanonicalIds(idPage, passbookDao, boundedDao)
-                updatedCount += rematerializeBatch(batch, filter = null, rules, keywordRules, nowEpochMs)
+                rematerializeBatch(batch, filter = null, state = state)
                 yield()
                 if (idPage.size < REMATERIALIZATION_BATCH_SIZE) break
             }
         }
-        return updatedCount
     }
 
     private suspend fun loadMessagesByCanonicalIds(
@@ -872,38 +1124,31 @@ class ScopedInboxRepository(
 
     private suspend fun rematerializeByKeywordSpecs(
         keywordSpecs: List<KeywordRematerializationSpec>,
-        rules: List<ScopedMoveRule>,
-        keywordRules: List<KeywordRuleMatchSpec>,
-        nowEpochMs: Long,
-    ): Int {
+        state: RematerializationState,
+    ) {
         val distinctSpecs =
             keywordSpecs.distinctBy { spec ->
                 spec.keyword.trim().lowercase(Locale.ROOT) to spec.matchMode
             }
-        var updatedCount = 0
         for (spec in distinctSpecs) {
             val specMatcher = compileSingleKeywordSpecMatcher(spec)
             if (specMatcher.isEmpty) continue
-            updatedCount += rematerializePassbookByKeywordSpec(spec, specMatcher, rules, keywordRules, nowEpochMs)
-            updatedCount += rematerializeProviderBackedByKeywordSpec(spec, specMatcher, rules, keywordRules, nowEpochMs)
+            rematerializePassbookByKeywordSpec(spec, specMatcher, state)
+            rematerializeProviderBackedByKeywordSpec(spec, specMatcher, state)
         }
-        return updatedCount
     }
 
     private suspend fun rematerializePassbookByKeywordSpec(
         spec: KeywordRematerializationSpec,
         specMatcher: CompiledKeywordRuleMatcher,
-        rules: List<ScopedMoveRule>,
-        keywordRules: List<KeywordRuleMatchSpec>,
-        nowEpochMs: Long,
-    ): Int {
+        state: RematerializationState,
+    ) {
         val trimmed = spec.keyword.trim()
         val boundedDao = database.boundedMessageQueryDao()
         val passbookDao = database.passbookDao()
         val useSqlLike = isSqlLikeCaseFoldSafe(trimmed)
         val likePattern = if (useSqlLike) buildEscapedLikeContainsPattern(trimmed) else ""
         var afterSmsId = ""
-        var updatedCount = 0
         while (true) {
             val rows =
                 if (useSqlLike) {
@@ -923,20 +1168,17 @@ class ScopedInboxRepository(
                     val sms = row.toIncomingSms()
                     if (specMatcher.findFirstMatch(sms.body) != null) sms else null
                 }
-            updatedCount += rematerializeBatch(matchedBatch, filter = null, rules, keywordRules, nowEpochMs)
+            rematerializeBatch(matchedBatch, filter = null, state = state)
             yield()
             if (rows.size < REMATERIALIZATION_BATCH_SIZE) break
         }
-        return updatedCount
     }
 
     private suspend fun rematerializeProviderBackedByKeywordSpec(
         spec: KeywordRematerializationSpec,
         specMatcher: CompiledKeywordRuleMatcher,
-        rules: List<ScopedMoveRule>,
-        keywordRules: List<KeywordRuleMatchSpec>,
-        nowEpochMs: Long,
-    ): Int {
+        state: RematerializationState,
+    ) {
         val trimmed = spec.keyword.trim()
         val boundedDao = database.boundedMessageQueryDao()
         val ftsQuery = buildFtsWholeWordQuery(spec)
@@ -947,7 +1189,6 @@ class ScopedInboxRepository(
                 null
             }
         var afterMetaId = 0L
-        var updatedCount = 0
         while (true) {
             val rows =
                 when {
@@ -977,43 +1218,35 @@ class ScopedInboxRepository(
                         val sms = row.toIncomingSmsOrNull() ?: return@mapNotNull null
                         if (specMatcher.findFirstMatch(sms.body) != null) sms else null
                     }.distinctBy { it.messageId }
-            updatedCount += rematerializeBatch(matchedBatch, filter = null, rules, keywordRules, nowEpochMs)
+            rematerializeBatch(matchedBatch, filter = null, state = state)
             yield()
             if (rows.size < REMATERIALIZATION_BATCH_SIZE) break
         }
-        return updatedCount
     }
 
     private suspend fun rematerializeFromPassbookMeta(
         filter: RematerializationFilter,
-        rules: List<ScopedMoveRule>,
-        keywordRules: List<KeywordRuleMatchSpec>,
-        nowEpochMs: Long,
-    ): Int {
+        state: RematerializationState,
+    ) {
         val passbookDao = database.passbookDao()
         var afterSmsId = ""
-        var updatedCount = 0
         while (true) {
             val idPage = passbookDao.getSmsIdsPage(afterSmsId, REMATERIALIZATION_BATCH_SIZE)
             if (idPage.isEmpty()) break
             afterSmsId = idPage.last()
             val batch = passbookDao.getSmsByIds(idPage).map { it.toIncomingSms() }
-            updatedCount += rematerializeBatch(batch, filter, rules, keywordRules, nowEpochMs)
+            rematerializeBatch(batch, filter = filter, state = state)
             yield()
             if (idPage.size < REMATERIALIZATION_BATCH_SIZE) break
         }
-        return updatedCount
     }
 
     private suspend fun rematerializeFromProviderBackedMeta(
         filter: RematerializationFilter,
-        rules: List<ScopedMoveRule>,
-        keywordRules: List<KeywordRuleMatchSpec>,
-        nowEpochMs: Long,
-    ): Int {
+        state: RematerializationState,
+    ) {
         val boundedDao = database.boundedMessageQueryDao()
         var afterMetaId = 0L
-        var updatedCount = 0
         while (true) {
             val metaPage =
                 boundedDao.getProviderBackedSmsPageExcludingPassbook(
@@ -1023,21 +1256,18 @@ class ScopedInboxRepository(
             if (metaPage.isEmpty()) break
             afterMetaId = metaPage.last().meta.messageMetaId
             val batch = metaPage.mapNotNull { it.toIncomingSmsOrNull() }.distinctBy { it.messageId }
-            updatedCount += rematerializeBatch(batch, filter, rules, keywordRules, nowEpochMs)
+            rematerializeBatch(batch, filter = filter, state = state)
             yield()
             if (metaPage.size < REMATERIALIZATION_BATCH_SIZE) break
         }
-        return updatedCount
     }
 
     private suspend fun rematerializeBatch(
         batch: List<IncomingSms>,
         filter: RematerializationFilter?,
-        rules: List<ScopedMoveRule>,
-        keywordRules: List<KeywordRuleMatchSpec>,
-        nowEpochMs: Long,
-    ): Int {
-        if (batch.isEmpty()) return 0
+        state: RematerializationState,
+    ) {
+        if (batch.isEmpty()) return
         val existingAudits = loadAuditRecordsForMessages(batch)
         val candidates =
             if (filter == null || filter.isBroad) {
@@ -1045,35 +1275,91 @@ class ScopedInboxRepository(
             } else {
                 batch.filter { sms -> filter.matches(sms, existingAudits[sms.messageId]) }
             }
-        if (candidates.isEmpty()) return 0
+        if (candidates.isEmpty()) return
         val overrides = loadOverridesForMessages(candidates)
         val decisions =
             scorer.classifyBatch(
                 messages = candidates,
-                scopedRules = rules,
+                scopedRules = state.rules,
                 singleMessageOverrides = overrides,
-                keywordRules = keywordRules,
+                keywordRules = state.keywordRules,
                 includeTemplateHash = false,
             )
         val auditsToUpsert = ArrayList<ClassificationAuditEntity>()
+        val changedDecisions = ArrayList<Pair<IncomingSms, ClassificationDecision>>()
+        val nonEligibleChangedIds = ArrayList<String>()
         for (index in candidates.indices) {
             val sms = candidates[index]
             val enriched = enrichmentPipeline.enrichDecision(sms, decisions[index])
             val existing = existingAudits[sms.messageId]
-            val changed =
-                existing == null ||
-                    existing.category != enriched.category.name ||
-                    existing.customFolderName != enriched.customFolderName ||
-                    existing.winningRuleId != enriched.winningRuleId
-            if (changed) {
-                auditsToUpsert += ClassificationAuditEntity.fromDecision(enriched, nowEpochMs)
+            if (hasAuditDecisionChanged(existing, enriched)) {
+                auditsToUpsert += ClassificationAuditEntity.fromDecision(enriched, state.nowEpochMs)
+                changedDecisions += sms to enriched
+                trackPassbookChangeForRematerializedRow(
+                    sms = sms,
+                    existing = existing,
+                    enriched = enriched,
+                    state = state,
+                    nonEligibleChangedIds = nonEligibleChangedIds,
+                )
             }
         }
-        if (auditsToUpsert.isNotEmpty()) {
-            database.classificationAuditDao().upsertAll(auditsToUpsert)
+        if (auditsToUpsert.isEmpty()) return
+        if (!state.passbookDirty && nonEligibleChangedIds.isNotEmpty()) {
+            if (findPersistedPassbookDerivedSmsIds(nonEligibleChangedIds).isNotEmpty()) {
+                state.passbookDirty = true
+            }
         }
-        return auditsToUpsert.size
+        database.classificationAuditDao().upsertAll(auditsToUpsert)
+        upsertPassbookSmsMeta(
+            decisions = changedDecisions,
+            nowEpochMs = state.nowEpochMs,
+            suppressedSmsIds = state.suppressedSmsIds,
+        )
+        extractAndPersistOffers(
+            decisions = changedDecisions,
+            nowEpochMs = state.nowEpochMs,
+            suppressedSmsIds = state.suppressedSmsIds,
+        )
+        state.updatedCount += auditsToUpsert.size
     }
+
+    private fun trackPassbookChangeForRematerializedRow(
+        sms: IncomingSms,
+        existing: ClassificationAuditEntity?,
+        enriched: ClassificationDecision,
+        state: RematerializationState,
+        nonEligibleChangedIds: MutableList<String>,
+    ) {
+        val wasEligible = isPassbookEligibleAudit(existing)
+        val nowEligible =
+            sms.messageId !in state.suppressedSmsIds && isPassbookEligibleDecision(enriched)
+        if (wasEligible != nowEligible) {
+            state.passbookDirty = true
+        } else if (!state.passbookDirty && !nowEligible && !isSyntheticOrBlankMessageId(sms.messageId)) {
+            nonEligibleChangedIds += sms.messageId
+        }
+    }
+
+    private fun hasAuditDecisionChanged(
+        existing: ClassificationAuditEntity?,
+        enriched: ClassificationDecision,
+    ): Boolean =
+        existing == null ||
+            existing.category != enriched.category.name ||
+            existing.customFolderName != enriched.customFolderName ||
+            existing.winningRuleId != enriched.winningRuleId ||
+            existing.passbookEligible != enriched.passbookEligible ||
+            existing.phishingFlagged != (enriched.phishingBanner != null)
+
+    private class RematerializationState(
+        val rules: List<ScopedMoveRule>,
+        val keywordRules: List<KeywordRuleMatchSpec>,
+        val suppressedSmsIds: Set<String>,
+        val nowEpochMs: Long,
+        var updatedCount: Int = 0,
+        var passbookDirty: Boolean = false,
+    )
 
     private suspend fun loadAuditRecordsForMessages(messages: List<IncomingSms>): Map<String, ClassificationAuditEntity> {
         val ids = messages.map { it.messageId }.filter { it.isNotBlank() }.distinct()
@@ -1196,6 +1482,22 @@ class ScopedInboxRepository(
         )
     }
 
+    private fun ProviderBackedSearchRow.toStoredIncomingSmsOrNull(): IncomingSms? {
+        val providerId = meta.providerMessageId ?: return null
+        val prefix =
+            when (meta.protocol) {
+                MessageProtocol.SMS -> SMS_CANONICAL_PREFIX
+                MessageProtocol.MMS -> MMS_CANONICAL_PREFIX
+            }
+        return IncomingSms(
+            messageId = "$prefix$providerId",
+            sender = meta.address,
+            body = searchableBody?.takeIf { it.isNotBlank() } ?: meta.previewSummary,
+            timestampEpochMs = meta.timestampMillis,
+            simSlot = meta.simSlot ?: 0,
+        )
+    }
+
     private suspend fun loadOverridesForMessages(messages: List<IncomingSms>): Map<String, SingleMessageOverride> {
         val ids = messages.map { it.messageId }.filter { it.isNotBlank() }.distinct()
         if (ids.isEmpty()) return emptyMap()
@@ -1213,7 +1515,25 @@ class ScopedInboxRepository(
         private const val OVERRIDE_LOOKUP_CHUNK_SIZE = 500
         private const val REMATERIALIZATION_BATCH_SIZE = 200
         private const val SMS_CANONICAL_PREFIX = "sms:"
+        private const val MMS_CANONICAL_PREFIX = "mms:"
+        internal const val SYNTHETIC_THREAD_ANCHOR_PREFIX = "thread_anchor:"
         private const val ASCII_MAX_CODE = 0x7F
+
+        internal fun isSyntheticOrBlankMessageId(messageId: String): Boolean {
+            val trimmed = messageId.trim()
+            return trimmed.isEmpty() || trimmed.startsWith(SYNTHETIC_THREAD_ANCHOR_PREFIX)
+        }
+
+        internal fun isPassbookEligibleDecision(decision: ClassificationDecision): Boolean =
+            decision.category == SmsCategory.TRANSACTIONS &&
+                decision.passbookEligible &&
+                decision.phishingBanner == null
+
+        private fun isPassbookEligibleAudit(audit: ClassificationAuditEntity?): Boolean =
+            audit != null &&
+                audit.category == SmsCategory.TRANSACTIONS.name &&
+                audit.passbookEligible &&
+                !audit.phishingFlagged
 
         private fun compileSingleKeywordSpecMatcher(spec: KeywordRematerializationSpec): CompiledKeywordRuleMatcher {
             val trimmed = spec.keyword.trim()
