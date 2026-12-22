@@ -272,7 +272,7 @@ class InboxShortcutsAndBottomNavTest {
         composeRule.setContent {
             MySmsTheme {
                 SchedulerScreen(
-                    state = SchedulerUiState.previewStitchMockupState(),
+                    state = SchedulerUiState(isLoading = false),
                     onBackClick = { backClicks++ },
                 )
             }

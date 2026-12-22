@@ -224,7 +224,6 @@
     <ID>LongMethod:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$suspend fun recomputeAggregateMessageState( scheduleUuid: String, nowEpochMillis: Long = System.currentTimeMillis(), ): ScheduledMessageState?</ID>
     <ID>LongMethod:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$suspend fun retryFailedParts( scheduleUuid: String, nowEpochMillis: Long = System.currentTimeMillis(), ): Int</ID>
     <ID>LongMethod:ScheduledSmsRadioDispatcherEditTest.kt$ScheduledSmsRadioDispatcherEditTest$@Before fun setUp()</ID>
-    <ID>LongMethod:SchedulerDestination.kt$SchedulerUiState.Companion$fun previewStitchMockupState(): SchedulerUiState</ID>
     <ID>LongMethod:ScopedInboxRepositoryTest.kt$ScopedInboxRepositoryTest$@Test @Suppress("ktlint:standard:max-line-length") fun `persisted Move to Promotions rules protect OTPs, security, balance, debits, and mandates while keeping all messages in All Messages`()</ID>
     <ID>LongMethod:SecurityAndManifestGuardrailsTest.kt$SecurityAndManifestGuardrailsTest$@Test @Suppress("ktlint:standard:max-line-length") fun `AC1 merged AndroidManifest declares SCHEDULE_EXACT_ALARM and RECEIVE_BOOT_COMPLETED without USE_EXACT_ALARM and registers non-exported Direct Boot receivers`()</ID>
     <ID>LongMethod:SecurityAndManifestGuardrailsTest.kt$SecurityAndManifestGuardrailsTest$@Test fun `merged AndroidManifest enforces flavor network isolation and disables allowBackup`()</ID>

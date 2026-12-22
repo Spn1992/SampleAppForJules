@@ -47,6 +47,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupRetryOperation
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsTestFixtures
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
@@ -441,7 +442,7 @@ class WaveAK5ReviewFixesTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState().copy(
+                        BackupSettingsTestFixtures.previewMockupState().copy(
                             showScheduleDialog = true,
                             isDriveSupportedInFlavor = true,
                             scheduleConfig =

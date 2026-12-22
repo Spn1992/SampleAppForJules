@@ -69,7 +69,7 @@ class RemindersScreenComposeAndScreenshotTest {
         composeRule.setContent {
             MySmsTheme {
                 RemindersScreen(
-                    state = RemindersUiState.previewMockupState(),
+                    state = RemindersTestFixtures.previewMockupState(),
                     onAllowExactTimingClick = { allowExactClicked++ },
                     onRetryFailedSmsPartsClick = { retriedSmsUuid = it },
                     onEditOrCancelSmsClick = { editOrCancelSmsUuid = it },

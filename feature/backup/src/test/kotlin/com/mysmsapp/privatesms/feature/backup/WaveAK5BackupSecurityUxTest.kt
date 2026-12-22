@@ -63,7 +63,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupRetryOperation
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
-import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsTestFixtures
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
 import com.mysmsapp.privatesms.feature.backup.ui.BackupWaveU2TestTags
@@ -392,7 +392,7 @@ class WaveAK5BackupSecurityUxTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState().copy(
+                        BackupSettingsTestFixtures.previewMockupState().copy(
                             statusMessage = "Plaintext export failed: disk full",
                             failedOperation = BackupRetryOperation.PlaintextExport,
                         ),
@@ -508,7 +508,7 @@ class WaveAK5BackupSecurityUxTest {
             ) {
                 MySmsTheme {
                     BackupSettingsScreen(
-                        state = BackupSettingsUiState.previewMockupState(),
+                        state = BackupSettingsTestFixtures.previewMockupState(),
                     )
                 }
             }

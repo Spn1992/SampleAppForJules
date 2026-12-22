@@ -119,7 +119,7 @@ class RecoveryKeyCopyDialogTest {
             MySmsTheme {
                 BackupSettingsScreen(
                     state =
-                        BackupSettingsUiState.previewMockupState().copy(
+                        BackupSettingsTestFixtures.previewMockupState().copy(
                             showRecoveryKeyDialog = true,
                             printableRecoveryKey = key,
                         ),

@@ -13,6 +13,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
 
     testImplementation(project(":core:notifications"))
+    testImplementation(testFixtures(project(":core:designsystem")))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.robolectric)
