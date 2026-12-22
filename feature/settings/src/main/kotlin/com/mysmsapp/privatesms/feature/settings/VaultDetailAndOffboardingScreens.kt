@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -968,10 +967,10 @@ private fun shouldShowLockedVaultPinSheet(
 
 /**
  * Recycle Bin review screen (`TRASH_OWNED`) enforcing `FLAG_SECURE`, hiding Vault-originated
- * trashed messages behind a locked summary card while Vault is locked (matching Stitch mockup
- * `28a9a9a62b844cd19e8e3637d507f017`), and allowing restoration of visible items.
+ * trashed messages completely while Vault is locked to preserve plausible deniability, and
+ * allowing restoration of visible items.
  */
-@Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
+@Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList", "UNUSED_PARAMETER")
 @Composable
 fun RecycleBinReviewScreen(
     trashedMessages: List<MessageMetaRecord>,
@@ -1012,16 +1011,7 @@ fun RecycleBinReviewScreen(
         } else {
             trashedMessages.filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
         }
-    val hiddenVaultCount =
-        if (isVaultUnlocked) {
-            0
-        } else {
-            maxOf(
-                lockedVaultTrashCount,
-                trashedMessages.count { it.originBeforeTrash == MessageStorageState.VAULT_OWNED },
-            )
-        }
-    val hasAnyTrash = !isLoading && (visibleMessages.isNotEmpty() || hiddenVaultCount > 0)
+    val hasAnyTrash = !isLoading && visibleMessages.isNotEmpty()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(RecycleBinFilter.ALL) }
@@ -1167,108 +1157,7 @@ fun RecycleBinReviewScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (hiddenVaultCount > 0 && !isVaultUnlocked) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag("recycle_bin_locked_vault_card"),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier =
-                                        Modifier
-                                            .size(40.dp)
-                                            .clip(MaterialTheme.shapes.small)
-                                            .background(extended.accentForeground.copy(alpha = 0.12f)),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Lock,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                Text(
-                                    text =
-                                        pluralStringResource(
-                                            R.plurals.bin_locked_vault_title,
-                                            hiddenVaultCount,
-                                            hiddenVaultCount,
-                                        ),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.semantics { heading() },
-                                )
-                            }
-                            Text(
-                                text = stringResource(R.string.bin_locked_vault_body),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            if (!authFeedbackMessage.isNullOrBlank() && !showPinSheet) {
-                                Text(
-                                    text = authFeedbackMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier =
-                                        Modifier
-                                            .semantics { liveRegion = LiveRegionMode.Polite }
-                                            .testTag("recycle_bin_auth_feedback"),
-                                )
-                            }
-                            PrivateSmsPrimaryButton(
-                                onClick = onRequestBiometricUnlock,
-                                shape = CircleShape,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .testTag("recycle_bin_unlock_vault_btn"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Fingerprint,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.bin_locked_vault_unlock_cta),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                            if (!authFeedbackMessage.isNullOrBlank() && isPinConfigured && !showPinSheet) {
-                                TextButton(
-                                    onClick = onOpenPinSheet,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("recycle_bin_use_pin_btn"),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.vault_detail_use_pin_cta),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                val hasLockedVaultItems = hiddenVaultCount > 0 && !isVaultUnlocked
-                if (hasLockedVaultItems && showPinSheet && isPinConfigured) {
+                if (!isVaultUnlocked && showPinSheet && isPinConfigured) {
                     VaultPinSheet(
                         isPinConfigured = true,
                         remainingThrottleSeconds = remainingThrottleSeconds,
@@ -1378,7 +1267,7 @@ fun RecycleBinReviewScreen(
                             }
                         }
 
-                        if (visibleMessages.isEmpty() && hiddenVaultCount == 0) {
+                        if (visibleMessages.isEmpty()) {
                             item(key = "recycle_bin_empty_state") {
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,

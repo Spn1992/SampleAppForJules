@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -283,20 +284,26 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
             fakeBiometric = fakeBiometric,
         )
 
-        // Step 1: Cancelled biometric keeps 0-item delete dialog hidden, shows auth feedback on Hub, and clears pending action.
-        composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, fakeBiometric.invocationCount)
+        // Step 1: While locked with only vault-originated trash, Hub masks counts to 0 and disables Empty Bin (no leak).
+        composeRule.onNodeWithText("0 messages · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithTag("empty_recycle_bin_button").assertIsNotEnabled()
+        assertEquals(0, fakeBiometric.invocationCount)
         assertFalse(authSession.isUnlocked.value)
         assertEquals(0, composeRule.onAllNodesWithTag(DestructiveActionDialogTestTags.DIALOG).fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("vault_hub_auth_feedback_banner").assertIsDisplayed()
         assertEquals(2, runBlocking { dao.getMessagesByState(MessageStorageState.TRASH_OWNED).size })
 
-        // Step 2: Retry with biometric success -> opens confirmation dialog with accurate unlocked count (never auto-deletes).
+        // Step 2: Unlock Private Vault via biometric -> Hub unmasks count and Empty Bin opens confirmation dialog.
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
         fakeBiometric.nextResult = VaultBiometricAuthResult.Succeeded
-        composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(authSession.isUnlocked.value)
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2 messages · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
         composeRule
             .onNodeWithText("Permanently delete 2 trashed messages? This action cannot be undone.")
@@ -344,7 +351,14 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
             fakeBiometric = fakeBiometric,
         )
 
-        composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        // While locked with only vault-originated trash, Hub masks counts to 0 and disables Empty Bin.
+        composeRule.onNodeWithText("0 messages · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithTag("empty_recycle_bin_button").assertIsNotEnabled()
+
+        // Unlock Private Vault via PIN when biometrics are unavailable, then return to Hub and purge.
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("open_vault_pin_sheet_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Enter Vault PIN").assertIsDisplayed()
 
@@ -353,12 +367,14 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         }
         composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
-            authSession.isUnlocked.value &&
-                composeRule
-                    .onAllNodesWithTag(DestructiveActionDialogTestTags.DIALOG)
-                    .fetchSemanticsNodes()
-                    .isNotEmpty()
+            authSession.isUnlocked.value
         }
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithTag("empty_recycle_bin_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DIALOG).assertIsDisplayed()
         composeRule
             .onNodeWithText("Permanently delete 1 trashed message? This action cannot be undone.")
             .assertIsDisplayed()
@@ -436,10 +452,11 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
             fakeBiometric = fakeBiometric,
         )
 
-        // Hub masks exact Vault counts while locked and avoids loading full VAULT_OWNED, TRASH_OWNED, or all hidden rows.
+        // Hub masks exact Vault and vault-originated trash counts while locked and avoids unbounded hidden row queries.
         composeRule.onNodeWithText("Protected · Authenticate to view items").assertIsDisplayed()
         composeRule.onNodeWithText("1 conversation · 0 MMS photos").assertDoesNotExist()
-        composeRule.onNodeWithText("2 messages · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithText("1 message · Auto-purges in 30 days").assertIsDisplayed()
+        composeRule.onNodeWithText("2 messages · Auto-purges in 30 days").assertDoesNotExist()
         assertEquals(0, recordingDao.observeVaultCalls.get())
         assertEquals(0, recordingDao.observeTrashCalls.get())
 
@@ -449,12 +466,13 @@ class WaveK10VaultFeedbackAndLockedQueriesTest {
         composeRule.onNodeWithText("Authenticate to open Private Vault").assertIsDisplayed()
         assertEquals(0, recordingDao.observeVaultCalls.get())
 
-        // Locked Recycle Bin loads only non-vault trash rows, never full TRASH_OWNED or VAULT_OWNED rows.
+        // Locked Recycle Bin loads only non-vault trash rows, hides locked vault counts, and never loads VAULT_OWNED rows.
         composeRule.onNodeWithTag("nav_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("review_recycle_bin_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("1 locked Private Vault item").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_locked_vault_card").assertDoesNotExist()
+        composeRule.onNodeWithText("1 locked Private Vault item").assertDoesNotExist()
         composeRule.onNodeWithText("Parcel Express").assertIsDisplayed()
         assertEquals(0, recordingDao.observeVaultCalls.get())
         assertEquals(0, recordingDao.observeTrashCalls.get())
