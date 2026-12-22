@@ -296,6 +296,7 @@ internal class LocaleDateTimeFormatterCache(
         cache.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(pattern, it) }
 }
 
+@Suppress("TooManyFunctions")
 object SmsDateFormatter {
     private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
     private val MULTI_SPACE: Regex = Regex("\\s+")
@@ -340,7 +341,39 @@ object SmsDateFormatter {
             .atZone(INDIA_ZONE)
             .format(monthYearFormatters.forLocale(Locale.getDefault()))
 
+    const val DEFAULT_FINANCIAL_MONTH_START_DAY: Int = 1
+    const val MIN_FINANCIAL_MONTH_START_DAY: Int = 1
+    const val MAX_FINANCIAL_MONTH_START_DAY: Int = 28
+
+    fun normalizeFinancialMonthStartDay(startDay: Int): Int =
+        startDay.coerceIn(MIN_FINANCIAL_MONTH_START_DAY, MAX_FINANCIAL_MONTH_START_DAY)
+
     fun yearMonthOf(epochMillis: Long): YearMonth = YearMonth.from(Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE))
+
+    fun financialCycleYearMonthOf(
+        epochMillis: Long,
+        startDay: Int = DEFAULT_FINANCIAL_MONTH_START_DAY,
+        zoneId: ZoneId = INDIA_ZONE,
+    ): YearMonth {
+        val normalizedStartDay = normalizeFinancialMonthStartDay(startDay)
+        val localDate = Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate()
+        val calendarYm = YearMonth.from(localDate)
+        return if (normalizedStartDay == DEFAULT_FINANCIAL_MONTH_START_DAY || localDate.dayOfMonth >= normalizedStartDay) {
+            calendarYm
+        } else {
+            calendarYm.minusMonths(1)
+        }
+    }
+
+    fun financialCycleDateRange(
+        cycleYearMonth: YearMonth,
+        startDay: Int = DEFAULT_FINANCIAL_MONTH_START_DAY,
+    ): Pair<LocalDate, LocalDate> {
+        val normalizedStartDay = normalizeFinancialMonthStartDay(startDay)
+        val startDate = cycleYearMonth.atDay(normalizedStartDay)
+        val endInclusiveDate = cycleYearMonth.plusMonths(1).atDay(normalizedStartDay).minusDays(1)
+        return startDate to endInclusiveDate
+    }
 
     fun parseMonthYearOrNull(monthLabel: String): YearMonth? {
         val trimmed = monthLabel.trim()
@@ -355,18 +388,30 @@ object SmsDateFormatter {
             }
     }
 
-    fun monthEpochBounds(yearMonth: YearMonth): Pair<Long, Long> {
+    fun monthEpochBounds(yearMonth: YearMonth): Pair<Long, Long> =
+        financialCycleEpochBounds(
+            cycleYearMonth = yearMonth,
+            startDay = DEFAULT_FINANCIAL_MONTH_START_DAY,
+            zoneId = INDIA_ZONE,
+        )
+
+    fun financialCycleEpochBounds(
+        cycleYearMonth: YearMonth,
+        startDay: Int = DEFAULT_FINANCIAL_MONTH_START_DAY,
+        zoneId: ZoneId = INDIA_ZONE,
+    ): Pair<Long, Long> {
+        val normalizedStartDay = normalizeFinancialMonthStartDay(startDay)
         val startInclusive =
-            yearMonth
-                .atDay(1)
-                .atStartOfDay(INDIA_ZONE)
+            cycleYearMonth
+                .atDay(normalizedStartDay)
+                .atStartOfDay(zoneId)
                 .toInstant()
                 .toEpochMilli()
         val endExclusive =
-            yearMonth
+            cycleYearMonth
                 .plusMonths(1)
-                .atDay(1)
-                .atStartOfDay(INDIA_ZONE)
+                .atDay(normalizedStartDay)
+                .atStartOfDay(zoneId)
                 .toInstant()
                 .toEpochMilli()
         return startInclusive to endExclusive

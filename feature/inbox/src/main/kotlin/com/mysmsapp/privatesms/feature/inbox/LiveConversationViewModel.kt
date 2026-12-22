@@ -11,11 +11,13 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS
+import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SEND_DELAY_EXTEND_SECONDS
+import com.mysmsapp.privatesms.core.common.SendDelayCountdownCallbacks
+import com.mysmsapp.privatesms.core.common.SendDelayCountdownCoordinator
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
-import com.mysmsapp.privatesms.core.common.extendSmsSendDelaySeconds
 import com.mysmsapp.privatesms.core.common.resolveAccessibleSmsSendDelaySeconds
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
@@ -107,12 +109,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,7 +122,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -135,7 +133,6 @@ import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 /**
@@ -202,6 +199,16 @@ class LiveConversationViewModel(
     private val mmsPartDeleter: (suspend (Uri) -> Int)? = null,
     private val trustedSenderDao: TrustedSenderDao? = null,
     private val threadSearchDebounceMs: Long = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
+    private val updateScheduledMessageWithRecurrenceAction: (
+        suspend (
+            scheduleUuid: String,
+            scheduledForEpochMillis: Long,
+            bodyText: String,
+            nowEpochMillis: Long,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+        ) -> ScheduledMessageWithParts?
+    )? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -280,9 +287,44 @@ class LiveConversationViewModel(
     private val galleryPartSizeCache = LruCache<String, Long>(MAX_GALLERY_PART_SIZE_CACHE_ENTRIES)
     private var threadSearchJob: Job? = null
     private var searchJumpJob: Job? = null
+
+    private data class PendingDelayedReplyPayload(
+        val recipient: String,
+        val draft: String,
+        val bodyToSend: String,
+        val subscriptionId: Int,
+        val threadId: Long,
+    )
+
     private var nextThreadSearchScanCursor: ThreadMessageCursor? = null
-    private var pendingSendCountdownJob: Job? = null
-    private val pendingDelayedSendRef = AtomicReference<PendingDelayedSmsSend?>(null)
+    private val sendDelayCoordinator =
+        SendDelayCountdownCoordinator(
+            scope = viewModelScope,
+            ioDispatcher = ioDispatcher,
+            callbacks =
+                SendDelayCountdownCallbacks<PendingDelayedReplyPayload>(
+                    onEntryChanged = ::onDelayedSmsEntryChanged,
+                    onCountdownExpired = { payload ->
+                        sendSmsReply(
+                            recipient = payload.recipient,
+                            draft = payload.draft,
+                            bodyToSend = payload.bodyToSend,
+                            subId = payload.subscriptionId,
+                        )
+                    },
+                    onSendNow = { payload ->
+                        sendSmsReply(
+                            recipient = payload.recipient,
+                            draft = payload.draft,
+                            bodyToSend = payload.bodyToSend,
+                            subId = payload.subscriptionId,
+                        )
+                    },
+                    onFlushSendOnExit = ::flushUnpausedDelayedSendPayloadOnExit,
+                    onPreservePausedDraftOnExit = ::preservePausedDelayedSendDraftOnExit,
+                ),
+            tickMillisProvider = { sendDelayTickMs },
+        )
     private var accessibilityRecommendedSendDelayMillis: Long? = null
     private var manualSelectedSubscriptionId: Int? = null
     private var persistedThreadSubscriptionId: Int? = null
@@ -325,6 +367,18 @@ class LiveConversationViewModel(
             onFlushDelayedSendOnExit = { flushPendingDelayedSendOnExit() },
             onDeleteGalleryParts = { parts -> deleteSelectedGalleryMmsParts(parts) },
             onContinueThreadSearch = { continueThreadSearchHistory() },
+            onSetQuotedReply = { target -> onSetQuotedReply(target) },
+            onClearQuotedReply = { onClearQuotedReply() },
+            onSelectScheduleRecurrenceRule = { recurrenceRule -> onSelectScheduleRecurrenceRule(recurrenceRule) },
+            onEditScheduledMessageWithRecurrence = { uuid, body, epochMillis, recurrenceRule, updateRecurrenceRule ->
+                onEditScheduledMessage(
+                    scheduleUuid = uuid,
+                    updatedBody = body,
+                    updatedEpochMillis = epochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                )
+            },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -407,20 +461,36 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val (loaded, persistedSimpleChars, persistedFontScale) =
                 withContext(ioDispatcher) {
+                    val subscriptionIds = _uiState.value.availableSims.map { it.subscriptionId }
+                    val keys =
+                        buildList {
+                            add(SmsSignatureResolver.KEY_SIGNATURE_ENABLED)
+                            add(SmsSignatureResolver.KEY_GLOBAL_SIGNATURE)
+                            subscriptionIds
+                                .filter { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                                .distinct()
+                                .forEach { subId -> add(SmsSignatureResolver.simSignatureKey(subId)) }
+                            add(TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED)
+                            add(KEY_CHAT_FONT_SCALE)
+                        }
+                    val valuesByKey =
+                        runCatching {
+                            dao
+                                .getByKeys(keys)
+                                .associateBy({ it.metadataKey }, { it.metadataValue })
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrDefault(emptyMap())
                     val sigSettings =
                         SmsSignatureResolver.loadSignatureSettings(
-                            subscriptionIds = _uiState.value.availableSims.map { it.subscriptionId },
-                            readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+                            subscriptionIds = subscriptionIds,
+                            readMetadata = { key -> valuesByKey[key] },
                         )
                     val simpleChars =
-                        dao
-                            .getByKey(TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED)
-                            ?.metadataValue
+                        valuesByKey[TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED]
                             ?.toBooleanStrictOrNull() ?: false
                     val fontScale =
-                        dao
-                            .getByKey(KEY_CHAT_FONT_SCALE)
-                            ?.metadataValue
+                        valuesByKey[KEY_CHAT_FONT_SCALE]
                             ?.toFloatOrNull()
                             ?.let(::sanitizeChatFontScale)
                             ?: CHAT_FONT_SCALE_DEFAULT
@@ -488,11 +558,22 @@ class LiveConversationViewModel(
         val subIdsToLoad =
             sims
                 .map { it.subscriptionId }
+                .filter { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
                 .distinct()
                 .filter { it !in overriddenPerSimSignatureIds }
+        if (subIdsToLoad.isEmpty()) return emptyMap()
+        val keys = subIdsToLoad.map { subId -> SmsSignatureResolver.simSignatureKey(subId) }
+        val valuesByKey =
+            runCatching {
+                dao
+                    .getByKeys(keys)
+                    .associateBy({ it.metadataKey }, { it.metadataValue })
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrDefault(emptyMap())
         return SmsSignatureResolver.loadPerSimSignatures(
             subscriptionIds = subIdsToLoad,
-            readMetadata = { key -> dao.getByKey(key)?.metadataValue },
+            readMetadata = { key -> valuesByKey[key] },
         )
     }
 
@@ -933,8 +1014,8 @@ class LiveConversationViewModel(
         threadId: Long,
         address: String,
     ) {
-        val restoredDraft = loadPersistedDraft(threadId = threadId, address = address).orEmpty()
-        val restoredSubject = loadPersistedSubjectDraft(threadId = threadId, address = address).orEmpty()
+        val (restoredDraft, restoredSubject) =
+            loadPersistedDraftAndSubject(threadId = threadId, address = address)
         if (restoredDraft.isBlank() && restoredSubject.isBlank()) return
         applyRestoredDraftToState(restoredDraft, restoredSubject)
     }
@@ -2079,16 +2160,27 @@ class LiveConversationViewModel(
         withContext(ioDispatcher) {
             val dao = appMetadataDao ?: return@withContext null
             val primaryKey = threadSimMetadataKey(threadId = threadId, address = address)
-            val primaryValue = primaryKey?.let { dao.getByKey(it)?.metadataValue?.toIntOrNull() }
+            val addressKey =
+                if (threadId > 0L) {
+                    threadSimMetadataKey(threadId = -1L, address = address)
+                } else {
+                    null
+                }
+            val keys = listOfNotNull(primaryKey, addressKey).distinct()
+            if (keys.isEmpty()) return@withContext null
+            val valuesByKey =
+                runCatching {
+                    dao.getByKeys(keys).associateBy({ it.metadataKey }, { it.metadataValue })
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrDefault(emptyMap())
+            val primaryValue = primaryKey?.let { valuesByKey[it]?.toIntOrNull() }
             if (primaryValue != null && primaryValue >= 0) {
                 return@withContext primaryValue
             }
-            if (threadId > 0L) {
-                val addressKey = threadSimMetadataKey(threadId = -1L, address = address)
-                val fallbackValue = addressKey?.let { dao.getByKey(it)?.metadataValue?.toIntOrNull() }
-                if (fallbackValue != null && fallbackValue >= 0) {
-                    return@withContext fallbackValue
-                }
+            val fallbackValue = addressKey?.let { valuesByKey[it]?.toIntOrNull() }
+            if (fallbackValue != null && fallbackValue >= 0) {
+                return@withContext fallbackValue
             }
             null
         }
@@ -2226,16 +2318,50 @@ class LiveConversationViewModel(
         }
     }
 
-    private suspend fun loadPersistedSubjectDraft(
+    private suspend fun loadPersistedDraftAndSubject(
         threadId: Long,
         address: String,
-    ): String? =
+    ): Pair<String, String> =
         withContext(ioDispatcher) {
-            val key = replySubjectDraftMetadataKey(threadId = threadId, address = address)
-            key
-                ?.let { appMetadataDao?.getByKey(it)?.metadataValue }
-                ?.let(::sanitizeMmsSubjectInput)
-                ?.takeIf { it.isNotBlank() }
+            val providerDraft =
+                telephonyThreadRepository.loadDraftForThread(
+                    threadId = threadId,
+                    fallbackAddress = address,
+                )
+            val draftKey =
+                if (providerDraft.isNullOrBlank()) {
+                    replyDraftMetadataKey(threadId = threadId, address = address)
+                } else {
+                    null
+                }
+            val subjectKey = replySubjectDraftMetadataKey(threadId = threadId, address = address)
+            val keys = listOfNotNull(draftKey, subjectKey).distinct()
+            val valuesByKey =
+                if (keys.isEmpty()) {
+                    emptyMap()
+                } else {
+                    runCatching {
+                        appMetadataDao
+                            ?.getByKeys(keys)
+                            .orEmpty()
+                            .associateBy({ it.metadataKey }, { it.metadataValue })
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrDefault(emptyMap())
+                }
+            val resolvedDraft =
+                if (!providerDraft.isNullOrBlank()) {
+                    providerDraft
+                } else {
+                    draftKey?.let { valuesByKey[it] }?.takeIf { it.isNotBlank() }.orEmpty()
+                }
+            val resolvedSubject =
+                subjectKey
+                    ?.let { valuesByKey[it] }
+                    ?.let(::sanitizeMmsSubjectInput)
+                    ?.takeIf { it.isNotBlank() }
+                    .orEmpty()
+            resolvedDraft to resolvedSubject
         }
 
     private suspend fun persistReplySubjectDraft(
@@ -2265,23 +2391,6 @@ class LiveConversationViewModel(
             }
         }
     }
-
-    private suspend fun loadPersistedDraft(
-        threadId: Long,
-        address: String,
-    ): String? =
-        withContext(ioDispatcher) {
-            val providerDraft =
-                telephonyThreadRepository.loadDraftForThread(
-                    threadId = threadId,
-                    fallbackAddress = address,
-                )
-            if (!providerDraft.isNullOrBlank()) {
-                return@withContext providerDraft
-            }
-            val key = replyDraftMetadataKey(threadId = threadId, address = address)
-            key?.let { appMetadataDao?.getByKey(it)?.metadataValue }?.takeIf { it.isNotBlank() }
-        }
 
     private suspend fun persistReplyDraft(
         threadId: Long,
@@ -2391,8 +2500,9 @@ class LiveConversationViewModel(
     val selectedScheduleRecurrenceRule: StateFlow<String?> = _selectedScheduleRecurrenceRule.asStateFlow()
 
     fun onSelectScheduleRecurrenceRule(recurrenceRule: String?) {
-        _selectedScheduleRecurrenceRule.value =
-            ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+        val normalized = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+        _selectedScheduleRecurrenceRule.value = normalized
+        _uiState.update { it.copy(selectedScheduleRecurrenceRule = normalized) }
     }
 
     fun onDismissScheduleSheet() {
@@ -2400,6 +2510,7 @@ class LiveConversationViewModel(
         _uiState.update {
             it.copy(
                 showScheduleSheet = false,
+                selectedScheduleRecurrenceRule = null,
                 scheduleValidationError = null,
             )
         }
@@ -2471,6 +2582,13 @@ class LiveConversationViewModel(
         _uiState.update { it.copy(mmsStatusMessage = resolveText(resId, fallback)) }
     }
 
+    private fun canSaveEmptyScheduledBody(scheduleUuid: String): Boolean {
+        val matchingScheduled =
+            _uiState.value.pendingScheduledMessages.firstOrNull { it.scheduleUuid == scheduleUuid }
+        return matchingScheduled != null &&
+            (matchingScheduled.attachmentCount > 0 || !matchingScheduled.mmsSubject.isNullOrBlank())
+    }
+
     fun onEditScheduledMessage(
         scheduleUuid: String,
         updatedBody: String,
@@ -2480,14 +2598,18 @@ class LiveConversationViewModel(
         updateRecurrenceRule: Boolean = false,
     ) {
         val trimmedBody = updatedBody.trim()
-        if (trimmedBody.isEmpty()) return
+        if (trimmedBody.isEmpty() && !canSaveEmptyScheduledBody(scheduleUuid)) {
+            postScheduleStatusError(R.string.inbox_inline_scheduled_edit_empty_error, "Enter a message before saving.")
+            return
+        }
         if (!ScheduleSendTimeCalculator.isFutureTimestamp(updatedEpochMillis, nowEpochMillis)) {
             postScheduleStatusError(R.string.inbox_schedule_future_time_error, "Choose a future date and time")
             return
         }
+        val customRecurrenceUpdater = updateScheduledMessageWithRecurrenceAction
         val customUpdater = updateScheduledMessageAction
         val dispatcher = scheduledSmsRadioDispatcher
-        if (customUpdater == null && dispatcher == null) {
+        if (customRecurrenceUpdater == null && customUpdater == null && dispatcher == null) {
             postScheduleStatusError(R.string.inbox_schedule_unavailable, "Message scheduling isn't available right now.")
             return
         }
@@ -2501,18 +2623,14 @@ class LiveConversationViewModel(
             val outcome =
                 runCatching {
                     withContext(ioDispatcher) {
-                        if (customUpdater != null) {
-                            customUpdater(scheduleUuid, updatedEpochMillis, effectiveBody, nowEpochMillis)
-                        } else {
-                            dispatcher!!.updateScheduledMessage(
-                                scheduleUuid = scheduleUuid,
-                                scheduledForEpochMillis = updatedEpochMillis,
-                                bodyText = effectiveBody,
-                                nowEpochMillis = nowEpochMillis,
-                                recurrenceRule = recurrenceRule,
-                                updateRecurrenceRule = updateRecurrenceRule,
-                            )
-                        }
+                        dispatchScheduledMessageUpdate(
+                            scheduleUuid = scheduleUuid,
+                            updatedEpochMillis = updatedEpochMillis,
+                            effectiveBody = effectiveBody,
+                            nowEpochMillis = nowEpochMillis,
+                            recurrenceRule = recurrenceRule,
+                            updateRecurrenceRule = updateRecurrenceRule,
+                        )
                     }
                 }
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
@@ -2533,6 +2651,43 @@ class LiveConversationViewModel(
             }
         }
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun dispatchScheduledMessageUpdate(
+        scheduleUuid: String,
+        updatedEpochMillis: Long,
+        effectiveBody: String,
+        nowEpochMillis: Long,
+        recurrenceRule: String?,
+        updateRecurrenceRule: Boolean,
+    ): ScheduledMessageWithParts? =
+        when {
+            updateScheduledMessageWithRecurrenceAction != null ->
+                updateScheduledMessageWithRecurrenceAction.invoke(
+                    scheduleUuid,
+                    updatedEpochMillis,
+                    effectiveBody,
+                    nowEpochMillis,
+                    recurrenceRule,
+                    updateRecurrenceRule,
+                )
+            updateScheduledMessageAction != null ->
+                updateScheduledMessageAction.invoke(
+                    scheduleUuid,
+                    updatedEpochMillis,
+                    effectiveBody,
+                    nowEpochMillis,
+                )
+            else ->
+                scheduledSmsRadioDispatcher!!.updateScheduledMessage(
+                    scheduleUuid = scheduleUuid,
+                    scheduledForEpochMillis = updatedEpochMillis,
+                    bodyText = effectiveBody,
+                    nowEpochMillis = nowEpochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                )
+        }
 
     fun onSendScheduledMessageNow(
         scheduleUuid: String,
@@ -2655,9 +2810,11 @@ class LiveConversationViewModel(
         }
         val dispatcher = scheduledSmsRadioDispatcher
         if (dispatcher == null) {
+            _selectedScheduleRecurrenceRule.value = null
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
+                    selectedScheduleRecurrenceRule = null,
                     mmsStatusMessage =
                         resolveText(
                             R.string.inbox_schedule_unavailable,
@@ -2772,6 +2929,7 @@ class LiveConversationViewModel(
                         pendingAttachments = emptyList(),
                         isSubjectFieldVisible = false,
                         isDraftSaved = false,
+                        selectedScheduleRecurrenceRule = null,
                         scheduleConfirmationMessage =
                             if (isMmsSchedule) {
                                 resolveText(
@@ -3362,6 +3520,14 @@ class LiveConversationViewModel(
     private fun currentActiveSubject(snapshot: ConversationMoveUiState): String =
         _replyDraftState.value.subject.ifEmpty { snapshot.replySubject }
 
+    fun onSetQuotedReply(target: QuotedReplyTarget) {
+        _uiState.update { it.copy(activeQuotedReply = target) }
+    }
+
+    fun onClearQuotedReply() {
+        _uiState.update { it.copy(activeQuotedReply = null) }
+    }
+
     private fun isLongSmsAutoMmsReply(
         snapshot: ConversationMoveUiState,
         draft: String,
@@ -3372,17 +3538,14 @@ class LiveConversationViewModel(
         if (blockedByOtherMmsOrOverride || normalizedSubject != null) {
             return false
         }
-        val signedBody =
-            SmsSignatureResolver.applySignatureToBody(
-                body = draft,
-                activeSignature = snapshot.activeSignature,
-            )
         val smsCandidate =
-            if (snapshot.simpleCharactersEnabled) {
-                SmsSimpleCharacterTransliterator.transliterate(signedBody)
-            } else {
-                signedBody
-            }
+            SmsInlineQuoteSupport.composeOutboundReplyBody(
+                draft = draft,
+                quotedReplyTarget = snapshot.activeQuotedReply,
+                activeSignature = snapshot.activeSignature,
+                simpleCharactersEnabled = snapshot.simpleCharactersEnabled,
+                isMms = false,
+            )
         return snapshot.smsToMmsThreshold.exceedsThreshold(smsCandidate)
     }
 
@@ -3472,6 +3635,25 @@ class LiveConversationViewModel(
         }.getOrNull()
     }
 
+    private fun onDelayedSmsEntryChanged(entry: PendingSendDelayEntry<PendingDelayedReplyPayload>?) {
+        val projection =
+            entry?.let { active ->
+                PendingDelayedSmsSend(
+                    recipient = active.payload.recipient,
+                    draft = active.payload.draft,
+                    bodyToSend = active.payload.bodyToSend,
+                    subscriptionId = active.payload.subscriptionId,
+                    totalSeconds = active.state.totalSeconds,
+                    remainingSeconds = active.state.remainingSeconds,
+                    threadId = active.payload.threadId,
+                    isPaused = active.state.isPaused,
+                    onTogglePause = ::togglePausePendingDelayedSend,
+                    onExtend = ::extendPendingDelayedSend,
+                )
+            }
+        _uiState.update { it.copy(pendingDelayedSend = projection) }
+    }
+
     private fun startDelayedSmsSend(
         recipient: String,
         draft: String,
@@ -3479,27 +3661,20 @@ class LiveConversationViewModel(
         subId: Int,
         delaySeconds: Int,
     ) {
-        pendingSendCountdownJob?.cancel()
         val effectiveDelaySeconds =
             resolveAccessibleSmsSendDelaySeconds(
                 baseDelaySeconds = delaySeconds,
                 recommendedTimeoutMillis = resolveRecommendedSendDelayMillis(delaySeconds),
             ).coerceAtLeast(1)
         val originThreadId = boundThreadId
-        val initialPending =
-            PendingDelayedSmsSend(
+        val payload =
+            PendingDelayedReplyPayload(
                 recipient = recipient,
                 draft = draft,
                 bodyToSend = bodyToSend,
                 subscriptionId = subId,
-                totalSeconds = effectiveDelaySeconds,
-                remainingSeconds = effectiveDelaySeconds,
                 threadId = originThreadId,
-                isPaused = false,
-                onTogglePause = ::togglePausePendingDelayedSend,
-                onExtend = ::extendPendingDelayedSend,
             )
-        pendingDelayedSendRef.set(initialPending)
         if (draft.isNotBlank()) {
             draftSaveJob?.cancel()
             draftSaveJob =
@@ -3516,183 +3691,107 @@ class LiveConversationViewModel(
                 isDraftSaved = false,
                 mmsStatusMessage = null,
                 canRetryReplySend = false,
-                pendingDelayedSend = initialPending,
             )
         }
-        pendingSendCountdownJob =
-            viewModelScope.launch {
-                runDelayedSmsCountdownLoop(token = initialPending, initialRemainingSeconds = effectiveDelaySeconds)
-            }
-    }
-
-    private suspend fun runDelayedSmsCountdownLoop(
-        token: PendingDelayedSmsSend,
-        initialRemainingSeconds: Int,
-    ) {
-        var remaining = initialRemainingSeconds.coerceAtLeast(1)
-        while (remaining > 0) {
-            if (pendingDelayedSendRef.get() !== token) return
-            delay(sendDelayTickMs)
-            if (pendingDelayedSendRef.get() !== token) return
-            val updated =
-                _uiState.updateAndGet { current ->
-                    val active = current.pendingDelayedSend
-                    if (active == null || active.isPaused) {
-                        current
-                    } else {
-                        current.copy(
-                            pendingDelayedSend =
-                                active.copy(remainingSeconds = (active.remainingSeconds - 1).coerceAtLeast(0)),
-                        )
-                    }
-                }
-            val activeAfterTick = updated.pendingDelayedSend
-            if (activeAfterTick == null || activeAfterTick.isPaused) return
-            remaining = activeAfterTick.remainingSeconds
-        }
-        if (!pendingDelayedSendRef.compareAndSet(token, null)) return
-        _uiState.update { it.copy(pendingDelayedSend = null) }
-        pendingSendCountdownJob = null
-        sendSmsReply(
-            recipient = token.recipient,
-            draft = token.draft,
-            bodyToSend = token.bodyToSend,
-            subId = token.subscriptionId,
-        )
+        sendDelayCoordinator.start(payload = payload, delaySeconds = effectiveDelaySeconds)
     }
 
     fun togglePausePendingDelayedSend() {
-        val token = pendingDelayedSendRef.get() ?: return
-        val active = _uiState.value.pendingDelayedSend ?: return
-        val remaining = active.remainingSeconds.takeIf { it > 0 } ?: return
-        if (active.isPaused) {
-            _uiState.update { current ->
-                val currentActive = current.pendingDelayedSend ?: return@update current
-                current.copy(pendingDelayedSend = currentActive.copy(isPaused = false))
-            }
-            pendingSendCountdownJob?.cancel()
-            pendingSendCountdownJob =
-                viewModelScope.launch {
-                    runDelayedSmsCountdownLoop(token = token, initialRemainingSeconds = remaining)
-                }
-        } else {
-            pendingSendCountdownJob?.cancel()
-            pendingSendCountdownJob = null
-            _uiState.update { current ->
-                val currentActive = current.pendingDelayedSend ?: return@update current
-                current.copy(pendingDelayedSend = currentActive.copy(isPaused = true))
-            }
-        }
+        sendDelayCoordinator.togglePause()
     }
 
     fun extendPendingDelayedSend(extraSeconds: Int = SEND_DELAY_EXTEND_SECONDS) {
-        if (extraSeconds <= 0 || pendingDelayedSendRef.get() == null) return
-        _uiState.update { current ->
-            val active = current.pendingDelayedSend ?: return@update current
-            val extended = extendSmsSendDelaySeconds(active.remainingSeconds, extraSeconds)
-            current.copy(
-                pendingDelayedSend =
-                    active.copy(
-                        remainingSeconds = extended,
-                        totalSeconds = maxOf(active.totalSeconds, extended),
-                    ),
-            )
-        }
+        sendDelayCoordinator.extend(extraSeconds)
     }
 
     fun cancelPendingDelayedSend() {
-        val pending = pendingDelayedSendRef.getAndSet(null) ?: _uiState.value.pendingDelayedSend ?: return
-        pendingSendCountdownJob?.cancel()
-        pendingSendCountdownJob = null
+        val cancelledDraft = sendDelayCoordinator.cancel()?.draft ?: _uiState.value.pendingDelayedSend?.draft ?: return
         val cancelledText = resolveText(R.string.inbox_send_delay_cancelled_feedback, "Send cancelled")
         _replyDraftState.update { current ->
-            if (current.draft.isEmpty()) current.copy(draft = pending.draft) else current
+            if (current.draft.isEmpty()) current.copy(draft = cancelledDraft) else current
         }
         _uiState.update { current ->
             current.copy(
                 pendingDelayedSend = null,
-                replyDraft = if (current.replyDraft.isEmpty()) pending.draft else current.replyDraft,
+                replyDraft = if (current.replyDraft.isEmpty()) cancelledDraft else current.replyDraft,
                 actionFeedbackMessage = cancelledText,
             )
         }
-        if (pending.draft.isNotEmpty()) {
+        if (cancelledDraft.isNotEmpty()) {
             val address = boundSenderAddress?.trim().orEmpty()
             val threadId = boundThreadId
             draftSaveJob?.cancel()
             draftSaveJob =
                 viewModelScope.launch {
-                    persistReplyDraft(threadId = threadId, address = address, draft = pending.draft)
+                    persistReplyDraft(threadId = threadId, address = address, draft = cancelledDraft)
                 }
         }
     }
 
     fun sendPendingDelayedSendNow() {
-        val pending = pendingDelayedSendRef.getAndSet(null) ?: return
-        pendingSendCountdownJob?.cancel()
-        pendingSendCountdownJob = null
-        _uiState.update { it.copy(pendingDelayedSend = null) }
-        sendSmsReply(
-            recipient = pending.recipient,
-            draft = pending.draft,
-            bodyToSend = pending.bodyToSend,
-            subId = pending.subscriptionId,
-        )
+        sendDelayCoordinator.sendNow()
     }
 
     /**
-     * Flushes any active delayed SMS send immediately when navigating away, rebinding threads, or
-     * clearing the ViewModel so the user's message is never silently dropped. Atomic claiming
-     * guarantees the message cannot be dispatched twice.
+     * Flushes any active unpaused delayed SMS send immediately when navigating away, rebinding
+     * threads, or clearing the ViewModel so the user's message is never silently dropped. If the
+     * countdown is paused, transmission is skipped and the reply draft is preserved instead.
+     * Atomic claiming guarantees the message cannot be dispatched twice.
      */
     fun flushPendingDelayedSendOnExit() {
-        val pending = pendingDelayedSendRef.getAndSet(null) ?: return
-        pendingSendCountdownJob?.cancel()
-        pendingSendCountdownJob = null
-        _uiState.update { it.copy(pendingDelayedSend = null) }
-        val targetThreadId = pending.threadId
-        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
-            val result =
-                runCatching {
-                    outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
-                        recipients = listOf(pending.recipient),
-                        body = pending.bodyToSend,
-                        subId = pending.subscriptionId,
-                    )
-                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-            if (result is OutboundSmsResult.Sent) {
-                runCatching {
-                    val resolvedTid =
-                        if (targetThreadId > 0L) {
-                            targetThreadId
-                        } else {
-                            resolveBoundOrLookupThreadId(pending.recipient)
-                        }
-                    clearPersistedDraft(
-                        threadId = resolvedTid,
-                        address = pending.recipient,
-                        cancelActiveDraftJobs = false,
-                    )
-                }
+        sendDelayCoordinator.flushOnExit()
+    }
+
+    private suspend fun flushUnpausedDelayedSendPayloadOnExit(payload: PendingDelayedReplyPayload) {
+        val targetThreadId = payload.threadId
+        val result =
+            runCatching {
+                outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
+                    recipients = listOf(payload.recipient),
+                    body = payload.bodyToSend,
+                    subId = payload.subscriptionId,
+                )
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        if (result is OutboundSmsResult.Sent) {
+            runCatching {
+                val resolvedTid =
+                    if (targetThreadId > 0L) {
+                        targetThreadId
+                    } else {
+                        resolveBoundOrLookupThreadId(payload.recipient)
+                    }
+                clearPersistedDraft(
+                    threadId = resolvedTid,
+                    address = payload.recipient,
+                    cancelActiveDraftJobs = false,
+                )
             }
         }
+    }
+
+    private suspend fun preservePausedDelayedSendDraftOnExit(payload: PendingDelayedReplyPayload) {
+        if (payload.draft.isBlank()) return
+        runCatching {
+            persistReplyDraft(
+                threadId = payload.threadId,
+                address = payload.recipient,
+                draft = payload.draft,
+            )
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     private fun resolveOutboundReplyBody(
         snapshot: ConversationMoveUiState,
         draft: String,
         isMms: Boolean,
-    ): String {
-        val signedBody =
-            SmsSignatureResolver.applySignatureToBody(
-                body = draft,
-                activeSignature = snapshot.activeSignature,
-            )
-        return if (snapshot.simpleCharactersEnabled && !isMms) {
-            SmsSimpleCharacterTransliterator.transliterate(signedBody)
-        } else {
-            signedBody
-        }
-    }
+    ): String =
+        SmsInlineQuoteSupport.composeOutboundReplyBody(
+            draft = draft,
+            quotedReplyTarget = snapshot.activeQuotedReply,
+            activeSignature = snapshot.activeSignature,
+            simpleCharactersEnabled = snapshot.simpleCharactersEnabled,
+            isMms = isMms,
+        )
 
     private fun sendSmsReply(
         recipient: String,
@@ -3758,6 +3857,7 @@ class LiveConversationViewModel(
                     if (current.replyDraft == draft || current.replyDraft.isEmpty()) {
                         current.copy(
                             replyDraft = "",
+                            activeQuotedReply = null,
                             isDraftSaved = false,
                             forceSmsForLongDraft = false,
                             mmsStatusMessage = null,
@@ -3765,6 +3865,7 @@ class LiveConversationViewModel(
                         )
                     } else {
                         current.copy(
+                            activeQuotedReply = null,
                             forceSmsForLongDraft = false,
                             mmsStatusMessage = null,
                             canRetryReplySend = false,
@@ -4044,6 +4145,7 @@ class LiveConversationViewModel(
             it.copy(
                 replyDraft = "",
                 replySubject = "",
+                activeQuotedReply = null,
                 isSubjectFieldVisible = false,
                 forceSmsForLongDraft = false,
                 isDraftSaved = false,
@@ -6196,11 +6298,7 @@ class LiveConversationViewModel(
         val dao = trustedSenderDao ?: return false
         val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(address)
         if (normalized.isEmpty()) return false
-        if (dao.existsByNormalizedAddress(normalized)) return true
-        return dao.getAll().any { entry ->
-            BlockRuleMatcher.normalizeTrustedSenderAddress(entry.normalizedAddress) == normalized ||
-                BlockRuleMatcher.normalizeTrustedSenderAddress(entry.displayAddress) == normalized
-        }
+        return dao.existsByNormalizedAddress(normalized)
     }
 
     private suspend fun loadRestoredChatSettings(
@@ -6335,19 +6433,12 @@ class LiveConversationViewModel(
     private suspend fun loadMetadataValuesConcurrently(keys: Set<String>): Map<String, String?> {
         val dao = appMetadataDao ?: return emptyMap()
         if (keys.isEmpty()) return emptyMap()
-        return coroutineScope {
-            keys
-                .map { key ->
-                    async {
-                        val value =
-                            runCatching { dao.getByKey(key)?.metadataValue }
-                                .onFailure { if (it is CancellationException) throw it }
-                                .getOrNull()
-                        key to value
-                    }
-                }.awaitAll()
-                .toMap()
-        }
+        val entitiesByKey =
+            runCatching { dao.getByKeys(keys.toList()) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
+                .associateBy({ it.metadataKey }, { it.metadataValue })
+        return keys.associateWith { key -> entitiesByKey[key] }
     }
 
     private suspend fun loadTriageFlags(

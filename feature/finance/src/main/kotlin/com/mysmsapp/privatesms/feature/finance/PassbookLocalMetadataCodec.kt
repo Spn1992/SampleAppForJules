@@ -16,6 +16,7 @@ internal data class PersistedPassbookLocalMetadata(
     val hiddenAccountIds: Set<String>,
     val accountNicknames: Map<String, String> = emptyMap(),
     val refundLinks: List<RefundLink> = emptyList(),
+    val financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
 )
 
 @Suppress("TooManyFunctions")
@@ -60,11 +61,17 @@ internal object PassbookLocalMetadataCodec {
                 hiddenAccounts = mergedHidden,
                 accountNicknames = existing.accountNicknames,
                 refundLinks = existing.refundLinks,
+                financialMonthStartDay = existing.financialMonthStartDay,
                 nowMillis = nowMillis,
             )
         }
         LegacyPassbookPrefsCleaner.deleteLegacySharedPreferencesFile(appContext, legacyPrefsName)
     }
+
+    suspend fun readFinancialMonthStartDay(appMetadataDao: AppMetadataDao): Int =
+        PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
+            appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY)?.metadataValue,
+        )
 
     suspend fun readSnapshot(appMetadataDao: AppMetadataDao): PersistedPassbookLocalMetadata =
         PersistedPassbookLocalMetadata(
@@ -88,6 +95,7 @@ internal object PassbookLocalMetadataCodec {
                 decodeRefundLinks(
                     appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)?.metadataValue,
                 ),
+            financialMonthStartDay = readFinancialMonthStartDay(appMetadataDao),
         )
 
     @Suppress("LongParameterList")
@@ -98,6 +106,7 @@ internal object PassbookLocalMetadataCodec {
         hiddenAccounts: Set<String>,
         accountNicknames: Map<String, String> = emptyMap(),
         refundLinks: List<RefundLink> = emptyList(),
+        financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
         nowMillis: Long,
     ) {
         val existingExpenses = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES)
@@ -105,6 +114,7 @@ internal object PassbookLocalMetadataCodec {
         val existingHidden = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS)
         val existingNicknames = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)
         val existingRefundLinks = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)
+        val existingStartDay = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY)
         appMetadataDao.upsertAll(
             listOf(
                 AppMetadataEntity(
@@ -135,6 +145,12 @@ internal object PassbookLocalMetadataCodec {
                     metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS,
                     metadataValue = encodeRefundLinks(refundLinks),
                     createdAtEpochMillis = existingRefundLinks?.createdAtEpochMillis ?: nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+                AppMetadataEntity(
+                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY,
+                    metadataValue = PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(financialMonthStartDay),
+                    createdAtEpochMillis = existingStartDay?.createdAtEpochMillis ?: nowMillis,
                     updatedAtEpochMillis = nowMillis,
                 ),
             ),

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -313,7 +314,15 @@ object PassbookBudgetAlertKeys {
     fun notifiedLevelKey(
         yearMonth: String,
         scopeKey: String,
-    ): String = "$NOTIFIED_LEVEL_PREFIX${yearMonth.trim()}:${scopeKey.trim()}"
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    ): String {
+        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
+        return if (normalizedStartDay == SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY) {
+            "$NOTIFIED_LEVEL_PREFIX${yearMonth.trim()}:${scopeKey.trim()}"
+        } else {
+            "$NOTIFIED_LEVEL_PREFIX${yearMonth.trim()}:d$normalizedStartDay:${scopeKey.trim()}"
+        }
+    }
 
     /**
      * Returns `true` iff [currentLevel] represents a new threshold crossing that has not yet been

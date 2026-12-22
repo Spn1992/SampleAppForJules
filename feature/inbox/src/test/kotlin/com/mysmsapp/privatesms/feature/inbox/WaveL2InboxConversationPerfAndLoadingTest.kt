@@ -705,21 +705,38 @@ class WaveL2InboxConversationPerfAndLoadingTest {
             val inFlight = AtomicInteger(0)
             val maxConcurrent = AtomicInteger(0)
             val queriedKeys = CopyOnWriteArrayList<String>()
+            val singleKeyCalls = AtomicInteger(0)
+            val batchKeyCalls = AtomicInteger(0)
             val metadataDao =
                 object : AppMetadataDao by db.appMetadataDao() {
                     override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        singleKeyCalls.incrementAndGet()
                         queriedKeys += key
+                        val value = metadataValues[key] ?: return null
+                        return AppMetadataEntity(
+                            metadataKey = key,
+                            metadataValue = value,
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        )
+                    }
+
+                    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+                        batchKeyCalls.incrementAndGet()
+                        queriedKeys.addAll(keys)
                         val current = inFlight.incrementAndGet()
                         maxConcurrent.accumulateAndGet(current, ::maxOf)
                         try {
                             delay(25L)
-                            val value = metadataValues[key] ?: return null
-                            return AppMetadataEntity(
-                                metadataKey = key,
-                                metadataValue = value,
-                                createdAtEpochMillis = now,
-                                updatedAtEpochMillis = now,
-                            )
+                            return keys.distinct().mapNotNull { key ->
+                                val value = metadataValues[key] ?: return@mapNotNull null
+                                AppMetadataEntity(
+                                    metadataKey = key,
+                                    metadataValue = value,
+                                    createdAtEpochMillis = now,
+                                    updatedAtEpochMillis = now,
+                                )
+                            }
                         } finally {
                             inFlight.decrementAndGet()
                         }

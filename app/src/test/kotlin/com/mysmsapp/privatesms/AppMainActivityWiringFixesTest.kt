@@ -401,6 +401,61 @@ class AppMainActivityWiringFixesTest {
         assertTrue(source.contains("customFolderDao.get().observeAllFolders()"))
     }
 
+    @Test
+    fun mainActivity_fallbackReplyDraftHydrationUsesIndexedAppMetadataDaoWithoutRawLikeScan() {
+        val mainActivityFile =
+            listOf(
+                File("src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt"),
+                File("app/src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt"),
+            ).firstOrNull(File::exists)
+        assertTrue("MainActivity.kt must exist", mainActivityFile != null)
+        val source = mainActivityFile!!.readText()
+
+        assertFalse(
+            "MainActivity.kt must not run raw LIKE queries against app_metadata",
+            source.contains("LIKE 'reply_draft:%'", ignoreCase = true) ||
+                source.contains("WHERE metadata_key LIKE", ignoreCase = true),
+        )
+        assertTrue(source.contains("private suspend fun hydrateThreadDraftPreviews("))
+        assertTrue(source.contains("private suspend fun loadFallbackReplyDraftsByKey("))
+        assertTrue(source.contains("appMetadataDao().getByKeyPrefix(\"reply_draft:\")"))
+    }
+
+    @Test
+    fun filterFallbackReplyDrafts_dropsBlankKeysAndBlankValuesAndIntegratesWithIndexedDao() =
+        runBlocking {
+            val filtered =
+                filterFallbackReplyDrafts(
+                    listOf(
+                        metadataEntity("reply_draft:thread:1", "See you at 6", 1_000L),
+                        metadataEntity("   ", "Blank key ignored", 1_000L),
+                        metadataEntity("reply_draft:thread:2", "   ", 1_000L),
+                        metadataEntity("reply_draft:thread:3", "", 1_000L),
+                    ),
+                )
+            assertEquals(mapOf("reply_draft:thread:1" to "See you at 6"), filtered)
+
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context).also { openDb = it }
+            val dao = db.appMetadataDao()
+            dao.upsertValue("reply_draft:thread:1", "Draft from metadata", 1_000L)
+            dao.upsertValue("reply_draft:thread:2", "   ", 1_000L)
+            dao.upsertValue("reply_draft;boundary", "Not a draft", 1_000L)
+            dao.upsertValue("unrelated_key", "Ignore", 1_000L)
+
+            val loadedDrafts = filterFallbackReplyDrafts(dao.getByKeyPrefix("reply_draft:"))
+            assertEquals(mapOf("reply_draft:thread:1" to "Draft from metadata"), loadedDrafts)
+
+            val merged =
+                mergeThreadDraftPreviews(
+                    threads = listOf(sampleThread(threadKey = "thread:1", preview = "Old snippet")),
+                    draftsByThreadKey = emptyMap(),
+                    fallbackDraftsByKey = loadedDrafts,
+                )
+            assertTrue(merged.single().hasDraft)
+            assertEquals("Draft from metadata", merged.single().draftPreview)
+        }
+
     private fun sampleThread(
         threadKey: String,
         preview: String,

@@ -380,7 +380,8 @@ class VaultAttachmentToggleAndV15TablesBackupTest {
 
             val restoredTrusted = targetDb.trustedSenderDao().getAll()
             assertEquals(1, restoredTrusted.size)
-            assertEquals("hdfcbk", restoredTrusted.single().normalizedAddress)
+            assertEquals("HDFCBK", restoredTrusted.single().normalizedAddress)
+            assertTrue(targetDb.trustedSenderDao().existsByNormalizedAddress("HDFCBK"))
 
             val restoredBudgets = targetDb.passbookMonthlyBudgetDao().getAllSnapshot()
             assertEquals(1, restoredBudgets.size)

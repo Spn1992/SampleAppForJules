@@ -6,6 +6,7 @@
     <string name="compose_choose_phone_number_title">Choose phone number</string>
     <string name="compose_cancel_action">Cancel</string>
     <string name="compose_scheduled_recipient_readonly_note">Recipients cannot be changed while editing an existing scheduled SMS.</string>
+    <string name="compose_scheduled_mms_readonly_note">Recipients and attachments cannot be changed while editing an existing scheduled MMS.</string>
     <string name="compose_schedule_unavailable_with_attachments">Scheduled MMS attachments are encrypted and stored privately until send time.</string>
     <string name="compose_schedule_unavailable_with_subject">Scheduled messages with a subject will send as MMS.</string>
     <string name="compose_more_options_cd">More compose options</string>
@@ -74,27 +75,11 @@
     <string name="compose_mms_error_generic">Couldn\'t send this multimedia message. Please try again.</string>
     <string name="compose_send_delay_undo_cta">Undo</string>
     <string name="compose_send_delay_cancel_cd">Undo, cancel sending SMS</string>
-    <string name="compose_send_delay_pause_cta">Pause</string>
-    <string name="compose_send_delay_resume_cta">Resume</string>
-    <string name="compose_send_delay_extend_cta">+10s</string>
-    <string name="compose_send_delay_extend_cd">+10s, add 10 seconds to send delay</string>
     <string name="compose_send_delay_send_now_cta">Send now</string>
     <string name="compose_send_delay_cancelled_status">Send cancelled. Your message is still ready to edit.</string>
     <plurals name="compose_send_delay_countdown_message">
         <item quantity="one">Sending SMS in %1$d second…</item>
         <item quantity="other">Sending SMS in %1$d seconds…</item>
-    </plurals>
-    <plurals name="compose_send_delay_paused_message">
-        <item quantity="one">Send paused with %1$d second left.</item>
-        <item quantity="other">Send paused with %1$d seconds left.</item>
-    </plurals>
-    <plurals name="compose_send_delay_resumed_announcement">
-        <item quantity="one">Send resumed. Sending SMS in %1$d second.</item>
-        <item quantity="other">Send resumed. Sending SMS in %1$d seconds.</item>
-    </plurals>
-    <plurals name="compose_send_delay_extended_announcement">
-        <item quantity="one">Send delay extended to %1$d second.</item>
-        <item quantity="other">Send delay extended to %1$d seconds.</item>
     </plurals>
     <plurals name="compose_send_delay_button_label">
         <item quantity="one">Sending in %1$ds…</item>
@@ -112,10 +97,43 @@
         <item quantity="one">Couldn\'t open %2$s. Remove or re-select it before sending.</item>
         <item quantity="other">Couldn\'t open %1$d attachments (%2$s). Remove or re-select them before sending.</item>
     </plurals>
-    <string name="compose_sim_ask_every_time_label">Ask every time</string>
     <string name="compose_send_sim_picker_title">Choose SIM to send</string>
     <string name="compose_send_sim_picker_subtitle">Pick which SIM card to use for this message.</string>
     <string name="compose_send_sim_picker_slot_badge">SIM %1$d</string>
     <string name="compose_send_sim_picker_option_cd">Send with %1$s</string>
     <string name="compose_send_sim_picker_cancel">Cancel</string>
+    <string name="compose_groups_button_cd">Choose contact label or saved list</string>
+    <string name="compose_save_list_cta">Save list</string>
+    <string name="compose_save_list_cd">Save current recipients as a reusable list</string>
+    <string name="compose_groups_sheet_title">Groups &amp; saved lists</string>
+    <string name="compose_groups_sheet_subtitle">Pick an Android contact label or a saved local list to fill recipients.</string>
+    <string name="compose_groups_system_labels_heading">System labels</string>
+    <string name="compose_groups_saved_lists_heading">Saved lists</string>
+    <string name="compose_groups_contacts_permission_note">Allow contacts access to pick from your Android contact labels. Your saved lists remain available offline.</string>
+    <string name="compose_groups_open_settings_cta">Open settings</string>
+    <string name="compose_groups_loading_labels">Loading contact labels…</string>
+    <string name="compose_groups_loading_labels_cd">Loading Android contact labels</string>
+    <string name="compose_groups_empty_system_labels">No Android contact labels with phone numbers found.</string>
+    <string name="compose_groups_empty_saved_lists">No saved lists yet. Select two or more recipients and tap Save list.</string>
+    <string name="compose_groups_sheet_close">Close</string>
+    <string name="compose_saved_list_subtitle_format">%1$s · %2$s</string>
+    <string name="compose_saved_list_rename_cd">Rename %1$s</string>
+    <string name="compose_saved_list_overwrite_cd">Update %1$s with current recipients</string>
+    <string name="compose_saved_list_delete_cd">Delete %1$s</string>
+    <string name="compose_save_list_dialog_title">Save recipient list</string>
+    <string name="compose_save_list_dialog_body">Save the current recipients and send mode privately on this device for quick reuse.</string>
+    <string name="compose_rename_list_dialog_title">Rename saved list</string>
+    <string name="compose_save_list_name_label">List name</string>
+    <string name="compose_save_list_name_placeholder">e.g. Family or Work team</string>
+    <string name="compose_save_list_name_input_cd">Saved list name</string>
+    <string name="compose_save_list_confirm_cta">Save</string>
+    <string name="compose_rename_list_confirm_cta">Rename</string>
+    <string name="compose_save_list_name_required">Enter a name for this list.</string>
+    <string name="compose_save_list_limit_reached">You can save up to %1$d lists. Delete or overwrite an existing list.</string>
+    <string name="compose_saved_list_saved_status">Saved list “%1$s”.</string>
+    <string name="compose_saved_list_updated_status">Updated list “%1$s”.</string>
+    <plurals name="compose_group_member_count">
+        <item quantity="one">%1$d member</item>
+        <item quantity="other">%1$d members</item>
+    </plurals>
 </resources>

@@ -28,6 +28,10 @@ class PassbookLocalMetadataJsonCodecTest {
             "passbook_local_account_nicknames_json",
             PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES,
         )
+        assertEquals(
+            "passbook_local_refund_links_json",
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS,
+        )
     }
 
     @Test
@@ -263,6 +267,58 @@ class PassbookLocalMetadataJsonCodecTest {
     }
 
     @Test
+    fun decodeAndEncodeRefundLinks_matchesFinanceWireSchemaNormalizesSortsAndRejectsInvalidEntries() {
+        val rawJson =
+            """
+            [
+              "not-an-object",
+              {"refundTransactionId": "", "debitTransactionId": "txn_sms:1", "appliedAmountPaise": 1000},
+              {"refundTransactionId": "txn_sms:10", "debitTransactionId": "", "appliedAmountPaise": 1000},
+              {"refundTransactionId": "txn_sms:10", "debitTransactionId": "txn_sms:10", "appliedAmountPaise": 1000},
+              {"refundTransactionId": "txn_sms:10", "debitTransactionId": "txn_sms:1", "appliedAmountPaise": 0},
+              {"refundTransactionId": "txn_sms:10", "debitTransactionId": "txn_sms:1", "appliedAmountPaise": -50},
+              {"refundTransactionId": "  txn_sms:200  ", "debitTransactionId": "  txn_sms:100  ", "appliedAmountPaise": 25000, "updatedAtEpochMillis": 1000},
+              {"refundTransactionId": "txn_sms:200", "debitTransactionId": "txn_sms:101", "appliedAmountPaise": 30000, "updatedAtEpochMillis": 2000},
+              {"refundTransactionId": "txn_sms:300", "debitTransactionId": "manual_cash_7", "appliedAmountPaise": 15000, "updatedAtEpochMillis": 2000}
+            ]
+            """.trimIndent()
+
+        val decoded = PassbookLocalMetadataJsonCodec.decodeRefundLinks(rawJson)
+        assertEquals(2, decoded.size)
+        // Sorted by updatedAtEpochMillis desc, then refundTransactionId asc
+        assertEquals("txn_sms:200", decoded[0].refundTransactionId)
+        assertEquals("txn_sms:101", decoded[0].debitTransactionId)
+        assertEquals(30000L, decoded[0].appliedAmountPaise)
+        assertEquals(2000L, decoded[0].updatedAtEpochMillis)
+
+        assertEquals("txn_sms:300", decoded[1].refundTransactionId)
+        assertEquals("manual_cash_7", decoded[1].debitTransactionId)
+        assertEquals(15000L, decoded[1].appliedAmountPaise)
+        assertEquals(2000L, decoded[1].updatedAtEpochMillis)
+
+        val encoded =
+            PassbookLocalMetadataJsonCodec.encodeRefundLinks(
+                listOf(
+                    decoded[1],
+                    decoded[0],
+                    PassbookRefundLinkWireRecord("txn_sms:400", "txn_sms:400", 500L, 9999L),
+                ),
+            )
+        val parsed = Json.parseToJsonElement(encoded).jsonArray
+        assertEquals(2, parsed.size)
+        val expectedKeys =
+            setOf("refundTransactionId", "debitTransactionId", "appliedAmountPaise", "updatedAtEpochMillis")
+        assertEquals(expectedKeys, parsed[0].jsonObject.keys)
+        assertEquals("txn_sms:200", parsed[0].jsonObject["refundTransactionId"]?.jsonPrimitive?.content)
+        assertEquals("txn_sms:300", parsed[1].jsonObject["refundTransactionId"]?.jsonPrimitive?.content)
+
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeRefundLinks(null).isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeRefundLinks("  ").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeRefundLinks("{}").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeRefundLinks("[broken").isEmpty())
+    }
+
+    @Test
     fun decodeAndEncodeAnnotations_roundTripsExcludedFromSpendAndPersonalShareWithLegacyCompatibility() {
         val records =
             listOf(
@@ -383,5 +439,31 @@ class PassbookLocalMetadataJsonCodecTest {
                 amountPaise = 0L,
             ).countsTowardMonthlyIncome,
         )
+    }
+
+    @Test
+    fun financialMonthStartDay_codecEncodesDecodesAndNormalizesWithin1To28() {
+        assertEquals(
+            "passbook_local_financial_month_start_day",
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY,
+        )
+        assertEquals("1", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(0))
+        assertEquals("1", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(-5))
+        assertEquals("1", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(1))
+        assertEquals("25", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(25))
+        assertEquals("28", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(28))
+        assertEquals("28", PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(31))
+
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(null))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(""))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("   "))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("not-a-number"))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("0"))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("-3"))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("29"))
+        assertEquals(1, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("31"))
+        assertEquals(15, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(" 15 "))
+        assertEquals(25, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("25"))
+        assertEquals(28, PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay("28"))
     }
 }

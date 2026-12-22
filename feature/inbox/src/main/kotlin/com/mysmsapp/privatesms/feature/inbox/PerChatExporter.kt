@@ -10,17 +10,27 @@ import android.provider.DocumentsContract
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -29,20 +39,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.common.PdfTextEncoder
 import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
@@ -718,6 +732,7 @@ private object PerChatExportFormatters {
         }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList", "LongMethod")
 @Composable
 internal fun ChatExportFormatDialog(
@@ -725,6 +740,8 @@ internal fun ChatExportFormatDialog(
     messageCount: Int,
     onSelectFormat: (ChatExportFormat) -> Unit,
     onDismiss: () -> Unit,
+    selectedFormat: ChatExportFormat = ChatExportFormat.TXT,
+    onConfirmExport: () -> Unit = {},
     hasMoreOlderMessages: Boolean = false,
     selectedScope: ChatExportScope =
         if (hasMoreOlderMessages) ChatExportScope.FULL_CONVERSATION else ChatExportScope.LOADED_ONLY,
@@ -734,7 +751,7 @@ internal fun ChatExportFormatDialog(
     onSelectDelivery: (ChatExportDelivery) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val extended = LocalPrivateSmsExtendedColors.current
+    val effectiveDelivery = if (allowShare) selectedDelivery else ChatExportDelivery.SAVE_TO_DEVICE
     val options =
         listOf(
             Triple(
@@ -763,8 +780,14 @@ internal fun ChatExportFormatDialog(
                 stringResource(R.string.inbox_export_format_xml_subtitle),
             ),
         )
+    val confirmCtaLabel =
+        if (effectiveDelivery == ChatExportDelivery.SHARE) {
+            stringResource(R.string.inbox_export_confirm_share_cta, selectedFormat.displayName)
+        } else {
+            stringResource(R.string.inbox_export_confirm_save_cta, selectedFormat.displayName)
+        }
 
-    MySmsModalDialog(
+    MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = "chat_export_format_dialog",
     ) {
@@ -772,132 +795,210 @@ internal fun ChatExportFormatDialog(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .navigationBarsPadding(),
         ) {
-            Text(
-                text = stringResource(R.string.inbox_export_dialog_title),
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text =
-                    if (hasMoreOlderMessages) {
-                        stringResource(R.string.inbox_export_dialog_subtitle_full_history)
-                    } else {
-                        pluralStringResource(
-                            R.plurals.inbox_export_dialog_subtitle,
-                            messageCount,
-                            messageCount,
-                        )
-                    },
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-            if (conversationTitle.isNotBlank()) {
-                Text(
-                    text = conversationTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.primary,
-                )
-            }
-
-            if (hasMoreOlderMessages) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .selectableGroup()
-                            .testTag("export_scope_group"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            // Sticky Header
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ChatExportScopeOptionRow(
-                        title = stringResource(R.string.inbox_export_scope_full_title),
-                        subtitle = stringResource(R.string.inbox_export_scope_full_subtitle),
-                        selected = selectedScope == ChatExportScope.FULL_CONVERSATION,
-                        testTag = "export_scope_full",
-                        onClick = { onSelectScope(ChatExportScope.FULL_CONVERSATION) },
+                    SectionHeader(
+                        title = stringResource(R.string.inbox_export_dialog_title),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f),
                     )
-                    ChatExportScopeOptionRow(
-                        title = stringResource(R.string.inbox_export_scope_loaded_title, messageCount),
-                        subtitle = stringResource(R.string.inbox_export_scope_loaded_subtitle),
-                        selected = selectedScope == ChatExportScope.LOADED_ONLY,
-                        testTag = "export_scope_loaded",
-                        onClick = { onSelectScope(ChatExportScope.LOADED_ONLY) },
-                    )
+                    if (conversationTitle.isNotBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.secondaryContainer,
+                        ) {
+                            Text(
+                                text = conversationTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
-            }
-
-            if (allowShare) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .selectableGroup()
-                            .testTag("export_delivery_group"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ChatExportScopeOptionRow(
-                        title = stringResource(R.string.inbox_export_delivery_save_title),
-                        subtitle = stringResource(R.string.inbox_export_delivery_save_subtitle),
-                        selected = selectedDelivery == ChatExportDelivery.SAVE_TO_DEVICE,
-                        testTag = "export_delivery_save",
-                        onClick = { onSelectDelivery(ChatExportDelivery.SAVE_TO_DEVICE) },
-                    )
-                    ChatExportScopeOptionRow(
-                        title = stringResource(R.string.inbox_export_delivery_share_title),
-                        subtitle = stringResource(R.string.inbox_export_delivery_share_subtitle),
-                        selected = selectedDelivery == ChatExportDelivery.SHARE,
-                        testTag = "export_delivery_share",
-                        onClick = { onSelectDelivery(ChatExportDelivery.SHARE) },
-                    )
-                }
-            } else {
                 Text(
-                    text = stringResource(R.string.inbox_export_vault_share_disabled_notice),
+                    text =
+                        if (hasMoreOlderMessages) {
+                            stringResource(R.string.inbox_export_dialog_subtitle_full_history)
+                        } else {
+                            pluralStringResource(
+                                R.plurals.inbox_export_dialog_subtitle,
+                                messageCount,
+                                messageCount,
+                            )
+                        },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
-                    modifier = Modifier.testTag("export_vault_share_disabled_notice"),
                 )
             }
 
-            options.forEach { (format, title, subtitle) ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = colors.surfaceContainerLow,
-                    border = BorderStroke(1.dp, extended.controlBorder),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .clickable(
-                                role = Role.Button,
-                                onClick = { onSelectFormat(format) },
-                            ).testTag("export_format_option_${format.extension}"),
-                ) {
+            // Scrollable Grouped Controls
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (hasMoreOlderMessages) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onSurface,
+                        SectionHeader(
+                            title = stringResource(R.string.inbox_export_section_scope),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.testTag("export_section_header_scope"),
                         )
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .selectableGroup()
+                                    .testTag("export_scope_group"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val fullSelected = selectedScope == ChatExportScope.FULL_CONVERSATION
+                            val loadedSelected = selectedScope == ChatExportScope.LOADED_ONLY
+                            ChatExportSegmentedOption(
+                                label = stringResource(R.string.inbox_export_scope_full_title),
+                                selected = fullSelected,
+                                leadingIcon = if (fullSelected) Icons.Filled.Check else null,
+                                testTag = "export_scope_full",
+                                onClick = { onSelectScope(ChatExportScope.FULL_CONVERSATION) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ChatExportSegmentedOption(
+                                label = stringResource(R.string.inbox_export_scope_loaded_title, messageCount),
+                                selected = loadedSelected,
+                                leadingIcon = if (loadedSelected) Icons.Filled.Check else null,
+                                testTag = "export_scope_loaded",
+                                onClick = { onSelectScope(ChatExportScope.LOADED_ONLY) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SectionHeader(
+                        title = stringResource(R.string.inbox_export_section_delivery),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag("export_section_header_delivery"),
+                    )
+                    if (allowShare) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .selectableGroup()
+                                    .testTag("export_delivery_group"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            ChatExportSegmentedOption(
+                                label = stringResource(R.string.inbox_export_delivery_save_title),
+                                selected = effectiveDelivery == ChatExportDelivery.SAVE_TO_DEVICE,
+                                leadingIcon = Icons.Outlined.Folder,
+                                testTag = "export_delivery_save",
+                                onClick = { onSelectDelivery(ChatExportDelivery.SAVE_TO_DEVICE) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ChatExportSegmentedOption(
+                                label = stringResource(R.string.inbox_export_delivery_share_title),
+                                selected = effectiveDelivery == ChatExportDelivery.SHARE,
+                                leadingIcon = Icons.Outlined.Share,
+                                testTag = "export_delivery_share",
+                                onClick = { onSelectDelivery(ChatExportDelivery.SHARE) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         Text(
-                            text = subtitle,
+                            text =
+                                if (effectiveDelivery == ChatExportDelivery.SHARE) {
+                                    stringResource(R.string.inbox_export_delivery_share_subtitle)
+                                } else {
+                                    stringResource(R.string.inbox_export_delivery_save_subtitle)
+                                },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
+                            modifier = Modifier.testTag("export_delivery_caption"),
                         )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.inbox_export_vault_share_disabled_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.testTag("export_vault_share_disabled_notice"),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SectionHeader(
+                        title = stringResource(R.string.inbox_export_section_format),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.testTag("export_section_header_format"),
+                    )
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .selectableGroup()
+                                .testTag("export_format_group"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        options.forEach { (format, title, subtitle) ->
+                            ChatExportFormatOptionRow(
+                                title = title,
+                                subtitle = subtitle,
+                                selected = selectedFormat == format,
+                                testTag = "export_format_option_${format.extension}",
+                                onClick = { onSelectFormat(format) },
+                            )
+                        }
                     }
                 }
             }
 
+            // Sticky Footer
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
@@ -909,29 +1010,41 @@ internal fun ChatExportFormatDialog(
                 ) {
                     Text(stringResource(R.string.inbox_export_cancel_cta))
                 }
+                Button(
+                    onClick = onConfirmExport,
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("export_format_confirm_button"),
+                ) {
+                    Text(confirmCtaLabel)
+                }
             }
         }
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
-private fun ChatExportScopeOptionRow(
-    title: String,
-    subtitle: String,
+private fun ChatExportSegmentedOption(
+    label: String,
     selected: Boolean,
+    leadingIcon: ImageVector?,
     testTag: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
+    val contentColor = if (selected) colors.primary else colors.onSurfaceVariant
     Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = if (selected) colors.secondaryContainer else colors.surfaceContainerLow,
+        shape = CircleShape,
+        color = if (selected) colors.secondaryContainer else colors.surfaceContainerLowest,
         border = BorderStroke(1.dp, if (selected) colors.primary else extended.controlBorder),
         modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
+            modifier
+                .heightIn(min = 48.dp)
                 .selectable(
                     selected = selected,
                     onClick = onClick,
@@ -940,15 +1053,65 @@ private fun ChatExportScopeOptionRow(
                 .testTag(testTag),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
-            RadioButton(
-                selected = selected,
-                onClick = null,
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        }
+    }
+}
+
+@Composable
+private fun ChatExportFormatOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) colors.secondaryContainer.copy(alpha = 0.7f) else Color.Transparent,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .selectable(
+                    selected = selected,
+                    onClick = onClick,
+                    role = Role.RadioButton,
+                ).semantics(mergeDescendants = true) {}
+                .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -960,6 +1123,10 @@ private fun ChatExportScopeOptionRow(
                     color = colors.onSurfaceVariant,
                 )
             }
+            RadioButton(
+                selected = selected,
+                onClick = null,
+            )
         }
     }
 }

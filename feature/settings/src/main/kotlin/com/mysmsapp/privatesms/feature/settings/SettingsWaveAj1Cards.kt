@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
@@ -303,39 +304,16 @@ private fun DatabaseEncryptionConfirmDialogs(
     }
 
     if (showRekeyDatabaseConfirm) {
-        PrivateSmsAlertDialog(
-            modifier = Modifier.testTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_DIALOG),
-            onDismissRequest = onDismissRekey,
+        DestructiveActionConfirmDialog(
             title = stringResource(R.string.settings_db_encryption_rekey_confirm_title),
-            text = {
-                Text(
-                    text = stringResource(R.string.settings_db_encryption_rekey_confirm_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = onConfirmRekey,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_BUTTON),
-                ) {
-                    Text(stringResource(R.string.settings_db_encryption_rekey_confirm_cta))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = onDismissRekey,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_DISMISS_BUTTON),
-                ) {
-                    Text(stringResource(R.string.settings_dialog_cancel))
-                }
-            },
+            impactSummary = stringResource(R.string.settings_db_encryption_rekey_confirm_body),
+            confirmLabel = stringResource(R.string.settings_db_encryption_rekey_confirm_cta),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            onConfirm = onConfirmRekey,
+            onDismiss = onDismissRekey,
+            dialogTestTag = SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_DIALOG,
+            confirmTestTag = SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_BUTTON,
+            dismissTestTag = SettingsWaveAj1TestTags.REKEY_SQLCIPHER_DISMISS_BUTTON,
         )
     }
 }

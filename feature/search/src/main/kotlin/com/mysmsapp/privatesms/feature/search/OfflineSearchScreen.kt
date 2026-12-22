@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -305,6 +306,13 @@ fun OfflineSearchTab(
     val isCurrentSearchAlreadySaved = matchingSavedSearch != null
     var showFiltersSheet by rememberSaveable { mutableStateOf(false) }
     var showSaveSearchDialog by rememberSaveable { mutableStateOf(false) }
+
+    SearchFilterBackHandler(
+        hasActiveQuery = query.isNotBlank(),
+        hasActiveFilters = filters.hasActiveFilters && onClearFilters != null,
+        onClearQuery = onClearQuery,
+        onClearFilters = { onClearFilters?.invoke() },
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(

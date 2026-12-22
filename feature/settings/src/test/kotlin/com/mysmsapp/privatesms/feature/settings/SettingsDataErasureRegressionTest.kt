@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SqlCipherLegacyDatabaseOpener
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyDataErasureCleaner
@@ -330,6 +331,156 @@ class SettingsDataErasureRegressionTest {
         val report = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
         assertEquals(5, report.clearedPreferenceStores)
     }
+
+    @Test
+    fun `cold start eraseAllAppManagedData deletes scheduled MMS attachments on disk`() =
+        runTest {
+            val scheduledDir =
+                File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME).apply {
+                    mkdirs()
+                }
+            val stagedFile =
+                File(scheduledDir, "sched_cold_start.tink").apply {
+                    writeBytes(ByteArray(128) { 0x2A })
+                }
+            assertTrue("Expected scheduled MMS attachment to exist before erasure", stagedFile.exists())
+
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                )
+
+            controller.eraseAllAppManagedData()
+
+            assertFalse("Scheduled MMS attachment must be deleted on cold start", stagedFile.exists())
+            assertTrue(scheduledDir.listFiles().orEmpty().isEmpty())
+        }
+
+    @Test
+    fun `failure in TelephonyDataErasureCleaner still deletes scheduled MMS attachments via controller fallback`() =
+        runTest {
+            val scheduledDir =
+                File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME).apply {
+                    mkdirs()
+                }
+            val stagedFile =
+                File(scheduledDir, "sched_fallback.tink").apply {
+                    writeBytes(ByteArray(256) { 0x5B })
+                }
+            assertTrue(stagedFile.exists())
+
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                    erasureHooks =
+                        SettingsErasureHooks(
+                            eraseTelephonyState = { throw IllegalStateException("simulated telephony cleaner failure") },
+                            notifyAllAppDataErased = {},
+                            clearDirectBootIndexFallback = {},
+                        ),
+                )
+
+            controller.eraseAllAppManagedData()
+
+            assertFalse(
+                "Controller scheduled_mms_attachments step must still wipe files when telephony cleaner fails",
+                stagedFile.exists(),
+            )
+        }
+
+    @Test
+    fun `missing and empty scheduled MMS attachments directory succeeds in erasure and reports zero bytes`() =
+        runTest {
+            val vaultDir = File(context.filesDir, SettingsDataMaintenanceController.VAULT_ATTACHMENTS_DIR)
+            vaultDir.deleteRecursively()
+            val scheduledDir = File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME)
+            scheduledDir.deleteRecursively()
+
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                )
+
+            assertEquals(0L, controller.computeStorageBreakdown().vaultAttachmentsBytes)
+            controller.eraseAllAppManagedData()
+
+            assertTrue(scheduledDir.mkdirs())
+            assertEquals(0L, controller.computeStorageBreakdown().vaultAttachmentsBytes)
+            controller.eraseAllAppManagedData()
+        }
+
+    @Test
+    fun `clearCaches leaves scheduled MMS attachments untouched`() =
+        runTest {
+            val cacheFile = File(context.cacheDir, "temp_cache.bin").apply { writeBytes(ByteArray(64) { 0x01 }) }
+            val scheduledDir =
+                File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME).apply {
+                    mkdirs()
+                }
+            val stagedFile =
+                File(scheduledDir, "sched_keep_after_cache_clear.tink").apply {
+                    writeBytes(ByteArray(192) { 0x7F })
+                }
+
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                )
+
+            controller.clearCaches()
+
+            assertFalse("Cache file should be removed by clearCaches()", cacheFile.exists())
+            assertTrue("Queued scheduled MMS attachment must survive clearCaches()", stagedFile.exists())
+            assertEquals(192L, stagedFile.length())
+        }
+
+    @Test
+    fun `computeStorageBreakdown includes scheduled MMS attachments in vaultAttachmentsBytes`() =
+        runTest {
+            val vaultDir = File(context.filesDir, SettingsDataMaintenanceController.VAULT_ATTACHMENTS_DIR)
+            vaultDir.deleteRecursively()
+            vaultDir.mkdirs()
+            val scheduledDir = File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME)
+            scheduledDir.deleteRecursively()
+            scheduledDir.mkdirs()
+
+            File(vaultDir, "vault_item.tink").writeBytes(ByteArray(300) { 0x10 })
+            File(scheduledDir, "sched_item_1.tink").writeBytes(ByteArray(450) { 0x20 })
+            File(scheduledDir, "sched_item_2.tink").writeBytes(ByteArray(150) { 0x30 })
+
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                )
+
+            val breakdown = controller.computeStorageBreakdown()
+
+            assertEquals(900L, breakdown.vaultAttachmentsBytes)
+            assertEquals(
+                breakdown.databaseBytes + breakdown.vaultAttachmentsBytes + breakdown.cacheBytes,
+                breakdown.totalBytes,
+            )
+        }
 
     private fun seedSharedPrefsFile(
         prefsName: String,

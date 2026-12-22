@@ -244,6 +244,9 @@
     <string name="passbook_amount_filter_max_privacy_reveal_cd">Reveal hidden maximum amount</string>
     <string name="passbook_amount_filter_max_privacy_hide_cd">Hide maximum amount</string>
     <string name="passbook_amount_filter_max_privacy_hint">Saved maximum hidden. Leave blank to keep existing bound.</string>
+    <string name="passbook_detail_personal_share_privacy_reveal_cd">Reveal saved personal share</string>
+    <string name="passbook_detail_personal_share_privacy_hide_cd">Hide saved personal share</string>
+    <string name="passbook_detail_personal_share_privacy_preserved_hint">Saved share hidden. Leave blank to keep existing share.</string>
 
     <!-- Custom expense categories & automatic merchant rules -->
     <string name="passbook_custom_category_add_chip">+ Custom category</string>
@@ -331,9 +334,9 @@
     <!-- Spend exclusion and split expense controls -->
     <string name="passbook_detail_exclude_from_spend_label">Exclude from spend</string>
     <string name="passbook_detail_exclude_from_spend_desc">Keep in history without counting toward totals or budgets</string>
-    <string name="passbook_detail_personal_share_label">Your share (₹)</string>
+    <string name="passbook_detail_personal_share_label">Your share (%1$s)</string>
     <string name="passbook_detail_personal_share_placeholder">Full amount (%1$s)</string>
-    <string name="passbook_detail_personal_share_error_invalid">Enter a valid amount greater than ₹0.</string>
+    <string name="passbook_detail_personal_share_error_invalid">Enter a valid amount greater than %1$s.</string>
     <string name="passbook_detail_personal_share_error_exceeds">Your share cannot exceed %1$s.</string>
     <string name="passbook_badge_excluded_from_spend">Excluded</string>
     <string name="passbook_badge_split_share">Your share %1$s</string>
@@ -383,4 +386,14 @@
     <string name="passbook_refund_status_linked">Linked refund of %1$s with %2$s.</string>
     <string name="passbook_refund_status_unlinked">Unlinked refund from %1$s.</string>
     <string name="passbook_refund_paired_fallback">Paired transaction</string>
+
+    <!-- Configurable financial month start day -->
+    <string name="passbook_cycle_start_day_chip">Cycle: Day %1$d</string>
+    <string name="passbook_cycle_start_day_chip_cd">Financial month starts on day %1$d. Tap to change.</string>
+    <string name="passbook_cycle_start_day_dialog_title">Financial Month Start Day</string>
+    <string name="passbook_cycle_start_day_dialog_subtitle">Choose the day (1–28) when your monthly financial cycle begins. Quarter, Year, and Custom views remain calendar-based.</string>
+    <string name="passbook_cycle_start_day_preview">Current cycle: %1$s</string>
+    <string name="passbook_cycle_start_day_option_cd">Start on day %1$d</string>
+    <string name="passbook_cycle_start_day_save">Apply</string>
+    <string name="passbook_cycle_start_day_reset">Reset to day 1</string>
 </resources>

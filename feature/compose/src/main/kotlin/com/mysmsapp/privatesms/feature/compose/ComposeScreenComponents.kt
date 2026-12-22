@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.compose
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -12,10 +13,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ContactPage
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -43,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -52,6 +62,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
@@ -122,9 +133,10 @@ internal fun ComposeControlsAndCounterRow(
                 labelStyle = MaterialTheme.typography.labelMedium,
             )
 
+            val attachControlsLocked = controlsLocked || uiState.isEditingScheduledSms
             ComposeAttachControlButton(
-                enabled = !controlsLocked,
-                attachMenuExpanded = attachMenuExpanded && !controlsLocked,
+                enabled = !attachControlsLocked,
+                attachMenuExpanded = attachMenuExpanded && !attachControlsLocked,
                 onExpandChange = { attachMenuExpanded = it },
                 onAttachClick = onAttachClick,
                 onAttachVisualMediaClick = onAttachVisualMediaClick,
@@ -393,14 +405,83 @@ internal fun ComposeLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
     }
 }
 
+internal object ComposeReadOnlyAttachments {
+    @Composable
+    fun Strip(
+        attachments: List<ScheduledMmsAttachmentSummary>,
+        modifier: Modifier = Modifier,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        Row(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 4.dp, bottom = 2.dp)
+                    .testTag(ComposeTestTags.ATTACHMENT_STRIP),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            attachments.forEachIndexed { index, attachment ->
+                val chipIcon =
+                    when (attachment.kind) {
+                        StagedAttachmentKind.IMAGE -> Icons.Outlined.Image
+                        StagedAttachmentKind.VCARD -> Icons.Outlined.ContactPage
+                        StagedAttachmentKind.AUDIO -> Icons.Outlined.AudioFile
+                        StagedAttachmentKind.VIDEO -> Icons.Outlined.Videocam
+                        StagedAttachmentKind.FILE -> Icons.Outlined.Description
+                    }
+                Surface(
+                    color = colors.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 56.dp)
+                            .semantics(mergeDescendants = true) {}
+                            .testTag(ComposeTestTags.scheduledAttachmentItem(index)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = chipIcon,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        val fontScale = LocalDensity.current.fontScale
+                        val chipTextMaxWidth = (140f * fontScale.coerceAtLeast(1f)).dp.coerceAtMost(240.dp)
+                        Text(
+                            text = attachment.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurface,
+                            maxLines = if (fontScale >= 1.5f) 2 else 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = chipTextMaxWidth),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun ComposeMultiRecipientModeRow(
     uiState: ComposeUiState,
     onSelectMode: ((MultiRecipientSendMode) -> Unit)?,
+    onSaveListClick: (() -> Unit)? = null,
 ) {
-    if (!uiState.hasMultipleRecipients || uiState.pendingAttachments.isNotEmpty()) return
+    if (!uiState.hasMultipleRecipients || uiState.isEditingScheduledSms) return
+    val showModeChips = !uiState.hasAnyAttachments
+    val showSaveList = onSaveListClick != null && uiState.canSaveRecipientList
+    if (!showModeChips && !showSaveList) return
     val effectiveMode = uiState.effectiveMultiRecipientSendMode
     val massSmsEnabled = !uiState.hasSubject
+    val saveListCd = stringResource(R.string.compose_save_list_cd)
     Column(
         modifier =
             Modifier
@@ -409,38 +490,65 @@ internal fun ComposeMultiRecipientModeRow(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         FlowRow(
-            modifier = Modifier.selectableGroup(),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            PrivateSmsFilterChip(
-                selected = effectiveMode == MultiRecipientSendMode.GROUP_MMS,
-                enabled = uiState.isCarrierGroupMmsEnabled && !uiState.isSendCountdownActive,
-                onClick = { onSelectMode?.invoke(MultiRecipientSendMode.GROUP_MMS) },
-                role = Role.RadioButton,
-                label = {
+            if (showModeChips) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                ) {
+                    PrivateSmsFilterChip(
+                        selected = effectiveMode == MultiRecipientSendMode.GROUP_MMS,
+                        enabled = uiState.isCarrierGroupMmsEnabled && !uiState.isSendCountdownActive,
+                        onClick = { onSelectMode?.invoke(MultiRecipientSendMode.GROUP_MMS) },
+                        role = Role.RadioButton,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.compose_group_mms_mode_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        modifier = Modifier.testTag(ComposeTestTags.GROUP_MMS_MODE_CHIP),
+                    )
+                    PrivateSmsFilterChip(
+                        selected = effectiveMode == MultiRecipientSendMode.MASS_SMS,
+                        enabled = massSmsEnabled && !uiState.isSendCountdownActive,
+                        onClick = { onSelectMode?.invoke(MultiRecipientSendMode.MASS_SMS) },
+                        role = Role.RadioButton,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.compose_mass_sms_mode_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        modifier = Modifier.testTag(ComposeTestTags.MASS_SMS_MODE_CHIP),
+                    )
+                }
+            }
+            if (showSaveList) {
+                OutlinedButton(
+                    onClick = onSaveListClick,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ComposeTestTags.SAVE_LIST_BUTTON)
+                            .semantics { contentDescription = saveListCd },
+                ) {
                     Text(
-                        text = stringResource(R.string.compose_group_mms_mode_label),
+                        text = stringResource(R.string.compose_save_list_cta),
                         style = MaterialTheme.typography.labelMedium,
                     )
-                },
-                modifier = Modifier.testTag(ComposeTestTags.GROUP_MMS_MODE_CHIP),
-            )
-            PrivateSmsFilterChip(
-                selected = effectiveMode == MultiRecipientSendMode.MASS_SMS,
-                enabled = massSmsEnabled && !uiState.isSendCountdownActive,
-                onClick = { onSelectMode?.invoke(MultiRecipientSendMode.MASS_SMS) },
-                role = Role.RadioButton,
-                label = {
-                    Text(
-                        text = stringResource(R.string.compose_mass_sms_mode_label),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                },
-                modifier = Modifier.testTag(ComposeTestTags.MASS_SMS_MODE_CHIP),
-            )
+                }
+            }
         }
-        if (uiState.hasSubject) {
+        if (showModeChips && uiState.hasSubject) {
             Text(
                 text = stringResource(R.string.compose_subject_requires_mms_note),
                 style = MaterialTheme.typography.bodySmall,
@@ -451,7 +559,7 @@ internal fun ComposeMultiRecipientModeRow(
                         .testTag(ComposeTestTags.SUBJECT_REQUIRES_MMS_NOTE)
                         .semantics { liveRegion = LiveRegionMode.Polite },
             )
-        } else if (!uiState.isCarrierGroupMmsEnabled) {
+        } else if (showModeChips && !uiState.isCarrierGroupMmsEnabled) {
             Text(
                 text = stringResource(R.string.compose_group_mms_carrier_disabled_note),
                 style = MaterialTheme.typography.bodySmall,
