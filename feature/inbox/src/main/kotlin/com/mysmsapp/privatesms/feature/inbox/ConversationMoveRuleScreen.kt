@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AudioFile
@@ -89,6 +90,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -180,6 +182,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -373,6 +376,11 @@ class ConversationActionBridge(
     val onClearQuotedReply: (() -> Unit)? = null,
     val onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
     val onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)? = null,
+    val onTogglePinMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
+    val onUnpinMessage: (() -> Unit)? = null,
+    val onJumpToPinnedMessage: (() -> Unit)? = null,
+    val onJumpToDateEpochDay: ((Long) -> Unit)? = null,
+    val onDismissDateJumpStatus: (() -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -462,6 +470,10 @@ data class ConversationMoveUiState(
     val activeUnansweredNudge: UnansweredNudgeResult? = null,
     val customGroupName: String? = null,
     val isVaultOwnedThread: Boolean = false,
+    val pinnedMessage: PinnedConversationMessageUiModel? = null,
+    val dateJumpStatusMessage: String? = null,
+    val isDateJumpLoadCapped: Boolean = false,
+    val highlightJumpNonce: Int = 0,
     val actionBridge: ConversationActionBridge? = null,
 ) {
     val activeSignature: String?
@@ -744,6 +756,12 @@ fun ConversationMoveRuleScreen(
     }
     val accessibilityManager = LocalAccessibilityManager.current
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var localDateHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var localPinnedMessage by remember(state.threadHeader.rawSender) {
+        mutableStateOf<PinnedConversationMessageUiModel?>(null)
+    }
+    var localDateJumpStatusMessage by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var showJumpToDatePicker by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
     var localQuotedReply by remember(state.threadHeader.rawSender) { mutableStateOf<QuotedReplyTarget?>(null) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
@@ -759,6 +777,23 @@ fun ConversationMoveRuleScreen(
             localActionFeedback = message
         }
     }
+    val pinnedAttachmentFallback = stringResource(R.string.inbox_pinned_attachment_fallback)
+    val pinnedFeedbackText = stringResource(R.string.inbox_feedback_message_pinned)
+    val unpinnedFeedbackText = stringResource(R.string.inbox_feedback_message_unpinned)
+    val dateJumpNoMessagesText = stringResource(R.string.inbox_date_jump_no_messages)
+    val hasExternalPinBridge = state.actionBridge?.onTogglePinMessage != null
+    val rawEffectivePinnedMessage =
+        if (hasExternalPinBridge) {
+            state.pinnedMessage
+        } else {
+            state.pinnedMessage ?: localPinnedMessage
+        }
+    val effectivePinnedMessage =
+        rawEffectivePinnedMessage?.takeIf { pin ->
+            state.hasMoreOlderMessages || state.messages.any { it.sms.messageId == pin.messageId }
+        }
+    val effectiveDateJumpStatusMessage = state.dateJumpStatusMessage ?: localDateJumpStatusMessage
+    val effectiveHighlightJumpNonce = highlightJumpNonce + state.highlightJumpNonce
 
     val useExternalThreadSearch = onOpenThreadSearch != null || state.isThreadSearchOpen
     val effectiveSearchOpen = if (useExternalThreadSearch) state.isThreadSearchOpen else localThreadSearchOpen
@@ -787,6 +822,7 @@ fun ConversationMoveRuleScreen(
         }
     val effectiveHighlightedMessageId =
         when {
+            localDateHighlightedMessageId != null -> localDateHighlightedMessageId
             effectiveSearchOpen && effectiveSearchQuery.isNotBlank() ->
                 if (useExternalThreadSearch) {
                     state.highlightedMessageId
@@ -796,6 +832,72 @@ fun ConversationMoveRuleScreen(
             localGalleryHighlightedMessageId != null -> localGalleryHighlightedMessageId
             else -> state.highlightedMessageId
         }
+
+    val handleTogglePinMessage: (EvaluatedSmsMessage) -> Unit = { item ->
+        val bridgeToggle = state.actionBridge?.onTogglePinMessage
+        if (bridgeToggle != null) {
+            bridgeToggle(item)
+        } else {
+            if (localPinnedMessage?.messageId == item.sms.messageId) {
+                localPinnedMessage = null
+                reportActionFeedback(unpinnedFeedbackText)
+            } else {
+                localPinnedMessage =
+                    PinnedConversationMessageUiModel(
+                        messageId = item.sms.messageId,
+                        previewText = buildPinnedMessagePreview(item.sms.body, pinnedAttachmentFallback),
+                        messageTimestampEpochMillis = item.sms.timestampEpochMs,
+                    )
+                reportActionFeedback(pinnedFeedbackText)
+            }
+            onDismissSheet()
+        }
+    }
+    val handleUnpinMessage: () -> Unit = {
+        val bridgeUnpin = state.actionBridge?.onUnpinMessage
+        if (bridgeUnpin != null) {
+            bridgeUnpin()
+        } else {
+            localPinnedMessage = null
+            reportActionFeedback(unpinnedFeedbackText)
+        }
+    }
+    val handleJumpToPinnedMessage: () -> Unit = {
+        val bridgeJump = state.actionBridge?.onJumpToPinnedMessage
+        if (bridgeJump != null) {
+            bridgeJump()
+        } else {
+            effectivePinnedMessage?.let { pinned ->
+                localGalleryHighlightedMessageId = null
+                localDateHighlightedMessageId = pinned.messageId
+                highlightJumpNonce += 1
+            }
+        }
+    }
+    val handleJumpToDateEpochDay: (Long) -> Unit = { epochDay ->
+        val bridgeDateJump = state.actionBridge?.onJumpToDateEpochDay
+        if (bridgeDateJump != null) {
+            bridgeDateJump(epochDay)
+        } else {
+            val matchedId = resolveMessageIdForDateJump(state.messages, epochDay)
+            if (matchedId != null) {
+                localGalleryHighlightedMessageId = null
+                localDateHighlightedMessageId = matchedId
+                localDateJumpStatusMessage = null
+                highlightJumpNonce += 1
+            } else {
+                localDateJumpStatusMessage = dateJumpNoMessagesText
+            }
+        }
+    }
+    val handleDismissDateJumpStatus: () -> Unit = {
+        val bridgeDismiss = state.actionBridge?.onDismissDateJumpStatus
+        if (bridgeDismiss != null) {
+            bridgeDismiss()
+        } else {
+            localDateJumpStatusMessage = null
+        }
+    }
 
     val handleOpenThreadSearch: () -> Unit = {
         if (onOpenThreadSearch != null) {
@@ -2195,6 +2297,7 @@ fun ConversationMoveRuleScreen(
                         isSearchTruncated = state.isThreadSearchTruncated,
                         isJumpLoadCapped = state.isThreadSearchJumpCapped,
                         onContinueSearchClick = state.actionBridge?.onContinueThreadSearch,
+                        onJumpToDateClick = { showJumpToDatePicker = true },
                     )
                 }
                 else -> {
@@ -2263,9 +2366,28 @@ fun ConversationMoveRuleScreen(
                                 isSubjectFieldVisible =
                                     state.isSubjectFieldVisible || state.replySubject.isNotBlank(),
                                 onToggleSubjectField = state.actionBridge?.onToggleSubjectField,
+                                onOpenJumpToDate = { showJumpToDatePicker = true },
                             ),
                     )
                 }
+            }
+
+            effectivePinnedMessage?.let { pinned ->
+                ConversationPinnedMessageBanner(
+                    pinnedMessage = pinned,
+                    onJumpClick = handleJumpToPinnedMessage,
+                    onUnpinClick = handleUnpinMessage,
+                )
+            }
+
+            effectiveDateJumpStatusMessage?.let { statusMessage ->
+                ConversationDateJumpStatusBanner(
+                    message = statusMessage,
+                    showLoadOlderAction = state.isDateJumpLoadCapped && state.hasMoreOlderMessages,
+                    isLoadingOlderMessages = state.isLoadingOlderMessages,
+                    onLoadOlderClick = onLoadOlderMessages,
+                    onDismiss = handleDismissDateJumpStatus,
+                )
             }
 
             if (showTextSizeControlBar) {
@@ -2336,14 +2458,14 @@ fun ConversationMoveRuleScreen(
 
             LaunchedEffect(
                 effectiveHighlightedMessageId,
-                highlightJumpNonce,
+                effectiveHighlightJumpNonce,
                 reversedTimelineItems,
                 scheduledCount,
                 state.hasMoreOlderMessages,
                 state.isLoadingOlderMessages,
             ) {
                 val targetId = effectiveHighlightedMessageId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-                val targetKey = targetId to highlightJumpNonce
+                val targetKey = targetId to effectiveHighlightJumpNonce
                 if (targetKey == lastScrolledHighlightKey) return@LaunchedEffect
                 val targetReversedIndex =
                     reversedTimelineItems.indexOfFirst { item ->
@@ -2658,8 +2780,10 @@ fun ConversationMoveRuleScreen(
 
             if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
                 val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
+                val isSelectedPinned = effectivePinnedMessage?.messageId == selectedItem.sms.messageId
                 MessageActionBar(
                     isStarred = isSelectedStarred,
+                    isPinned = isSelectedPinned,
                     onReplyClick = {
                         handleStartQuotedReply(selectedItem.sms.messageId)
                         onDismissSheet()
@@ -2692,6 +2816,7 @@ fun ConversationMoveRuleScreen(
                         }
                     },
                     onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
+                    onPinClick = { handleTogglePinMessage(selectedItem) },
                     onDeleteClick = { pendingDeleteMessage = selectedItem },
                     onMoveToClick = onMoveSelectedMessage,
                     onSelectTextClick =
@@ -2871,6 +2996,22 @@ fun ConversationMoveRuleScreen(
                 onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
                 quotedReplyTarget = effectiveQuotedReply,
                 onDismissQuotedReply = handleDismissQuotedReply,
+            )
+        }
+
+        if (showJumpToDatePicker) {
+            val todayEpochDay = remember { LocalDate.now(ZoneId.systemDefault()).toEpochDay() }
+            MySmsDatePickerModal(
+                initialEpochDay = todayEpochDay,
+                onDismiss = { showJumpToDatePicker = false },
+                onConfirmEpochDay = { selectedEpochDay ->
+                    showJumpToDatePicker = false
+                    handleJumpToDateEpochDay(selectedEpochDay)
+                },
+                confirmLabel = stringResource(R.string.inbox_date_jump_confirm_cta),
+                dialogTestTag = "conversation_jump_to_date_dialog",
+                confirmTestTag = "conversation_jump_to_date_confirm",
+                dismissTestTag = "conversation_jump_to_date_dismiss",
             )
         }
 
@@ -4073,6 +4214,7 @@ internal data class ConversationTopBarTriageActions(
     val onExportChat: (() -> Unit)? = null,
     val isSubjectFieldVisible: Boolean = false,
     val onToggleSubjectField: (() -> Unit)? = null,
+    val onOpenJumpToDate: (() -> Unit)? = null,
 )
 
 @Composable
@@ -5946,12 +6088,15 @@ private fun ConversationReplyAttachButton(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun MessageActionBar(
     isStarred: Boolean,
+    isPinned: Boolean = false,
     onReplyClick: (() -> Unit)? = null,
     onCopyClick: () -> Unit,
     onForwardClick: () -> Unit,
     onStarClick: () -> Unit,
+    onPinClick: (() -> Unit)? = null,
     onDeleteClick: () -> Unit,
     onMoveToClick: () -> Unit,
     onSelectTextClick: (() -> Unit)? = null,
@@ -6027,6 +6172,23 @@ private fun MessageActionBar(
                     onClick = onStarClick,
                     modifier = Modifier.widthIn(min = 54.dp),
                 )
+                if (onPinClick != null) {
+                    MessageActionButton(
+                        icon = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                        label =
+                            stringResource(
+                                if (isPinned) {
+                                    R.string.inbox_action_bar_unpin
+                                } else {
+                                    R.string.inbox_action_bar_pin
+                                },
+                            ),
+                        tint = if (isPinned) colors.primary else colors.onSurfaceVariant,
+                        testTag = "message_action_pin",
+                        onClick = onPinClick,
+                        modifier = Modifier.widthIn(min = 54.dp),
+                    )
+                }
                 MessageActionButton(
                     icon = Icons.Outlined.Delete,
                     label = stringResource(R.string.inbox_action_bar_delete),

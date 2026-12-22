@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,6 +83,7 @@ internal fun ConversationThreadSearchTopBar(
     isSearchTruncated: Boolean = false,
     isJumpLoadCapped: Boolean = false,
     onContinueSearchClick: (() -> Unit)? = null,
+    onJumpToDateClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val counterLabel = formatThreadSearchCounter(query, matchCount, activeMatchIndex)
@@ -184,6 +186,22 @@ internal fun ConversationThreadSearchTopBar(
                         contentDescription = stringResource(R.string.inbox_thread_search_next_cd),
                         tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
                     )
+                }
+
+                if (onJumpToDateClick != null) {
+                    IconButton(
+                        onClick = onJumpToDateClick,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("conversation_thread_search_date_jump"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DateRange,
+                            contentDescription = stringResource(R.string.inbox_thread_search_jump_to_date_cd),
+                            tint = colors.onSurface,
+                        )
+                    }
                 }
             }
 
