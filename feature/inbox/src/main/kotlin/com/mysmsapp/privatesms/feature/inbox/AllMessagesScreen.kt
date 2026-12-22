@@ -151,7 +151,8 @@ fun AllMessagesScreen(
             availableSims.mapNotNull { slot -> slot.iconTintArgb?.let { slot.subscriptionId to it } }.toMap()
         }
     val simBySubscriptionId = remember(availableSims) { availableSims.associateBy { it.subscriptionId } }
-    var localSelectedSimId by remember(availableSims) { mutableStateOf<Int?>(null) }
+    val hasMappedSimMessages = messageSubIdBySmsId.isNotEmpty()
+    var localSelectedSimId by remember(availableSims, hasMappedSimMessages) { mutableStateOf<Int?>(null) }
     val activeSimFilterId = if (onSelectSimFilter != null) selectedSimSubscriptionId else localSelectedSimId
     var clearedSmsIds by remember(messages) { mutableStateOf<Set<String>>(emptySet()) }
     var persistenceNotice by remember(messages) { mutableStateOf<String?>(null) }
@@ -237,7 +238,7 @@ fun AllMessagesScreen(
             titleSubtitleSpacing = 2.dp,
         )
 
-        if (availableSims.size > 1) {
+        if (availableSims.size > 1 && hasMappedSimMessages) {
             AllMessagesDualSimFilterRow(
                 availableSims = availableSims,
                 selectedSimSubscriptionId = activeSimFilterId,

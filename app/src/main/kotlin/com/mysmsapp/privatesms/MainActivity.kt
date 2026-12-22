@@ -1681,6 +1681,7 @@ class MainActivity : FragmentActivity() {
                                                 highlightedSmsId = smsId,
                                                 contactsResolver = contactsResolver,
                                                 availableSims = availableSims,
+                                                previewDensity = previewDensity,
                                                 onBackToInbox = { highlightedSmsId = null },
                                                 onEmptySpam = movePassbookRecordsToTrash,
                                                 onBulkDeleteMessages = movePassbookRecordsToTrash,
@@ -3258,6 +3259,27 @@ private fun rememberHasExistingProtectedVaultItems(database: Lazy<PrivateSmsData
     return hasProtectedItems
 }
 
+internal fun buildAllMessagesSubIdBySmsId(
+    messages: List<PassbookSmsRecord>,
+    availableSims: List<ActiveSimSlot>,
+): Map<String, Int> {
+    if (messages.isEmpty() || availableSims.isEmpty()) return emptyMap()
+    val subIdBySlotNumber = HashMap<Int, Int>(availableSims.size)
+    for (sim in availableSims) {
+        subIdBySlotNumber.putIfAbsent(sim.slotNumber, sim.subscriptionId)
+    }
+    val result = HashMap<String, Int>(messages.size)
+    for (record in messages) {
+        if (record.simSlot > 0) {
+            val subId = subIdBySlotNumber[record.simSlot]
+            if (subId != null) {
+                result[record.smsId] = subId
+            }
+        }
+    }
+    return result
+}
+
 @Suppress("CyclomaticComplexMethod")
 @Composable
 internal fun HighlightedAllMessagesSection(
@@ -3266,11 +3288,19 @@ internal fun HighlightedAllMessagesSection(
     onOpenHighlightedMessage: (String, String) -> Unit = { _, _ -> },
     contactsResolver: ContactsResolver = EmptyContactsResolver,
     availableSims: List<ActiveSimSlot> = emptyList(),
+    previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     onEmptySpam: ((List<PassbookSmsRecord>) -> Unit)? = null,
     onBulkDeleteMessages: ((List<PassbookSmsRecord>) -> Unit)? = null,
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+    val messageSubIdBySmsId =
+        remember(passbookState.messages, availableSims) {
+            buildAllMessagesSubIdBySmsId(
+                messages = passbookState.messages,
+                availableSims = availableSims,
+            )
+        }
     val resolvedDisplayNamesByAddress by produceState<Map<String, String>>(
         initialValue = emptyMap(),
         key1 = passbookState.messages,
@@ -3369,6 +3399,8 @@ internal fun HighlightedAllMessagesSection(
                 highlightedSmsId = highlightedSmsId,
                 resolvedDisplayNamesByAddress = resolvedDisplayNamesByAddress,
                 availableSims = availableSims,
+                messageSubIdBySmsId = messageSubIdBySmsId,
+                previewDensity = previewDensity,
                 onEmptySpam = onEmptySpam,
                 onBulkDeleteMessages = onBulkDeleteMessages,
                 onMessageClick = { record ->
