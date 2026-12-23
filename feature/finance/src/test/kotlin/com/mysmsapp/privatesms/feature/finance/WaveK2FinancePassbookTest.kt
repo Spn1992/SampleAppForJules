@@ -234,6 +234,7 @@ class WaveK2FinancePassbookTest {
             vm.uiState.value.summary.accounts
                 .first { it.last4 == "1234" }
 
+        scrollPassbookToTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON)
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).assertIsDisplayed()
@@ -259,9 +260,11 @@ class WaveK2FinancePassbookTest {
         composeRule.waitForIdle()
 
         // Custom nickname appears on the account card
+        scrollPassbookToTag("accounts_carousel")
         composeRule.onNodeWithText("Salary Account").assertIsDisplayed()
 
         // Resetting nickname to blank restores fallback bank label
+        scrollPassbookToTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON)
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule
@@ -282,7 +285,12 @@ class WaveK2FinancePassbookTest {
         assertFalse(hdfcAccount.accountId in localStore.accountNicknames.value)
         composeRule.onNodeWithText("Done").performClick()
         composeRule.waitForIdle()
+        scrollPassbookToTag("accounts_carousel")
         composeRule.onNodeWithText(hdfcAccount.displayName).assertIsDisplayed()
+    }
+
+    private fun scrollPassbookToTag(tag: String) {
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag(tag))
     }
 
     @Test

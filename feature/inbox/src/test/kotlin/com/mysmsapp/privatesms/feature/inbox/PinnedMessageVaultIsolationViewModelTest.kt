@@ -109,9 +109,10 @@ class PinnedMessageVaultIsolationViewModelTest {
                 vm.uiState.value.messages
                     .isEmpty(),
             )
+            // Empty loaded thread fails closed on bind and clears the pinned banner.
             assertNull(vm.uiState.value.pinnedMessage)
 
-            // Re-seed pin to verify full-thread vault also clears DAO + observer when no records are loaded
+            // Re-seed a stale pin row before full-thread vault to verify VaultTrashDao also deletes it.
             db.pinnedMessageDao().pinMessage(
                 PinnedMessageEntity(
                     threadId = threadId,
@@ -121,7 +122,6 @@ class PinnedMessageVaultIsolationViewModelTest {
                     pinnedAtEpochMillis = now,
                 ),
             )
-
             db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
                 updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
                 smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId, providerId, now),
@@ -131,6 +131,7 @@ class PinnedMessageVaultIsolationViewModelTest {
 
             assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
             assertNull(db.pinnedMessageDao().observePinnedMessage(threadId).first())
+            assertTrue(db.pinnedMessageDao().getAllPinnedMessages().none { it.threadId == threadId })
             assertNull(vm.uiState.value.pinnedMessage)
         }
 
