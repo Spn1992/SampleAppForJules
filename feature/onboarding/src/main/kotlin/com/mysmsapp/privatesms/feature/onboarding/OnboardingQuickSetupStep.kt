@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -12,19 +11,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -36,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -129,28 +124,28 @@ internal fun QuickSetupStepScreen(
                 subtitle = stringResource(R.string.onboarding_quick_setup_privacy_subtitle),
                 modifier = Modifier.testTag(OnboardingTestTags.QUICK_SETUP_PRIVACY_CARD),
             ) {
-                QuickSetupToggleRow(
+                PrivateSmsToggleRow(
                     title = stringResource(R.string.onboarding_quick_setup_hide_notifications_title),
                     subtitle = stringResource(R.string.onboarding_quick_setup_hide_notifications_body),
                     checked = prefs.hideNotificationPreviews,
                     onCheckedChange = callbacks.onToggleHideNotificationPreviews,
-                    testTag = OnboardingTestTags.QUICK_SETUP_HIDE_NOTIFICATIONS_SWITCH,
+                    modifier = Modifier.testTag(OnboardingTestTags.QUICK_SETUP_HIDE_NOTIFICATIONS_SWITCH),
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                QuickSetupToggleRow(
+                PrivateSmsToggleRow(
                     title = stringResource(R.string.onboarding_quick_setup_flag_secure_title),
                     subtitle = stringResource(R.string.onboarding_quick_setup_flag_secure_body),
                     checked = prefs.wholeAppFlagSecureEnabled,
                     onCheckedChange = callbacks.onToggleWholeAppFlagSecure,
-                    testTag = OnboardingTestTags.QUICK_SETUP_FLAG_SECURE_SWITCH,
+                    modifier = Modifier.testTag(OnboardingTestTags.QUICK_SETUP_FLAG_SECURE_SWITCH),
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                QuickSetupToggleRow(
+                PrivateSmsToggleRow(
                     title = stringResource(R.string.onboarding_quick_setup_hide_passbook_balances_title),
                     subtitle = stringResource(R.string.onboarding_quick_setup_hide_passbook_balances_body),
                     checked = prefs.hidePassbookBalances,
                     onCheckedChange = callbacks.onToggleHidePassbookBalances,
-                    testTag = OnboardingTestTags.QUICK_SETUP_HIDE_PASSBOOK_BALANCES_SWITCH,
+                    modifier = Modifier.testTag(OnboardingTestTags.QUICK_SETUP_HIDE_PASSBOOK_BALANCES_SWITCH),
                 )
             }
 
@@ -314,56 +309,6 @@ private fun QuickSetupSelectablePill(
         role = Role.RadioButton,
         shape = CircleShape,
     )
-}
-
-@Composable
-private fun QuickSetupToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.small)
-                .toggleable(
-                    value = checked,
-                    role = Role.Switch,
-                    onValueChange = onCheckedChange,
-                ).padding(vertical = 4.dp)
-                .testTag(testTag),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            colors =
-                SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                ),
-        )
-    }
 }
 
 @Composable

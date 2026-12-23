@@ -46,7 +46,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.R
@@ -131,88 +131,61 @@ internal fun BackupContentSelectionCard(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-            ContentToggleRow(
+            PrivateSmsToggleRow(
                 title = stringResource(R.string.backup_content_mms_title),
                 subtitle = stringResource(R.string.backup_content_mms_subtitle),
                 checked = selection.includeMmsAttachments,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeMmsAttachments = it)) },
-                testTag = BackupWaveU2TestTags.CONTENT_MMS_ATTACHMENTS_SWITCH,
+                modifier =
+                    Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .testTag(BackupWaveU2TestTags.CONTENT_MMS_ATTACHMENTS_SWITCH),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-            ContentToggleRow(
+            PrivateSmsToggleRow(
                 title = stringResource(R.string.backup_content_rules_title),
                 subtitle = stringResource(R.string.backup_content_rules_subtitle),
                 checked = selection.includeRules,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeRules = it)) },
-                testTag = BackupWaveU2TestTags.CONTENT_RULES_SWITCH,
+                modifier =
+                    Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .testTag(BackupWaveU2TestTags.CONTENT_RULES_SWITCH),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-            ContentToggleRow(
+            PrivateSmsToggleRow(
                 title = stringResource(R.string.backup_content_reminders_title),
                 subtitle = stringResource(R.string.backup_content_reminders_subtitle),
                 checked = selection.includeReminders,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeReminders = it)) },
-                testTag = BackupWaveU2TestTags.CONTENT_REMINDERS_SWITCH,
+                modifier =
+                    Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .testTag(BackupWaveU2TestTags.CONTENT_REMINDERS_SWITCH),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-            ContentToggleRow(
+            PrivateSmsToggleRow(
                 title = stringResource(R.string.backup_content_finance_title),
                 subtitle = stringResource(R.string.backup_content_finance_subtitle),
                 checked = selection.includeFinance,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeFinance = it)) },
-                testTag = BackupWaveU2TestTags.CONTENT_FINANCE_SWITCH,
+                modifier =
+                    Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .testTag(BackupWaveU2TestTags.CONTENT_FINANCE_SWITCH),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-            ContentToggleRow(
+            PrivateSmsToggleRow(
                 title = stringResource(R.string.backup_content_settings_title),
                 subtitle = stringResource(R.string.backup_content_settings_subtitle),
                 checked = selection.includeSettings,
                 onCheckedChange = { onUpdateSelection(selection.copy(includeSettings = it)) },
-                testTag = BackupWaveU2TestTags.CONTENT_SETTINGS_SWITCH,
+                modifier =
+                    Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .testTag(BackupWaveU2TestTags.CONTENT_SETTINGS_SWITCH),
             )
         }
-    }
-}
-
-@Composable
-private fun ContentToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.small)
-                .toggleable(
-                    value = checked,
-                    role = Role.Switch,
-                    onValueChange = onCheckedChange,
-                ).padding(vertical = 2.dp)
-                .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        PrivateSmsSwitch(
-            checked = checked,
-            onCheckedChange = null,
-        )
     }
 }
 
