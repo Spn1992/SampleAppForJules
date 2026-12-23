@@ -359,6 +359,7 @@ internal fun FinancePassbookSection(
             },
             onSelectTransaction = passbookViewModel::selectTransaction,
             onApplyOverride = passbookViewModel::applyTransactionOverride,
+            onApplyOverrideWithAmount = passbookViewModel::applyTransactionOverride,
             onOpenSourceSms = onOpenSourceSms,
             onToggleAccountFilter = passbookViewModel::toggleAccountFilter,
             onOpenOffersClick = onOpenOffersClick,

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
@@ -36,16 +37,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -73,6 +77,8 @@ object PassbookManualCashTestTags {
     const val CATEGORY_AUTO_CHIP = "passbook_cash_category_AUTO"
     const val AMOUNT_REVEAL_BUTTON = "passbook_cash_amount_reveal_button"
     const val AMOUNT_PRIVACY_HINT = "passbook_cash_amount_privacy_hint"
+    const val DIRECTION_EXPENSE_CHIP = "passbook_cash_direction_expense"
+    const val DIRECTION_INCOME_CHIP = "passbook_cash_direction_income"
 
     fun categoryChip(category: PassbookExpenseCategory): String = "passbook_cash_category_${category.name}"
 
@@ -129,6 +135,15 @@ internal fun PassbookManualCashEditorSheet(
             hideBalances = hideBalances,
             stateKey,
         )
+    val initialDirection =
+        if (existingExpense?.direction == TransactionDirection.CREDIT) {
+            TransactionDirection.CREDIT
+        } else {
+            TransactionDirection.DEBIT
+        }
+    var selectedDirection by remember(stateKey) {
+        mutableStateOf(initialDirection)
+    }
     val initialMerchantText = existingExpense?.merchantName.orEmpty()
     var merchantText by remember(stateKey) {
         mutableStateOf(initialMerchantText)
@@ -156,6 +171,7 @@ internal fun PassbookManualCashEditorSheet(
     val amountDirty = amountState.isDirty
     val hasUnsavedChanges =
         amountDirty ||
+            selectedDirection != initialDirection ||
             merchantText.trim() != initialMerchantText.trim() ||
             selectedCategoryKey != initialCategoryKey ||
             selectedEpochMillis != initialEpochMillis ||
@@ -192,6 +208,11 @@ internal fun PassbookManualCashEditorSheet(
                     ),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
+            )
+
+            ManualCashDirectionSelector(
+                selectedDirection = selectedDirection,
+                onSelectDirection = { selectedDirection = it },
             )
 
             PassbookPrivacyAmountField(
@@ -308,6 +329,7 @@ internal fun PassbookManualCashEditorSheet(
                                     occurredAtEpochMillis = selectedEpochMillis,
                                     note = noteText.trim(),
                                     tags = parseTransactionTags(tagsText),
+                                    direction = selectedDirection,
                                 )
                             } else {
                                 ManualCashExpense(
@@ -317,6 +339,7 @@ internal fun PassbookManualCashEditorSheet(
                                     occurredAtEpochMillis = selectedEpochMillis,
                                     note = noteText.trim(),
                                     tags = parseTransactionTags(tagsText),
+                                    direction = selectedDirection,
                                 )
                             }
                         if (onSaveWithCategoryKey != null) {
@@ -365,6 +388,46 @@ internal fun PassbookManualCashEditorSheet(
                 onDismiss()
             },
         )
+    }
+}
+
+@Composable
+private fun ManualCashDirectionSelector(
+    selectedDirection: TransactionDirection,
+    onSelectDirection: (TransactionDirection) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_cash_direction_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PrivateSmsFilterChip(
+                selected = selectedDirection == TransactionDirection.DEBIT,
+                onClick = { onSelectDirection(TransactionDirection.DEBIT) },
+                label = { Text(stringResource(R.string.passbook_cash_direction_expense)) },
+                role = Role.RadioButton,
+                modifier = Modifier.testTag(PassbookManualCashTestTags.DIRECTION_EXPENSE_CHIP),
+            )
+            PrivateSmsFilterChip(
+                selected = selectedDirection == TransactionDirection.CREDIT,
+                onClick = { onSelectDirection(TransactionDirection.CREDIT) },
+                label = { Text(stringResource(R.string.passbook_cash_direction_income)) },
+                role = Role.RadioButton,
+                modifier = Modifier.testTag(PassbookManualCashTestTags.DIRECTION_INCOME_CHIP),
+            )
+        }
     }
 }
 

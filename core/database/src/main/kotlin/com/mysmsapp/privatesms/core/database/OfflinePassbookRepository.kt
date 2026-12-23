@@ -531,6 +531,7 @@ class OfflinePassbookRepository
                 createdAt = nowMillis,
                 updatedAt = nowMillis,
                 currencyCode = currencyCode,
+                parsedAmountPaise = parsedAmountPaise,
             )
 
         private fun SmartReminderItem.toEntity(nowMillis: Long): SmartReminderEntity =
@@ -573,6 +574,7 @@ class OfflinePassbookRepository
             newState: FinancialTransactionState?,
             newMerchantName: String?,
             nowMillis: Long = System.currentTimeMillis(),
+            overriddenAmountPaise: Long? = null,
         ) {
             dao.upsertUserOverride(
                 UserTransactionOverrideEntity(
@@ -580,6 +582,7 @@ class OfflinePassbookRepository
                     overriddenState = newState,
                     overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
                     updatedAtEpochMillis = nowMillis,
+                    overriddenAmountPaise = overriddenAmountPaise?.takeIf { it > 0L },
                 ),
             )
             logger.info("passbook_override_saved", mapOf("overridden" to "true"))

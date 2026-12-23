@@ -198,6 +198,7 @@ data class FinancialTransactionEntity(
     val updatedAt: Long,
     @ColumnInfo(defaultValue = "'INR'")
     val currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
+    val parsedAmountPaise: Long? = null,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
@@ -235,6 +236,7 @@ data class FinancialTransactionEntity(
             confidence = confidence,
             userOverridden = userOverridden,
             currencyCode = currencyCode,
+            parsedAmountPaise = parsedAmountPaise,
         )
 }
 
@@ -244,6 +246,7 @@ data class UserTransactionOverrideEntity(
     val overriddenState: FinancialTransactionState?,
     val overriddenMerchantName: String?,
     val updatedAtEpochMillis: Long,
+    val overriddenAmountPaise: Long? = null,
 ) {
     fun toDomain(): UserTransactionOverride =
         UserTransactionOverride(
@@ -251,6 +254,7 @@ data class UserTransactionOverrideEntity(
             overriddenState = overriddenState,
             overriddenMerchantName = overriddenMerchantName,
             updatedAtEpochMillis = updatedAtEpochMillis,
+            overriddenAmountPaise = overriddenAmountPaise,
         )
 }
 

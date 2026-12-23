@@ -2515,6 +2515,46 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v40 -> v41: Extend `user_transaction_overrides` with nullable `overriddenAmountPaise` and
+     * `financial_transactions` with nullable `parsedAmountPaise` for non-destructive, reversible
+     * local SMS amount overrides without modifying raw SMS records.
+     */
+    val MIGRATION_40_41: Migration =
+        object : Migration(40, 41) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val overrideColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`user_transaction_overrides`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            overrideColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("overriddenAmountPaise" !in overrideColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `user_transaction_overrides` ADD COLUMN `overriddenAmountPaise` INTEGER",
+                    )
+                }
+
+                val transactionColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`financial_transactions`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            transactionColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("parsedAmountPaise" !in transactionColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `financial_transactions` ADD COLUMN `parsedAmountPaise` INTEGER",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2556,6 +2596,7 @@ object DatabaseMigrations {
             MIGRATION_37_38,
             MIGRATION_38_39,
             MIGRATION_39_40,
+            MIGRATION_40_41,
         )
 }
 
@@ -2599,7 +2640,7 @@ object DatabaseMigrations {
         ConversationNotificationPreferenceEntity::class,
         PinnedMessageEntity::class,
     ],
-    version = 40,
+    version = 41,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

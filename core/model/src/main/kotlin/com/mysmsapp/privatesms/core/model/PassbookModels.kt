@@ -118,11 +118,18 @@ data class FinancialTransaction(
     val userOverridden: Boolean = false,
     val currencyCode: String = DEFAULT_CURRENCY_CODE,
     val totalLimitAfterPaise: Long? = null,
+    val parsedAmountPaise: Long? = null,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
         counterpartyLast4?.let { AccountMaskValidator.requireMaskedLast4(it) }
     }
+
+    val effectiveParsedAmountPaise: Long
+        get() = parsedAmountPaise ?: amountPaise
+
+    val hasAmountOverride: Boolean
+        get() = parsedAmountPaise != null && parsedAmountPaise != amountPaise
 
     val isInr: Boolean
         get() = currencyCode.equals(DEFAULT_CURRENCY_CODE, ignoreCase = true)
@@ -162,6 +169,7 @@ data class UserTransactionOverride(
     val overriddenState: FinancialTransactionState?,
     val overriddenMerchantName: String?,
     val updatedAtEpochMillis: Long,
+    val overriddenAmountPaise: Long? = null,
 )
 
 enum class ReminderLifecycleState {
