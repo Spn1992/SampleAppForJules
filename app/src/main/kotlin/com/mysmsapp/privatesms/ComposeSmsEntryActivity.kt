@@ -28,9 +28,19 @@ class ComposeSmsEntryActivity : ComponentActivity() {
                 sourceIntent = intent,
                 rawUris = rawAttachmentUris,
             )
+        val incomingFlags = intent?.flags ?: 0
         val hasIncomingReadGrant =
-            ((intent?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
-        takePersistableReadGrantsIfOffered(intent, attachmentUris)
+            (incomingFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+        val hasIncomingPersistableGrant =
+            hasIncomingReadGrant &&
+                (incomingFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0
+        val forwardedGrantFlags =
+            when {
+                hasIncomingPersistableGrant ->
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                hasIncomingReadGrant -> Intent.FLAG_GRANT_READ_URI_PERMISSION
+                else -> 0
+            }
 
         val launch =
             Intent(this, MainActivity::class.java).apply {
@@ -43,9 +53,9 @@ class ComposeSmsEntryActivity : ComponentActivity() {
                         ComposeDestination.EXTRA_ATTACHMENT_URIS,
                         ArrayList(attachmentUris),
                     )
-                    if (hasIncomingReadGrant) {
+                    if (forwardedGrantFlags != 0) {
                         clipData = buildReadGrantClipData(attachmentUris)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(forwardedGrantFlags)
                     }
                 }
             }
@@ -57,28 +67,8 @@ class ComposeSmsEntryActivity : ComponentActivity() {
         try {
             startActivity(launch)
         } catch (_: SecurityException) {
-            launch.clipData = null
-            launch.flags = launch.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION.inv()
+            stripForwardedUriGrantFlags(launch)
             startActivity(launch)
-        }
-    }
-
-    private fun takePersistableReadGrantsIfOffered(
-        source: Intent?,
-        attachmentUris: List<String>,
-    ) {
-        if (source == null || attachmentUris.isEmpty()) return
-        val persistableOffered =
-            (source.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 &&
-                (source.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
-        if (!persistableOffered) return
-        for (rawUri in attachmentUris) {
-            runCatching {
-                contentResolver.takePersistableUriPermission(
-                    rawUri.toUri(),
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }
         }
     }
 

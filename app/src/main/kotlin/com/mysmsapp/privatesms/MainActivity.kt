@@ -268,6 +268,7 @@ import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesSto
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -575,6 +576,7 @@ class MainActivity : FragmentActivity() {
     private val pendingNotificationDestination = MutableStateFlow<String?>(null)
     private val pendingBlockingHandoff = MutableStateFlow<PendingBlockingHandoff?>(null)
     private val pendingVaultLockPinSetupHandoff = MutableStateFlow<PendingVaultLockPinSetupHandoff?>(null)
+    internal var composeGrantIoDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     private val newIntentListener =
         Consumer<Intent> { incoming ->
@@ -583,6 +585,7 @@ class MainActivity : FragmentActivity() {
                 ownPackageName = packageName,
                 packageManager = packageManager,
             )?.let { draft ->
+                persistComposeAttachmentReadGrantsAsync(incoming, draft.attachmentUris)
                 clearComposeExtras(incoming)
                 pendingComposeDraft.value = draft
             }
@@ -620,6 +623,7 @@ class MainActivity : FragmentActivity() {
             ownPackageName = packageName,
             packageManager = packageManager,
         )?.let { draft ->
+            persistComposeAttachmentReadGrantsAsync(intent, draft.attachmentUris)
             pendingComposeDraft.value = draft
         }
         extractConversationDeepLinkFromActivityIntent(intent)?.let { deepLink ->
@@ -3059,6 +3063,19 @@ class MainActivity : FragmentActivity() {
             customFolderName = customFolderName,
         )
         backgroundInboxSorter.refreshInboxIfAuthorized()
+    }
+
+    private fun persistComposeAttachmentReadGrantsAsync(
+        source: Intent?,
+        attachmentUris: List<String>,
+    ) {
+        launchPersistableReadGrants(
+            scope = lifecycleScope,
+            dispatcher = composeGrantIoDispatcher,
+            contentResolver = applicationContext.contentResolver,
+            source = source,
+            attachmentUris = attachmentUris,
+        )
     }
 
     private fun clearComposeExtras(target: Intent?) {
