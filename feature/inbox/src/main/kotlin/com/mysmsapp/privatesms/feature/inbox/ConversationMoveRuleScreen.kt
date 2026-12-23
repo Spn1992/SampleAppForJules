@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
@@ -170,7 +169,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
@@ -202,6 +200,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRational
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -4398,13 +4398,37 @@ private fun ConversationTopBar(
         } else {
             stringResource(R.string.inbox_top_bar_add_to_contacts)
         }
-    val contactBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = contactPhotoUri) {
+    val cachedContactBitmap =
+        remember(contactPhotoUri, isGroupMmsThread) {
+            if (contactPhotoUri.isNullOrBlank() || isGroupMmsThread) {
+                null
+            } else {
+                getCachedSampledLocalImage(
+                    uriString = contactPhotoUri,
+                    maxDimensionPx = CONVERSATION_TOP_BAR_AVATAR_MAX_DIMENSION_PX,
+                )
+            }
+        }
+    val contactBitmap by produceState<ImageBitmap?>(
+        initialValue = cachedContactBitmap,
+        key1 = contactPhotoUri,
+        key2 = isGroupMmsThread,
+    ) {
+        if (cachedContactBitmap != null) {
+            value = cachedContactBitmap
+            return@produceState
+        }
         value =
             if (contactPhotoUri.isNullOrBlank() || isGroupMmsThread) {
                 null
             } else {
+                ThreadGalleryImageCacheErasureHook.ensureRegistered()
                 withContext(Dispatchers.IO) {
-                    decodeConversationContactPhoto(context, contactPhotoUri)
+                    decodeSampledLocalImage(
+                        context = context,
+                        uriString = contactPhotoUri,
+                        maxDimensionPx = CONVERSATION_TOP_BAR_AVATAR_MAX_DIMENSION_PX,
+                    )
                 }
             }
     }
@@ -5494,11 +5518,6 @@ private fun MmsPartsBlock(
     }
 }
 
-private data class VideoPosterMeta(
-    val thumbnail: ImageBitmap? = null,
-    val durationLabel: String? = null,
-)
-
 @Composable
 private fun MmsVideoPosterTile(
     part: ThreadMmsPart,
@@ -5508,11 +5527,28 @@ private fun MmsVideoPosterTile(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    val density = LocalDensity.current
     val outboundAttachment = LocalPrivateSmsExtendedColors.current.outboundAttachment
-    val videoMeta by produceState(initialValue = VideoPosterMeta(), key1 = part.partUri.toString()) {
+    val partUriKey = part.partUri.toString()
+    val maxDimensionPx =
+        remember(density) {
+            with(density) { 160.dp.roundToPx() }.coerceIn(1, VIDEO_POSTER_MAX_DIMENSION_PX)
+        }
+    val cachedVideoMeta =
+        remember(partUriKey) {
+            ConversationMediaPreviewCache.getVideoPoster(partUriKey)
+        }
+    val videoMeta by produceState(
+        initialValue = cachedVideoMeta ?: VideoPosterMeta(),
+        key1 = partUriKey,
+    ) {
+        if (cachedVideoMeta != null) {
+            value = cachedVideoMeta
+            return@produceState
+        }
         value =
             withContext(Dispatchers.IO) {
-                extractVideoPosterMeta(context, part.partUri)
+                extractVideoPosterMeta(context, part.partUri, maxDimensionPx)
             }
     }
 
@@ -5641,12 +5677,7 @@ private fun MmsAudioPlayerPill(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val durationLabel by produceState<String?>(initialValue = null, key1 = part.partUri.toString()) {
-        value =
-            withContext(Dispatchers.IO) {
-                extractMediaDurationLabel(context, part.partUri)
-            }
-    }
+    val durationLabel = rememberCachedAudioDuration(part.partUri)
     var isPlaying by remember(part.partUri) { mutableStateOf(false) }
     var activePlayer by remember(part.partUri) { mutableStateOf<MediaPlayer?>(null) }
 
@@ -5790,14 +5821,8 @@ private fun MmsVCardAttachmentCard(
     onClick: () -> Unit = {},
     onSaveClick: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val contactDisplayName by produceState<String?>(initialValue = null, key1 = part.partUri.toString()) {
-        value =
-            withContext(Dispatchers.IO) {
-                extractVCardFormattedName(context, part.partUri)
-            }
-    }
+    val contactDisplayName = rememberCachedVCardName(part.partUri)
     val extended = LocalPrivateSmsExtendedColors.current
     val outboundAttachment = extended.outboundAttachment
     val cardBg = if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow
@@ -5890,66 +5915,88 @@ private fun MmsVCardAttachmentCard(
     }
 }
 
-private fun extractVideoPosterMeta(
+internal fun extractVideoPosterMeta(
     context: Context,
     uri: Uri,
+    maxDimensionPx: Int = VIDEO_POSTER_MAX_DIMENSION_PX,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+    retrieverFactory: () -> MediaMetadataRetriever = ::MediaMetadataRetriever,
 ): VideoPosterMeta {
-    val retriever = MediaMetadataRetriever()
-    return try {
-        retriever.setDataSource(context, uri)
-        val durationMs =
+    ConversationMediaPreviewCache.registerMemoryTrimCallbackIfNeeded(context)
+    val uriKey = uri.toString()
+    ConversationMediaPreviewCache.getVideoPoster(uriKey)?.let { return it }
+
+    val retriever = retrieverFactory()
+    val extracted =
+        try {
+            retriever.setDataSource(context, uri)
+            val durationMs =
+                retriever
+                    .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()
+            val frame = decodeBoundedVideoFrame(retriever, maxDimensionPx, sdkInt)?.asImageBitmap()
+            VideoPosterMeta(
+                thumbnail = frame,
+                durationLabel = durationMs?.let(::formatMediaDuration),
+            )
+        } catch (_: Throwable) {
+            VideoPosterMeta()
+        } finally {
+            runCatching { retriever.release() }
+        }
+    ConversationMediaPreviewCache.putVideoPoster(uriKey, extracted)
+    return extracted
+}
+
+internal fun extractMediaDurationLabel(
+    context: Context,
+    uri: Uri,
+    retrieverFactory: () -> MediaMetadataRetriever = ::MediaMetadataRetriever,
+): String? {
+    ConversationMediaPreviewCache.registerMemoryTrimCallbackIfNeeded(context)
+    val uriKey = uri.toString()
+    ConversationMediaPreviewCache.getAudioDuration(uriKey)?.let { return it.value }
+
+    val retriever = retrieverFactory()
+    val extracted =
+        try {
+            retriever.setDataSource(context, uri)
             retriever
                 .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
-        val frame =
-            retriever
-                .getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?.asImageBitmap()
-        VideoPosterMeta(
-            thumbnail = frame,
-            durationLabel = durationMs?.let(::formatMediaDuration),
-        )
-    } catch (_: Throwable) {
-        VideoPosterMeta()
-    } finally {
-        runCatching { retriever.release() }
-    }
-}
-
-private fun extractMediaDurationLabel(
-    context: Context,
-    uri: Uri,
-): String? {
-    val retriever = MediaMetadataRetriever()
-    return try {
-        retriever.setDataSource(context, uri)
-        retriever
-            .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            ?.toLongOrNull()
-            ?.let(::formatMediaDuration)
-    } catch (_: Throwable) {
-        null
-    } finally {
-        runCatching { retriever.release() }
-    }
-}
-
-private fun extractVCardFormattedName(
-    context: Context,
-    uri: Uri,
-): String? {
-    return runCatching {
-        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-            repeat(40) {
-                val line = reader.readLine() ?: return@use null
-                if (line.startsWith("FN", ignoreCase = true) && line.contains(':')) {
-                    val value = line.substringAfter(':').trim()
-                    if (value.isNotEmpty()) return@use value
-                }
-            }
+                ?.let(::formatMediaDuration)
+        } catch (_: Throwable) {
             null
+        } finally {
+            runCatching { retriever.release() }
         }
-    }.getOrNull()
+    ConversationMediaPreviewCache.putAudioDuration(uriKey, extracted)
+    return extracted
+}
+
+internal fun extractVCardFormattedName(
+    context: Context,
+    uri: Uri,
+): String? {
+    ConversationMediaPreviewCache.registerMemoryTrimCallbackIfNeeded(context)
+    val uriKey = uri.toString()
+    ConversationMediaPreviewCache.getVCardName(uriKey)?.let { return it.value }
+
+    val extracted =
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                repeat(40) {
+                    val line = reader.readLine() ?: return@use null
+                    if (line.startsWith("FN", ignoreCase = true) && line.contains(':')) {
+                        val value = line.substringAfter(':').trim()
+                        if (value.isNotEmpty()) return@use value
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    ConversationMediaPreviewCache.putVCardName(uriKey, extracted)
+    return extracted
 }
 
 private fun formatMediaDuration(durationMs: Long): String {
@@ -8348,18 +8395,6 @@ private fun formatThreadDateSeparator(
         date.year == today.year -> date.format(InboxFormattingCache.dateTimeFormatter("d MMM", locale))
         else -> date.format(InboxFormattingCache.dateTimeFormatter("d MMM yyyy", locale))
     }
-}
-
-private fun decodeConversationContactPhoto(
-    context: Context,
-    uriString: String,
-): ImageBitmap? {
-    val uri = runCatching { uriString.toUri() }.getOrNull() ?: return null
-    return runCatching {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-        }
-    }.getOrNull()
 }
 
 private fun extractSenderInitials(
