@@ -74,6 +74,7 @@ internal fun SettingsHubCategoryCard(
     headingTestTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val openCd = stringResource(R.string.settings_hub_open_chevron_cd, title)
     PrivateSmsNavigationCard(
@@ -88,6 +89,7 @@ internal fun SettingsHubCategoryCard(
         shape = MaterialTheme.shapes.large,
         minHeight = 68.dp,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        trailingContent = trailingContent,
     )
 }
 

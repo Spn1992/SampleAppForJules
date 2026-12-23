@@ -437,11 +437,21 @@ internal fun LazyListScope.advancedMaintenanceSubScreenItems(
     }
 }
 
+@Suppress("LongParameterList")
 internal fun LazyListScope.aboutSupportSubScreenItems(
     uiState: SettingsUiState,
     onCopyDiagnosticsClick: () -> Unit,
     onExportDiagnosticsFileClick: () -> Unit,
     onShareDiagnosticsClick: () -> Unit,
+    onRefreshSystemHealthClick: () -> Unit = {},
+    onRestoreDefaultSmsClick: () -> Unit = {},
+    onOpenAppNotificationSettings: () -> Unit = {},
+    onOpenChannelSettings: (String) -> Unit = {},
+    onOpenBatteryOptimizationSettingsClick: () -> Unit = {},
+    onOpenExactAlarmSettingsClick: () -> Unit = {},
+    onRequestContactsPermissionClick: () -> Unit = {},
+    onOpenContactsAppInfoClick: () -> Unit = {},
+    onOpenBackupClick: (() -> Unit)? = null,
 ) {
     item(key = SettingsItemKeys.ABOUT_LEGAL) {
         SettingsAboutAndLegalCard()
@@ -452,6 +462,15 @@ internal fun LazyListScope.aboutSupportSubScreenItems(
             onCopyDiagnosticsClick = onCopyDiagnosticsClick,
             onExportDiagnosticsFileClick = onExportDiagnosticsFileClick,
             onShareDiagnosticsClick = onShareDiagnosticsClick,
+            onRefreshSystemHealthClick = onRefreshSystemHealthClick,
+            onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+            onOpenAppNotificationSettings = onOpenAppNotificationSettings,
+            onOpenChannelSettings = onOpenChannelSettings,
+            onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+            onOpenExactAlarmSettingsClick = onOpenExactAlarmSettingsClick,
+            onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+            onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+            onOpenBackupClick = onOpenBackupClick,
         )
     }
     item(key = SettingsItemKeys.ABOUT_HELP_SUPPORT) {

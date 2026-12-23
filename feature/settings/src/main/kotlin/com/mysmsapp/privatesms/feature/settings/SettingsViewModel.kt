@@ -24,6 +24,8 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.logging.SensitiveDataRedactor
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.model.BackupHealthProvider
+import com.mysmsapp.privatesms.core.model.BackupHealthSnapshot
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -56,6 +58,7 @@ import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatusNotifier
+import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.feature.settings.KeywordSortingRulesStore.Companion.toRematerializationSpec
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -147,12 +150,30 @@ data class SettingsUiState(
     val leftSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(leftSwipeAction),
     val rightSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(rightSwipeAction),
     val batteryOptimizationStatus: BatteryOptimizationStatus = BatteryOptimizationStatus.UNKNOWN,
+    val canScheduleExactAlarms: Boolean = true,
+    val backupHealth: BackupHealthSnapshot = BackupHealthSnapshot(),
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
     val showIphoneReactionsAsEmoji: Boolean = InboxPreferencesStore.DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI,
     val unansweredNudgesEnabled: Boolean = InboxPreferencesStore.DEFAULT_UNANSWERED_NUDGES_ENABLED,
     val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
     val awayModeSettings: AwayModeSettings = AwayModeSettings(),
-)
+) {
+    val systemHealthChecklist: SystemHealthChecklistState
+        get() =
+            SystemHealthEvaluator.evaluate(
+                isSmsRoleHeld = isSmsRoleHeld,
+                isNotificationsGranted = isNotificationsGranted,
+                notificationChannels = notificationChannels,
+                simNotificationChannels = simNotificationChannels,
+                perSimNotificationChannelsEnabled = perSimNotificationChannelsEnabled,
+                batteryOptimizationStatus = batteryOptimizationStatus,
+                canScheduleExactAlarms = canScheduleExactAlarms,
+                isContactsGranted = isContactsGranted,
+                hasRequestedContactsPermission = hasRequestedContactsPermission,
+                backupHealth = backupHealth,
+                sdkInt = installSource.sdkInt,
+            )
+}
 
 sealed interface SettingsEffect {
     data object LaunchSmsRoleRequest : SettingsEffect
@@ -181,6 +202,8 @@ sealed interface SettingsEffect {
     data object RequestEraseAllAuthentication : SettingsEffect
 
     data object OpenBatteryOptimizationSettings : SettingsEffect
+
+    data object OpenExactAlarmSettings : SettingsEffect
 }
 
 @HiltViewModel
@@ -221,6 +244,8 @@ class SettingsViewModel private constructor(
     private val awayModePreferencesStore: AwayModePreferencesStore? = null,
     private val awayModeStatusNotifier: AwayModeStatusNotifier? = null,
     private val quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
+    private val exactAlarmCapability: ExactAlarmCapability? = null,
+    private val backupHealthProvider: BackupHealthProvider? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
@@ -259,6 +284,8 @@ class SettingsViewModel private constructor(
         awayModePreferencesStore: AwayModePreferencesStore,
         awayModeStatusNotifier: AwayModeStatusNotifier,
         quietHoursPreferencesStore: QuietHoursPreferencesStore,
+        exactAlarmCapability: ExactAlarmCapability,
+        backupHealthProvider: BackupHealthProvider,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -296,6 +323,8 @@ class SettingsViewModel private constructor(
         awayModePreferencesStore = awayModePreferencesStore,
         awayModeStatusNotifier = awayModeStatusNotifier,
         quietHoursPreferencesStore = quietHoursPreferencesStore,
+        exactAlarmCapability = exactAlarmCapability,
+        backupHealthProvider = backupHealthProvider,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -400,6 +429,8 @@ class SettingsViewModel private constructor(
         awayModePreferencesStore: AwayModePreferencesStore? = null,
         awayModeStatusNotifier: AwayModeStatusNotifier? = null,
         quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
+        exactAlarmCapability: ExactAlarmCapability? = null,
+        backupHealthProvider: BackupHealthProvider? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) : this(
         context = context,
@@ -441,6 +472,8 @@ class SettingsViewModel private constructor(
         awayModePreferencesStore = awayModePreferencesStore,
         awayModeStatusNotifier = awayModeStatusNotifier,
         quietHoursPreferencesStore = quietHoursPreferencesStore,
+        exactAlarmCapability = exactAlarmCapability,
+        backupHealthProvider = backupHealthProvider,
         ioDispatcher = ioDispatcher,
     )
 
@@ -776,6 +809,8 @@ class SettingsViewModel private constructor(
             val notifGranted = smsRoleController.isNotificationsPermissionGranted()
             val contactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
             val batteryStatus = batteryOptimizationChecker?.checkStatus() ?: BatteryOptimizationStatus.UNKNOWN
+            val exactAlarmsAllowed = readCanScheduleExactAlarms(source.sdkInt)
+            val backupHealth = readBackupHealthSnapshot()
             backgroundInboxSorter.syncAuthorizationState()
             _uiState.update { current ->
                 current.copy(
@@ -784,6 +819,8 @@ class SettingsViewModel private constructor(
                     isNotificationsGranted = notifGranted,
                     isContactsGranted = contactsGranted,
                     batteryOptimizationStatus = batteryStatus,
+                    canScheduleExactAlarms = exactAlarmsAllowed,
+                    backupHealth = backupHealth,
                 )
             }
         }
@@ -919,6 +956,8 @@ class SettingsViewModel private constructor(
         val contactsNewlyGranted = !previousContactsGranted && contactsGranted
         val refreshedBatteryStatus =
             batteryOptimizationChecker?.checkStatus() ?: _uiState.value.batteryOptimizationStatus
+        val refreshedExactAlarms = readCanScheduleExactAlarms(_uiState.value.installSource.sdkInt)
+        val refreshedBackupHealth = readBackupHealthSnapshot()
         backgroundInboxSorter.syncAuthorizationState()
 
         if (contactsNewlyGranted) {
@@ -942,6 +981,8 @@ class SettingsViewModel private constructor(
                     awaitingReturnFromAppInfo = false,
                     restrictedUnlockStatusMessage = null,
                     batteryOptimizationStatus = refreshedBatteryStatus,
+                    canScheduleExactAlarms = refreshedExactAlarms,
+                    backupHealth = refreshedBackupHealth,
                     snackbarEvent = contactsGrantedEvent ?: it.snackbarEvent,
                 )
             }
@@ -956,21 +997,25 @@ class SettingsViewModel private constructor(
                 isContactsGranted = contactsGranted,
                 hasRequestedContactsPermission = if (contactsGranted) false else it.hasRequestedContactsPermission,
                 batteryOptimizationStatus = refreshedBatteryStatus,
+                canScheduleExactAlarms = refreshedExactAlarms,
+                backupHealth = refreshedBackupHealth,
             )
         }
+        handleReturnFromAppInfoIfNeeded(snapshot)
+    }
 
-        if (snapshot.showRestrictedUnlockGuide && snapshot.awaitingReturnFromAppInfo) {
-            val message = context.getString(R.string.settings_status_returned_from_app_info)
-            _uiState.update {
-                it.copy(
-                    awaitingReturnFromAppInfo = false,
-                    unlockPhase = UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE,
-                    restrictedUnlockStatusMessage = message,
-                    snackbarEvent = newSnackbarEvent(message),
-                )
-            }
-            _effects.trySend(SettingsEffect.LaunchSmsRoleRequest)
+    private fun handleReturnFromAppInfoIfNeeded(snapshot: SettingsUiState) {
+        if (!snapshot.showRestrictedUnlockGuide || !snapshot.awaitingReturnFromAppInfo) return
+        val message = context.getString(R.string.settings_status_returned_from_app_info)
+        _uiState.update {
+            it.copy(
+                awaitingReturnFromAppInfo = false,
+                unlockPhase = UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE,
+                restrictedUnlockStatusMessage = message,
+                snackbarEvent = newSnackbarEvent(message),
+            )
         }
+        _effects.trySend(SettingsEffect.LaunchSmsRoleRequest)
     }
 
     fun onAppVersionResolved(versionLabel: String) {
@@ -2989,6 +3034,51 @@ class SettingsViewModel private constructor(
 
     fun buildAppInfoSettingsIntent() = smsRoleController.createAppInfoSettingsIntent()
 
+    fun buildRequestExactAlarmIntent() =
+        exactAlarmCapability?.createRequestExactAlarmIntent()
+            ?: smsRoleController.createAppInfoSettingsIntent()
+
+    fun onOpenExactAlarmSettingsClicked() {
+        _effects.trySend(SettingsEffect.OpenExactAlarmSettings)
+    }
+
+    fun onExactAlarmSettingsLaunchResult(result: ActivityLaunchResult) {
+        if (!result.isSuccess) {
+            _uiState.update {
+                it.copy(
+                    snackbarEvent =
+                        newSnackbarEvent(
+                            context.getString(R.string.settings_health_exact_alarm_settings_unavailable),
+                        ),
+                )
+            }
+        }
+    }
+
+    fun onRefreshSystemHealthClicked() {
+        viewModelScope.launch(ioDispatcher) {
+            refreshForegroundState()
+            _uiState.update {
+                it.copy(
+                    snackbarEvent =
+                        newSnackbarEvent(context.getString(R.string.settings_health_status_refreshed)),
+                )
+            }
+        }
+    }
+
+    private fun readCanScheduleExactAlarms(sdkInt: Int): Boolean {
+        if (sdkInt < Build.VERSION_CODES.S) return true
+        return runCatching {
+            exactAlarmCapability?.canScheduleExactAlarms()
+        }.getOrNull() ?: true
+    }
+
+    private fun readBackupHealthSnapshot(): BackupHealthSnapshot =
+        runCatching {
+            backupHealthProvider?.readBackupHealth()
+        }.getOrNull() ?: BackupHealthSnapshot()
+
     private companion object {
         fun defaultInstallSource(): InstallSourceClassification =
             if (Build.VERSION.SDK_INT >= PackageSourceKind.ANDROID_13_API_LEVEL) {
@@ -3036,6 +3126,11 @@ internal fun formatSettingsDiagnosticsReport(
         appendLine("Contacts granted: ${state.isContactsGranted}")
         appendLine("Whole-app FLAG_SECURE enabled: ${state.wholeAppFlagSecureEnabled}")
         appendLine("Local root/tamper risk detected: ${state.rootTamperStatus.isRiskDetected}")
+        val checklist = state.systemHealthChecklist
+        appendLine("System health warnings: ${checklist.warningCount}")
+        checklist.items.forEach { item ->
+            appendLine("Health check [${item.id.diagnosticsKey}]: pass=${item.isPassing} (${item.severity.name})")
+        }
         append("Sorting state: ${state.sortingState}")
         if (runtimeLines.isNotEmpty()) {
             appendLine()

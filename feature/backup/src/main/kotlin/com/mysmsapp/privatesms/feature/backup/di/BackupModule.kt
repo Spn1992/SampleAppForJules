@@ -6,6 +6,7 @@ import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.BackupHealthProvider
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -30,6 +31,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
+import com.mysmsapp.privatesms.feature.backup.ui.BackupConfigHealthProvider
 import com.mysmsapp.privatesms.feature.backup.ui.BackupScheduleApplier
 import com.mysmsapp.privatesms.feature.backup.ui.RestoreStagingDirectoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
@@ -112,6 +114,11 @@ object BackupModule {
             payloadProvider = payloadProvider,
             directBootTriggerIndexStore = directBootTriggerIndexStore,
         )
+
+    @Provides
+    @Singleton
+    fun provideBackupHealthProvider(configRepository: BackupConfigRepository): BackupHealthProvider =
+        BackupConfigHealthProvider(configRepository = configRepository)
 
     @Provides
     @Singleton
