@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 
@@ -207,7 +208,7 @@ internal fun PassbookAccountFilterIndicator(
     modifier: Modifier = Modifier,
 ) {
     val label = stringResource(R.string.passbook_account_filter_indicator, accountLabel)
-    val clearCd = stringResource(R.string.passbook_clear_account_filter_cd, accountLabel)
+    val clearContext = stringResource(R.string.passbook_clear_account_filter_context)
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start,
@@ -233,9 +234,11 @@ internal fun PassbookAccountFilterIndicator(
             shape = CircleShape,
             modifier =
                 Modifier
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = clearCd
-                    }.testTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR),
+                    .accessibleLabelWithContext(
+                        visibleLabel = label,
+                        supplementalContext = clearContext,
+                        mergeDescendants = true,
+                    ).testTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR),
         )
     }
 }

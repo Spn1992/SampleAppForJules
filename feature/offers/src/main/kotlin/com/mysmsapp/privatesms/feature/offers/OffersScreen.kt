@@ -108,6 +108,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -1214,7 +1215,9 @@ private fun OffersContentGrid(
         }
     val showClearExpiredAction =
         state.selectedFilter == OfferFilterTab.EXPIRED && totalCountForHeader > 0
-    val clearExpiredCd = stringResource(R.string.offers_clear_expired_cd, totalCountForHeader)
+    val clearExpiredLabel = stringResource(R.string.offers_clear_expired_action)
+    val clearExpiredContext =
+        pluralStringResource(R.plurals.offers_clear_expired_cd, totalCountForHeader, totalCountForHeader)
     val extendedColors = LocalPrivateSmsExtendedColors.current
 
     LazyVerticalGrid(
@@ -1264,9 +1267,10 @@ private fun OffersContentGrid(
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = clearExpiredCd
-                                }.testTag(OffersTestTags.CLEAR_EXPIRED_BUTTON),
+                                .accessibleLabelWithContext(
+                                    visibleLabel = clearExpiredLabel,
+                                    supplementalContext = clearExpiredContext,
+                                ).testTag(OffersTestTags.CLEAR_EXPIRED_BUTTON),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteSweep,
@@ -1275,7 +1279,7 @@ private fun OffersContentGrid(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.offers_clear_expired_action),
+                            text = clearExpiredLabel,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         )
                     }

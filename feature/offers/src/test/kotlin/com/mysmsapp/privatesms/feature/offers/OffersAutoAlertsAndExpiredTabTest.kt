@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.offers
 import android.Manifest
 import android.app.Application
 import android.os.Build
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -18,6 +19,7 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -288,9 +290,14 @@ class OffersAutoAlertsAndExpiredTabTest {
 
             // Tap Clear expired -> opens confirmation dialog -> confirming dismisses both expired rows, badge count drops to 0, SMS untouched
             composeRule
+                .onNodeWithTag(OffersTestTags.COUPONS_GRID)
+                .fetchSemanticsNode()
+                .assertSubtreeVoiceLabelAndToggleSemantics()
+            composeRule
                 .onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_BUTTON)
                 .assertIsDisplayed()
                 .assertHeightIsAtLeast(48.dp)
+                .assertContentDescriptionEquals("Clear expired, 2 offers")
                 .performClick()
             composeRule
                 .onNodeWithTag(OffersTestTags.CLEAR_EXPIRED_CONFIRM_DIALOG)

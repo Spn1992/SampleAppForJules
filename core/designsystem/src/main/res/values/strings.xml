@@ -1,4 +1,7 @@
 <resources>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Keep %1$s contiguous at the start of the accessible name so Voice Access label matching remains intact across locales. -->
+    <string name="accessible_label_with_context_format">%1$s, %2$s</string>
+
     <string name="destructive_dialog_cancel_default">Cancel</string>
     <string name="destructive_dialog_confirm_cd_format">%1$s: %2$s</string>
 

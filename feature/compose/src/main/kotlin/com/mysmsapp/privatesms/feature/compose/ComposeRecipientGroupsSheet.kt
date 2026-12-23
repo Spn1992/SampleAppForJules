@@ -65,6 +65,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.telephony.ContactLabelGroup
 
@@ -528,7 +529,8 @@ private fun SavedRecipientListRow(
     val subtitle = stringResource(R.string.compose_saved_list_subtitle_format, countText, modeLabel)
     val moreOptionsCd = stringResource(R.string.compose_saved_list_more_options_cd, savedList.name)
     val renameCd = stringResource(R.string.compose_saved_list_rename_cd, savedList.name)
-    val overwriteCd = stringResource(R.string.compose_saved_list_overwrite_cd, savedList.name)
+    val overwriteLabel = stringResource(R.string.compose_saved_list_menu_overwrite)
+    val overwriteContext = stringResource(R.string.compose_saved_list_overwrite_cd, savedList.name)
     val deleteCd = stringResource(R.string.compose_saved_list_delete_cd, savedList.name)
 
     Surface(
@@ -569,7 +571,7 @@ private fun SavedRecipientListRow(
                     ) {
                         if (canOverwriteFromCurrent) {
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.compose_saved_list_menu_overwrite)) },
+                                text = { Text(overwriteLabel) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Outlined.Save,
@@ -584,8 +586,10 @@ private fun SavedRecipientListRow(
                                 modifier =
                                     Modifier
                                         .heightIn(min = 48.dp)
-                                        .semantics { contentDescription = overwriteCd }
-                                        .testTag(ComposeRecipientGroupsTestTags.savedListOverwriteButton(savedList.id)),
+                                        .accessibleLabelWithContext(
+                                            visibleLabel = overwriteLabel,
+                                            supplementalContext = overwriteContext,
+                                        ).testTag(ComposeRecipientGroupsTestTags.savedListOverwriteButton(savedList.id)),
                             )
                         }
                         DropdownMenuItem(

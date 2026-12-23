@@ -14,5 +14,6 @@ dependencies {
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(testFixtures(project(":core:designsystem")))
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

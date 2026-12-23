@@ -39,7 +39,10 @@
     <string name="offers_section_used">Used Coupons (%1$d)</string>
     <string name="offers_section_expired">Expired Coupons (%1$d)</string>
     <string name="offers_clear_expired_action">Clear expired</string>
-    <string name="offers_clear_expired_cd">Clear %1$d expired offers</string>
+    <plurals name="offers_clear_expired_cd">
+        <item quantity="one">%1$d offer</item>
+        <item quantity="other">%1$d offers</item>
+    </plurals>
     <string name="offers_clear_expired_confirm_title">Clear expired offers?</string>
     <string name="offers_auto_remind_toggle_label">Alerts</string>
     <string name="offers_auto_remind_enabled_cd">Automatic pre-expiry alerts for saved offers enabled</string>

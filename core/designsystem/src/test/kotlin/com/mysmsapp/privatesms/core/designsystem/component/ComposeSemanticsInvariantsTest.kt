@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
@@ -270,5 +271,153 @@ class ComposeSemanticsInvariantsTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
 
         composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode().assertNoNestedInteractiveNodes()
+    }
+
+    @Test
+    fun subtreeVoiceLabelAndToggleSemantics_passesCompliantTreeAndFailsDescendantViolation() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.testTag("subtree_root")) {
+                    Button(
+                        onClick = {},
+                        modifier =
+                            Modifier
+                                .testTag("compliant_child")
+                                .accessibleLabelWithContext(
+                                    visibleLabel = "Save list",
+                                    supplementalContext = "current recipients for reuse",
+                                ),
+                    ) {
+                        Text("Save list")
+                    }
+                    Button(
+                        onClick = {},
+                        modifier =
+                            Modifier
+                                .testTag("non_compliant_child")
+                                .semantics { contentDescription = "Clear 3 expired offers" },
+                    ) {
+                        Text("Clear expired")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("compliant_child")
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
+
+        val subtreeRoot = composeRule.onNodeWithTag("subtree_root").fetchSemanticsNode()
+        val failure = runCatching { subtreeRoot.assertSubtreeVoiceLabelAndToggleSemantics() }.exceptionOrNull()
+        assertTrue("Expected AssertionError for descendant SC 2.5.3 violation, got $failure", failure is AssertionError)
+        assertTrue(failure?.message.orEmpty().contains("2.5.3"))
+    }
+
+    @Test
+    fun selectableGroupChildrenAreSelectable_passesSingleSelectGroupWithTrailingAccessory() {
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.FlowWrap,
+                    modifier = Modifier.testTag("valid_group_container"),
+                    trailingAccessory = {
+                        Button(
+                            onClick = {},
+                            modifier = Modifier.testTag("trailing_action_btn"),
+                        ) {
+                            Text("Cycle: Day 1")
+                        }
+                    },
+                ) {
+                    RadioChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text("Month") },
+                        modifier = Modifier.testTag("radio_month"),
+                    )
+                    RadioChip(
+                        selected = false,
+                        onClick = {},
+                        label = { Text("Quarter") },
+                        modifier = Modifier.testTag("radio_quarter"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("valid_group_container")
+            .fetchSemanticsNode()
+            .assertSelectableGroupChildrenAreSelectable()
+        composeRule
+            .onRoot()
+            .fetchSemanticsNode()
+            .assertSelectableGroupChildrenAreSelectable()
+    }
+
+    @Test
+    fun selectableGroupChildrenAreSelectable_failsForNonRadioControlsInsideGroup() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    Column(
+                        modifier =
+                            Modifier
+                                .selectableGroup()
+                                .testTag("group_with_button"),
+                    ) {
+                        Button(
+                            onClick = {},
+                            modifier = Modifier.testTag("misplaced_button"),
+                        ) {
+                            Text("Cycle: Day 1")
+                        }
+                    }
+                    Column(
+                        modifier =
+                            Modifier
+                                .selectableGroup()
+                                .testTag("group_with_checkbox_chip"),
+                    ) {
+                        PrivateSmsFilterChip(
+                            selected = false,
+                            onClick = {},
+                            label = { Text("Cycle: Day 1") },
+                            modifier = Modifier.testTag("misplaced_checkbox_chip"),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val buttonGroupFailure =
+            runCatching {
+                composeRule
+                    .onNodeWithTag("group_with_button")
+                    .fetchSemanticsNode()
+                    .assertSelectableGroupChildrenAreSelectable()
+            }.exceptionOrNull()
+        assertTrue(
+            "Expected AssertionError for Button inside selectableGroup, got $buttonGroupFailure",
+            buttonGroupFailure is AssertionError,
+        )
+        assertTrue(buttonGroupFailure?.message.orEmpty().contains("1.3.1"))
+
+        val checkboxGroupFailure =
+            runCatching {
+                composeRule
+                    .onNodeWithTag("group_with_checkbox_chip")
+                    .fetchSemanticsNode()
+                    .assertSelectableGroupChildrenAreSelectable()
+            }.exceptionOrNull()
+        assertTrue(
+            "Expected AssertionError for Checkbox chip inside selectableGroup, got $checkboxGroupFailure",
+            checkboxGroupFailure is AssertionError,
+        )
+        assertTrue(checkboxGroupFailure?.message.orEmpty().contains("1.3.1"))
     }
 }

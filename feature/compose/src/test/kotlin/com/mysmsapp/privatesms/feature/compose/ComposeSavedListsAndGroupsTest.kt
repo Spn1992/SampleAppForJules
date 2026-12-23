@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,6 +17,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -331,7 +333,7 @@ class ComposeSavedListsAndGroupsTest {
         }
 
         // Save current recipients as "Weekend Broadcast"
-        composeRule.onNodeWithTag(ComposeTestTags.SAVE_LIST_BUTTON).assertIsDisplayed().performClick()
+        assertSaveListButtonSemanticsAndClick()
         composeRule.onNodeWithTag(ComposeTestTags.SAVE_LIST_DIALOG).assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.SAVE_LIST_NAME_INPUT).performTextInput("Weekend Broadcast")
         composeRule.onNodeWithTag(ComposeTestTags.SAVE_LIST_CONFIRM_BUTTON).performClick()
@@ -439,5 +441,17 @@ class ComposeSavedListsAndGroupsTest {
             MultiRecipientSendMode.GROUP_MMS,
             subjectVm.uiState.value.effectiveMultiRecipientSendMode,
         )
+    }
+
+    private fun assertSaveListButtonSemanticsAndClick() {
+        composeRule
+            .onNodeWithTag(ComposeTestTags.MULTI_RECIPIENT_MODE_ROW)
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.SAVE_LIST_BUTTON)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Save list, current recipients for reuse")
+            .performClick()
     }
 }
