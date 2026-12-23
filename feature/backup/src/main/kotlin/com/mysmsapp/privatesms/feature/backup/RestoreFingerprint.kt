@@ -36,8 +36,8 @@ data class SmsFingerprintInput(
  * Participant address entry from `Telephony.Mms.Addr` (`content://mms/<id>/addr`).
  *
  * Common OMA MMS PDU address role types (`PduHeaders`):
- * - [TYPE_BCC] (`129`)
- * - [TYPE_CC] (`130`)
+ * - BCC (`129`)
+ * - CC (`130`)
  * - [TYPE_FROM] (`137`)
  * - [TYPE_TO] (`151`)
  */
@@ -46,8 +46,6 @@ data class MmsAddressRole(
     val address: String,
 ) {
     companion object {
-        const val TYPE_BCC: Int = 129
-        const val TYPE_CC: Int = 130
         const val TYPE_FROM: Int = 137
         const val TYPE_TO: Int = 151
     }

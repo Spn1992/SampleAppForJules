@@ -7,10 +7,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
-import java.util.Arrays
 import java.util.Base64
 
 @Serializable
@@ -120,9 +118,9 @@ data class VerifiedArchiveResult(
  * with BouncyCastle / PBKDF2 fallback).
  */
 object PsmsbakArchiveCodec {
-    val MAGIC_BYTES: ByteArray = "PSMSBAK1".toByteArray(StandardCharsets.US_ASCII)
-    private val PASSPHRASE_SLOT_AAD = "psmsbak-v1-dek-slot-passphrase".toByteArray(StandardCharsets.US_ASCII)
-    private val RECOVERY_SLOT_AAD = "psmsbak-v1-dek-slot-recovery".toByteArray(StandardCharsets.US_ASCII)
+    val MAGIC_BYTES: ByteArray = "PSMSBAK1".toByteArray(Charsets.US_ASCII)
+    private val PASSPHRASE_SLOT_AAD = "psmsbak-v1-dek-slot-passphrase".toByteArray(Charsets.US_ASCII)
+    private val RECOVERY_SLOT_AAD = "psmsbak-v1-dek-slot-recovery".toByteArray(Charsets.US_ASCII)
     private const val MAX_HEADER_BYTES = 64 * 1024
 
     private val keyDerivation = BackupKeyDerivation()
@@ -203,8 +201,8 @@ object PsmsbakArchiveCodec {
             val plaintextBytes = AesGcmJce(dek).decrypt(ciphertext, headerBytes)
             val actualSha256 = sha256Hex(plaintextBytes)
             if (!MessageDigest.isEqual(
-                    actualSha256.toByteArray(StandardCharsets.US_ASCII),
-                    header.payloadSha256Hex.toByteArray(StandardCharsets.US_ASCII),
+                    actualSha256.toByteArray(Charsets.US_ASCII),
+                    header.payloadSha256Hex.toByteArray(Charsets.US_ASCII),
                 )
             ) {
                 throw GeneralSecurityException("Archive payload SHA-256 checksum mismatch")
@@ -212,13 +210,13 @@ object PsmsbakArchiveCodec {
 
             val payload =
                 json.decodeFromString<BackupPayload>(
-                    String(plaintextBytes, StandardCharsets.UTF_8),
+                    String(plaintextBytes, Charsets.UTF_8),
                 )
             return VerifiedArchiveResult(header = header, payload = payload)
         } finally {
-            kek?.let { Arrays.fill(it, 0.toByte()) }
-            dek?.let { Arrays.fill(it, 0.toByte()) }
-            normalizedRecovery?.let { Arrays.fill(it, '\u0000') }
+            SecretMemory.zeroize(kek)
+            SecretMemory.zeroize(dek)
+            SecretMemory.zeroize(normalizedRecovery)
         }
     }
 
@@ -250,7 +248,7 @@ object PsmsbakArchiveCodec {
             }
             val header =
                 try {
-                    json.decodeFromString<PsmsbakHeader>(String(headerBytes, StandardCharsets.UTF_8))
+                    json.decodeFromString<PsmsbakHeader>(String(headerBytes, Charsets.UTF_8))
                 } catch (e: Exception) {
                     throw GeneralSecurityException("Malformed .psmsbak header JSON", e)
                 }

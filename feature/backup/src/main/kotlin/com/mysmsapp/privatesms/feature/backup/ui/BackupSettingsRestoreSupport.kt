@@ -124,6 +124,15 @@ internal fun buildArchiveStreamOpener(
             }
             opener
         }
+        is RestoreArchiveSource.XmlStream -> {
+            {
+                archiveSource.openInputStream()
+                    ?: throw IOException(
+                        resources?.getString(R.string.backup_xml_open_file_error)
+                            ?: "Could not open selected XML file",
+                    )
+            }
+        }
     }
 
 internal fun restoreRetryOperationFor(
@@ -131,6 +140,7 @@ internal fun restoreRetryOperationFor(
     blobTreeUri: String?,
 ): BackupRetryOperation =
     when {
+        archiveSource is RestoreArchiveSource.XmlStream -> BackupRetryOperation.XmlImport
         archiveSource is RestoreArchiveSource.DriveFile -> BackupRetryOperation.DriveRestore
         !blobTreeUri.isNullOrBlank() -> BackupRetryOperation.SafRestore(treeUri = blobTreeUri)
         else -> BackupRetryOperation.Restore

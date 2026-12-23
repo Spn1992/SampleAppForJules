@@ -66,7 +66,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -123,6 +122,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
@@ -495,8 +495,9 @@ fun BackupSettingsRoute(
             contract = ActivityResultContracts.OpenDocument(),
         ) { selectedUri: Uri? ->
             if (selectedUri != null) {
-                viewModel.onImportXmlStream(
+                viewModel.onPreviewXmlStream(
                     openInputStream = { context.contentResolver.openInputStream(selectedUri) },
+                    displayName = resolveArchiveDisplayName(selectedUri.toString(), null),
                 )
             }
         }
@@ -2531,23 +2532,31 @@ private fun RestoreUnlockCredentialInput(
 ) {
     val isPassphrase = mode == RestoreUnlockMode.PASSPHRASE
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
+        PrivateSmsLabeledTextField(
             value = secretInput,
             onValueChange = onSecretChange,
-            enabled = enabled,
+            label =
+                if (isPassphrase) {
+                    stringResource(R.string.backup_unlock_label_passphrase)
+                } else {
+                    stringResource(R.string.backup_unlock_label_recovery_key)
+                },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("unlock_credential_input"),
+            placeholder =
+                if (isPassphrase) {
+                    stringResource(R.string.backup_unlock_placeholder_passphrase)
+                } else {
+                    stringResource(R.string.backup_unlock_placeholder_recovery_key)
+                },
+            supportingText = stringResource(R.string.backup_unlock_helper_text),
+            errorMessage = errorText,
+            errorTestTag = "unlock_error_text",
             singleLine = true,
-            isError = errorText != null,
+            enabled = enabled,
             shape = MaterialTheme.shapes.medium,
-            label = {
-                Text(
-                    text =
-                        if (isPassphrase) {
-                            stringResource(R.string.backup_unlock_label_passphrase)
-                        } else {
-                            stringResource(R.string.backup_unlock_label_recovery_key)
-                        },
-                )
-            },
             textStyle =
                 if (isPassphrase) {
                     MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
@@ -2557,37 +2566,6 @@ private fun RestoreUnlockCredentialInput(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 },
-            placeholder = {
-                Text(
-                    text =
-                        if (isPassphrase) {
-                            stringResource(R.string.backup_unlock_placeholder_passphrase)
-                        } else {
-                            stringResource(R.string.backup_unlock_placeholder_recovery_key)
-                        },
-                    fontFamily = if (isPassphrase) FontFamily.Default else FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            supportingText = {
-                if (errorText != null) {
-                    Text(
-                        text = errorText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .semantics { liveRegion = LiveRegionMode.Assertive }
-                                .testTag("unlock_error_text"),
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.backup_unlock_helper_text),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
             trailingIcon =
                 if (isPassphrase) {
                     {
@@ -2625,10 +2603,6 @@ private fun RestoreUnlockCredentialInput(
                     focusedContainerColor = MaterialTheme.colorScheme.surface,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                 ),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .testTag("unlock_credential_input"),
         )
     }
 }
@@ -2870,39 +2844,30 @@ private fun SetBackupPassphraseDialog(
             val isNewPassphraseError = displayError != null && !isMismatchError
             val isConfirmPassphraseError = displayError != null && isMismatchError
 
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = newPassphrase,
                 onValueChange = {
                     newPassphrase = it
                     localError = null
                 },
+                label = stringResource(R.string.backup_set_passphrase_new_label),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("new_passphrase_input"),
+                supportingText = strengthLabel,
+                supportingTextModifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("passphrase_strength_label"),
+                supportingTextStyle =
+                    MaterialTheme.typography.labelSmall.copy(
+                        color = extendedColors.subtleText,
+                    ),
+                errorMessage = displayError.takeIf { isNewPassphraseError },
+                errorTestTag = "passphrase_error_text",
                 singleLine = true,
-                isError = isNewPassphraseError,
-                label = { Text(stringResource(R.string.backup_set_passphrase_new_label)) },
                 visualTransformation = passwordTransformation,
-                supportingText = {
-                    if (isNewPassphraseError) {
-                        Text(
-                            text = displayError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier =
-                                Modifier
-                                    .semantics { liveRegion = LiveRegionMode.Assertive }
-                                    .testTag("passphrase_error_text"),
-                        )
-                    } else {
-                        Text(
-                            text = strengthLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = extendedColors.subtleText,
-                            modifier =
-                                Modifier
-                                    .semantics { liveRegion = LiveRegionMode.Polite }
-                                    .testTag("passphrase_strength_label"),
-                        )
-                    }
-                },
                 trailingIcon = {
                     PassphraseVisibilityToggleButton(
                         showSecret = showPassphrase,
@@ -2911,43 +2876,24 @@ private fun SetBackupPassphraseDialog(
                     )
                 },
                 colors = textFieldColors,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("new_passphrase_input"),
             )
 
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = confirmPassphrase,
                 onValueChange = {
                     confirmPassphrase = it
                     localError = null
                 },
-                singleLine = true,
-                isError = isConfirmPassphraseError,
-                label = { Text(stringResource(R.string.backup_set_passphrase_confirm_label)) },
-                visualTransformation = passwordTransformation,
-                supportingText =
-                    if (isConfirmPassphraseError) {
-                        {
-                            Text(
-                                text = displayError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier =
-                                    Modifier
-                                        .semantics { liveRegion = LiveRegionMode.Assertive }
-                                        .testTag("passphrase_error_text"),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                colors = textFieldColors,
+                label = stringResource(R.string.backup_set_passphrase_confirm_label),
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .testTag("confirm_passphrase_input"),
+                errorMessage = displayError.takeIf { isConfirmPassphraseError },
+                errorTestTag = "passphrase_error_text",
+                singleLine = true,
+                visualTransformation = passwordTransformation,
+                colors = textFieldColors,
             )
 
             FlowRow(

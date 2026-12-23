@@ -8,7 +8,6 @@ import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 
 object SafBackupFolderManager {
     const val PERSISTABLE_RW_FLAGS: Int =
@@ -113,7 +112,7 @@ object SafBackupFolderManager {
 
         val decoded =
             runCatching {
-                URLDecoder.decode(rawDocId, StandardCharsets.UTF_8.name())
+                URLDecoder.decode(rawDocId, Charsets.UTF_8.name())
             }.getOrDefault(rawDocId)
 
         val cleaned =

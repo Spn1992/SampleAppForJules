@@ -87,6 +87,26 @@ interface VaultTrashDao {
 
     @Query(
         """
+        SELECT * FROM message_meta
+        WHERE storage_state = :state
+          AND thread_id IN (:threadIds)
+        """,
+    )
+    suspend fun getMessagesByStateAndThreadIdsChunk(
+        state: MessageStorageState,
+        threadIds: List<Long>,
+    ): List<MessageMetaEntity>
+
+    suspend fun getMessagesByStateAndThreadIds(
+        state: MessageStorageState,
+        threadIds: List<Long>,
+    ): List<MessageMetaEntity> =
+        chunkedIdQuery(threadIds) { chunk ->
+            getMessagesByStateAndThreadIdsChunk(state, chunk)
+        }
+
+    @Query(
+        """
         SELECT message_meta_id, protocol, provider_message_id
         FROM message_meta
         WHERE storage_state = 'PROVIDER_BACKED'
@@ -280,6 +300,15 @@ interface VaultTrashDao {
 
     @Query("SELECT DISTINCT thread_id FROM message_meta WHERE storage_state = 'VAULT_OWNED'")
     suspend fun getDistinctVaultOwnedThreadIds(): List<Long>
+
+    @Query(
+        """
+        SELECT DISTINCT thread_id, address
+        FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+        """,
+    )
+    suspend fun getDistinctTrashedThreadAddresses(): List<TrashedThreadAddressProjection>
 
     @Query(
         """
@@ -762,25 +791,6 @@ interface VaultTrashDao {
         threadId: Long,
         normalizedAddressKeys: List<String>,
     ): Boolean
-
-    suspend fun existsVaultedThreadByNormalizedAddresses(normalizedAddressKeys: Collection<String>): Boolean {
-        val distinctKeys =
-            normalizedAddressKeys
-                .asSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .toList()
-        return when {
-            distinctKeys.isEmpty() -> false
-            distinctKeys.size == 1 -> existsVaultedThreadByNormalizedAddress(distinctKeys[0])
-            distinctKeys.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE -> existsVaultedThreadByNormalizedAddressesChunk(distinctKeys)
-            else ->
-                distinctKeys.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).any { chunk ->
-                    existsVaultedThreadByNormalizedAddressesChunk(chunk)
-                }
-        }
-    }
 
     suspend fun isThreadOrNormalizedAddressVaulted(
         threadId: Long?,
@@ -1378,6 +1388,13 @@ data class ArchivedMmsTextPartProjection(
     val messageMetaId: Long,
     @ColumnInfo(name = "text_content")
     val textContent: String,
+)
+
+data class TrashedThreadAddressProjection(
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "address")
+    val address: String,
 )
 
 data class HiddenMessageInventoryProjection(

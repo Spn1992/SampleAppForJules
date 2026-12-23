@@ -164,6 +164,12 @@ data class ScheduledMessageEntity(
     val updatedAtEpochMillis: Long,
     @ColumnInfo(name = "recurrence_rule")
     val recurrenceRule: String? = null,
+    @ColumnInfo(name = "recurrence_end_epoch_millis")
+    val recurrenceEndEpochMillis: Long? = null,
+    @ColumnInfo(name = "recurrence_max_occurrences")
+    val recurrenceMaxOccurrences: Int? = null,
+    @ColumnInfo(name = "recurrence_completed_count")
+    val recurrenceCompletedCount: Int? = null,
     @ColumnInfo(name = "is_mms", defaultValue = "0")
     val isMms: Boolean = false,
     @ColumnInfo(name = "mms_subject")
@@ -1231,6 +1237,25 @@ interface ScheduledMessageLedgerDao {
     @Query(
         """
         UPDATE scheduled_messages
+        SET is_mms = 1,
+            state = :state,
+            attempt_count = :attemptCount,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE schedule_uuid = :scheduleUuid
+          AND state = :expectedState
+        """,
+    )
+    suspend fun promoteMessageToMmsAndMarkSending(
+        scheduleUuid: String,
+        expectedState: String,
+        state: String,
+        attemptCount: Int,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE scheduled_messages
         SET state = :state,
             attempt_count = :attemptCount,
             updated_at_epoch_millis = :updatedAtEpochMillis
@@ -1332,6 +1357,25 @@ interface ScheduledMessageLedgerDao {
         failureReason: String?,
     )
 
+    @Query(
+        """
+        UPDATE scheduled_message_parts
+        SET state = :state,
+            completed_at_epoch_millis = :completedAtEpochMillis,
+            radio_result_code = :radioResultCode,
+            failure_reason = :failureReason,
+            updated_at_epoch_millis = :completedAtEpochMillis
+        WHERE schedule_uuid = :scheduleUuid
+        """,
+    )
+    suspend fun updateAllPartsRadioOutcome(
+        scheduleUuid: String,
+        state: String,
+        completedAtEpochMillis: Long,
+        radioResultCode: Int,
+        failureReason: String?,
+    ): Int
+
     @Query("SELECT * FROM vaulted_thread_rule")
     fun observeAllVaultedThreads(): Flow<List<VaultedThreadEntity>>
 
@@ -1374,6 +1418,60 @@ interface ScheduledMessageLedgerDao {
                 dispatchedAtEpochMillis = dispatchedAtEpochMillis,
             )
         return claimedPartRows == distinctPartIndices.size
+    }
+
+    @Transaction
+    @Suppress("ReturnCount")
+    suspend fun promoteScheduledSmsToMmsBeforeSend(
+        scheduleUuid: String,
+        requestCode: Int,
+        dispatchedAtEpochMillis: Long,
+    ): ScheduledMessageWithParts? {
+        val current = getWithParts(scheduleUuid) ?: return null
+        if (current.message.state != ScheduledMessageState.SCHEDULED.name) return null
+        if (current.parts.isEmpty()) return null
+        if (current.parts.any { it.state != ScheduledMessagePartState.QUEUED.name }) return null
+
+        val nextAttemptCount = current.message.attemptCount + 1
+        val claimedMessageRows =
+            promoteMessageToMmsAndMarkSending(
+                scheduleUuid = scheduleUuid,
+                expectedState = ScheduledMessageState.SCHEDULED.name,
+                state = ScheduledMessageState.SENDING.name,
+                attemptCount = nextAttemptCount,
+                updatedAtEpochMillis = dispatchedAtEpochMillis,
+            )
+        if (claimedMessageRows != 1) return null
+
+        deletePartsForMessage(scheduleUuid)
+        val canonicalPart =
+            ScheduledMessagePartEntity(
+                scheduleUuid = scheduleUuid,
+                partIndex = 0,
+                totalParts = 1,
+                charStartOffset = 0,
+                charEndOffset = current.message.bodyText.length,
+                state = ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
+                requestCode = requestCode,
+                attemptCount = 1,
+                dispatchedAtEpochMillis = dispatchedAtEpochMillis,
+                completedAtEpochMillis = null,
+                radioResultCode = null,
+                failureReason = null,
+                createdAtEpochMillis = dispatchedAtEpochMillis,
+                updatedAtEpochMillis = dispatchedAtEpochMillis,
+            )
+        upsertParts(listOf(canonicalPart))
+        return current.copy(
+            message =
+                current.message.copy(
+                    isMms = true,
+                    state = ScheduledMessageState.SENDING.name,
+                    attemptCount = nextAttemptCount,
+                    updatedAtEpochMillis = dispatchedAtEpochMillis,
+                ),
+            parts = listOf(canonicalPart),
+        )
     }
 }
 

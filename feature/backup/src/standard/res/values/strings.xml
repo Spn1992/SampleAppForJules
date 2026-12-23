@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_drive_signin_incomplete">Google Drive sign-in did not finish. Please try connecting again.</string>
+    <string name="backup_drive_signin_network_unavailable">Network unavailable during Google Drive sign-in</string>
+    <string name="backup_drive_signin_expired_reconnect">Google Drive sign-in expired. Please reconnect Google Drive.</string>
+    <string name="backup_drive_signin_revoked_reconnect">Google Drive sign-in expired or was revoked. Tap Reconnect to sign in again.</string>
+    <string name="backup_drive_signin_mismatch_reconnect">Google Drive connection does not match this app. Tap Reconnect to sign in again.</string>
+    <string name="backup_drive_signin_scope_reconnect">Google Drive is missing folder permissions. Tap Reconnect to sign in again.</string>
+    <string name="backup_drive_signin_unavailable_build">Google Drive sign-in is not available in this build.</string>
+    <string name="backup_drive_unsupported_folder_option">Unsupported Google Drive folder option selected.</string>
+</resources>

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDefaults
 import androidx.compose.material3.SnackbarHost
@@ -51,18 +51,20 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.telephony.ContactLabelGroup
 
@@ -529,23 +531,117 @@ private fun SavedRecipientListRow(
     val overwriteCd = stringResource(R.string.compose_saved_list_overwrite_cd, savedList.name)
     val deleteCd = stringResource(R.string.compose_saved_list_delete_cd, savedList.name)
 
-    PrivateSmsInteractiveRowSurface(
-        onClick = onSelect,
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = PrivateSmsInteractiveSurfaceDefaults.containerColor(),
+        border = PrivateSmsInteractiveSurfaceDefaults.border(),
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(ComposeRecipientGroupsTestTags.savedListRow(savedList.id)),
+                .heightIn(min = PrivateSmsInteractiveSurfaceDefaults.MinRowHeight),
     ) {
-        Row(
+        AccessibleActionRowLayout(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(end = 4.dp),
+            horizontalSpacing = 8.dp,
             verticalAlignment = Alignment.CenterVertically,
-        ) {
+            trailing = {
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(ComposeRecipientGroupsTestTags.savedListOverflowButton(savedList.id)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = moreOptionsCd,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.testTag(ComposeRecipientGroupsTestTags.savedListOverflowMenu(savedList.id)),
+                    ) {
+                        if (canOverwriteFromCurrent) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.compose_saved_list_menu_overwrite)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Save,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRequestOverwrite()
+                                },
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .semantics { contentDescription = overwriteCd }
+                                        .testTag(ComposeRecipientGroupsTestTags.savedListOverwriteButton(savedList.id)),
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.compose_saved_list_menu_rename)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onRename()
+                            },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = renameCd }
+                                    .testTag(ComposeRecipientGroupsTestTags.savedListRenameButton(savedList.id)),
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.compose_saved_list_menu_delete),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = deleteCd }
+                                    .testTag(ComposeRecipientGroupsTestTags.savedListDeleteButton(savedList.id)),
+                        )
+                    }
+                }
+            },
+        ) { primaryModifier ->
             Column(
-                modifier = Modifier.weight(1f),
+                modifier =
+                    primaryModifier
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClick = onSelect)
+                        .testTag(ComposeRecipientGroupsTestTags.savedListRow(savedList.id))
+                        .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
@@ -558,91 +654,6 @@ private fun SavedRecipientListRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-            Box {
-                IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(ComposeRecipientGroupsTestTags.savedListOverflowButton(savedList.id)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = moreOptionsCd,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.testTag(ComposeRecipientGroupsTestTags.savedListOverflowMenu(savedList.id)),
-                ) {
-                    if (canOverwriteFromCurrent) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.compose_saved_list_menu_overwrite)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Save,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onRequestOverwrite()
-                            },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .semantics { contentDescription = overwriteCd }
-                                    .testTag(ComposeRecipientGroupsTestTags.savedListOverwriteButton(savedList.id)),
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.compose_saved_list_menu_rename)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onRename()
-                        },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics { contentDescription = renameCd }
-                                .testTag(ComposeRecipientGroupsTestTags.savedListRenameButton(savedList.id)),
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(R.string.compose_saved_list_menu_delete),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics { contentDescription = deleteCd }
-                                .testTag(ComposeRecipientGroupsTestTags.savedListDeleteButton(savedList.id)),
-                    )
-                }
             }
         }
     }
@@ -681,32 +692,22 @@ internal fun ComposeSaveRecipientListDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                OutlinedTextField(
+                PrivateSmsLabeledTextField(
                     value = nameInput,
                     onValueChange = { next ->
                         nameInput = next.take(ComposeSavedListsStorage.MAX_LIST_NAME_LENGTH)
                     },
+                    label = stringResource(R.string.compose_save_list_name_label),
+                    placeholder = stringResource(R.string.compose_save_list_name_placeholder),
+                    errorMessage = errorMessage,
+                    errorTestTag = ComposeTestTags.SAVE_LIST_ERROR_TEXT,
                     singleLine = true,
-                    label = { Text(stringResource(R.string.compose_save_list_name_label)) },
-                    placeholder = { Text(stringResource(R.string.compose_save_list_name_placeholder)) },
-                    isError = errorMessage != null,
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .semantics { contentDescription = nameFieldCd }
                             .testTag(ComposeTestTags.SAVE_LIST_NAME_INPUT),
                 )
-                errorMessage?.let { error ->
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .testTag(ComposeTestTags.SAVE_LIST_ERROR_TEXT)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
             }
         },
         confirmButton = {

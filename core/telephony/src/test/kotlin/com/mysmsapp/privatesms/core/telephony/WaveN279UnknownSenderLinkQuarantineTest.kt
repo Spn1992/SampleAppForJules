@@ -1,0 +1,170 @@
+package com.mysmsapp.privatesms.core.telephony
+
+import android.net.Uri
+import com.mysmsapp.privatesms.core.telephony.custody.OfflineUrlDetector
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
+import com.mysmsapp.privatesms.core.telephony.custody.shouldQuarantineUnknownSenderSuspend
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WaveN279UnknownSenderLinkQuarantineTest {
+    @Test
+    fun unknownSenderQuarantineMode_parsesAndSerializesMetadataValues() {
+        assertEquals(UnknownSenderQuarantineMode.OFF, UnknownSenderQuarantineMode.fromMetadataValue(null))
+        assertEquals(UnknownSenderQuarantineMode.OFF, UnknownSenderQuarantineMode.fromMetadataValue("false"))
+        assertEquals(UnknownSenderQuarantineMode.LINKS_ONLY, UnknownSenderQuarantineMode.fromMetadataValue("links_only"))
+        assertEquals(UnknownSenderQuarantineMode.LINKS_ONLY, UnknownSenderQuarantineMode.fromMetadataValue("LINKS_ONLY"))
+        assertEquals(UnknownSenderQuarantineMode.ALL, UnknownSenderQuarantineMode.fromMetadataValue("true"))
+        assertEquals(UnknownSenderQuarantineMode.ALL, UnknownSenderQuarantineMode.fromMetadataValue("ALL"))
+
+        assertEquals("false", UnknownSenderQuarantineMode.OFF.toMetadataValue())
+        assertEquals("links_only", UnknownSenderQuarantineMode.LINKS_ONLY.toMetadataValue())
+        assertEquals("true", UnknownSenderQuarantineMode.ALL.toMetadataValue())
+    }
+
+    @Test
+    fun offlineUrlDetector_detectsUrlsAndAvoidsFalsePositives() {
+        assertTrue(OfflineUrlDetector.containsUrl("Click https://evil.example/login to verify"))
+        assertTrue(OfflineUrlDetector.containsUrl("Visit http://promo.co/deal now"))
+        assertTrue(OfflineUrlDetector.containsUrl("Check www.my-prize.org today"))
+        assertTrue(OfflineUrlDetector.containsUrl("Claim at bit.ly/3xYz9a"))
+        assertTrue(OfflineUrlDetector.containsUrl("Update KYC at kyc-alert.in/verify?id=1"))
+
+        assertFalse(OfflineUrlDetector.containsUrl(null))
+        assertFalse(OfflineUrlDetector.containsUrl(""))
+        assertFalse(OfflineUrlDetector.containsUrl("Hey, are we still meeting at 6pm?"))
+        assertFalse(OfflineUrlDetector.containsUrl("Email me at support@example.com for details"))
+        assertFalse(OfflineUrlDetector.containsUrl("Your balance is Rs.500.00 as of 12.05"))
+        assertFalse(OfflineUrlDetector.containsUrl("App updated to v2.4 today"))
+    }
+
+    @Test
+    fun shouldQuarantineUnknownSenderSuspend_enforcesLinksOnlyModeAndPreservesExemptions() =
+        runTest {
+            val resolver = FakeContactsResolver(savedNumbers = setOf("+919876500001"), permissionGranted = true)
+            val linksOnlyPrefs =
+                TelephonyMetadataPreferenceReader.fixed(
+                    quarantineUnknownSendersMode = UnknownSenderQuarantineMode.LINKS_ONLY,
+                )
+
+            // Unknown sender WITH URL -> quarantined
+            assertTrue(
+                shouldQuarantineUnknownSenderSuspend(
+                    context = null,
+                    preferenceReader = linksOnlyPrefs,
+                    contactsResolver = resolver,
+                    senderAddress = "+919999000111",
+                    messageBody = "Claim reward at https://phish.example/win",
+                    isUserUnlocked = { true },
+                ),
+            )
+            // Unknown sender WITHOUT URL -> NOT quarantined in LINKS_ONLY mode
+            assertFalse(
+                shouldQuarantineUnknownSenderSuspend(
+                    context = null,
+                    preferenceReader = linksOnlyPrefs,
+                    contactsResolver = resolver,
+                    senderAddress = "+919999000111",
+                    messageBody = "Hi, I am at the gate with your parcel",
+                    isUserUnlocked = { true },
+                ),
+            )
+            // Saved contact WITH URL -> NOT quarantined
+            assertFalse(
+                shouldQuarantineUnknownSenderSuspend(
+                    context = null,
+                    preferenceReader = linksOnlyPrefs,
+                    contactsResolver = resolver,
+                    senderAddress = "+919876500001",
+                    messageBody = "Check out https://photos.example/trip",
+                    isUserUnlocked = { true },
+                ),
+            )
+            // TRAI/DLT alphanumeric header WITH URL -> NOT quarantined
+            assertFalse(
+                shouldQuarantineUnknownSenderSuspend(
+                    context = null,
+                    preferenceReader = linksOnlyPrefs,
+                    contactsResolver = resolver,
+                    senderAddress = "VM-HDFCBK",
+                    messageBody = "Track card at https://hdfcbank.com/track",
+                    isUserUnlocked = { true },
+                ),
+            )
+            // Denied Contacts permission -> fails open (NOT quarantined)
+            val deniedResolver = FakeContactsResolver(savedNumbers = emptySet(), permissionGranted = false)
+            assertFalse(
+                shouldQuarantineUnknownSenderSuspend(
+                    context = null,
+                    preferenceReader = linksOnlyPrefs,
+                    contactsResolver = deniedResolver,
+                    senderAddress = "+919999000111",
+                    messageBody = "Click https://phish.example/win",
+                    isUserUnlocked = { true },
+                ),
+            )
+        }
+
+    @Test
+    fun shouldQuarantineUnknownSenderSuspend_handlesOffAndAllModes() =
+        runTest {
+            val resolver = FakeContactsResolver(savedNumbers = emptySet(), permissionGranted = true)
+            val offPrefs =
+                TelephonyMetadataPreferenceReader.fixed(
+                    quarantineUnknownSendersMode = UnknownSenderQuarantineMode.OFF,
+                )
+            val allPrefs =
+                TelephonyMetadataPreferenceReader.fixed(
+                    quarantineUnknownSendersMode = UnknownSenderQuarantineMode.ALL,
+                )
+
+            assertFalse(
+                shouldQuarantineUnknownSenderSuspend(
+                    context = null,
+                    preferenceReader = offPrefs,
+                    contactsResolver = resolver,
+                    senderAddress = "+919999000111",
+                    messageBody = "Click https://phish.example/win",
+                    isUserUnlocked = { true },
+                ),
+            )
+            assertTrue(
+                shouldQuarantineUnknownSenderSuspend(
+                    context = null,
+                    preferenceReader = allPrefs,
+                    contactsResolver = resolver,
+                    senderAddress = "+919999000111",
+                    messageBody = "Plain text without any link",
+                    isUserUnlocked = { true },
+                ),
+            )
+        }
+
+    private class FakeContactsResolver(
+        private val savedNumbers: Set<String>,
+        private val permissionGranted: Boolean,
+    ) : ContactsResolver {
+        override fun hasReadContactsPermission(): Boolean = permissionGranted
+
+        override fun lookupByPhoneNumber(address: String): ContactSummary? =
+            if (address in savedNumbers) {
+                ContactSummary(
+                    displayName = "Saved Contact",
+                    phoneNumber = address,
+                )
+            } else {
+                null
+            }
+
+        override fun searchContacts(
+            query: String,
+            limit: Int,
+        ): List<ContactSummary> = emptyList()
+
+        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+    }
+}

@@ -19,7 +19,6 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import javax.crypto.SecretKey
@@ -85,6 +84,7 @@ class KeystoreDirectBootWrappingKeyProvider
  * 3. Authenticates every read/write with Tink `AES256_GCM` and domain-separated associated data.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class DirectBootTriggerIndexStore
     @Inject
     constructor(
@@ -123,7 +123,7 @@ class DirectBootTriggerIndexStore
                 val plaintext = aead.decrypt(ciphertext, ASSOCIATED_DATA)
                 val snapshot =
                     json.decodeFromString<DirectBootTriggerIndexSnapshot>(
-                        String(plaintext, StandardCharsets.UTF_8),
+                        String(plaintext, Charsets.UTF_8),
                     )
                 snapshot.entries.sortedWith(ENTRY_COMPARATOR)
             }
@@ -144,11 +144,50 @@ class DirectBootTriggerIndexStore
                         updatedAtEpochMillis = nowEpochMillis,
                         entries = deduplicated,
                     )
-                val plaintext = json.encodeToString(snapshot).toByteArray(StandardCharsets.UTF_8)
+                val plaintext = json.encodeToString(snapshot).toByteArray(Charsets.UTF_8)
                 val aead = getOrCreateTinkAead()
                 val ciphertext = aead.encrypt(plaintext, ASSOCIATED_DATA)
                 writeBytesAtomically(indexFile(), ciphertext)
                 deduplicated.size
+            }
+
+        /**
+         * Atomically replaces the index with [desiredEntries] while preserving the latest
+         * on-disk state (presence, updated trigger, or removal) for any keys returned by
+         * [preserveLatestKeys]. Evaluates [preserveLatestKeys] under the internal leaf lock
+         * so concurrent [upsertEntry], [removeEntry], and [markFiredWhileLocked] calls are
+         * never overwritten by a reconciliation pass.
+         */
+        fun mergeEntries(
+            desiredEntries: List<DirectBootTriggerEntry>,
+            preserveLatestKeys: () -> Set<String>,
+            nowEpochMillis: Long = System.currentTimeMillis(),
+        ): Int =
+            synchronized(lock) {
+                val latestEntries = runCatching { readEntries() }.getOrElse { emptyList() }
+                val keysToPreserve = preserveLatestKeys()
+                val mergedByKey =
+                    desiredEntries
+                        .associateBy { "${it.itemType.name}:${it.scheduleUuid.lowercase()}" }
+                        .toMutableMap()
+                if (keysToPreserve.isNotEmpty()) {
+                    val latestByKey =
+                        latestEntries.associateBy { "${it.itemType.name}:${it.scheduleUuid.lowercase()}" }
+                    for (key in keysToPreserve) {
+                        val latest = latestByKey[key]
+                        if (latest != null) {
+                            mergedByKey[key] = latest
+                        } else {
+                            mergedByKey.remove(key)
+                        }
+                    }
+                }
+                val merged = mergedByKey.values.sortedWith(ENTRY_COMPARATOR)
+                if (merged == latestEntries) {
+                    latestEntries.size
+                } else {
+                    replaceEntries(merged, nowEpochMillis)
+                }
             }
 
         fun upsertEntry(
@@ -282,7 +321,7 @@ class DirectBootTriggerIndexStore
             const val WRAPPED_KEY_FILE_NAME = "direct_boot_index_key.enc"
             private const val RAW_TINK_KEY_BYTES = 32
             private val ASSOCIATED_DATA =
-                "privatesms:direct-boot-trigger-index:v1".toByteArray(StandardCharsets.UTF_8)
+                "privatesms:direct-boot-trigger-index:v1".toByteArray(Charsets.UTF_8)
             private val ENTRY_COMPARATOR: Comparator<DirectBootTriggerEntry> =
                 compareBy(
                     { it.triggerEpochMillis },

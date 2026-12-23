@@ -4,9 +4,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
@@ -46,8 +46,11 @@ class WaveAu3BlockingA11yAndL10nTest {
         composeRule.waitForIdle()
 
         composeRule
-            .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
-            .assertCountEquals(1)
+            .onAllNodes(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
+                useUnmergedTree = true,
+            ).assertCountEquals(1)
         composeRule.onNodeWithTag("blocking_filter_KEYWORD").assertIsDisplayed()
     }
 

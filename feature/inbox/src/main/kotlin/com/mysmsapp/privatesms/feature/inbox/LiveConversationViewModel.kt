@@ -45,6 +45,8 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.clearSampledLocalImageCache
@@ -52,6 +54,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -222,6 +225,7 @@ class LiveConversationViewModel(
     private val threadSearchMaxTelephonyPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_TELEPHONY_SCAN_PAGES,
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val pinnedMessageDao: PinnedMessageDao? = null,
+    private val vaultTrashDao: VaultTrashDao? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -255,6 +259,7 @@ class LiveConversationViewModel(
         trustedSenderDao: TrustedSenderDao,
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
         pinnedMessageDao: PinnedMessageDao,
+        vaultTrashDao: VaultTrashDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -287,6 +292,7 @@ class LiveConversationViewModel(
         threadSearchDebounceMs = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
         pinnedMessageDao = pinnedMessageDao,
+        vaultTrashDao = vaultTrashDao,
     )
 
     private var observeJob: Job? = null
@@ -300,6 +306,7 @@ class LiveConversationViewModel(
     private var chatFontScalePersistJob: Job? = null
     private var loadOlderJob: Job? = null
     private var simRefreshJob: Job? = null
+    private var simCarrierConfigJob: Job? = null
     private var galleryLoadJob: Job? = null
     private var gallerySizeEnrichmentJob: Job? = null
     private val galleryPartSizeCache = LruCache<String, Long>(MAX_GALLERY_PART_SIZE_CACHE_ENTRIES)
@@ -392,6 +399,12 @@ class LiveConversationViewModel(
             onSetQuotedReply = { target -> onSetQuotedReply(target) },
             onClearQuotedReply = { onClearQuotedReply() },
             onSelectScheduleRecurrenceRule = { recurrenceRule -> onSelectScheduleRecurrenceRule(recurrenceRule) },
+            onSelectScheduleRecurrenceEndEpochMillis = { endEpochMillis ->
+                onSelectScheduleRecurrenceEndEpochMillis(endEpochMillis)
+            },
+            onSelectScheduleRecurrenceMaxOccurrences = { maxOccurrences ->
+                onSelectScheduleRecurrenceMaxOccurrences(maxOccurrences)
+            },
             onEditScheduledMessageWithRecurrence = { uuid, body, epochMillis, recurrenceRule, updateRecurrenceRule ->
                 onEditScheduledMessage(
                     scheduleUuid = uuid,
@@ -399,6 +412,27 @@ class LiveConversationViewModel(
                     updatedEpochMillis = epochMillis,
                     recurrenceRule = recurrenceRule,
                     updateRecurrenceRule = updateRecurrenceRule,
+                )
+            },
+            onEditScheduledMessageWithRecurrenceEndRules = {
+                uuid,
+                body,
+                epochMillis,
+                recurrenceRule,
+                updateRecurrenceRule,
+                recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences,
+                updateRecurrenceEndRules,
+                ->
+                onEditScheduledMessage(
+                    scheduleUuid = uuid,
+                    updatedBody = body,
+                    updatedEpochMillis = epochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
                 )
             },
             onTogglePinMessage = { message -> togglePinMessage(message) },
@@ -744,6 +778,7 @@ class LiveConversationViewModel(
         draftSaveJob?.cancel()
         loadOlderJob?.cancel()
         simRefreshJob?.cancel()
+        simCarrierConfigJob?.cancel()
         galleryLoadJob?.cancel()
         gallerySizeEnrichmentJob?.cancel()
         threadSearchJob?.cancel()
@@ -1003,26 +1038,89 @@ class LiveConversationViewModel(
             viewModelScope.launch {
                 dao
                     .observePinnedMessage(resolvedThreadId)
-                    .map { entity -> entity?.toUiModel() }
                     .flowOn(ioDispatcher)
                     .distinctUntilChanged()
-                    .collect { pinnedUiModel ->
+                    .collect { entity ->
                         if (bindGeneration.get() != expectedGeneration) return@collect
-                        val shouldClearMissing =
-                            pinnedUiModel != null &&
-                                !hasMoreOlderMessages &&
-                                loadedThreadRecords.isNotEmpty() &&
-                                !hasLoadedRecordWithId(loadedThreadRecords, pinnedUiModel.messageId)
-                        if (shouldClearMissing) {
+                        if (entity == null) {
                             _uiState.update { it.copy(pinnedMessage = null) }
-                            viewModelScope.launch(ioDispatcher) {
-                                dao.unpinIfMatches(resolvedThreadId, pinnedUiModel.messageId)
-                            }
-                        } else {
-                            _uiState.update { it.copy(pinnedMessage = pinnedUiModel) }
+                            return@collect
                         }
+                        val resolved =
+                            withContext(ioDispatcher) {
+                                resolveObservedPinnedMessage(dao, entity, resolvedThreadId)
+                            }
+                        if (bindGeneration.get() != expectedGeneration) return@collect
+                        _uiState.update { it.copy(pinnedMessage = resolved) }
                     }
             }
+    }
+
+    private suspend fun resolveObservedPinnedMessage(
+        dao: PinnedMessageDao,
+        entity: PinnedMessageEntity,
+        resolvedThreadId: Long,
+    ): PinnedConversationMessageUiModel? {
+        val inLoaded = hasLoadedRecordWithId(loadedThreadRecords, entity.messageId)
+        val isInitialLoading = _uiState.value.isInitialLoading
+        val trashDao = vaultTrashDao
+        if (trashDao != null) {
+            val isVisible =
+                isPinnedMessageProviderBackedAndUnsuppressed(
+                    vaultTrashDao = trashDao,
+                    messageId = entity.messageId,
+                    inLoadedRecords = inLoaded,
+                )
+            val missingFromLoaded = !isInitialLoading && !inLoaded && (!hasMoreOlderMessages || loadedThreadRecords.isEmpty())
+            if (!isVisible || missingFromLoaded) {
+                dao.unpinIfMatches(resolvedThreadId, entity.messageId)
+                return null
+            }
+            return entity.toUiModel(isVerifiedProviderBacked = true)
+        }
+        if (inLoaded) {
+            return entity.toUiModel(isVerifiedProviderBacked = true)
+        }
+        if (!isInitialLoading && (!hasMoreOlderMessages || loadedThreadRecords.isEmpty())) {
+            dao.unpinIfMatches(resolvedThreadId, entity.messageId)
+            return null
+        }
+        return entity.toUiModel(isVerifiedProviderBacked = false)
+    }
+
+    private suspend fun isPinnedMessageProviderBackedAndUnsuppressed(
+        vaultTrashDao: VaultTrashDao,
+        messageId: String,
+        inLoadedRecords: Boolean,
+    ): Boolean {
+        val (protocol, providerId) = parseCanonicalPinnedMessageId(messageId) ?: return false
+        if (vaultTrashDao.findTombstoneByProviderId(protocol, providerId) != null) {
+            return false
+        }
+        val meta = vaultTrashDao.findByProviderMessage(protocol, providerId)
+        if (meta != null) {
+            return meta.storageState == MessageStorageState.PROVIDER_BACKED
+        }
+        return inLoadedRecords
+    }
+
+    private fun parseCanonicalPinnedMessageId(messageId: String): Pair<MessageProtocol, Long>? {
+        val trimmed = messageId.trim()
+        return when {
+            trimmed.startsWith("sms:") ->
+                trimmed
+                    .removePrefix("sms:")
+                    .toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?.let { MessageProtocol.SMS to it }
+            trimmed.startsWith("mms:") ->
+                trimmed
+                    .removePrefix("mms:")
+                    .toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?.let { MessageProtocol.MMS to it }
+            else -> null
+        }
     }
 
     private fun observePendingScheduledMessages(
@@ -1064,6 +1162,10 @@ class LiveConversationViewModel(
                                     simLabel = msg.simLabel,
                                     exactAlarmGranted = msg.exactAlarmGranted,
                                     recurrenceRule = msg.recurrenceRule,
+                                    recurrenceEndEpochMillis = msg.recurrenceEndEpochMillis,
+                                    recurrenceMaxOccurrences = msg.recurrenceMaxOccurrences,
+                                    recurrenceCompletedCount = msg.recurrenceCompletedCount ?: 0,
+                                    isPaused = msg.state == ScheduledMessageState.PAUSED.name,
                                     isMms = msg.isMms,
                                     mmsSubject = msg.mmsSubject,
                                     attachmentCount = msg.attachmentCount,
@@ -1467,10 +1569,11 @@ class LiveConversationViewModel(
                 threadRecords = threadRecords,
                 availableSims = _uiState.value.availableSims,
             )
-        val smsFailureDetailsByMessageId =
-            withContext(ioDispatcher) {
-                loadSmsFailureDetailsByMessageId(threadRecords)
-            }
+        val (smsFailureDetailsByMessageId, groupMmsSupported) =
+            loadFailureDetailsAndGroupMmsSupport(
+                threadRecords = threadRecords,
+                isGroupMmsThread = groupState.isGroupMmsThread,
+            )
         if (bindGeneration.get() != expectedGeneration) return
 
         updateUiStateWithLoadedThread(
@@ -1480,10 +1583,33 @@ class LiveConversationViewModel(
             latestDateLabel = latestDateLabel,
             evaluated = evaluated,
             groupState = groupState,
+            groupMmsSupported = groupMmsSupported,
             smsFailureDetailsByMessageId = smsFailureDetailsByMessageId,
             hasMoreOlder = hasMoreOlder,
             isLoadingOlder = isLoadingOlder,
         )
+    }
+
+    private suspend fun loadFailureDetailsAndGroupMmsSupport(
+        threadRecords: List<ThreadSmsRecord>,
+        isGroupMmsThread: Boolean,
+    ): Pair<Map<String, SmsSendFailureDetails>, Boolean> {
+        val resolvedSubIdForCarrier =
+            resolveEffectiveSubscriptionId(
+                availableSims = _uiState.value.availableSims,
+                manualSubscriptionId = manualSelectedSubscriptionId,
+                persistedThreadSubscriptionId = persistedThreadSubscriptionId,
+                threadRecords = threadRecords,
+            )
+        return withContext(ioDispatcher) {
+            val failureDetails = loadSmsFailureDetailsByMessageId(threadRecords)
+            val carrierGroupMmsSupported =
+                !isGroupMmsThread ||
+                    effectiveSendModeCoordinator
+                        .resolveCarrierConfig(resolvedSubIdForCarrier)
+                        .groupMmsEnabled
+            failureDetails to carrierGroupMmsSupported
+        }
     }
 
     private fun loadSmsFailureDetailsByMessageId(threadRecords: List<ThreadSmsRecord>): Map<String, SmsSendFailureDetails> {
@@ -1513,6 +1639,7 @@ class LiveConversationViewModel(
         latestDateLabel: String,
         evaluated: List<EvaluatedSmsMessage>,
         groupState: ResolvedGroupThreadState,
+        groupMmsSupported: Boolean = true,
         smsFailureDetailsByMessageId: Map<String, SmsSendFailureDetails> = emptyMap(),
         hasMoreOlder: Boolean,
         isLoadingOlder: Boolean,
@@ -1533,7 +1660,6 @@ class LiveConversationViewModel(
             val selected =
                 evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId }
                     ?: evaluated.lastOrNull()
-            val groupMmsSupported = !groupState.isGroupMmsThread || resolveCarrierGroupMmsEnabled(resolvedSubId)
             val nextStatusMessage =
                 resolveGroupMmsStatusMessage(groupState.isGroupMmsThread, groupMmsSupported, current.mmsStatusMessage)
             val (nextSearchMatches, nextActiveSearchIndex, nextHighlightedId) =
@@ -1766,9 +1892,6 @@ class LiveConversationViewModel(
         }
         return selfNumbers
     }
-
-    private fun resolveCarrierGroupMmsEnabled(subscriptionId: Int): Boolean =
-        effectiveSendModeCoordinator.resolveCarrierConfig(subscriptionId).groupMmsEnabled
 
     private suspend fun evaluateThreadRecordsDelta(
         threadRecords: List<ThreadSmsRecord>,
@@ -2109,9 +2232,7 @@ class LiveConversationViewModel(
                     val next =
                         applyRefreshedSimAndRoleState(
                             current = current,
-                            hasPerm = refreshed.hasPerm,
-                            sims = refreshed.sims,
-                            roleHeld = refreshed.roleHeld,
+                            refreshed = refreshed,
                         ).copy(
                             outgoingSendMode =
                                 current.outgoingSendMode.copy(
@@ -2137,10 +2258,9 @@ class LiveConversationViewModel(
 
     private fun applyRefreshedSimAndRoleState(
         current: ConversationMoveUiState,
-        hasPerm: Boolean,
-        sims: List<ActiveSimSlot>,
-        roleHeld: Boolean,
+        refreshed: SimRoleRefreshSnapshot,
     ): ConversationMoveUiState {
+        val sims = refreshed.sims
         val preferredSubId =
             resolveEffectiveSubscriptionId(
                 availableSims = sims,
@@ -2153,7 +2273,7 @@ class LiveConversationViewModel(
                 .toDualSimSelectionState()
                 .copy(selectedSubscriptionId = preferredSubId)
                 .refresh(
-                    hasReadPhoneStatePermission = hasPerm,
+                    hasReadPhoneStatePermission = refreshed.hasPerm,
                     availableSims = sims,
                 )
         val resolvedSubId = simState.selectedSubscriptionId
@@ -2173,7 +2293,7 @@ class LiveConversationViewModel(
         val updatedMessageSimLabels = buildMessageSimLabelMap(current.messageSubIdByMessageId, sims)
         val filteredParticipants = filterGroupParticipantsForSims(current, sims)
         val nextIsGroup = current.isGroupMmsThread && filteredParticipants.size > 1
-        val groupMmsSupported = !nextIsGroup || resolveCarrierGroupMmsEnabled(resolvedSubId)
+        val groupMmsSupported = !nextIsGroup || refreshed.carrierConfig.groupMmsEnabled
         val nextStatusMessage =
             if (nextIsGroup && !groupMmsSupported) {
                 resolveMmsErrorMessage(MmsErrorMapper.groupMmsUnsupported())
@@ -2188,7 +2308,7 @@ class LiveConversationViewModel(
             outboundMetaByMessageId = updatedOutboundMeta,
             mmsMetaByMessageId = updatedMmsMeta,
             messageSimLabelByMessageId = updatedMessageSimLabels,
-            isSmsRoleHeld = roleHeld,
+            isSmsRoleHeld = refreshed.roleHeld,
             isGroupMmsThread = nextIsGroup,
             groupParticipants = filteredParticipants,
             isGroupMmsSupportedByCarrier = groupMmsSupported,
@@ -2574,18 +2694,66 @@ class LiveConversationViewModel(
     private val _selectedScheduleRecurrenceRule = MutableStateFlow<String?>(null)
     val selectedScheduleRecurrenceRule: StateFlow<String?> = _selectedScheduleRecurrenceRule.asStateFlow()
 
+    private val selectedScheduleRecurrenceEndEpochMillisState = MutableStateFlow<Long?>(null)
+    private val selectedScheduleRecurrenceMaxOccurrencesState = MutableStateFlow<Int?>(null)
+
     fun onSelectScheduleRecurrenceRule(recurrenceRule: String?) {
         val normalized = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
         _selectedScheduleRecurrenceRule.value = normalized
-        _uiState.update { it.copy(selectedScheduleRecurrenceRule = normalized) }
+        if (normalized == null) {
+            selectedScheduleRecurrenceEndEpochMillisState.value = null
+            selectedScheduleRecurrenceMaxOccurrencesState.value = null
+        }
+        _uiState.update { current ->
+            current.copy(
+                selectedScheduleRecurrenceRule = normalized,
+                selectedScheduleRecurrenceEndEpochMillis =
+                    if (normalized == null) null else current.selectedScheduleRecurrenceEndEpochMillis,
+                selectedScheduleRecurrenceMaxOccurrences =
+                    if (normalized == null) null else current.selectedScheduleRecurrenceMaxOccurrences,
+            )
+        }
+    }
+
+    fun onSelectScheduleRecurrenceEndEpochMillis(endEpochMillis: Long?) {
+        selectedScheduleRecurrenceEndEpochMillisState.value = endEpochMillis
+        if (endEpochMillis != null) {
+            selectedScheduleRecurrenceMaxOccurrencesState.value = null
+        }
+        _uiState.update { current ->
+            current.copy(
+                selectedScheduleRecurrenceEndEpochMillis = endEpochMillis,
+                selectedScheduleRecurrenceMaxOccurrences =
+                    if (endEpochMillis != null) null else current.selectedScheduleRecurrenceMaxOccurrences,
+            )
+        }
+    }
+
+    fun onSelectScheduleRecurrenceMaxOccurrences(maxOccurrences: Int?) {
+        val normalized = maxOccurrences?.takeIf { it > 0 }
+        selectedScheduleRecurrenceMaxOccurrencesState.value = normalized
+        if (normalized != null) {
+            selectedScheduleRecurrenceEndEpochMillisState.value = null
+        }
+        _uiState.update { current ->
+            current.copy(
+                selectedScheduleRecurrenceMaxOccurrences = normalized,
+                selectedScheduleRecurrenceEndEpochMillis =
+                    if (normalized != null) null else current.selectedScheduleRecurrenceEndEpochMillis,
+            )
+        }
     }
 
     fun onDismissScheduleSheet() {
         _selectedScheduleRecurrenceRule.value = null
+        selectedScheduleRecurrenceEndEpochMillisState.value = null
+        selectedScheduleRecurrenceMaxOccurrencesState.value = null
         _uiState.update {
             it.copy(
                 showScheduleSheet = false,
                 selectedScheduleRecurrenceRule = null,
+                selectedScheduleRecurrenceEndEpochMillis = null,
+                selectedScheduleRecurrenceMaxOccurrences = null,
                 scheduleValidationError = null,
             )
         }
@@ -2664,6 +2832,7 @@ class LiveConversationViewModel(
             (matchingScheduled.attachmentCount > 0 || !matchingScheduled.mmsSubject.isNullOrBlank())
     }
 
+    @Suppress("LongParameterList")
     fun onEditScheduledMessage(
         scheduleUuid: String,
         updatedBody: String,
@@ -2671,6 +2840,9 @@ class LiveConversationViewModel(
         nowEpochMillis: Long = System.currentTimeMillis(),
         recurrenceRule: String? = null,
         updateRecurrenceRule: Boolean = false,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
+        updateRecurrenceEndRules: Boolean = false,
     ) {
         val trimmedBody = updatedBody.trim()
         if (trimmedBody.isEmpty() && !canSaveEmptyScheduledBody(scheduleUuid)) {
@@ -2705,6 +2877,9 @@ class LiveConversationViewModel(
                             nowEpochMillis = nowEpochMillis,
                             recurrenceRule = recurrenceRule,
                             updateRecurrenceRule = updateRecurrenceRule,
+                            recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                            recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                            updateRecurrenceEndRules = updateRecurrenceEndRules,
                         )
                     }
                 }
@@ -2735,6 +2910,9 @@ class LiveConversationViewModel(
         nowEpochMillis: Long,
         recurrenceRule: String?,
         updateRecurrenceRule: Boolean,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
+        updateRecurrenceEndRules: Boolean = false,
     ): ScheduledMessageWithParts? =
         when {
             updateScheduledMessageWithRecurrenceAction != null ->
@@ -2761,6 +2939,9 @@ class LiveConversationViewModel(
                     nowEpochMillis = nowEpochMillis,
                     recurrenceRule = recurrenceRule,
                     updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
                 )
         }
 
@@ -2886,10 +3067,14 @@ class LiveConversationViewModel(
         val dispatcher = scheduledSmsRadioDispatcher
         if (dispatcher == null) {
             _selectedScheduleRecurrenceRule.value = null
+            selectedScheduleRecurrenceEndEpochMillisState.value = null
+            selectedScheduleRecurrenceMaxOccurrencesState.value = null
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
                     selectedScheduleRecurrenceRule = null,
+                    selectedScheduleRecurrenceEndEpochMillis = null,
+                    selectedScheduleRecurrenceMaxOccurrences = null,
                     mmsStatusMessage =
                         resolveText(
                             R.string.inbox_schedule_unavailable,
@@ -2949,6 +3134,10 @@ class LiveConversationViewModel(
                 resolvedRecipients.first()
             }
         val selectedRecurrenceRule = _selectedScheduleRecurrenceRule.value
+        val selectedRecurrenceEndEpochMillis =
+            if (selectedRecurrenceRule == null) null else selectedScheduleRecurrenceEndEpochMillisState.value
+        val selectedRecurrenceMaxOccurrences =
+            if (selectedRecurrenceRule == null) null else selectedScheduleRecurrenceMaxOccurrencesState.value
         val attachmentsToStage = snapshot.pendingAttachments
         viewModelScope.launch {
             val outcome =
@@ -2968,6 +3157,8 @@ class LiveConversationViewModel(
                                 scheduledForEpochMillis = targetEpochMillis,
                                 nowEpochMillis = nowEpochMillis,
                                 recurrenceRule = selectedRecurrenceRule,
+                                recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                                recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
                             )
                         } else {
                             dispatcher.scheduleMessage(
@@ -2980,6 +3171,8 @@ class LiveConversationViewModel(
                                 scheduledForEpochMillis = targetEpochMillis,
                                 nowEpochMillis = nowEpochMillis,
                                 recurrenceRule = selectedRecurrenceRule,
+                                recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                                recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
                             )
                         }
                     }
@@ -2987,6 +3180,8 @@ class LiveConversationViewModel(
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             if (outcome.isSuccess) {
                 _selectedScheduleRecurrenceRule.value = null
+                selectedScheduleRecurrenceEndEpochMillisState.value = null
+                selectedScheduleRecurrenceMaxOccurrencesState.value = null
                 val formatted = ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
                 _replyDraftState.value = ConversationReplyDraftState()
                 _uiState.update {
@@ -2998,6 +3193,8 @@ class LiveConversationViewModel(
                         isSubjectFieldVisible = false,
                         isDraftSaved = false,
                         selectedScheduleRecurrenceRule = null,
+                        selectedScheduleRecurrenceEndEpochMillis = null,
+                        selectedScheduleRecurrenceMaxOccurrences = null,
                         scheduleConfirmationMessage =
                             if (isMmsSchedule) {
                                 resolveText(
@@ -3107,41 +3304,45 @@ class LiveConversationViewModel(
     fun onSelectSim(subscriptionId: Int) {
         manualSelectedSubscriptionId = subscriptionId
         persistedThreadSubscriptionId = subscriptionId.takeIf { it >= 0 }
-        val isGroup = _uiState.value.isGroupMmsThread
-        val groupMmsSupported = if (isGroup) resolveCarrierGroupMmsEnabled(subscriptionId) else true
-        val groupUnsupportedError = MmsErrorMapper.groupMmsUnsupported()
-        val resolvedGroupUnsupportedMessage = resolveMmsErrorMessage(groupUnsupportedError)
         _uiState.update { current ->
             val simState = current.toDualSimSelectionState().selectSim(subscriptionId)
-            current.copy(
-                selectedSubscriptionId = simState.selectedSubscriptionId,
-                isGroupMmsSupportedByCarrier = groupMmsSupported,
-                mmsStatusMessage =
-                    when {
-                        isGroup && !groupMmsSupported -> resolvedGroupUnsupportedMessage
-                        current.mmsStatusMessage == resolvedGroupUnsupportedMessage ||
-                            current.mmsStatusMessage == groupUnsupportedError.userMessage -> null
-                        else -> current.mmsStatusMessage
-                    },
-            )
+            current.copy(selectedSubscriptionId = simState.selectedSubscriptionId)
         }
         recalculateMmsBudget()
         val effectiveSubId = OutgoingSendModeCoordinator.normalizeSubscriptionId(subscriptionId)
-        viewModelScope.launch {
-            val carrierConfig =
-                withContext(ioDispatcher) {
-                    effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId)
+        val expectedGeneration = bindGeneration.get()
+        simCarrierConfigJob?.cancel()
+        simCarrierConfigJob =
+            viewModelScope.launch {
+                val carrierConfig =
+                    withContext(ioDispatcher) {
+                        effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId)
+                    }
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                val groupUnsupportedError = MmsErrorMapper.groupMmsUnsupported()
+                val resolvedGroupUnsupportedMessage = resolveMmsErrorMessage(groupUnsupportedError)
+                _uiState.update { current ->
+                    val currentSubId = OutgoingSendModeCoordinator.normalizeSubscriptionId(current.selectedSubscriptionId)
+                    if (currentSubId != effectiveSubId) return@update current
+                    val isGroup = current.isGroupMmsThread
+                    val groupMmsSupported = !isGroup || carrierConfig.groupMmsEnabled
+                    current.copy(
+                        outgoingSendMode =
+                            current.outgoingSendMode.copy(
+                                subscriptionId = effectiveSubId,
+                                carrierConfig = carrierConfig,
+                            ),
+                        isGroupMmsSupportedByCarrier = groupMmsSupported,
+                        mmsStatusMessage =
+                            when {
+                                isGroup && !groupMmsSupported -> resolvedGroupUnsupportedMessage
+                                current.mmsStatusMessage == resolvedGroupUnsupportedMessage ||
+                                    current.mmsStatusMessage == groupUnsupportedError.userMessage -> null
+                                else -> current.mmsStatusMessage
+                            },
+                    )
                 }
-            _uiState.update { current ->
-                current.copy(
-                    outgoingSendMode =
-                        current.outgoingSendMode.copy(
-                            subscriptionId = effectiveSubId,
-                            carrierConfig = carrierConfig,
-                        ),
-                )
             }
-        }
         if (subscriptionId >= 0) {
             val threadId = boundThreadId
             val address = boundSenderAddress?.trim().orEmpty()
@@ -3651,6 +3852,7 @@ class LiveConversationViewModel(
                 messageId = message.sms.messageId,
                 previewText = preview,
                 messageTimestampEpochMillis = message.sms.timestampEpochMs,
+                isVerifiedProviderBacked = true,
             )
         val feedback = resolveText(R.string.inbox_feedback_message_pinned, "Message pinned")
         _uiState.update { current ->
@@ -3793,16 +3995,66 @@ class LiveConversationViewModel(
         evaluated: List<EvaluatedSmsMessage>,
         hasMoreOlder: Boolean,
     ): PinnedConversationMessageUiModel? {
-        val stalePinnedId =
-            currentPinned
-                ?.takeIf { pin ->
-                    !hasMoreOlder && evaluated.none { it.sms.messageId == pin.messageId }
-                }?.messageId
-        if (stalePinnedId != null) {
-            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = stalePinnedId)
+        val pin = currentPinned ?: return null
+        if (evaluated.isEmpty()) {
+            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = pin.messageId)
             return null
         }
-        return currentPinned
+        val inEvaluated = evaluated.any { it.sms.messageId == pin.messageId }
+        if (inEvaluated) {
+            if (vaultTrashDao != null) {
+                revalidatePinnedMessageAsync(
+                    threadId = boundThreadId,
+                    messageId = pin.messageId,
+                    inLoadedRecords = true,
+                )
+            }
+            return pin.copy(isVerifiedProviderBacked = true)
+        }
+        if (!hasMoreOlder) {
+            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = pin.messageId)
+            return null
+        }
+        if (vaultTrashDao != null) {
+            revalidatePinnedMessageAsync(
+                threadId = boundThreadId,
+                messageId = pin.messageId,
+                inLoadedRecords = false,
+            )
+            return pin.takeIf { it.isVerifiedProviderBacked }
+        }
+        return pin
+    }
+
+    private fun revalidatePinnedMessageAsync(
+        threadId: Long,
+        messageId: String,
+        inLoadedRecords: Boolean,
+    ) {
+        val trashDao = vaultTrashDao ?: return
+        val pinDao = pinnedMessageDao ?: return
+        if (threadId <= 0L) return
+        val expectedGeneration = bindGeneration.get()
+        viewModelScope.launch(ioDispatcher) {
+            val isVisible =
+                isPinnedMessageProviderBackedAndUnsuppressed(
+                    vaultTrashDao = trashDao,
+                    messageId = messageId,
+                    inLoadedRecords = inLoadedRecords,
+                )
+            if (!isVisible) {
+                pinDao.unpinIfMatches(threadId = threadId, messageId = messageId)
+                if (bindGeneration.get() == expectedGeneration) {
+                    _uiState.update { current ->
+                        if (current.pinnedMessage?.messageId == messageId) {
+                            current.copy(pinnedMessage = null)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun jumpToDateEpochDay(
@@ -4390,10 +4642,13 @@ class LiveConversationViewModel(
         subject: String? = null,
     ) {
         val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-        val coordinator = validateMmsSendPreconditions(recipients, attachments, effectiveSubId, isGroupMms) ?: return
+        val coordinator = validateMmsSendPreconditions(attachments) ?: return
         val primaryRecipient = boundSenderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: recipients.first()
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
+            if (!ensureGroupMmsCarrierSupportedOrReportError(effectiveSubId, isGroupMms || recipients.size > 1)) {
+                return@launch
+            }
             val inputs = loadStrictMmsAttachmentInputsOrReportError(attachments, draft, subject) ?: return@launch
             val result =
                 try {
@@ -4502,12 +4757,28 @@ class LiveConversationViewModel(
         }
     }
 
-    private fun validateMmsSendPreconditions(
-        recipients: List<String>,
-        attachments: List<DraftMmsAttachment>,
+    private suspend fun ensureGroupMmsCarrierSupportedOrReportError(
         effectiveSubId: Int,
-        isGroupMms: Boolean,
-    ): MmsTransportCoordinator? {
+        requiresGroupMms: Boolean,
+    ): Boolean {
+        if (!requiresGroupMms) return true
+        val carrierGroupMmsSupported =
+            withContext(ioDispatcher) {
+                effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId).groupMmsEnabled
+            }
+        if (carrierGroupMmsSupported) return true
+        _uiState.update {
+            it.copy(
+                isSendingReply = false,
+                isGroupMmsSupportedByCarrier = false,
+                mmsStatusMessage = resolveMmsErrorMessage(MmsErrorMapper.groupMmsUnsupported()),
+                canRetryReplySend = false,
+            )
+        }
+        return false
+    }
+
+    private fun validateMmsSendPreconditions(attachments: List<DraftMmsAttachment>): MmsTransportCoordinator? {
         if (smsRoleController?.isSmsRoleHeld() == false) {
             _uiState.update {
                 it.copy(
@@ -4527,16 +4798,6 @@ class LiveConversationViewModel(
                             R.string.inbox_mms_send_unavailable,
                             "Sending media isn't available right now.",
                         ),
-                    canRetryReplySend = false,
-                )
-            }
-            return null
-        }
-        if ((isGroupMms || recipients.size > 1) && !resolveCarrierGroupMmsEnabled(effectiveSubId)) {
-            _uiState.update {
-                it.copy(
-                    isGroupMmsSupportedByCarrier = false,
-                    mmsStatusMessage = resolveMmsErrorMessage(MmsErrorMapper.groupMmsUnsupported()),
                     canRetryReplySend = false,
                 )
             }
@@ -6628,14 +6889,24 @@ class LiveConversationViewModel(
                     sender,
                 )
             }
+        val canPostNotifications =
+            appContext?.let(NotificationPermissionGuard::canPostNotifications) ?: true
         _uiState.update {
             it.copy(
                 actionFeedbackMessage =
-                    resolveText(
-                        R.string.inbox_feedback_reminder_set_format,
-                        "Reminder set for $formatted",
-                        formatted,
-                    ),
+                    if (canPostNotifications) {
+                        resolveText(
+                            R.string.inbox_feedback_reminder_set_format,
+                            "Reminder set for $formatted",
+                            formatted,
+                        )
+                    } else {
+                        resolveText(
+                            R.string.inbox_feedback_reminder_saved_notifications_blocked_format,
+                            "Reminder saved for $formatted, but notifications are turned off. Allow notifications in Settings to receive alerts.",
+                            formatted,
+                        )
+                    },
             )
         }
         persistRemindMeEntry(

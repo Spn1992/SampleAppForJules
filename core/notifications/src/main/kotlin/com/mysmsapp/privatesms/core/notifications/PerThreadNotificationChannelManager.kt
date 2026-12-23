@@ -18,7 +18,6 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 import javax.inject.Inject
@@ -113,7 +112,7 @@ class PerThreadNotificationChannelManager
                 val digest =
                     MessageDigest
                         .getInstance("SHA-256")
-                        .digest(normalized.toByteArray(StandardCharsets.UTF_8))
+                        .digest(normalized.toByteArray(Charsets.UTF_8))
                 val hex =
                     buildString(HASH_HEX_LENGTH) {
                         for (i in 0 until HASH_HEX_LENGTH / 2) {

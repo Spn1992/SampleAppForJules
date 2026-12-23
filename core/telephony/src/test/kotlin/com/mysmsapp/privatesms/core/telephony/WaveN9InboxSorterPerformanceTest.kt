@@ -14,6 +14,7 @@ import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -147,6 +150,238 @@ class WaveN9InboxSorterPerformanceTest {
             assertEquals("In-place read patch must not rebuild summaries", 0L, loader.summaryBuildCountForTesting())
             assertEquals(0, afterMarkRead.first { it.threadId == 5L }.unreadCount)
         }
+
+    @Test
+    fun `bulk markThreadsReadInPlace matches by threadKey, latest threadId, case-insensitive fallback, and normalized phone`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            smsProvider.addRow(1L, 101L, "+919800000101", "Direct threadId match", baseNow - 50_000L, read = 0)
+            smsProvider.addRow(2L, 102L, "HDFCBK-S", "Case-insensitive fallback match", baseNow - 40_000L, read = 0)
+            smsProvider.addRow(3L, 103L, "+91 98000-00103", "Normalized phone match", baseNow - 30_000L, read = 0)
+            smsProvider.addRow(4L, 0L, "ALERTS-IN", "Zero threadId matched via positive target fallback", baseNow - 20_000L, read = 0)
+            smsProvider.addRow(5L, 104L, "+919800000104", "Untargeted thread", baseNow - 10_000L, read = 0)
+
+            val loader = createLoader(clock = AtomicLong(baseNow), quarantineEnabled = false)
+            val initial = loader.loadThreadsReadOnly()
+            assertEquals(5, initial.size)
+            assertTrue(initial.all { it.unreadCount == 1 })
+
+            val invalidResult =
+                loader.markThreadsReadInPlace(
+                    listOf(
+                        ThreadReadTarget(threadId = 0L, fallbackAddress = "   "),
+                        ThreadReadTarget(threadId = -1L, fallbackAddress = null),
+                    ),
+                )
+            assertNull("Targets with threadId <= 0 and blank fallback must return null", invalidResult)
+
+            val updated =
+                loader.markThreadsReadInPlace(
+                    listOf(
+                        ThreadReadTarget(threadId = 101L, fallbackAddress = null),
+                        ThreadReadTarget(threadId = -1L, fallbackAddress = "  hdfcbk-s  "),
+                        ThreadReadTarget(threadId = 0L, fallbackAddress = "9800000103"),
+                        ThreadReadTarget(threadId = 999L, fallbackAddress = "alerts-in"),
+                    ),
+                )
+            assertNotNull(updated)
+            val bySender = updated!!.associateBy { it.senderAddress }
+            assertEquals(0, bySender.getValue("+919800000101").unreadCount)
+            assertEquals(0, bySender.getValue("HDFCBK-S").unreadCount)
+            assertEquals(0, bySender.getValue("+91 98000-00103").unreadCount)
+            assertEquals(0, bySender.getValue("ALERTS-IN").unreadCount)
+            assertEquals(1, bySender.getValue("+919800000104").unreadCount)
+        }
+
+    @Test
+    fun `bulk markThreadsReadInPlace invalidates cached sender keys when latest sender changes across merge`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            smsProvider.addRow(1L, 201L, "OLD-SENDER", "Initial unread", baseNow - 20_000L, read = 0)
+            val loader = createLoader(clock = AtomicLong(baseNow), quarantineEnabled = false)
+            loader.loadThreadsReadOnly()
+
+            // Probe fallback matching so ThreadAccumulator lazily populates its sender key cache.
+            val miss = loader.markThreadsReadInPlace(listOf(ThreadReadTarget(threadId = 0L, fallbackAddress = "OTHER")))
+            assertNull(miss)
+
+            // Merge a newer message on the same thread with a different sender address.
+            smsProvider.addRow(2L, 201L, "NEW-SENDER", "Updated sender unread", baseNow - 10_000L, read = 0)
+            val refreshed = loader.loadThreadsReadOnly()
+            assertEquals("NEW-SENDER", refreshed.single().senderAddress)
+
+            // Old sender must no longer match; new sender must match case-insensitively.
+            assertNull(
+                loader.markThreadsReadInPlace(listOf(ThreadReadTarget(threadId = 0L, fallbackAddress = "old-sender"))),
+            )
+            val matched =
+                loader.markThreadsReadInPlace(listOf(ThreadReadTarget(threadId = 0L, fallbackAddress = "new-sender")))
+            assertNotNull(matched)
+            assertEquals(0, matched!!.single().unreadCount)
+        }
+
+    @Test
+    fun `DefaultBackgroundInboxSorter fallback snapshot path marks unread threads read and skips already-read threads`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            val unreadById = testSummary(threadId = 10L, sender = "+919800000010", unreadCount = 2, timestamp = baseNow)
+            val unreadByFallback = testSummary(threadId = 0L, sender = "BANK-ALERT", unreadCount = 1, timestamp = baseNow - 1_000L)
+            val alreadyRead = testSummary(threadId = 20L, sender = "ALREADY-READ", unreadCount = 0, timestamp = baseNow - 2_000L)
+            val untargeted = testSummary(threadId = 30L, sender = "+919800000030", unreadCount = 3, timestamp = baseNow - 3_000L)
+            val sorter = createFallbackSorter(listOf(unreadById, unreadByFallback, alreadyRead, untargeted))
+
+            sorter.startInitialSortIfAuthorized()
+            assertEquals(4, sorter.threads.value.size)
+
+            sorter.markThreadsReadInPlace(
+                listOf(
+                    ThreadReadTarget(threadId = 10L, fallbackAddress = "+919800000010"),
+                    ThreadReadTarget(threadId = 0L, fallbackAddress = "  bank-alert  "),
+                    ThreadReadTarget(threadId = 20L, fallbackAddress = "already-read"),
+                    ThreadReadTarget(threadId = 0L, fallbackAddress = " "),
+                ),
+            )
+
+            val updatedByKey = sorter.threads.value.associateBy { it.threadKey }
+            assertEquals(0, updatedByKey.getValue(unreadById.threadKey).unreadCount)
+            assertEquals(0, updatedByKey.getValue(unreadByFallback.threadKey).unreadCount)
+            assertSame(alreadyRead, updatedByKey.getValue(alreadyRead.threadKey))
+            assertEquals(3, updatedByKey.getValue(untargeted.threadKey).unreadCount)
+        }
+
+    @Test
+    fun `bulk markThreadsReadInPlace scales linearly with 2000 cached threads and 500 to 2000 targets`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            val threadCount = 2_000
+            for (idx in 1..threadCount) {
+                smsProvider.addRow(
+                    id = idx.toLong(),
+                    threadId = idx.toLong(),
+                    address = "+919800${idx.toString().padStart(6, '0')}",
+                    body = "Bulk read benchmark message $idx",
+                    date = baseNow - (threadCount - idx) * 1_000L,
+                    read = 0,
+                )
+            }
+            val loader = createLoader(clock = AtomicLong(baseNow), quarantineEnabled = false)
+            val initial = loader.loadThreadsReadOnly()
+            assertEquals(threadCount, initial.size)
+
+            val targets500 = buildReadTargets(1..500)
+            val targets2000 = buildReadTargets(1..threadCount)
+
+            val after500 = loader.markThreadsReadInPlace(targets500)
+            assertNotNull(after500)
+            assertEquals(500, after500!!.count { it.unreadCount == 0 })
+            assertEquals(threadCount - 500, after500.count { it.unreadCount > 0 })
+
+            val iterations = 10
+            val elapsed500Ns = measureMarkReadNanos(loader, targets500, iterations)
+            val elapsed2000Ns = measureMarkReadNanos(loader, targets2000, iterations)
+            val elapsed500Ms = elapsed500Ns / 1_000_000L
+            val elapsed2000Ms = elapsed2000Ns / 1_000_000L
+            println(
+                "BENCHMARK_BULK_MARK_READ: threads=$threadCount iterations=$iterations targets500=${elapsed500Ms}ms targets2000=${elapsed2000Ms}ms",
+            )
+
+            val afterAll = loader.markThreadsReadInPlace(targets2000)
+            assertNotNull(afterAll)
+            assertTrue("All 2,000 threads must be marked read", afterAll!!.all { it.unreadCount == 0 })
+            assertTrue(
+                "Expected linear bulk mark-read (<1500ms for $iterations x 2000 targets), was ${elapsed2000Ms}ms (500 targets: ${elapsed500Ms}ms)",
+                elapsed2000Ms < 1_500L,
+            )
+            assertTrue(
+                "Expected linear scaling from 500 to 2000 targets (500=${elapsed500Ms}ms, 2000=${elapsed2000Ms}ms)",
+                elapsed2000Ms <= maxOf(elapsed500Ms * 8L, 250L),
+            )
+        }
+
+    private fun buildReadTargets(range: IntRange): List<ThreadReadTarget> =
+        range.map { idx ->
+            ThreadReadTarget(
+                threadId = idx.toLong(),
+                fallbackAddress = "+919800${idx.toString().padStart(6, '0')}",
+            )
+        }
+
+    private fun measureMarkReadNanos(
+        loader: ContentResolverTelephonyInboxThreadLoader,
+        targets: List<ThreadReadTarget>,
+        iterations: Int,
+    ): Long {
+        val startNs = System.nanoTime()
+        repeat(iterations) {
+            assertNotNull(loader.markThreadsReadInPlace(targets))
+        }
+        return System.nanoTime() - startNs
+    }
+
+    private fun testSummary(
+        threadId: Long,
+        sender: String,
+        unreadCount: Int,
+        timestamp: Long,
+    ): InboxThreadSummary =
+        InboxThreadSummary(
+            threadKey = if (threadId > 0L) "thread:$threadId" else "sender:$sender",
+            threadId = threadId,
+            senderAddress = sender,
+            displayTitle = sender,
+            avatarInitials = sender.take(2),
+            snippet = "Test snippet",
+            isMms = false,
+            timestampEpochMs = timestamp,
+            formattedTimestamp = "Now",
+            unreadCount = unreadCount,
+        )
+
+    private fun createFallbackSorter(initialThreads: List<InboxThreadSummary>): DefaultBackgroundInboxSorter {
+        val onboardingStore =
+            object : OnboardingStateStore {
+                override val completionState =
+                    MutableStateFlow<OnboardingCompletionState>(OnboardingCompletionState.Completed)
+
+                override suspend fun markOnboardingCompleted() = Unit
+
+                override suspend fun resetOnboarding() = Unit
+
+                override fun isOnboardingCompletedSync(): Boolean = true
+            }
+        val roleController =
+            object : SmsRoleController {
+                override val packageName: String = app.packageName
+                override val sdkInt: Int = 34
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            }
+        val accessGuard = TelephonyAccessGuard(onboardingStore, roleController)
+        val fallbackLoader =
+            object : TelephonyInboxThreadLoader {
+                override suspend fun loadThreadsReadOnly(onBatchProgress: (processed: Int, total: Int) -> Unit): List<InboxThreadSummary> =
+                    initialThreads
+            }
+        return DefaultBackgroundInboxSorter(
+            onboardingStateStore = onboardingStore,
+            smsRoleController = roleController,
+            accessGuard = accessGuard,
+            inboxCounter =
+                object : TelephonyInboxCounter {
+                    override suspend fun countInboxMessagesReadOnly(): Int = initialThreads.size
+                },
+            ioDispatcher = Dispatchers.Unconfined,
+            threadLoader = fallbackLoader,
+        )
+    }
 
     private fun seedQuarantineTestCorpus(baseNow: Long): AndroidContactsResolver {
         val knownSenders =

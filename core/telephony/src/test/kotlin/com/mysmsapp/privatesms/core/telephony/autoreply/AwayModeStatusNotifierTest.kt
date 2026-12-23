@@ -5,10 +5,15 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -96,6 +101,78 @@ class AwayModeStatusNotifierTest {
         assertEquals(
             app.getString(R.string.away_mode_notification_body_manual),
             posted!!.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        )
+    }
+
+    @Test
+    fun `showOrUpdate uses VISIBILITY_PRIVATE and omits Turn Off action when Whole-App Lock is locked`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notificationManager = app.getSystemService(NotificationManager::class.java)
+        Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+
+        val authSessionManager =
+            VaultAuthSessionManager().apply {
+                setAppLockEnabled(true)
+                lockSession()
+            }
+        assertTrue(authSessionManager.isWholeAppLocked())
+
+        val notifier = AndroidAwayModeStatusNotifier(app, authSessionManager)
+        val settings =
+            AwayModeSettings(
+                isEnabled = true,
+                activePreset = AwayModePreset.MEETING,
+                expiresAtEpochMillis = null,
+            )
+
+        notifier.showOrUpdate(settings = settings, nowEpochMillis = 1_750_000_000_000L)
+
+        val posted =
+            Shadows
+                .shadowOf(notificationManager)
+                .getNotification(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID)
+        assertNotNull(posted)
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, posted!!.visibility)
+        assertTrue(
+            "Locked Away Mode notification must omit Turn Off action",
+            posted.actions.isNullOrEmpty(),
+        )
+    }
+
+    @Test
+    fun `showOrUpdate uses VISIBILITY_PUBLIC and includes Turn Off action when Whole-App Lock is unlocked`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notificationManager = app.getSystemService(NotificationManager::class.java)
+        Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+
+        val authSessionManager = VaultAuthSessionManager()
+        assertFalse(authSessionManager.isWholeAppLocked())
+
+        val notifier = AndroidAwayModeStatusNotifier(app, authSessionManager)
+        val settings =
+            AwayModeSettings(
+                isEnabled = true,
+                activePreset = AwayModePreset.DRIVING,
+                expiresAtEpochMillis = null,
+            )
+
+        notifier.showOrUpdate(settings = settings, nowEpochMillis = 1_750_000_000_000L)
+
+        val posted =
+            Shadows
+                .shadowOf(notificationManager)
+                .getNotification(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID)
+        assertNotNull(posted)
+        assertEquals(NotificationCompat.VISIBILITY_PUBLIC, posted!!.visibility)
+        assertEquals(1, posted.actions?.size)
+        assertEquals(
+            app.getString(R.string.away_mode_notification_action_turn_off),
+            posted.actions
+                ?.first()
+                ?.title
+                ?.toString(),
         )
     }
 }

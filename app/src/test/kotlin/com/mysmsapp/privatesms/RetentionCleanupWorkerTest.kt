@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
@@ -388,8 +389,37 @@ class RetentionCleanupWorkerTest {
             scopedMoveRuleDao = db.scopedMoveRuleDao(),
             keywordSortingRuleDao = db.keywordSortingRuleDao(),
             telephonyProviderGateway = provider,
+            pinnedMessageDao = db.pinnedMessageDao(),
             clockMillis = { nowMillis },
         )
+
+    @Test
+    fun `spares pinned OTP and promotional messages while moving unpinned expired messages to Trash`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+
+            val pinnedOtp = seedSms(801L, "AD-HDFCBK-S", "Your OTP is 789012", ageDays = 5, labelsCsv = MessageLabel.OTP.name)
+            val unpinnedOtp = seedSms(802L, "AD-HDFCBK-S", "Your OTP is 456789", ageDays = 5, labelsCsv = MessageLabel.OTP.name)
+            val pinnedPromo = seedSms(803L, "VM-SWIGGY-P", "Flat 50% off today", ageDays = 14, category = SmsCategory.PROMOTIONS)
+            val unpinnedPromo = seedSms(804L, "VM-SWIGGY-P", "Weekend sale 40% off", ageDays = 14, category = SmsCategory.PROMOTIONS)
+
+            db.pinnedMessageDao().pinMessages(
+                listOf(
+                    PinnedMessageEntity(801L, "sms:801", "Your OTP is 789012", nowMillis, nowMillis),
+                    PinnedMessageEntity(803L, "sms:803", "Flat 50% off today", nowMillis, nowMillis),
+                ),
+            )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.skippedPinnedCount)
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(pinnedOtp)?.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(pinnedPromo)?.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unpinnedOtp)?.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unpinnedPromo)?.storageState)
+        }
 
     @Test
     fun `spares trusted senders when block_rules is empty and spares non-spam SingleMessageOverrideEntity despite stale SPAM audit`() =

@@ -356,7 +356,6 @@ interface PassbookDao {
         WHERE state = 'INTERNAL_TRANSFER'
           AND accountKind = 'BANK_ACCOUNT'
           AND counterpartyLast4 IN (:counterpartyLast4Values)
-        ORDER BY occurredAtEpochMillis ASC
         """,
     )
     suspend fun getInternalTransferBankTransactionsByCounterpartyLast4(
@@ -746,6 +745,9 @@ interface PassbookDao {
     @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
     suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity>
 
+    @Query("SELECT id FROM financial_transactions")
+    suspend fun getTransactionIdsSnapshot(): List<String>
+
     @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
     suspend fun getAccountsSnapshot(): List<FinancialAccountEntity>
 
@@ -879,22 +881,8 @@ interface PassbookDao {
             } else {
                 messages.filter { it.smsId !in suppressedIds }
             }
-        val filteredTransactions =
-            if (suppressedIds.isEmpty()) {
-                transactions
-            } else {
-                transactions
-                    .asSequence()
-                    .filter { it.sourceSmsId !in suppressedIds }
-                    .map { unlinkIfPairedSuppressed(it, suppressedIds) }
-                    .toList()
-            }
-        val filteredReminders =
-            if (suppressedIds.isEmpty()) {
-                reminders
-            } else {
-                reminders.filter { it.sourceSmsId !in suppressedIds }
-            }
+        val filteredTransactions = filterSuppressedTransactions(transactions, suppressedIds)
+        val filteredReminders = filterSuppressedReminders(reminders, suppressedIds)
         val activeAccountIds = filteredTransactions.map { it.accountId }.toSet()
         val filteredAccounts =
             if (suppressedIds.isEmpty()) {
@@ -943,43 +931,14 @@ interface PassbookDao {
             deleteAccountsByIds(chunk)
         }
 
-        val changedAccounts =
-            filteredAccounts.mapNotNull { candidate ->
-                val existing = existingAccountsById[candidate.accountId]
-                when {
-                    existing == null -> candidate
-                    !sameAccountBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
-                    else -> null
-                }
-            }
-        val changedTransactions =
-            filteredTransactions.mapNotNull { candidate ->
-                val existing = existingTransactionsById[candidate.id]
-                when {
-                    existing == null -> candidate
-                    !sameTransactionBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
-                    else -> null
-                }
-            }
-        val changedReminders =
-            filteredReminders.mapNotNull { candidate ->
-                val existing = existingRemindersById[candidate.reminderId]
-                when {
-                    existing == null -> candidate
-                    !sameReminderBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
-                    else -> null
-                }
-            }
-
-        if (changedAccounts.isNotEmpty()) {
-            upsertAccounts(changedAccounts)
-        }
-        if (changedTransactions.isNotEmpty()) {
-            upsertTransactions(changedTransactions)
-        }
-        if (changedReminders.isNotEmpty()) {
-            upsertReminders(changedReminders)
-        }
+        upsertChangedDerivedEntities(
+            accounts = filteredAccounts,
+            existingAccountsById = existingAccountsById,
+            transactions = filteredTransactions,
+            existingTransactionsById = existingTransactionsById,
+            reminders = filteredReminders,
+            existingRemindersById = existingRemindersById,
+        )
     }
 
     @Transaction
@@ -1004,22 +963,8 @@ interface PassbookDao {
             pruneHiddenSuppressedMessages()
         }
 
-        val filteredTransactions =
-            if (suppressedIds.isEmpty()) {
-                transactions
-            } else {
-                transactions
-                    .asSequence()
-                    .filter { it.sourceSmsId !in suppressedIds }
-                    .map { unlinkIfPairedSuppressed(it, suppressedIds) }
-                    .toList()
-            }
-        val filteredReminders =
-            if (suppressedIds.isEmpty()) {
-                reminders
-            } else {
-                reminders.filter { it.sourceSmsId !in suppressedIds }
-            }
+        val filteredTransactions = filterSuppressedTransactions(transactions, suppressedIds)
+        val filteredReminders = filterSuppressedReminders(reminders, suppressedIds)
 
         val existingRemindersById =
             if (filteredReminders.isEmpty()) {
@@ -1072,6 +1017,25 @@ interface PassbookDao {
             deleteAccountsByIds(chunk)
         }
 
+        upsertChangedDerivedEntities(
+            accounts = accounts,
+            existingAccountsById = existingAccountsById,
+            transactions = filteredTransactions,
+            existingTransactionsById = existingTransactionsById,
+            reminders = filteredReminders,
+            existingRemindersById = existingRemindersById,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun upsertChangedDerivedEntities(
+        accounts: List<FinancialAccountEntity>,
+        existingAccountsById: Map<String, FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        existingTransactionsById: Map<String, FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>,
+        existingRemindersById: Map<String, SmartReminderEntity>,
+    ) {
         val changedAccounts =
             accounts.mapNotNull { candidate ->
                 val existing = existingAccountsById[candidate.accountId]
@@ -1082,7 +1046,7 @@ interface PassbookDao {
                 }
             }
         val changedTransactions =
-            filteredTransactions.mapNotNull { candidate ->
+            transactions.mapNotNull { candidate ->
                 val existing = existingTransactionsById[candidate.id]
                 when {
                     existing == null -> candidate
@@ -1091,7 +1055,7 @@ interface PassbookDao {
                 }
             }
         val changedReminders =
-            filteredReminders.mapNotNull { candidate ->
+            reminders.mapNotNull { candidate ->
                 val existing = existingRemindersById[candidate.reminderId]
                 when {
                     existing == null -> candidate
@@ -1155,6 +1119,30 @@ interface PassbookDao {
     companion object {
         const val DEFAULT_SEARCH_LIMIT = 200
         private const val DELETE_CHUNK_SIZE = 250
+
+        private fun filterSuppressedTransactions(
+            transactions: List<FinancialTransactionEntity>,
+            suppressedIds: Set<String>,
+        ): List<FinancialTransactionEntity> =
+            if (suppressedIds.isEmpty()) {
+                transactions
+            } else {
+                transactions
+                    .asSequence()
+                    .filter { it.sourceSmsId !in suppressedIds }
+                    .map { unlinkIfPairedSuppressed(it, suppressedIds) }
+                    .toList()
+            }
+
+        private fun filterSuppressedReminders(
+            reminders: List<SmartReminderEntity>,
+            suppressedIds: Set<String>,
+        ): List<SmartReminderEntity> =
+            if (suppressedIds.isEmpty()) {
+                reminders
+            } else {
+                reminders.filter { it.sourceSmsId !in suppressedIds }
+            }
 
         private fun sameAccountBusinessFields(
             existing: FinancialAccountEntity,
@@ -1590,6 +1578,7 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
             SELECT eo.* FROM extracted_offers eo
             WHERE eo.status != 'DISMISSED'
               AND eo.expiry_epoch_millis IS NOT NULL
+              AND (eo.status != 'ACTIVE' OR eo.expiry_epoch_millis > :nowMillis)
               AND NOT EXISTS (
                   SELECT 1 FROM suppression_tombstone st
                   WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
@@ -1624,10 +1613,50 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
                         OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
                     )
               )
-            ORDER BY
-                CASE WHEN eo.status = 'ACTIVE' AND eo.expiry_epoch_millis <= :nowMillis THEN 1 ELSE 0 END ASC,
-                eo.expiry_epoch_millis ASC,
-                eo.received_at_epoch_millis DESC
+            ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
+            LIMIT :limit
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT eo.* FROM extracted_offers eo
+            WHERE eo.status = 'ACTIVE'
+              AND eo.expiry_epoch_millis IS NOT NULL
+              AND eo.expiry_epoch_millis <= :nowMillis
+              AND NOT EXISTS (
+                  SELECT 1 FROM suppression_tombstone st
+                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                    AND st.protocol = CASE
+                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
+                        ELSE 'SMS'
+                    END
+                    AND st.suppressed_provider_id = CASE
+                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
+                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
+                        ELSE CAST(eo.source_sms_id AS INTEGER)
+                    END
+                    AND (
+                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
+                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
+                    )
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM message_meta mm
+                  WHERE mm.protocol = CASE
+                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
+                        ELSE 'SMS'
+                    END
+                    AND mm.provider_message_id = CASE
+                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
+                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
+                        ELSE CAST(eo.source_sms_id AS INTEGER)
+                    END
+                    AND mm.storage_state != 'PROVIDER_BACKED'
+                    AND (
+                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
+                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
+                    )
+              )
+            ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
             LIMIT :limit
         )
         UNION ALL
