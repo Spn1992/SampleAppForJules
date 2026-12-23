@@ -15,7 +15,8 @@ internal object BillAndFinanceSmartCardRules {
         if (!hasCardCue || !hasBillCue) return null
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0, ctx.zoneId) ?: return null
         val provider =
             SmartCardParsingSupport.matchProvider(BANK_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Bank" }
@@ -41,7 +42,8 @@ internal object BillAndFinanceSmartCardRules {
         if (!EMI_WORD_REGEX.containsMatchIn(ctx.lower) || EMI_CUES.none { ctx.lower.contains(it) }) return null
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0, ctx.zoneId) ?: return null
         val provider =
             SmartCardParsingSupport.matchProvider(BANK_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Bank" }
@@ -73,7 +75,8 @@ internal object BillAndFinanceSmartCardRules {
         if (!hasPolicyWord || INSURANCE_CUES.none { ctx.lower.contains(it) }) return null
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0, ctx.zoneId) ?: return null
         val provider =
             SmartCardParsingSupport.matchProvider(INSURANCE_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Insurance" }
@@ -108,7 +111,8 @@ internal object BillAndFinanceSmartCardRules {
         if (!hasUtilitySignal || !hasActionableCue || isAlreadyPaid) return null
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0, ctx.zoneId) ?: return null
         val (provider, billLabel) = detected ?: (ctx.entityCode.ifBlank { "Utility" } to "Utility Bill")
         val consumerRef =
             SmartCardParsingSupport.ACCOUNT_OR_POLICY_REF_REGEX

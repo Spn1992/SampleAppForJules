@@ -6,21 +6,29 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
+import com.mysmsapp.privatesms.feature.settings.SettingsExperiencePreferencesStore
+import dagger.Lazy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -82,6 +90,71 @@ internal fun resolveEffectiveChatFontScale(
         parsedPinchScale != null -> parsedPinchScale
         else -> sanitizeAppChatFontScale(liveFontScale)
     }
+}
+
+@Immutable
+internal data class EffectiveChatFontScaleState(
+    val fontScale: Float,
+    val markLocalPinch: () -> Unit,
+)
+
+/**
+ * Observes both Settings' `chat_font_size_option` and Conversation's pinch-to-zoom
+ * `chat_font_scale` metadata rows off the main thread, resets in-session pinch overrides
+ * whenever Settings writes a newer font size, and resolves the effective chat font scale.
+ */
+@Composable
+internal fun rememberEffectiveChatFontScaleState(
+    privateSmsDatabase: Lazy<PrivateSmsDatabase>?,
+    liveFontScale: Float,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): EffectiveChatFontScaleState {
+    var hasLocalChatFontPinch by remember(privateSmsDatabase) { mutableStateOf(false) }
+    var hasObservedInitialSettingsFontSize by remember(privateSmsDatabase) { mutableStateOf(false) }
+    var lastSeenSettingsFontSizeUpdatedAt by remember(privateSmsDatabase) { mutableStateOf<Long?>(null) }
+    val fontMetadataPair by
+        produceState<Pair<AppMetadataEntity?, AppMetadataEntity?>>(
+            initialValue = null to null,
+            key1 = privateSmsDatabase,
+            key2 = ioDispatcher,
+        ) {
+            val databaseProvider = privateSmsDatabase ?: return@produceState
+            val dao = withContext(ioDispatcher) { databaseProvider.get().appMetadataDao() }
+            combine(
+                dao.observeByKey(SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SIZE),
+                dao.observeByKey(METADATA_KEY_CHAT_FONT_SCALE),
+            ) { fontSizeMeta, fontScaleMeta ->
+                fontSizeMeta to fontScaleMeta
+            }.flowOn(ioDispatcher).collect { pair ->
+                val updatedAt = pair.first?.updatedAtEpochMillis
+                if (hasObservedInitialSettingsFontSize &&
+                    updatedAt != null &&
+                    updatedAt != lastSeenSettingsFontSizeUpdatedAt
+                ) {
+                    hasLocalChatFontPinch = false
+                }
+                hasObservedInitialSettingsFontSize = true
+                lastSeenSettingsFontSizeUpdatedAt = updatedAt
+                value = pair
+            }
+        }
+    val markLocalPinch =
+        remember(privateSmsDatabase) {
+            {
+                hasLocalChatFontPinch = true
+            }
+        }
+    val effectiveChatFontScale =
+        resolveEffectiveChatFontScale(
+            fontSizeMeta = fontMetadataPair.first,
+            fontScaleMeta = fontMetadataPair.second,
+            liveFontScale = liveFontScale,
+            hasLocalPinch = hasLocalChatFontPinch,
+        )
+    return EffectiveChatFontScaleState(
+        fontScale = effectiveChatFontScale,
+        markLocalPinch = markLocalPinch,
+    )
 }
 
 /**

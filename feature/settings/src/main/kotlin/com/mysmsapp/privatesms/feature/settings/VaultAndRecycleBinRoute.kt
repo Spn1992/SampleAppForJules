@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -94,12 +95,19 @@ fun VaultAndRecycleBinStatefulRoute(
     onClearDiscreetVaultNotification: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val scope = rememberCoroutineScope()
     val strings = rememberVaultRouteStrings()
     val discreetEnabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_enabled)
     val discreetDisabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_disabled)
     val discreetLabelSavedStatusMsg = stringResource(R.string.vault_discreet_alerts_status_label_saved)
-    val feedback = remember(scope) { VaultRouteFeedbackCoordinator(scope = scope) }
+    val feedback =
+        remember(scope, accessibilityManager) {
+            VaultRouteFeedbackCoordinator(
+                scope = scope,
+                accessibilityManager = accessibilityManager,
+            )
+        }
     val authCoordinator =
         remember(context, dao, authSessionManager, biometricAuthenticator, feedback, strings) {
             VaultRouteAuthCoordinator(
