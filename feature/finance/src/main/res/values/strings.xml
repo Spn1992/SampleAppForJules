@@ -529,4 +529,62 @@
         <item quantity="one">Based on %1$d card bill due · No liquid balances reported</item>
         <item quantity="other">Based on %1$d card bills due · No liquid balances reported</item>
     </plurals>
+
+    <!-- Activity multi-select and bulk actions -->
+    <string name="passbook_activity_select_button">Select</string>
+    <string name="passbook_activity_done_button">Done</string>
+    <string name="passbook_activity_select_enter_cd">Enter multi-select mode</string>
+    <string name="passbook_activity_select_exit_cd">Exit multi-select mode</string>
+    <string name="passbook_txn_long_press_select_action">Select transaction</string>
+    <string name="passbook_txn_select_action">Select transaction</string>
+    <string name="passbook_txn_deselect_action">Deselect transaction</string>
+    <string name="passbook_txn_state_selected">Selected</string>
+    <string name="passbook_txn_state_not_selected">Not selected</string>
+    <plurals name="passbook_bulk_selected_count">
+        <item quantity="zero">0 selected</item>
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="passbook_bulk_select_all">Select all</string>
+    <string name="passbook_bulk_clear">Clear</string>
+    <string name="passbook_bulk_action_category">Category</string>
+    <string name="passbook_bulk_action_tag">Tag</string>
+    <string name="passbook_bulk_action_exclude_spend">Exclude</string>
+    <string name="passbook_bulk_action_include_spend">Include</string>
+    <string name="passbook_bulk_category_sheet_title">Set category</string>
+    <plurals name="passbook_bulk_category_sheet_subtitle">
+        <item quantity="one">Applies to %1$d selected transaction offline.</item>
+        <item quantity="other">Applies to %1$d selected transactions offline.</item>
+    </plurals>
+    <string name="passbook_bulk_category_auto_clear">Auto (clear override)</string>
+    <string name="passbook_bulk_tag_sheet_title">Add tag</string>
+    <plurals name="passbook_bulk_tag_sheet_subtitle">
+        <item quantity="one">Appends to %1$d selected transaction without overwriting existing notes or tags.</item>
+        <item quantity="other">Appends to %1$d selected transactions without overwriting existing notes or tags.</item>
+    </plurals>
+    <string name="passbook_bulk_tag_input_label">Tags</string>
+    <string name="passbook_bulk_tag_input_placeholder">e.g. goa-trip, reimbursable</string>
+    <string name="passbook_bulk_tag_quick_pick_header">Existing tags</string>
+    <string name="passbook_bulk_tag_apply_cta">Apply tags</string>
+    <string name="passbook_bulk_undo_action">Undo</string>
+    <plurals name="passbook_bulk_snackbar_recategorized">
+        <item quantity="one">Updated category to %2$s for %1$d transaction</item>
+        <item quantity="other">Updated category to %2$s for %1$d transactions</item>
+    </plurals>
+    <plurals name="passbook_bulk_snackbar_category_cleared">
+        <item quantity="one">Reset category to Auto for %1$d transaction</item>
+        <item quantity="other">Reset category to Auto for %1$d transactions</item>
+    </plurals>
+    <plurals name="passbook_bulk_snackbar_tagged">
+        <item quantity="one">Added tag %2$s to %1$d transaction</item>
+        <item quantity="other">Added tag %2$s to %1$d transactions</item>
+    </plurals>
+    <plurals name="passbook_bulk_snackbar_excluded">
+        <item quantity="one">Excluded %1$d transaction from spend</item>
+        <item quantity="other">Excluded %1$d transactions from spend</item>
+    </plurals>
+    <plurals name="passbook_bulk_snackbar_included">
+        <item quantity="one">Included %1$d transaction in spend</item>
+        <item quantity="other">Included %1$d transactions in spend</item>
+    </plurals>
 </resources>

@@ -400,6 +400,15 @@ internal fun FinancePassbookSection(
             onClearIntrusionHistory = {
                 financeAuthSessionManager.runIfFinanceLockUnlocked { clearIntrusionAuditLog() }
             },
+            onToggleActivitySelectionMode = passbookViewModel::toggleActivitySelectionMode,
+            onToggleTransactionSelection = passbookViewModel::toggleTransactionSelection,
+            onSelectAllVisibleActivity = passbookViewModel::selectAllVisibleActivityTransactions,
+            onClearTransactionSelection = passbookViewModel::clearTransactionSelection,
+            onBulkSetCategoryKeyOverride = passbookViewModel::bulkSetCategoryKeyOverride,
+            onBulkAddTags = passbookViewModel::bulkAddTags,
+            onBulkSetExcludedFromSpend = passbookViewModel::bulkSetExcludedFromSpend,
+            onUndoBulkAction = passbookViewModel::undoBulkAction,
+            onDismissBulkActionFeedback = passbookViewModel::dismissBulkActionFeedback,
         )
 
         val activeMode = passbookAuthMode

@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -116,6 +118,15 @@ internal fun LazyListScope.settledActivityItems(
     onClearAllFilters: () -> Unit = onClearAccountFilter,
     onAddManualCashClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
+    isSelectionMode: Boolean = false,
+    selectedTransactionIds: Set<String> = emptySet(),
+    onToggleSelectionMode: (() -> Unit)? = null,
+    onToggleTransactionSelection: ((String) -> Unit)? = null,
+    onSelectAllVisible: (() -> Unit)? = null,
+    onClearSelection: (() -> Unit)? = null,
+    onBulkRecategorizeClick: (() -> Unit)? = null,
+    onBulkAddTagClick: (() -> Unit)? = null,
+    onBulkToggleExcludeSpendClick: (() -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     val toggleCategoryKey: (PassbookCategoryKey) -> Unit = { key ->
@@ -129,6 +140,9 @@ internal fun LazyListScope.settledActivityItems(
     item(key = "settled_activity_header") {
         SettledActivityHeaderRow(
             topPadding = topPadding,
+            isSelectionMode = isSelectionMode,
+            hasSelectableItems = combined.isNotEmpty(),
+            onToggleSelectionMode = onToggleSelectionMode,
             onAddManualCashClick = onAddManualCashClick,
             onExportCsvClick = onExportCsvClick,
         )
@@ -191,6 +205,17 @@ internal fun LazyListScope.settledActivityItems(
         )
     }
 
+    settledActivityBulkSelectionBarItem(
+        isSelectionMode = isSelectionMode,
+        selectedTransactionIds = selectedTransactionIds,
+        transactionAnnotations = transactionAnnotations,
+        onSelectAllVisible = onSelectAllVisible,
+        onClearSelection = onClearSelection,
+        onBulkRecategorizeClick = onBulkRecategorizeClick,
+        onBulkAddTagClick = onBulkAddTagClick,
+        onBulkToggleExcludeSpendClick = onBulkToggleExcludeSpendClick,
+    )
+
     if (combined.isEmpty()) {
         item(key = "settled_activity_empty") {
             SettledActivityEmptyCard(
@@ -217,6 +242,7 @@ internal fun LazyListScope.settledActivityItems(
                     }
                 }
             val builtInOverride = categoryOverrides[txn.id] ?: explicitKey?.builtInOrNull
+            val isRowSelected = txn.id in selectedTransactionIds
             SettledActivityRowSurface(
                 txn = txn,
                 index = index,
@@ -226,9 +252,49 @@ internal fun LazyListScope.settledActivityItems(
                 customCategoryLabel = customLabel,
                 annotation = transactionAnnotations[txn.id],
                 refundDisplayInfo = refundDisplayInfoByTxnId[txn.id],
-                onClick = { onRowClick(txn) },
+                isSelectionMode = isSelectionMode,
+                isSelected = isRowSelected,
+                onClick = {
+                    if (isSelectionMode && onToggleTransactionSelection != null) {
+                        onToggleTransactionSelection(txn.id)
+                    } else {
+                        onRowClick(txn)
+                    }
+                },
+                onLongClick = onToggleTransactionSelection?.let { toggle -> { toggle(txn.id) } },
             )
         }
+    }
+}
+
+@Suppress("LongParameterList")
+private fun LazyListScope.settledActivityBulkSelectionBarItem(
+    isSelectionMode: Boolean,
+    selectedTransactionIds: Set<String>,
+    transactionAnnotations: Map<String, TransactionAnnotation>,
+    onSelectAllVisible: (() -> Unit)?,
+    onClearSelection: (() -> Unit)?,
+    onBulkRecategorizeClick: (() -> Unit)?,
+    onBulkAddTagClick: (() -> Unit)?,
+    onBulkToggleExcludeSpendClick: (() -> Unit)?,
+) {
+    if (!isSelectionMode || onSelectAllVisible == null || onClearSelection == null) return
+    val allSelectedExcluded =
+        selectedTransactionIds.isNotEmpty() &&
+            selectedTransactionIds.all { txnId ->
+                transactionAnnotations[txnId]?.excludedFromSpend == true
+            }
+    item(key = "settled_activity_bulk_selection_bar") {
+        PassbookActivityBulkSelectionBar(
+            selectedCount = selectedTransactionIds.size,
+            allSelectedExcludedFromSpend = allSelectedExcluded,
+            onSelectAllVisible = onSelectAllVisible,
+            onClearSelection = onClearSelection,
+            onRecategorizeClick = { onBulkRecategorizeClick?.invoke() },
+            onAddTagClick = { onBulkAddTagClick?.invoke() },
+            onToggleExcludeSpendClick = { onBulkToggleExcludeSpendClick?.invoke() },
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
     }
 }
 
@@ -589,6 +655,9 @@ private data class AmountFilterValidationResult(
 @Composable
 private fun SettledActivityHeaderRow(
     topPadding: Dp,
+    isSelectionMode: Boolean = false,
+    hasSelectableItems: Boolean = false,
+    onToggleSelectionMode: (() -> Unit)? = null,
     onAddManualCashClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
 ) {
@@ -611,6 +680,38 @@ private fun SettledActivityHeaderRow(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onToggleSelectionMode != null && (hasSelectableItems || isSelectionMode)) {
+                val selectToggleCd =
+                    if (isSelectionMode) {
+                        stringResource(R.string.passbook_activity_select_exit_cd)
+                    } else {
+                        stringResource(R.string.passbook_activity_select_enter_cd)
+                    }
+                TextButton(
+                    onClick = onToggleSelectionMode,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = selectToggleCd }
+                            .testTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = if (isSelectionMode) Icons.Outlined.Close else Icons.Outlined.Checklist,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text =
+                            if (isSelectionMode) {
+                                stringResource(R.string.passbook_activity_done_button)
+                            } else {
+                                stringResource(R.string.passbook_activity_select_button)
+                            },
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+            }
             if (onAddManualCashClick != null) {
                 TextButton(
                     onClick = onAddManualCashClick,
@@ -714,7 +815,10 @@ private fun SettledActivityRowSurface(
     customCategoryLabel: String? = null,
     annotation: TransactionAnnotation? = null,
     refundDisplayInfo: TransactionRefundDisplayInfo? = null,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val isFirst = index == 0
     val isLast = index == totalCount - 1
@@ -726,9 +830,15 @@ private fun SettledActivityRowSurface(
             else -> RectangleShape
         }
     val borderColor = MaterialTheme.colorScheme.outline
+    val surfaceColor =
+        if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        }
     Surface(
         shape = rowShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = surfaceColor,
         border = if (isFirst && isLast) BorderStroke(1.dp, borderColor) else null,
         modifier =
             Modifier
@@ -762,7 +872,10 @@ private fun SettledActivityRowSurface(
                 customCategoryLabel = customCategoryLabel,
                 annotation = annotation,
                 refundDisplayInfo = refundDisplayInfo,
+                isSelectionMode = isSelectionMode,
+                isSelected = isSelected,
                 onClick = onClick,
+                onLongClick = onLongClick,
             )
         }
     }

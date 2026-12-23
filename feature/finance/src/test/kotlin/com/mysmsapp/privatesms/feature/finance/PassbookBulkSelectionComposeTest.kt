@@ -1,0 +1,280 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h1180dp-xxhdpi")
+class PassbookBulkSelectionComposeTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun longPressEntry_singleTapToggle_bulkRecategorizeAndUndoRollback() {
+        val viewModel = createSeededViewModel()
+        val visible = viewModel.uiState.value.visibleActivityTransactions
+        val firstTxn = visible[0]
+        val secondTxn = visible[1]
+
+        mountPassbookScreen(viewModel)
+
+        // Long-pressing first row enters selection mode and displays PrivateSmsBulkSelectionBar
+        composeRule.onNodeWithTag("txn_row_${firstTxn.sourceSmsId}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT)
+            .assertTextContains("1 selected")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        // Row exposes Checkbox role, selected state, and >= 48.dp touch height
+        composeRule
+            .onNodeWithTag("txn_row_${firstTxn.sourceSmsId}")
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertHeightIsAtLeast(48.dp)
+
+        // Single tap on second row toggles selection instead of opening detail sheet
+        composeRule.onNodeWithTag("txn_row_${secondTxn.sourceSmsId}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("transaction_detail_sheet").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT)
+            .assertTextContains("2 selected")
+
+        // Open bulk Category picker sheet and select Travel
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.RECATEGORIZE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.CATEGORY_SHEET).assertIsDisplayed()
+
+        val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.categoryOptionTag(travelKey))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(travelKey, viewModel.uiState.value.categoryKeyOverrides[firstTxn.id])
+        assertEquals(travelKey, viewModel.uiState.value.categoryKeyOverrides[secondTxn.id])
+        assertFalse(viewModel.uiState.value.isActivitySelectionMode)
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertDoesNotExist()
+
+        // Confirmation snackbar appears with Undo action that reverts both rows
+        composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertNull(viewModel.uiState.value.categoryKeyOverrides[firstTxn.id])
+        assertNull(viewModel.uiState.value.categoryKeyOverrides[secondTxn.id])
+    }
+
+    @Test
+    fun headerSelectButton_bulkTagPreservesNotesAndSystemBackClearsSelectionFirst() {
+        val viewModel = createSeededViewModel()
+        val firstTxn = viewModel.uiState.value.visibleActivityTransactions[0]
+        viewModel.setTransactionAnnotation(
+            transactionId = firstTxn.id,
+            note = "Keep this note",
+            tags = listOf("existing"),
+            excludedFromSpend = false,
+            personalSharePaise = 25_000L,
+        )
+        viewModel.setSearchQuery(firstTxn.merchantDisplayName)
+        val parentBackCount = AtomicInteger(0)
+
+        mountPassbookScreen(viewModel, onParentBack = { parentBackCount.incrementAndGet() })
+
+        // Accessible Select toggle enters selection mode with 0 selected and >= 48dp touch height
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertIsDisplayed()
+
+        // Select All selects only filtered visible rows
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_ALL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        val filteredIds =
+            viewModel.uiState.value.visibleActivityTransactions
+                .map { it.id }
+                .toSet()
+        assertEquals(filteredIds, viewModel.uiState.value.selectedTransactionIds)
+
+        // Pressing system Back clears selection FIRST without clearing search query or delegating to parent
+        composeRule.runOnIdle {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.isActivitySelectionMode)
+        assertTrue(
+            viewModel.uiState.value.selectedTransactionIds
+                .isEmpty(),
+        )
+        assertEquals(firstTxn.merchantDisplayName, viewModel.uiState.value.searchQuery)
+        assertEquals(0, parentBackCount.get())
+
+        // Re-enter via Select, select all, and apply bulk tag "goa-trip"
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_ALL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.ADD_TAG_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.TAG_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.TAG_INPUT).performTextInput("goa-trip")
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.TAG_APPLY_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        val updated = viewModel.uiState.value.transactionAnnotations[firstTxn.id]!!
+        assertEquals("Keep this note", updated.note)
+        assertEquals(listOf("existing", "goa-trip"), updated.tags)
+        assertEquals(25_000L, updated.personalSharePaise)
+    }
+
+    @Test
+    fun privacyMode_masksSelectedRowsAndBulkSnackbarAnnouncementsWithoutLeakingAmounts() {
+        val viewModel = createSeededViewModel()
+        viewModel.toggleHideBalances()
+        assertTrue(viewModel.uiState.value.hideBalances)
+
+        val firstTxn =
+            viewModel.uiState.value.visibleActivityTransactions
+                .first { it.countsTowardMonthlySpend }
+        mountPassbookScreen(viewModel)
+
+        composeRule.onNodeWithTag("txn_row_${firstTxn.sourceSmsId}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        // Selected row contentDescription must keep amounts masked and never contain currency digits
+        val rowNode = composeRule.onNodeWithTag("txn_row_${firstTxn.sourceSmsId}").fetchSemanticsNode()
+        val rowCd = rowNode.config[SemanticsProperties.ContentDescription].joinToString(" ")
+        assertTrue("Expected masked amount in TalkBack CD, got: $rowCd", rowCd.contains("hidden", ignoreCase = true))
+        assertFalse("Expected no rupee symbol in masked row CD, got: $rowCd", rowCd.contains("₹"))
+
+        // Exclude from spend -> confirmation snackbar must not disclose rupee amounts
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        val snackbarNode =
+            composeRule
+                .onNodeWithText("Excluded 1 transaction from spend")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val snackbarText = snackbarNode.config[SemanticsProperties.Text].joinToString(" ") { it.text }
+        assertFalse("Expected no rupee symbol in bulk snackbar, got: $snackbarText", snackbarText.contains("₹"))
+    }
+
+    private fun createSeededViewModel(): PassbookViewModel =
+        PassbookViewModel(
+            financeAuthSessionManager = FinanceAuthSessionManager(),
+            defaultDispatcher = Dispatchers.Main.immediate,
+            ioDispatcher = Dispatchers.Main.immediate,
+        ).apply {
+            runBlocking {
+                ingestMessages(
+                    messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+                    referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+                    monthLabelOverride = "Nov 2026",
+                )
+            }
+            selectTab(PassbookTab.ACTIVITY)
+        }
+
+    private fun mountPassbookScreen(
+        viewModel: PassbookViewModel,
+        onParentBack: (() -> Unit)? = null,
+    ) {
+        composeRule.setContent {
+            MySmsTheme {
+                if (onParentBack != null) {
+                    BackHandler(onBack = onParentBack)
+                }
+                val uiState by viewModel.uiState.collectAsState()
+                PassbookScreen(
+                    state = uiState,
+                    onToggleHideBalances = viewModel::toggleHideBalances,
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = viewModel::selectTransaction,
+                    onApplyOverride = viewModel::applyTransactionOverride,
+                    onOpenSourceSms = {},
+                    onSearchQueryChange = viewModel::setSearchQuery,
+                    onClearAllFilters = viewModel::clearActivityFilters,
+                    selectedTab = uiState.selectedTab,
+                    onSelectTab = viewModel::selectTab,
+                    onToggleActivitySelectionMode = viewModel::toggleActivitySelectionMode,
+                    onToggleTransactionSelection = viewModel::toggleTransactionSelection,
+                    onSelectAllVisibleActivity = viewModel::selectAllVisibleActivityTransactions,
+                    onClearTransactionSelection = viewModel::clearTransactionSelection,
+                    onBulkSetCategoryKeyOverride = viewModel::bulkSetCategoryKeyOverride,
+                    onBulkAddTags = viewModel::bulkAddTags,
+                    onBulkSetExcludedFromSpend = viewModel::bulkSetExcludedFromSpend,
+                    onUndoBulkAction = viewModel::undoBulkAction,
+                    onDismissBulkActionFeedback = viewModel::dismissBulkActionFeedback,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+}
