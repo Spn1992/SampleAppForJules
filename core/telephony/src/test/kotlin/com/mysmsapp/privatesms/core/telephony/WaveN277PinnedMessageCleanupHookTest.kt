@@ -109,12 +109,15 @@ class WaveN277PinnedMessageCleanupHookTest {
             assertNull(database.pinnedMessageDao().getPinnedMessage(103L))
             assertTrue(database.pinnedMessageDao().getAllPinnedMessages().isEmpty())
 
-            // Re-seed stale pin for vaulted message to simulate pre-existing orphan before permanent purge
+            // Re-seed stale pin for vaulted message to simulate pre-existing orphan before permanent purge.
+            // getPinnedMessage(101L) filters out VAULT_OWNED tombstones, so verify raw table presence.
             seedPin(threadId = 101L, messageId = "sms:$pVault", preview = "Vault secret pin")
-            assertNotNull(database.pinnedMessageDao().getPinnedMessage(101L))
+            assertNull(database.pinnedMessageDao().getPinnedMessage(101L))
+            assertEquals(1, database.pinnedMessageDao().getAllPinnedMessages().size)
 
             stateMachine.purgeVaultMessagesPermanently(listOf(mVault.messageMetaId))
             assertNull(database.pinnedMessageDao().getPinnedMessage(101L))
+            assertTrue(database.pinnedMessageDao().getAllPinnedMessages().isEmpty())
         }
 
     @Test
