@@ -85,6 +85,18 @@ fun interface OfferCleanupHook {
 }
 
 /**
+ * Callback invoked after messages transition into `VAULT_OWNED`, `TRASH_OWNED`, or `PURGED`
+ * so `pinned_messages` rows are removed independently of other cleanup hooks.
+ */
+fun interface PinnedMessageCleanupHook {
+    suspend fun onMessagesHiddenOrPurged(messageIds: List<String>)
+
+    companion object {
+        val NO_OP = PinnedMessageCleanupHook { _ -> }
+    }
+}
+
+/**
  * Callback invoked whenever SMS messages are hidden into Private Vault, soft-deleted to Recycle
  * Bin, or permanently purged so derived reminders, armed alarms, Direct Boot triggers, and posted
  * reminder notifications are deleted and cancelled atomically.
@@ -130,6 +142,7 @@ class VaultTrashStateMachine(
     private val ioDispatcher: CoroutineDispatcher? = null,
     private val scheduledMessageCleanupHook: ScheduledMessageCleanupHook = ScheduledMessageCleanupHook.NO_OP,
     private val offerCleanupHook: OfferCleanupHook = OfferCleanupHook.NO_OP,
+    private val pinnedMessageCleanupHook: PinnedMessageCleanupHook = PinnedMessageCleanupHook.NO_OP,
 ) {
     private val transitionMutex = Mutex()
 
@@ -461,9 +474,11 @@ class VaultTrashStateMachine(
         }
     }
 
+    @Suppress("LongParameterList")
     private suspend fun flushDeferredCleanupHooks(
         passbookIds: Set<String>,
         offerSourceSmsIds: Set<String>,
+        pinnedMessageIds: Set<String>,
         reminderSmsIds: Set<Long>,
         vaultedThreadIds: Set<Long> = emptySet(),
         vaultedAddresses: Set<String> = emptySet(),
@@ -477,6 +492,11 @@ class VaultTrashStateMachine(
             {
                 if (offerSourceSmsIds.isNotEmpty()) {
                     offerCleanupHook.onMessagesHiddenOrPurged(offerSourceSmsIds.toList())
+                }
+            },
+            {
+                if (pinnedMessageIds.isNotEmpty()) {
+                    pinnedMessageCleanupHook.onMessagesHiddenOrPurged(pinnedMessageIds.toList())
                 }
             },
             {
@@ -509,6 +529,7 @@ class VaultTrashStateMachine(
         val providerPrefetch = prefetchProviderRecords(prefetchedById.values)
         val pendingPassbookIds = LinkedHashSet<String>()
         val pendingOfferSourceSmsIds = LinkedHashSet<String>()
+        val pendingPinnedMessageIds = LinkedHashSet<String>()
         val pendingReminderSmsIds = LinkedHashSet<Long>()
         val pendingVaultedThreadIds = LinkedHashSet<Long>()
         val pendingVaultedAddresses = LinkedHashSet<String>()
@@ -535,6 +556,7 @@ class VaultTrashStateMachine(
                             targetState = targetState,
                             deferredPassbookIds = pendingPassbookIds,
                             deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
+                            deferredPinnedMessageIds = pendingPinnedMessageIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
                             deferredVaultedThreadIds = pendingVaultedThreadIds,
                             deferredVaultedAddresses = pendingVaultedAddresses,
@@ -553,6 +575,7 @@ class VaultTrashStateMachine(
                                 prefetchedMms = current.providerMessageId?.let { providerPrefetch.mmsByProviderId[it] },
                                 deferredPassbookIds = pendingPassbookIds,
                                 deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
+                                deferredPinnedMessageIds = pendingPinnedMessageIds,
                                 deferredReminderSmsIds = pendingReminderSmsIds,
                                 deferredVaultedThreadIds = pendingVaultedThreadIds,
                                 deferredVaultedAddresses = pendingVaultedAddresses,
@@ -565,6 +588,7 @@ class VaultTrashStateMachine(
                                     targetState = targetState,
                                     deferredPassbookIds = pendingPassbookIds,
                                     deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
+                                    deferredPinnedMessageIds = pendingPinnedMessageIds,
                                     deferredReminderSmsIds = pendingReminderSmsIds,
                                     deferredVaultedThreadIds = pendingVaultedThreadIds,
                                     deferredVaultedAddresses = pendingVaultedAddresses,
@@ -603,6 +627,7 @@ class VaultTrashStateMachine(
                                 },
                             deferredPassbookIds = pendingPassbookIds,
                             deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
+                            deferredPinnedMessageIds = pendingPinnedMessageIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
                             deferredVaultedThreadIds = pendingVaultedThreadIds,
                             deferredVaultedAddresses = pendingVaultedAddresses,
@@ -614,6 +639,7 @@ class VaultTrashStateMachine(
                             targetState = targetState,
                             deferredPassbookIds = pendingPassbookIds,
                             deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
+                            deferredPinnedMessageIds = pendingPinnedMessageIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
                             deferredVaultedThreadIds = pendingVaultedThreadIds,
                             deferredVaultedAddresses = pendingVaultedAddresses,
@@ -625,6 +651,7 @@ class VaultTrashStateMachine(
             flushDeferredCleanupHooks(
                 passbookIds = pendingPassbookIds,
                 offerSourceSmsIds = pendingOfferSourceSmsIds,
+                pinnedMessageIds = pendingPinnedMessageIds,
                 reminderSmsIds = pendingReminderSmsIds,
                 vaultedThreadIds = pendingVaultedThreadIds,
                 vaultedAddresses = pendingVaultedAddresses,
@@ -641,6 +668,7 @@ class VaultTrashStateMachine(
         prefetchedMms: ProviderMmsRecord? = null,
         deferredPassbookIds: MutableSet<String>? = null,
         deferredOfferSourceSmsIds: MutableSet<String>? = null,
+        deferredPinnedMessageIds: MutableSet<String>? = null,
         deferredReminderSmsIds: MutableSet<Long>? = null,
         deferredVaultedThreadIds: MutableSet<Long>? = null,
         deferredVaultedAddresses: MutableSet<String>? = null,
@@ -883,6 +911,13 @@ class VaultTrashStateMachine(
                 }
             },
             {
+                if (deferredPinnedMessageIds != null) {
+                    deferredPinnedMessageIds += passbookId
+                } else {
+                    pinnedMessageCleanupHook.onMessagesHiddenOrPurged(listOf(passbookId))
+                }
+            },
+            {
                 if (reminderId != null) {
                     if (deferredReminderSmsIds != null) {
                         deferredReminderSmsIds += reminderId
@@ -1077,6 +1112,7 @@ class VaultTrashStateMachine(
         targetState: MessageStorageState,
         deferredPassbookIds: MutableSet<String>? = null,
         deferredOfferSourceSmsIds: MutableSet<String>? = null,
+        deferredPinnedMessageIds: MutableSet<String>? = null,
         deferredReminderSmsIds: MutableSet<Long>? = null,
         deferredVaultedThreadIds: MutableSet<Long>? = null,
         deferredVaultedAddresses: MutableSet<String>? = null,
@@ -1110,6 +1146,7 @@ class VaultTrashStateMachine(
                     passbookIds = passbookIds,
                     deferredPassbookIds = deferredPassbookIds,
                     deferredOfferSourceSmsIds = deferredOfferSourceSmsIds,
+                    deferredPinnedMessageIds = deferredPinnedMessageIds,
                     deferredReminderSmsIds = deferredReminderSmsIds,
                 )
             },
@@ -1124,6 +1161,7 @@ class VaultTrashStateMachine(
         targetState: MessageStorageState,
         deferredPassbookIds: MutableSet<String>,
         deferredOfferSourceSmsIds: MutableSet<String>,
+        deferredPinnedMessageIds: MutableSet<String>,
         deferredReminderSmsIds: MutableSet<Long>,
         deferredVaultedThreadIds: MutableSet<Long>,
         deferredVaultedAddresses: MutableSet<String>,
@@ -1160,6 +1198,7 @@ class VaultTrashStateMachine(
             passbookIds = passbookIds,
             deferredPassbookIds = deferredPassbookIds,
             deferredOfferSourceSmsIds = deferredOfferSourceSmsIds,
+            deferredPinnedMessageIds = deferredPinnedMessageIds,
             deferredReminderSmsIds = deferredReminderSmsIds,
         )
         return updatedMetas.map { it.toDomainModel() }
@@ -1204,10 +1243,12 @@ class VaultTrashStateMachine(
         }
     }
 
+    @Suppress("LongParameterList")
     private suspend fun recordOrDispatchPassbookCleanup(
         passbookIds: List<String>,
         deferredPassbookIds: MutableSet<String>?,
         deferredOfferSourceSmsIds: MutableSet<String>?,
+        deferredPinnedMessageIds: MutableSet<String>?,
         deferredReminderSmsIds: MutableSet<Long>?,
     ) {
         if (passbookIds.isEmpty()) return
@@ -1225,6 +1266,13 @@ class VaultTrashStateMachine(
                     deferredOfferSourceSmsIds.addAll(passbookIds)
                 } else {
                     offerCleanupHook.onMessagesHiddenOrPurged(passbookIds)
+                }
+            },
+            {
+                if (deferredPinnedMessageIds != null) {
+                    deferredPinnedMessageIds.addAll(passbookIds)
+                } else {
+                    pinnedMessageCleanupHook.onMessagesHiddenOrPurged(passbookIds)
                 }
             },
             {
@@ -1255,6 +1303,7 @@ class VaultTrashStateMachine(
             runCleanupHooksIndependently(
                 { passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
                 { offerCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
+                { pinnedMessageCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
                 {
                     if (smsIds.isNotEmpty()) {
                         reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)

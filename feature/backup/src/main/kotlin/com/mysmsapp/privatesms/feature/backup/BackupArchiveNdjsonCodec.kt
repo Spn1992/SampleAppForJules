@@ -148,6 +148,12 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("pinned_message")
+    data class PinnedMessage(
+        val record: PinnedMessageBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("single_message_override")
     data class SingleMessageOverride(
         val record: SingleMessageOverrideBackupRecord,
