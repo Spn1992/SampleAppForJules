@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.text.Normalizer
 
@@ -75,7 +74,7 @@ object PartPayloadHasher {
      */
     fun hashTextNfc(text: String): PartPayloadDigest {
         val normalized = Normalizer.normalize(text, Normalizer.Form.NFC)
-        val utf8Bytes = normalized.toByteArray(StandardCharsets.UTF_8)
+        val utf8Bytes = normalized.toByteArray(Charsets.UTF_8)
         return PartPayloadDigest(
             sha256Hex = sha256Hex(utf8Bytes),
             byteSize = utf8Bytes.size.toLong(),

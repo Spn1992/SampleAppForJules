@@ -4,7 +4,6 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.Serializable
 import java.io.File
-import java.nio.charset.StandardCharsets
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -237,6 +236,6 @@ class KeystoreBackupCredentialStore private constructor(
     companion object {
         const val WRAPPED_KEYSET_FILE_NAME = "backup_credentials_keyset.enc"
         const val ENCRYPTED_SECRETS_FILE_NAME = "backup_credentials_secrets.enc"
-        private val CREDENTIALS_AAD = "privatesms_backup_credentials_v1".toByteArray(StandardCharsets.UTF_8)
+        private val CREDENTIALS_AAD = "privatesms_backup_credentials_v1".toByteArray(Charsets.UTF_8)
     }
 }
