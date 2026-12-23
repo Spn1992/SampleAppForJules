@@ -153,6 +153,12 @@ object PassbookCustomCategoryDeleteTestTags {
     const val CANCEL_BUTTON = "custom_category_delete_cancel_button"
 }
 
+object PassbookMerchantRuleClearTestTags {
+    const val DIALOG = "merchant_rule_clear_confirm_dialog"
+    const val CONFIRM_BUTTON = "merchant_rule_clear_confirm_button"
+    const val CANCEL_BUTTON = "merchant_rule_clear_cancel_button"
+}
+
 @Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
 fun PassbookScreen(
@@ -3218,6 +3224,7 @@ private fun TransactionDetailOverlay(
                         if (effectiveMerchantRuleKey.isNotEmpty()) {
                             onSetMerchantCategoryRule(effectiveMerchantRuleKey, null)
                         }
+                        applyToMerchant = false
                     },
                     onAddCustomCategory = onAddCustomCategory,
                     onDeleteCustomCategory = { categoryId ->
@@ -4028,6 +4035,9 @@ private fun CategoryOverrideSelector(
     var newCategoryName by remember(transaction.id) { mutableStateOf("") }
     var creatorError by remember(transaction.id) { mutableStateOf<PassbookCustomCategoryValidationError?>(null) }
     var pendingDeleteCustomCategory by remember(transaction.id) { mutableStateOf<PassbookCustomCategory?>(null) }
+    var showClearMerchantRuleConfirm by remember(transaction.id, merchantRuleKey, activeMerchantRuleKey) {
+        mutableStateOf(false)
+    }
 
     SectionHeader(
         title = stringResource(R.string.passbook_detail_category_header),
@@ -4234,7 +4244,7 @@ private fun CategoryOverrideSelector(
                         .testTag("merchant_rule_active_badge"),
             )
             TextButton(
-                onClick = onClearMerchantRule,
+                onClick = { showClearMerchantRuleConfirm = true },
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -4243,6 +4253,27 @@ private fun CategoryOverrideSelector(
                 Text(stringResource(R.string.passbook_merchant_rule_clear))
             }
         }
+    }
+
+    if (showClearMerchantRuleConfirm && merchantRuleKey.isNotEmpty() && activeMerchantRuleKey != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_merchant_rule_clear_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.passbook_merchant_rule_clear_confirm_body,
+                    merchantDisplayName,
+                ),
+            confirmLabel = stringResource(R.string.passbook_merchant_rule_clear_confirm_action),
+            cancelLabel = stringResource(R.string.passbook_cancel),
+            onConfirm = {
+                showClearMerchantRuleConfirm = false
+                onClearMerchantRule()
+            },
+            onDismiss = { showClearMerchantRuleConfirm = false },
+            dialogTestTag = PassbookMerchantRuleClearTestTags.DIALOG,
+            confirmTestTag = PassbookMerchantRuleClearTestTags.CONFIRM_BUTTON,
+            dismissTestTag = PassbookMerchantRuleClearTestTags.CANCEL_BUTTON,
+        )
     }
 
     if (merchantRuleKey.isNotEmpty() && currentCategoryKeyOverride != null) {
