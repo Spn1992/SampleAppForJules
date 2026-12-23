@@ -9,7 +9,6 @@ import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
-import java.util.Arrays
 import java.util.Base64
 
 @Serializable
@@ -215,9 +214,9 @@ object PsmsbakArchiveCodec {
                 )
             return VerifiedArchiveResult(header = header, payload = payload)
         } finally {
-            kek?.let { Arrays.fill(it, 0.toByte()) }
-            dek?.let { Arrays.fill(it, 0.toByte()) }
-            normalizedRecovery?.let { Arrays.fill(it, '\u0000') }
+            SecretMemory.zeroize(kek)
+            SecretMemory.zeroize(dek)
+            SecretMemory.zeroize(normalizedRecovery)
         }
     }
 

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import android.Manifest
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
@@ -93,6 +94,7 @@ class WaveAm2RecurringRemindersTest {
                         name = ComponentActivity::class.java.name
                     }
                 Shadows.shadowOf(app.packageManager).addOrUpdateActivity(activityInfo)
+                Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
 

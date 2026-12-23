@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.XmlImportOutcome
+import com.mysmsapp.privatesms.feature.backup.restore.XmlPreviewOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
@@ -1036,9 +1037,124 @@ class BackupSettingsViewModel
             return true
         }
 
+        fun onPreviewXmlStream(
+            openInputStream: () -> InputStream?,
+            displayName: String? = null,
+        ) {
+            if (_uiState.value.isImportingXml || _uiState.value.isRestoring) return
+            if (!onRequestXmlImport()) return
+            val resolvedName = displayName?.takeIf { it.isNotBlank() } ?: "sms-backup.xml"
+            _uiState.update {
+                it.copy(
+                    isImportingXml = true,
+                    xmlImportProgressLabel =
+                        resources.resolveString(
+                            R.string.backup_xml_preview_scanning,
+                            "Scanning XML backup…",
+                        ),
+                    statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
+                    failedOperation = null,
+                )
+            }
+            viewModelScope.launch {
+                try {
+                    val outcome = runXmlPreview(openInputStream)
+                    applyXmlPreviewOutcome(outcome, openInputStream, resolvedName)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            isImportingXml = false,
+                            xmlImportProgressLabel = null,
+                            statusMessage =
+                                sanitizeBackupErrorMessage(
+                                    e.message,
+                                    resources.resolveString(
+                                        R.string.backup_xml_import_error,
+                                        "XML import could not be completed. Please try again.",
+                                    ),
+                                ),
+                            statusKind = BackupStatusKind.ERROR,
+                            failedOperation = BackupRetryOperation.XmlImport,
+                        )
+                    }
+                }
+            }
+        }
+
+        private suspend fun runXmlPreview(openInputStream: () -> InputStream?): XmlPreviewOutcome =
+            withContext(effectiveIoDispatcher) {
+                if (!restoreManager.canWriteSmsToDevice()) {
+                    return@withContext XmlPreviewOutcome.RoleRequired()
+                }
+                val stream =
+                    openInputStream()
+                        ?: throw IOException(
+                            resources.resolveString(
+                                R.string.backup_xml_open_file_error,
+                                "Could not open selected XML file",
+                            ),
+                        )
+                stream.use { input ->
+                    restoreManager.previewSmsBackupRestoreXml(input)
+                }
+            }
+
+        private fun applyXmlPreviewOutcome(
+            outcome: XmlPreviewOutcome,
+            openInputStream: () -> InputStream?,
+            displayName: String,
+        ) {
+            when (outcome) {
+                is XmlPreviewOutcome.RoleRequired -> {
+                    val roleMessage =
+                        resources.resolveString(
+                            R.string.backup_xml_import_role_required,
+                            outcome.reason,
+                        )
+                    _uiState.update {
+                        it.copy(
+                            isImportingXml = false,
+                            xmlImportProgressLabel = null,
+                            statusMessage = roleMessage,
+                            statusKind = BackupStatusKind.ERROR,
+                            failedOperation = BackupRetryOperation.XmlImport,
+                        )
+                    }
+                }
+
+                is XmlPreviewOutcome.Ready -> {
+                    clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
+                    _uiState.update {
+                        it.copy(
+                            isImportingXml = false,
+                            xmlImportProgressLabel = null,
+                            pendingRestorePreview =
+                                PendingRestorePreview(
+                                    archiveSource =
+                                        RestoreArchiveSource.XmlStream(
+                                            openInputStream = openInputStream,
+                                            displayName = displayName,
+                                        ),
+                                    displayName = displayName,
+                                    verifiedPayloadSha256 = "",
+                                    preview = outcome.preview,
+                                    selection = outcome.preview.defaultSelection(),
+                                    overwriteExistingConflicts = false,
+                                    credential = null,
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+
         fun onImportXmlStream(
             openInputStream: () -> InputStream?,
             overwriteExisting: Boolean = false,
+            contentSelection: RestoreContentSelection = RestoreContentSelection(),
         ) {
             if (_uiState.value.isImportingXml) return
             _uiState.update {
@@ -1056,7 +1172,7 @@ class BackupSettingsViewModel
             }
             viewModelScope.launch {
                 try {
-                    applyXmlImportOutcome(runXmlImport(openInputStream, overwriteExisting))
+                    applyXmlImportOutcome(runXmlImport(openInputStream, overwriteExisting, contentSelection))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1119,6 +1235,7 @@ class BackupSettingsViewModel
         private suspend fun runXmlImport(
             openInputStream: () -> InputStream?,
             overwriteExisting: Boolean,
+            contentSelection: RestoreContentSelection = RestoreContentSelection(),
         ): XmlImportOutcome =
             withContext(effectiveIoDispatcher) {
                 if (!restoreManager.canWriteSmsToDevice()) {
@@ -1161,6 +1278,7 @@ class BackupSettingsViewModel
                                 )
                             }
                         },
+                        contentSelection = contentSelection,
                     )
                 }
             }
@@ -2002,7 +2120,17 @@ class BackupSettingsViewModel
 
         fun onConfirmRestorePreview() {
             val pending = _uiState.value.pendingRestorePreview ?: return
-            if (_uiState.value.isRestoring || !pending.selection.hasAnySelection) return
+            if (_uiState.value.isRestoring || _uiState.value.isImportingXml || !pending.selection.hasAnySelection) return
+            val xmlSource = pending.archiveSource as? RestoreArchiveSource.XmlStream
+            if (xmlSource != null) {
+                _uiState.update { it.copy(pendingRestorePreview = null) }
+                onImportXmlStream(
+                    openInputStream = xmlSource.openInputStream,
+                    overwriteExisting = pending.overwriteExistingConflicts,
+                    contentSelection = pending.selection,
+                )
+                return
+            }
             val policy =
                 if (pending.overwriteExistingConflicts) {
                     ConflictResolutionPolicy.OVERWRITE_CONFIRMED
@@ -2017,6 +2145,13 @@ class BackupSettingsViewModel
                     statusKind = BackupStatusKind.INFO,
                 )
             }
+            launchConfirmedArchiveRestore(pending, policy)
+        }
+
+        private fun launchConfirmedArchiveRestore(
+            pending: PendingRestorePreview,
+            policy: ConflictResolutionPolicy,
+        ) {
             viewModelScope.launch {
                 val activeSession = pending.restoreSession
                 if (activeSession != null) {
@@ -2031,11 +2166,12 @@ class BackupSettingsViewModel
                         )
                     _uiState.update { current -> result.applyTo(current, resources) }
                 } else {
+                    val credential = pending.credential ?: BackupUnlockCredential.RecoveryKey("")
                     runStreamingRestore(
                         request =
                             StreamingRestoreRequest(
                                 archiveSource = pending.archiveSource,
-                                credential = pending.credential,
+                                credential = credential,
                                 policy = policy,
                                 expectedPlaintextSha256Hex = pending.verifiedPayloadSha256,
                                 clearUnlockPrompt = false,

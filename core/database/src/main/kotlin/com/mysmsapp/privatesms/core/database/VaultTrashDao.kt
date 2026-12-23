@@ -87,6 +87,26 @@ interface VaultTrashDao {
 
     @Query(
         """
+        SELECT * FROM message_meta
+        WHERE storage_state = :state
+          AND thread_id IN (:threadIds)
+        """,
+    )
+    suspend fun getMessagesByStateAndThreadIdsChunk(
+        state: MessageStorageState,
+        threadIds: List<Long>,
+    ): List<MessageMetaEntity>
+
+    suspend fun getMessagesByStateAndThreadIds(
+        state: MessageStorageState,
+        threadIds: List<Long>,
+    ): List<MessageMetaEntity> =
+        chunkedIdQuery(threadIds) { chunk ->
+            getMessagesByStateAndThreadIdsChunk(state, chunk)
+        }
+
+    @Query(
+        """
         SELECT message_meta_id, protocol, provider_message_id
         FROM message_meta
         WHERE storage_state = 'PROVIDER_BACKED'
