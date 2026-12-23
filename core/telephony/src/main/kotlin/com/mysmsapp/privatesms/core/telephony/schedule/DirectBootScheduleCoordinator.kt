@@ -349,9 +349,17 @@ class DirectBootScheduleCoordinator(
         referenceCode: String? = null,
         nowEpochMillis: Long = System.currentTimeMillis(),
         recurrenceRule: String? = null,
+        sourceMessageId: Long? = null,
     ) = withContext(ioDispatcher) {
         check(userUnlockedChecker.isUserUnlocked()) {
             "Cannot write full reminder metadata before user unlock."
+        }
+        val normalizedSourceMessageId = sourceMessageId?.takeIf { it > 0L }
+        val reminderDao = reminderDaoProvider.get()
+        if (normalizedSourceMessageId != null &&
+            reminderDao.getSuppressedSourceMessageIds(listOf(normalizedSourceMessageId)).isNotEmpty()
+        ) {
+            return@withContext
         }
         val canonicalReminderId = UUID.fromString(reminderId).toString().lowercase()
         val canonicalScheduleId = UUID.fromString(scheduleId).toString().lowercase()
@@ -361,6 +369,7 @@ class DirectBootScheduleCoordinator(
         val reminder =
             ReminderEntity(
                 reminderId = canonicalReminderId,
+                sourceMessageId = normalizedSourceMessageId,
                 reminderType = reminderType.name,
                 title = title,
                 providerName = providerName,
@@ -382,7 +391,7 @@ class DirectBootScheduleCoordinator(
                 updatedAtEpochMillis = nowEpochMillis,
             )
 
-        reminderDaoProvider.get().upsertReminderWithSchedule(reminder, schedule)
+        reminderDao.upsertReminderWithSchedule(reminder, schedule)
         val entry =
             DirectBootTriggerEntry(
                 scheduleUuid = canonicalScheduleId,
@@ -416,12 +425,21 @@ class DirectBootScheduleCoordinator(
         referenceCode: String? = null,
         nowEpochMillis: Long = System.currentTimeMillis(),
         recurrenceRule: String? = null,
+        sourceMessageId: Long? = null,
     ) = withContext(ioDispatcher) {
         check(userUnlockedChecker.isUserUnlocked()) {
             "Cannot write full reminder metadata before user unlock."
         }
         val triggers = resolveFutureReminderTriggers(triggerEpochMillisList, eventEpochMillis, nowEpochMillis)
         if (triggers.isEmpty()) return@withContext
+
+        val normalizedSourceMessageId = sourceMessageId?.takeIf { it > 0L }
+        val reminderDao = reminderDaoProvider.get()
+        if (normalizedSourceMessageId != null &&
+            reminderDao.getSuppressedSourceMessageIds(listOf(normalizedSourceMessageId)).isNotEmpty()
+        ) {
+            return@withContext
+        }
 
         val canonicalReminderId = UUID.fromString(reminderId).toString().lowercase()
         val exactAllowed = refreshExactAlarmCapabilityState()
@@ -430,6 +448,7 @@ class DirectBootScheduleCoordinator(
         val reminder =
             ReminderEntity(
                 reminderId = canonicalReminderId,
+                sourceMessageId = normalizedSourceMessageId,
                 reminderType = reminderType.name,
                 title = title,
                 providerName = providerName,
@@ -442,7 +461,7 @@ class DirectBootScheduleCoordinator(
                 updatedAtEpochMillis = nowEpochMillis,
             )
         val schedules = buildDeterministicReminderSchedules(canonicalReminderId, triggers, exactAllowed, nowEpochMillis)
-        reminderDaoProvider.get().upsertRemindersWithSchedulesBatch(listOf(reminder), schedules)
+        reminderDao.upsertRemindersWithSchedulesBatch(listOf(reminder), schedules)
 
         val itemType = reminderType.toDirectBootItemType()
         val entries =

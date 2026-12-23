@@ -2773,6 +2773,7 @@ class MainActivity : FragmentActivity() {
                                                 eventEpochMillis = request.eventEpochMillis,
                                                 triggerEpochMillis = request.triggerEpochMillis,
                                                 referenceCode = request.referenceCode,
+                                                sourceMessageId = request.sourceMessageId,
                                             )
                                         },
                                         onCancelExpiryReminder = { reminderId ->
