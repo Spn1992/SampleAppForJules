@@ -319,8 +319,17 @@ class LiveConversationViewModel(
         val threadId: Long,
     )
 
+    private data class JumpRangeLoadResult(
+        val records: List<ThreadSmsRecord>,
+        val hasMoreOlder: Boolean,
+        val wasCapped: Boolean,
+    )
+
     private var nextThreadSearchScanCursor: ThreadMessageCursor? = null
     private var nextIndexedThreadSearchScanCursor: IndexedThreadSearchCursor? = null
+    private val threadSearchMatchTimestampsById = HashMap<String, Long>()
+    internal var chronologicalMergeCallCountForTest: Int = 0
+        private set
     private val reconcilerWatermarkStore: TelephonySyncWatermarkStore? by lazy {
         appContext?.let { SharedPreferencesReconcilerWatermarkStore(it) }
     }
@@ -768,6 +777,8 @@ class LiveConversationViewModel(
         isLoadingOlderMessages = false
         nextThreadSearchScanCursor = null
         nextIndexedThreadSearchScanCursor = null
+        threadSearchMatchTimestampsById.clear()
+        chronologicalMergeCallCountForTest = 0
         lastThreadSignature = null
         hasCapturedInitialUnread = false
         initialFirstUnreadMessageId = null
@@ -2018,6 +2029,7 @@ class LiveConversationViewModel(
         older: List<ThreadSmsRecord>,
         newer: List<ThreadSmsRecord>,
     ): List<ThreadSmsRecord> {
+        chronologicalMergeCallCountForTest++
         val byId = LinkedHashMap<String, ThreadSmsRecord>(older.size + newer.size)
         for (rec in older) {
             byId[rec.stableMessageId] = rec
@@ -3299,6 +3311,7 @@ class LiveConversationViewModel(
             } else {
                 nextThreadSearchScanCursor = null
                 nextIndexedThreadSearchScanCursor = null
+                threadSearchMatchTimestampsById.clear()
                 current.copy(
                     isThreadSearchOpen = true,
                     threadSearchQuery = "",
@@ -3316,6 +3329,7 @@ class LiveConversationViewModel(
         searchJumpJob?.cancel()
         nextThreadSearchScanCursor = null
         nextIndexedThreadSearchScanCursor = null
+        threadSearchMatchTimestampsById.clear()
         _uiState.update { current ->
             if (!current.isThreadSearchOpen && current.threadSearchQuery.isEmpty() && !current.isSearchingThreadHistory) {
                 current
@@ -3339,6 +3353,7 @@ class LiveConversationViewModel(
         searchJumpJob?.cancel()
         nextThreadSearchScanCursor = null
         nextIndexedThreadSearchScanCursor = null
+        threadSearchMatchTimestampsById.clear()
         val trimmed = query.trim()
         val shouldSearchHistory = trimmed.isNotEmpty() && (boundedMessageQueryDao != null || hasMoreOlderMessages)
 
@@ -3420,6 +3435,8 @@ class LiveConversationViewModel(
             if (!current.isThreadSearchOpen || current.threadSearchQuery != query) {
                 current
             } else {
+                threadSearchMatchTimestampsById.clear()
+                threadSearchMatchTimestampsById.putAll(searchResult.matchTimestampsById)
                 val previousActiveId =
                     current.threadSearchMatchIds.getOrNull(current.activeThreadSearchMatchIndex)
                 val activeIndex = resolveNextActiveSearchIndex(previousActiveId, mergedMatches)
@@ -3504,6 +3521,12 @@ class LiveConversationViewModel(
             if (!current.isThreadSearchOpen || current.threadSearchQuery != query) {
                 return@update current
             }
+            for ((messageId, timestampEpochMs) in continuedResult.matchTimestampsById) {
+                val existing = threadSearchMatchTimestampsById[messageId]
+                if (existing == null || timestampEpochMs < existing) {
+                    threadSearchMatchTimestampsById[messageId] = timestampEpochMs
+                }
+            }
             val combined =
                 LinkedHashSet<String>(continuedResult.matchIds.size + current.threadSearchMatchIds.size)
                     .apply {
@@ -3585,14 +3608,15 @@ class LiveConversationViewModel(
         if (!hasMoreOlderMessages || hasLoadedRecordWithId(loadedThreadRecords, targetMessageId)) return
         val targetThreadId = boundThreadId
         val targetSender = boundSenderAddress.orEmpty()
+        val targetTimestampEpochMs = threadSearchMatchTimestampsById[targetMessageId]?.takeIf { it > 0L }
         searchJumpJob?.cancel()
         _uiState.update { it.copy(isSearchingThreadHistory = true, isThreadSearchJumpCapped = false) }
         searchJumpJob =
             viewModelScope.launch {
-                val (updatedRecords, remainingMoreOlder) =
+                val loadResult =
                     withContext(ioDispatcher) {
-                        loadPagesUntilMatchFound(
-                            targetMessageId = targetMessageId,
+                        loadJumpRangeToTimestamp(
+                            minTimestampEpochMs = targetTimestampEpochMs,
                             targetThreadId = targetThreadId,
                             targetSender = targetSender,
                             initialRecords = loadedThreadRecords,
@@ -3602,16 +3626,16 @@ class LiveConversationViewModel(
                 if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
                     return@launch
                 }
-                loadedThreadRecords = updatedRecords
-                hasMoreOlderMessages = remainingMoreOlder
+                loadedThreadRecords = loadResult.records
+                hasMoreOlderMessages = loadResult.hasMoreOlder
                 applyLoadedThreadRecords(
-                    threadRecords = updatedRecords,
+                    threadRecords = loadResult.records,
                     senderAddress = targetSender,
-                    hasMoreOlder = remainingMoreOlder,
+                    hasMoreOlder = loadResult.hasMoreOlder,
                     isLoadingOlder = false,
                     expectedGeneration = expectedGeneration,
                 )
-                val targetNowLoaded = hasLoadedRecordWithId(updatedRecords, targetMessageId)
+                val targetNowLoaded = hasLoadedRecordWithId(loadResult.records, targetMessageId)
                 _uiState.update { current ->
                     val preservedHighlight =
                         if (targetNowLoaded && current.isThreadSearchOpen && targetMessageId in current.threadSearchMatchIds) {
@@ -3623,87 +3647,63 @@ class LiveConversationViewModel(
                         }
                     current.copy(
                         isSearchingThreadHistory = false,
-                        isThreadSearchJumpCapped = !targetNowLoaded && remainingMoreOlder,
+                        isThreadSearchJumpCapped = !targetNowLoaded && loadResult.wasCapped,
                         highlightedMessageId = preservedHighlight,
                     )
                 }
             }
     }
 
-    private suspend fun loadPagesUntilMatchFound(
-        targetMessageId: String,
+    private suspend fun loadJumpRangeToTimestamp(
+        minTimestampEpochMs: Long?,
         targetThreadId: Long,
         targetSender: String,
         initialRecords: List<ThreadSmsRecord>,
         initialHasMoreOlder: Boolean,
-    ): Pair<List<ThreadSmsRecord>, Boolean> {
-        var accumulated = initialRecords
-        var moreOlder = initialHasMoreOlder
-        var pagesLoaded = 0
-        while (moreOlder && !hasLoadedRecordWithId(accumulated, targetMessageId)) {
-            if (pagesLoaded >= MAX_SEARCH_JUMP_PAGES || accumulated.size >= MAX_IN_MEMORY_SEARCH_RECORDS) break
-            val oldestCursor = accumulated.firstOrNull()?.toCursor() ?: break
-            val olderPage =
-                telephonyThreadRepository.loadMessagesPageForThread(
+    ): JumpRangeLoadResult {
+        if (!initialHasMoreOlder) {
+            return JumpRangeLoadResult(records = initialRecords, hasMoreOlder = false, wasCapped = false)
+        }
+        val remainingBudget = (MAX_IN_MEMORY_SEARCH_RECORDS - initialRecords.size).coerceAtLeast(0)
+        if (remainingBudget <= 0) {
+            return JumpRangeLoadResult(records = initialRecords, hasMoreOlder = true, wasCapped = true)
+        }
+        val oldestCursor = initialRecords.firstOrNull()?.toCursor()
+        if (minTimestampEpochMs != null) {
+            val rangePage =
+                telephonyThreadRepository.loadMessagesRangeForThread(
                     threadId = targetThreadId,
                     fallbackAddress = targetSender,
-                    beforeTimestampEpochMs = oldestCursor.timestampEpochMs,
-                    pageSize = initialPageSize,
                     beforeCursor = oldestCursor,
+                    minTimestampEpochMs = minTimestampEpochMs,
+                    maxRecords = remainingBudget,
                 )
-            pagesLoaded++
-            if (olderPage.records.isEmpty()) {
-                moreOlder = false
-                break
-            }
-            val nextMerged = mergeRecordsChronologically(olderPage.records, accumulated)
-            if (nextMerged.size == accumulated.size) {
-                moreOlder = false
-                break
-            }
-            accumulated = nextMerged
-            moreOlder = olderPage.hasMoreOlder
+            val merged =
+                if (rangePage.records.isNotEmpty()) {
+                    mergeRecordsChronologically(rangePage.records, initialRecords)
+                } else {
+                    initialRecords
+                }
+            return JumpRangeLoadResult(
+                records = merged,
+                hasMoreOlder = rangePage.hasMoreOlder,
+                wasCapped = rangePage.reachedRangeCap,
+            )
         }
-        return accumulated to moreOlder
-    }
-
-    private suspend fun loadPagesUntilDateCovered(
-        startOfDayEpochMillis: Long,
-        targetThreadId: Long,
-        targetSender: String,
-        initialRecords: List<ThreadSmsRecord>,
-        initialHasMoreOlder: Boolean,
-    ): Pair<List<ThreadSmsRecord>, Boolean> {
-        var accumulated = initialRecords
-        var moreOlder = initialHasMoreOlder
-        var pagesLoaded = 0
-        while (moreOlder) {
-            val oldest = accumulated.firstOrNull() ?: break
-            if (oldest.timestampEpochMs < startOfDayEpochMillis) break
-            if (pagesLoaded >= MAX_SEARCH_JUMP_PAGES || accumulated.size >= MAX_IN_MEMORY_SEARCH_RECORDS) break
-            val oldestCursor = oldest.toCursor()
-            val olderPage =
-                telephonyThreadRepository.loadMessagesPageForThread(
-                    threadId = targetThreadId,
-                    fallbackAddress = targetSender,
-                    beforeTimestampEpochMs = oldestCursor.timestampEpochMs,
-                    pageSize = initialPageSize,
-                    beforeCursor = oldestCursor,
-                )
-            pagesLoaded++
-            if (olderPage.records.isEmpty()) {
-                moreOlder = false
-                break
-            }
-            val nextMerged = mergeRecordsChronologically(olderPage.records, accumulated)
-            if (nextMerged.size == accumulated.size) {
-                moreOlder = false
-                break
-            }
-            accumulated = nextMerged
-            moreOlder = olderPage.hasMoreOlder
+        val fallbackPage =
+            telephonyThreadRepository.loadMessagesPageForThread(
+                threadId = targetThreadId,
+                fallbackAddress = targetSender,
+                beforeTimestampEpochMs = oldestCursor?.timestampEpochMs,
+                pageSize = remainingBudget,
+                beforeCursor = oldestCursor,
+            )
+        if (fallbackPage.records.isEmpty()) {
+            return JumpRangeLoadResult(records = initialRecords, hasMoreOlder = false, wasCapped = false)
         }
-        return accumulated to moreOlder
+        val merged = mergeRecordsChronologically(fallbackPage.records, initialRecords)
+        val moreOlder = if (merged.size == initialRecords.size) false else fallbackPage.hasMoreOlder
+        return JumpRangeLoadResult(records = merged, hasMoreOlder = moreOlder, wasCapped = moreOlder)
     }
 
     fun togglePinMessage(message: EvaluatedSmsMessage) {
@@ -3778,10 +3778,16 @@ class LiveConversationViewModel(
             clearMissingPinnedMessage(targetId)
             return
         }
-        launchPaginatedPinnedJump(targetId)
+        launchPaginatedPinnedJump(
+            targetId = targetId,
+            targetTimestampEpochMs = pinned.messageTimestampEpochMillis.takeIf { it > 0L },
+        )
     }
 
-    private fun launchPaginatedPinnedJump(targetId: String) {
+    private fun launchPaginatedPinnedJump(
+        targetId: String,
+        targetTimestampEpochMs: Long?,
+    ) {
         val expectedGeneration = bindGeneration.get()
         val targetThreadId = boundThreadId
         val targetSender = boundSenderAddress.orEmpty()
@@ -3795,10 +3801,10 @@ class LiveConversationViewModel(
         }
         searchJumpJob =
             viewModelScope.launch {
-                val (updatedRecords, remainingMoreOlder) =
+                val loadResult =
                     withContext(ioDispatcher) {
-                        loadPagesUntilMatchFound(
-                            targetMessageId = targetId,
+                        loadJumpRangeToTimestamp(
+                            minTimestampEpochMs = targetTimestampEpochMs,
                             targetThreadId = targetThreadId,
                             targetSender = targetSender,
                             initialRecords = loadedThreadRecords,
@@ -3808,28 +3814,28 @@ class LiveConversationViewModel(
                 if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
                     return@launch
                 }
-                loadedThreadRecords = updatedRecords
-                hasMoreOlderMessages = remainingMoreOlder
+                loadedThreadRecords = loadResult.records
+                hasMoreOlderMessages = loadResult.hasMoreOlder
                 applyLoadedThreadRecords(
-                    threadRecords = updatedRecords,
+                    threadRecords = loadResult.records,
                     senderAddress = targetSender,
-                    hasMoreOlder = remainingMoreOlder,
+                    hasMoreOlder = loadResult.hasMoreOlder,
                     isLoadingOlder = false,
                     expectedGeneration = expectedGeneration,
                 )
-                applyPinnedJumpLoadResult(targetId, updatedRecords, remainingMoreOlder)
+                applyPinnedJumpLoadResult(targetId, loadResult.records, loadResult.wasCapped)
             }
     }
 
     private fun applyPinnedJumpLoadResult(
         targetId: String,
         updatedRecords: List<ThreadSmsRecord>,
-        remainingMoreOlder: Boolean,
+        wasCapped: Boolean,
     ) {
         val targetNowLoaded = hasLoadedRecordWithId(updatedRecords, targetId)
         when {
             targetNowLoaded -> highlightJumpTarget(targetId)
-            !remainingMoreOlder -> clearMissingPinnedMessage(targetId)
+            !wasCapped -> clearMissingPinnedMessage(targetId)
             else -> {
                 val cappedText =
                     resolveText(
@@ -3942,7 +3948,7 @@ class LiveConversationViewModel(
                 epochDay = epochDay,
                 zoneId = zoneId,
                 startOfDayEpochMillis = startOfDayEpochMillis,
-                remainingMoreOlder = hasMoreOlderMessages,
+                wasCapped = false,
             )
             return
         }
@@ -3967,10 +3973,10 @@ class LiveConversationViewModel(
         }
         searchJumpJob =
             viewModelScope.launch {
-                val (updatedRecords, remainingMoreOlder) =
+                val loadResult =
                     withContext(ioDispatcher) {
-                        loadPagesUntilDateCovered(
-                            startOfDayEpochMillis = startOfDayEpochMillis,
+                        loadJumpRangeToTimestamp(
+                            minTimestampEpochMs = startOfDayEpochMillis,
                             targetThreadId = targetThreadId,
                             targetSender = targetSender,
                             initialRecords = loadedThreadRecords,
@@ -3980,12 +3986,12 @@ class LiveConversationViewModel(
                 if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
                     return@launch
                 }
-                loadedThreadRecords = updatedRecords
-                hasMoreOlderMessages = remainingMoreOlder
+                loadedThreadRecords = loadResult.records
+                hasMoreOlderMessages = loadResult.hasMoreOlder
                 applyLoadedThreadRecords(
-                    threadRecords = updatedRecords,
+                    threadRecords = loadResult.records,
                     senderAddress = targetSender,
-                    hasMoreOlder = remainingMoreOlder,
+                    hasMoreOlder = loadResult.hasMoreOlder,
                     isLoadingOlder = false,
                     expectedGeneration = expectedGeneration,
                 )
@@ -3993,7 +3999,7 @@ class LiveConversationViewModel(
                     epochDay = epochDay,
                     zoneId = zoneId,
                     startOfDayEpochMillis = startOfDayEpochMillis,
-                    remainingMoreOlder = remainingMoreOlder,
+                    wasCapped = loadResult.wasCapped,
                 )
             }
     }
@@ -4006,13 +4012,13 @@ class LiveConversationViewModel(
         epochDay: Long,
         zoneId: ZoneId,
         startOfDayEpochMillis: Long,
-        remainingMoreOlder: Boolean,
+        wasCapped: Boolean,
     ) {
         val currentMessages = _uiState.value.messages
         val matchedId = resolveMessageIdForDateJump(currentMessages, epochDay, zoneId)
         val oldestLoadedTs = loadedThreadRecords.firstOrNull()?.timestampEpochMs
         val cappedBeforeDay =
-            remainingMoreOlder && (oldestLoadedTs == null || oldestLoadedTs >= startOfDayEpochMillis)
+            wasCapped && (oldestLoadedTs == null || oldestLoadedTs >= startOfDayEpochMillis)
         when {
             cappedBeforeDay -> {
                 val cappedText =

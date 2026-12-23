@@ -5,15 +5,43 @@ import android.database.Cursor
 import android.provider.BaseColumns
 import android.provider.Telephony
 
+private const val MMS_MILLIS_PER_SECOND = 1_000L
+
+internal fun floorToMmsSecondBoundary(timestampEpochMs: Long): Long =
+    if (timestampEpochMs <= 0L) {
+        timestampEpochMs
+    } else {
+        (timestampEpochMs / MMS_MILLIS_PER_SECOND) * MMS_MILLIS_PER_SECOND
+    }
+
+internal fun isMmsHeaderOutsideBounds(
+    effectiveDate: Long,
+    mmsId: Long,
+    beforeTimestampEpochMs: Long?,
+    beforeCursor: ThreadMessageCursor?,
+    minTimestampEpochMs: Long?,
+): Boolean {
+    if (minTimestampEpochMs != null && effectiveDate < floorToMmsSecondBoundary(minTimestampEpochMs)) {
+        return true
+    }
+    return when {
+        beforeCursor != null -> !beforeCursor.isStrictlyAfter(effectiveDate, mmsId, isMms = true)
+        beforeTimestampEpochMs != null -> effectiveDate >= beforeTimestampEpochMs
+        else -> false
+    }
+}
+
+@Suppress("LongParameterList")
 internal fun buildMmsHeaderSelection(
     threadId: Long,
     beforeTimestampEpochMs: Long?,
     beforeCursor: ThreadMessageCursor? = null,
+    minTimestampEpochMs: Long? = null,
     pendingOnly: Boolean,
     excludeDrafts: Boolean = false,
 ): Pair<String?, Array<String>?> {
-    val clauses = ArrayList<String>(5)
-    val args = ArrayList<String>(9)
+    val clauses = ArrayList<String>(6)
+    val args = ArrayList<String>(10)
     if (threadId > 0L) {
         clauses += "${Telephony.Mms.THREAD_ID} = ?"
         args += threadId.toString()
@@ -36,6 +64,7 @@ internal fun buildMmsHeaderSelection(
         args = args,
         beforeTimestampEpochMs = beforeTimestampEpochMs,
         beforeCursor = beforeCursor,
+        minTimestampEpochMs = minTimestampEpochMs,
     )
     return clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ") to
         args.takeIf { it.isNotEmpty() }?.toTypedArray()

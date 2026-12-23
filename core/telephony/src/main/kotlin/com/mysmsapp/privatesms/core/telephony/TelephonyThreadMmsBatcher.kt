@@ -42,6 +42,7 @@ internal class TelephonyThreadMmsBatcher(
         threadId: Long,
         beforeTimestampEpochMs: Long? = null,
         beforeCursor: ThreadMessageCursor? = null,
+        minTimestampEpochMs: Long? = null,
         limit: Int? = null,
         descending: Boolean = false,
         pendingOnly: Boolean = false,
@@ -52,6 +53,7 @@ internal class TelephonyThreadMmsBatcher(
                 threadId = threadId,
                 beforeTimestampEpochMs = beforeTimestampEpochMs,
                 beforeCursor = beforeCursor,
+                minTimestampEpochMs = minTimestampEpochMs,
                 pendingOnly = pendingOnly,
                 excludeDrafts = excludeDrafts,
             )
@@ -80,6 +82,7 @@ internal class TelephonyThreadMmsBatcher(
                                 threadIdFilter = threadId,
                                 beforeTimestampEpochMs = beforeTimestampEpochMs,
                                 beforeCursor = beforeCursor,
+                                minTimestampEpochMs = minTimestampEpochMs,
                                 pendingOnly = pendingOnly,
                             ) ?: continue
                         if (excludeDrafts && header.msgBox == Telephony.Mms.MESSAGE_BOX_DRAFTS) continue

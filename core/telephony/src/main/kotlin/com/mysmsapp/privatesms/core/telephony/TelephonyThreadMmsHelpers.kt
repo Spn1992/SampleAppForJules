@@ -47,7 +47,13 @@ internal fun appendMmsKeysetClause(
     args: MutableList<String>,
     beforeTimestampEpochMs: Long?,
     beforeCursor: ThreadMessageCursor?,
+    minTimestampEpochMs: Long? = null,
 ) {
+    if (minTimestampEpochMs != null) {
+        val minSeconds = EpochMillis(minTimestampEpochMs.coerceAtLeast(0L)).toMmsProviderSeconds()
+        clauses += "${Telephony.Mms.DATE} >= ?"
+        args += minSeconds.toString()
+    }
     if (beforeCursor != null) {
         val cursorSeconds = EpochMillis(beforeCursor.timestampEpochMs).toMmsProviderSeconds()
         if (beforeCursor.timestampEpochMs % MILLIS_PER_SECOND != 0L) {
@@ -69,11 +75,13 @@ internal fun appendMmsKeysetClause(
     }
 }
 
+@Suppress("LongParameterList")
 internal fun readMmsHeaderRow(
     cursor: Cursor,
     threadIdFilter: Long,
     beforeTimestampEpochMs: Long?,
     beforeCursor: ThreadMessageCursor? = null,
+    minTimestampEpochMs: Long? = null,
     pendingOnly: Boolean,
 ): RawThreadMmsHeader? {
     val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
@@ -82,13 +90,9 @@ internal fun readMmsHeaderRow(
 
     val timestamps = cursor.readMmsTimestamps()
     val effectiveDate = if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
-    val outsideKeyset =
-        when {
-            beforeCursor != null -> !beforeCursor.isStrictlyAfter(effectiveDate, mmsId, isMms = true)
-            beforeTimestampEpochMs != null -> effectiveDate >= beforeTimestampEpochMs
-            else -> false
-        }
-    if (outsideKeyset) return null
+    if (isMmsHeaderOutsideBounds(effectiveDate, mmsId, beforeTimestampEpochMs, beforeCursor, minTimestampEpochMs)) {
+        return null
+    }
 
     val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
     val mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
