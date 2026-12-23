@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
@@ -276,7 +277,8 @@ private fun StarredMessageAvatar(
             Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(color = avatarBg, shape = CircleShape),
+                .background(color = avatarBg, shape = CircleShape)
+                .decorativeSemantics(),
         contentAlignment = Alignment.Center,
     ) {
         val photo = contactPhotoBitmap
