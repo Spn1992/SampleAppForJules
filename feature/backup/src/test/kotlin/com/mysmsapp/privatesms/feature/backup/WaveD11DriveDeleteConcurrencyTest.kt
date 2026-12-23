@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveDeleteAllOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveDeleteOutcome
@@ -57,9 +58,13 @@ class WaveD11DriveDeleteConcurrencyTest {
             parallelism = 1,
         )
 
+    private val testBlobKeyBase64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
     private fun buildEncryptedArchiveWithBlobRef(
         passphrase: CharArray,
         blobShaHex: String,
+        originBackupId: String = UUID.randomUUID().toString(),
+        keyBase64: String = testBlobKeyBase64,
     ): ByteArray {
         val archiveFile = File(tempFolder.root, "arc-${UUID.randomUUID()}.psmsbak")
         val store =
@@ -90,10 +95,10 @@ class WaveD11DriveDeleteConcurrencyTest {
                 NdjsonArchiveRecord.BlobRef(
                     SidecarBlobReference(
                         sha256Hex = blobShaHex,
-                        keyBase64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                        keyBase64 = keyBase64,
                         plaintextSizeBytes = 128L,
                         contentType = "image/jpeg",
-                        originBackupId = UUID.randomUUID().toString(),
+                        originBackupId = originBackupId,
                     ),
                 ),
             )
@@ -102,16 +107,27 @@ class WaveD11DriveDeleteConcurrencyTest {
         return archiveFile.readBytes()
     }
 
+    private fun expectedReferencedBlobIds(
+        shas: List<String>,
+        originBackupIds: List<String>,
+    ): Set<String> =
+        shas.toSet() +
+            shas.indices.map { idx ->
+                SidecarBlobCipher.blobStorageId(shas[idx], originBackupIds[idx], testBlobKeyBase64)
+            }
+
     @Test
     fun deleteSingleArchive_verifiesRemainingArchivesInParallelWithBoundedConcurrency() =
         runBlocking {
             val passphrase = "drive-parallel-verify!".toCharArray()
             val shas = (1..4).map { i -> i.toString().repeat(64) }
+            val originBackupIds = shas.map { UUID.randomUUID().toString() }
             val archiveBytesById =
                 shas
                     .mapIndexed { idx, sha ->
-                        "rem-${idx + 1}" to buildEncryptedArchiveWithBlobRef(passphrase, sha)
+                        "rem-${idx + 1}" to buildEncryptedArchiveWithBlobRef(passphrase, sha, originBackupIds[idx])
                     }.toMap()
+            val expectedReferencedBlobIds = expectedReferencedBlobIds(shas, originBackupIds)
             val remainingArchives =
                 archiveBytesById.keys.map { id ->
                     DriveRemoteArchive(
@@ -159,7 +175,7 @@ class WaveD11DriveDeleteConcurrencyTest {
             val success = result as DriveSingleDeleteResult.Success
             assertEquals(3, success.prunedBlobCount)
             assertNull(success.skippedBlobPruningReason)
-            assertEquals(shas.toSet(), prunedReferencedSet.get())
+            assertEquals(expectedReferencedBlobIds, prunedReferencedSet.get())
             assertTrue("Expected concurrent downloads (>1), peak=${peakDownloads.get()}", peakDownloads.get() > 1)
             assertTrue("Expected peak concurrency <= 2, peak=${peakDownloads.get()}", peakDownloads.get() <= 2)
         }
