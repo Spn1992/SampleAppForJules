@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import android.content.Context
+import android.Manifest
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -89,6 +90,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
@@ -108,7 +110,8 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Before
     fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         database = PrivateSmsDatabase.buildInMemoryForTest(context)
         repository = OfflinePassbookRepository(database.passbookDao())
     }

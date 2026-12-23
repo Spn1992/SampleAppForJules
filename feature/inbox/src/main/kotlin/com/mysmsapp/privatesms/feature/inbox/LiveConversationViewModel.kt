@@ -46,6 +46,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.clearSampledLocalImageCache
@@ -6888,14 +6889,24 @@ class LiveConversationViewModel(
                     sender,
                 )
             }
+        val canPostNotifications =
+            appContext?.let(NotificationPermissionGuard::canPostNotifications) ?: true
         _uiState.update {
             it.copy(
                 actionFeedbackMessage =
-                    resolveText(
-                        R.string.inbox_feedback_reminder_set_format,
-                        "Reminder set for $formatted",
-                        formatted,
-                    ),
+                    if (canPostNotifications) {
+                        resolveText(
+                            R.string.inbox_feedback_reminder_set_format,
+                            "Reminder set for $formatted",
+                            formatted,
+                        )
+                    } else {
+                        resolveText(
+                            R.string.inbox_feedback_reminder_saved_notifications_blocked_format,
+                            "Reminder saved for $formatted, but notifications are turned off. Allow notifications in Settings to receive alerts.",
+                            formatted,
+                        )
+                    },
             )
         }
         persistRemindMeEntry(
