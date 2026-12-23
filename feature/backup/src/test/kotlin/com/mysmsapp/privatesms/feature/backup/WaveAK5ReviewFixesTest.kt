@@ -433,8 +433,7 @@ class WaveAK5ReviewFixesTest {
     }
 
     @Test
-    fun scheduleDialogSave_doesNotCallRedundantWifiToggleCallback() {
-        var wifiToggleCalls = 0
+    fun scheduleDialogSave_updatesWifiOnlyViaOnUpdateSchedule() {
         var updateScheduleCalls = 0
         var savedWifiOnly: Boolean? = null
 
@@ -452,7 +451,6 @@ class WaveAK5ReviewFixesTest {
                                     chargingOnly = false,
                                 ),
                         ),
-                    onToggleWifiOnlyForDriveMirror = { wifiToggleCalls++ },
                     onUpdateSchedule = { _, wifiOnly ->
                         updateScheduleCalls++
                         savedWifiOnly = wifiOnly
@@ -466,7 +464,6 @@ class WaveAK5ReviewFixesTest {
         composeRule.onNodeWithTag("schedule_save_btn").performClick()
         composeRule.waitForIdle()
 
-        assertEquals("Redundant onToggleWifiOnlyForDriveMirror must not be called", 0, wifiToggleCalls)
         assertEquals(1, updateScheduleCalls)
         assertEquals(false, savedWifiOnly)
     }

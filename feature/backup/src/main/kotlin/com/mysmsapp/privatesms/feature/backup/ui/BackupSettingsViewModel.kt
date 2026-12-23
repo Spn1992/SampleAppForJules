@@ -618,22 +618,6 @@ class BackupSettingsViewModel
             }
         }
 
-        fun onToggleWifiOnlyForDriveMirror(wifiOnly: Boolean) {
-            _uiState.update {
-                it.copy(scheduleConfig = it.scheduleConfig.copy(wifiOnlyForDriveMirror = wifiOnly))
-            }
-            viewModelScope.launch {
-                scheduleMutationMutex.withLock {
-                    withContext(effectiveIoDispatcher) {
-                        val updated = configRepository.getScheduleConfig().copy(wifiOnlyForDriveMirror = wifiOnly)
-                        configRepository.updateScheduleConfig(updated)
-                        onScheduleUpdated(updated)
-                    }
-                }
-                refreshStateSuspend()
-            }
-        }
-
         fun onToggleChargingOnly(chargingOnly: Boolean) {
             _uiState.update {
                 it.copy(scheduleConfig = it.scheduleConfig.copy(chargingOnly = chargingOnly))

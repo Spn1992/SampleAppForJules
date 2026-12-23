@@ -56,7 +56,7 @@ All new backups stream structured metadata into a `PSMSBK01` `.psmsbak` archive 
    - New parts are encrypted as `blobs/<sha256>.psmsblob` exclusively with Tink `AES256_GCM_HKDF_1MB` using a fresh random per-blob 256-bit key stored **only** inside the encrypted `PSMSBK01` NDJSON `blob` reference table, with `PSMSBLOB01:<sha256>:<originBackupId>` bound as Associated Data.
    - Repeated daily backups with unchanged MMS media reuse existing `(key, originBackupId)` references from retained `PSMSBK01` manifests and skip re-encrypting and re-uploading unchanged blobs.
 4. **Post-Backup Verification & Mark-and-Sweep GC Rotation (`keepLastN`)**:
-   - `StreamingBackupEngine.createAndVerifyBackup` immediately re-reads the written `.psmsbak` archive through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality before rotating older snapshots beyond `keepLastN` (default `10`).
+   - `StreamingBackupEngine.createAndVerifyBackup` immediately re-reads the written `.psmsbak` archive through `newDecryptingStream` and verifies constant-time `SHA-256` and byte-count equality, while `SafBackupStorage` and `OkHttpGoogleDriveSyncClient` handle `keepLastN` snapshot rotation (default `10`).
    - After rotating stale `.psmsbak` files, `SafBackupStorage` runs mark-and-sweep garbage collection: it authenticates **every** retained `.psmsbak` manifest to collect all referenced `sha256` digests and deletes only unreferenced `blobs/<sha256>.psmsblob` files. If any retained manifest cannot be verified, pruning aborts safely with zero blobs deleted.
 
 ### 2.2 Legacy `PSMSBAK1` Read-Only Restore Compatibility (`PsmsbakArchiveCodec`)

@@ -35,8 +35,6 @@ data class CompletedBackupSummary(
     val slot1KdfAlgorithm: Slot1KdfAlgorithm,
     val slot1BackendUsed: DerivedSlot1Kek.Backend,
     val storageKind: BackupStorageKind,
-    val snapshotFileName: String? = null,
-    val prunedSnapshotCount: Int = 0,
 )
 
 data class BackupVerificationResult(
@@ -198,7 +196,6 @@ class StreamingBackupEngine(
         backupId: UUID = UUID.randomUUID(),
         createdAtEpochMillis: Long = System.currentTimeMillis(),
         kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
-        keepLastN: Int = DEFAULT_KEEP_LAST_N,
         onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
     ): CompletedBackupSummary =
         createAndVerifyBackup(
@@ -209,7 +206,6 @@ class StreamingBackupEngine(
             backupId = backupId,
             createdAtEpochMillis = createdAtEpochMillis,
             kdfFallbackPolicy = kdfFallbackPolicy,
-            keepLastN = keepLastN,
             onPlaintextBytesEncrypted = onPlaintextBytesEncrypted,
         ) { plaintextSink ->
             val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
@@ -230,7 +226,6 @@ class StreamingBackupEngine(
      * into [destinationStore] without buffering the archive in RAM, then performs mandatory
      * post-backup decrypt + SHA-256 checksum verification.
      */
-    @Suppress("UnusedParameter")
     @Throws(IOException::class, GeneralSecurityException::class)
     fun createAndVerifyBackup(
         destinationStore: BackupArtifactStore,
@@ -240,7 +235,6 @@ class StreamingBackupEngine(
         backupId: UUID = UUID.randomUUID(),
         createdAtEpochMillis: Long = System.currentTimeMillis(),
         kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
-        keepLastN: Int = DEFAULT_KEEP_LAST_N,
         onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
         writePlaintext: (OutputStream) -> Unit,
     ): CompletedBackupSummary =
@@ -260,7 +254,7 @@ class StreamingBackupEngine(
      * Suspending counterpart to [createAndVerifyBackup] allowing callers to stream plaintext
      * records from suspending/Flow data sources without nested `runBlocking` bridges.
      */
-    @Suppress("UnusedParameter", "LongParameterList")
+    @Suppress("LongParameterList")
     @Throws(IOException::class, GeneralSecurityException::class)
     suspend fun createAndVerifyBackupSuspend(
         destinationStore: BackupArtifactStore,
@@ -270,7 +264,6 @@ class StreamingBackupEngine(
         backupId: UUID = UUID.randomUUID(),
         createdAtEpochMillis: Long = System.currentTimeMillis(),
         kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
-        keepLastN: Int = DEFAULT_KEEP_LAST_N,
         onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
         writePlaintext: suspend (OutputStream) -> Unit,
     ): CompletedBackupSummary =
@@ -1095,7 +1088,6 @@ class StreamingBackupEngine(
 
     companion object {
         const val STREAM_BUFFER_SIZE_BYTES = 1_048_576 // 1 MiB matching AES256_GCM_HKDF_1MB
-        const val DEFAULT_KEEP_LAST_N = 3
         const val CIPHERTEXT_CACHE_PREFIX = "ciphertext-cache-"
         const val TMP_SUFFIX = ".tmp"
         private const val SHA256_ALGORITHM = "SHA-256"

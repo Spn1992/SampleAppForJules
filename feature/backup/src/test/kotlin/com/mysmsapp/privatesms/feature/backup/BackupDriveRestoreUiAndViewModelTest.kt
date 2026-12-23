@@ -154,7 +154,6 @@ class BackupDriveRestoreUiAndViewModelTest {
                     onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
                     onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
                     onUpdateSchedule = viewModel::onUpdateSchedule,
-                    onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
                 )
             }
         }
@@ -210,7 +209,6 @@ class BackupDriveRestoreUiAndViewModelTest {
                     onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
                     onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
                     onUpdateSchedule = viewModel::onUpdateSchedule,
-                    onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
                 )
             }
         }
