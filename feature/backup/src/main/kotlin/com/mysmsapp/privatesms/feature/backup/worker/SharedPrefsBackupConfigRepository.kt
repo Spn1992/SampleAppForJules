@@ -276,7 +276,7 @@ class SharedPrefsBackupConfigRepository(
 
     override fun isUnmeteredWifiConnected(): Boolean {
         val cm =
-            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            context.getSystemService(ConnectivityManager::class.java)
                 ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
@@ -286,7 +286,7 @@ class SharedPrefsBackupConfigRepository(
 
     override fun isNetworkAvailable(): Boolean {
         val cm =
-            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            context.getSystemService(ConnectivityManager::class.java)
                 ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
