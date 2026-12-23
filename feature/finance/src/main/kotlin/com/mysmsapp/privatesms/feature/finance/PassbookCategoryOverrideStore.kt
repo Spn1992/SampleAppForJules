@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
 import dagger.Module
@@ -9,19 +8,11 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Singleton
 
@@ -129,91 +120,44 @@ class RoomPassbookCategoryOverrideStore(
     private val legacyPrefsName: String = LEGACY_PREFS_NAME,
 ) : PassbookCategoryOverrideStore {
     private val appContext: Context = context.applicationContext
-    private val lock = Any()
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val persistMutex = Mutex()
     private val migrationCompleted = AtomicBoolean(false)
-    private var lastPersistJob: Job? = null
-    private var pendingWriteCount: Int = 0
-    private var writeGeneration: Long = 0L
-    private var erasureGeneration: Long = 0L
-    private var hasDeferredSnapshot: Boolean = false
 
     private val _keyOverrides = MutableStateFlow<Map<String, PassbookCategoryKey>>(emptyMap())
     override val keyOverrides: StateFlow<Map<String, PassbookCategoryKey>> = _keyOverrides.asStateFlow()
     private val _overrides = MutableStateFlow<Map<String, PassbookExpenseCategory>>(emptyMap())
     override val overrides: StateFlow<Map<String, PassbookExpenseCategory>> = _overrides.asStateFlow()
 
-    private val erasureListener: () -> Unit = {
-        synchronized(lock) {
-            erasureGeneration++
-            writeGeneration++
-            hasDeferredSnapshot = false
-            _keyOverrides.value = emptyMap()
-            _overrides.value = emptyMap()
-        }
-    }
+    private val coordinator =
+        PassbookRoomStoreCoordinator(
+            ioDispatcher = ioDispatcher,
+            onEraseLocked = {
+                _keyOverrides.value = emptyMap()
+                _overrides.value = emptyMap()
+            },
+        )
 
     init {
-        DatabaseDataErasureNotifier.registerListener(erasureListener)
         val migrationJob =
-            scope.launch {
-                persistMutex.withLock {
-                    migrateLegacySharedPreferencesLocked()
-                }
+            coordinator.enqueueStartupTask {
+                migrateLegacySharedPreferencesLocked()
             }
-        synchronized(lock) {
-            lastPersistJob = migrationJob
-        }
-        scope.launch {
-            migrationJob.join()
-            dao.observeAll().collect { entities ->
-                val observedGeneration =
-                    synchronized(lock) {
-                        if (pendingWriteCount > 0) {
-                            hasDeferredSnapshot = true
-                            return@collect
-                        }
-                        writeGeneration
-                    }
-                if (observedGeneration == 0L) {
-                    val mappedKeys = entities.toCategoryKeyMap()
-                    val mappedBuiltIns = extractBuiltInOverrides(mappedKeys)
-                    synchronized(lock) {
-                        if (pendingWriteCount == 0 && writeGeneration == 0L) {
-                            _keyOverrides.value = mappedKeys
-                            _overrides.value = mappedBuiltIns
-                        }
-                    }
-                } else {
-                    val freshEntities =
-                        try {
-                            persistMutex.withLock { dao.getAllSnapshot() }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            return@collect
-                        }
-                    val mappedKeys = freshEntities.toCategoryKeyMap()
-                    val mappedBuiltIns = extractBuiltInOverrides(mappedKeys)
-                    synchronized(lock) {
-                        if (pendingWriteCount == 0 && writeGeneration == observedGeneration) {
-                            _keyOverrides.value = mappedKeys
-                            _overrides.value = mappedBuiltIns
-                        }
-                    }
-                }
-            }
-        }
+        coordinator.observeStream(
+            flow = dao.observeAll(),
+            fetchSnapshot = { dao.getAllSnapshot() },
+            map = { entities ->
+                val mappedKeys = entities.toCategoryKeyMap()
+                mappedKeys to extractBuiltInOverrides(mappedKeys)
+            },
+            applyLocked = { (mappedKeys, mappedBuiltIns) ->
+                _keyOverrides.value = mappedKeys
+                _overrides.value = mappedBuiltIns
+            },
+            waitForJob = migrationJob,
+        )
     }
 
     internal suspend fun awaitPendingWrites() {
-        while (true) {
-            val job = synchronized(lock) { lastPersistJob } ?: return
-            job.join()
-            val currentJob = synchronized(lock) { lastPersistJob }
-            if (currentJob === job) return
-        }
+        coordinator.awaitPendingWrites()
     }
 
     override fun setCategoryKeyOverride(
@@ -227,7 +171,7 @@ class RoomPassbookCategoryOverrideStore(
     override fun applyCategoryKeyOverrides(updates: Map<String, PassbookCategoryKey?>) {
         val sanitized = updates.filterKeys { it.isNotBlank() }
         if (sanitized.isEmpty()) return
-        synchronized(lock) {
+        coordinator.withLock {
             val nextKeys = LinkedHashMap(_keyOverrides.value)
             val now = clockMillis()
             val toUpsert = ArrayList<PassbookCategoryOverrideEntity>()
@@ -249,8 +193,7 @@ class RoomPassbookCategoryOverrideStore(
             }
             _keyOverrides.value = nextKeys
             _overrides.value = extractBuiltInOverrides(nextKeys)
-            writeGeneration++
-            enqueuePersistLocked {
+            coordinator.enqueuePersistLocked {
                 if (toUpsert.isNotEmpty()) {
                     dao.upsertAll(toUpsert)
                 }
@@ -262,14 +205,13 @@ class RoomPassbookCategoryOverrideStore(
     }
 
     override fun clearCategoryKeyOverridesForCategory(categoryKey: PassbookCategoryKey) {
-        synchronized(lock) {
+        coordinator.withLock {
             val nextKeys = _keyOverrides.value.filterValues { it != categoryKey }
             if (nextKeys.size != _keyOverrides.value.size) {
                 _keyOverrides.value = nextKeys
                 _overrides.value = extractBuiltInOverrides(nextKeys)
             }
-            writeGeneration++
-            enqueuePersistLocked {
+            coordinator.enqueuePersistLocked {
                 dao.deleteByCategoryName(categoryKey.rawKey)
             }
         }
@@ -280,10 +222,8 @@ class RoomPassbookCategoryOverrideStore(
      * followed by deletion of the legacy SharedPreferences file. Safe to call directly in tests.
      */
     suspend fun migrateLegacySharedPreferencesIfNeeded() {
-        withContext(ioDispatcher) {
-            persistMutex.withLock {
-                migrateLegacySharedPreferencesLocked()
-            }
+        coordinator.withPersistLock {
+            migrateLegacySharedPreferencesLocked()
         }
     }
 
@@ -315,59 +255,6 @@ class RoomPassbookCategoryOverrideStore(
             }
         }
         LegacyPassbookPrefsCleaner.deleteLegacySharedPreferencesFile(appContext, legacyPrefsName)
-    }
-
-    private fun enqueuePersistLocked(operation: suspend () -> Unit) {
-        pendingWriteCount++
-        val enqueuedErasureGeneration = erasureGeneration
-        val previousJob = lastPersistJob
-        lastPersistJob =
-            scope.launch {
-                previousJob?.join()
-                persistMutex.withLock {
-                    try {
-                        val isStaleAfterErasure =
-                            synchronized(lock) { erasureGeneration != enqueuedErasureGeneration }
-                        if (!isStaleAfterErasure) {
-                            operation()
-                        }
-                    } finally {
-                        refreshDeferredSnapshotLocked()
-                    }
-                }
-            }
-    }
-
-    private suspend fun refreshDeferredSnapshotLocked() {
-        val refreshGeneration =
-            synchronized(lock) {
-                pendingWriteCount = (pendingWriteCount - 1).coerceAtLeast(0)
-                if (pendingWriteCount == 0 && hasDeferredSnapshot) {
-                    hasDeferredSnapshot = false
-                    writeGeneration
-                } else {
-                    null
-                }
-            } ?: return
-
-        val freshEntities =
-            try {
-                dao.getAllSnapshot()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
-            }
-        if (freshEntities != null) {
-            val mappedKeys = freshEntities.toCategoryKeyMap()
-            val mappedBuiltIns = extractBuiltInOverrides(mappedKeys)
-            synchronized(lock) {
-                if (pendingWriteCount == 0 && writeGeneration == refreshGeneration) {
-                    _keyOverrides.value = mappedKeys
-                    _overrides.value = mappedBuiltIns
-                }
-            }
-        }
     }
 
     companion object {

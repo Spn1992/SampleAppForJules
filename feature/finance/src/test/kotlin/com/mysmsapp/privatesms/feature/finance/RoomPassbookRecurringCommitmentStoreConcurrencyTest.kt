@@ -3,22 +3,29 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentDao
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -142,10 +149,152 @@ class RoomPassbookRecurringCommitmentStoreConcurrencyTest {
                 db.close()
             }
         }
+
+    @Test
+    fun roomStore_erasureDropsQueuedPreErasureWrites() =
+        runBlocking {
+            val firstWriteStarted = CompletableDeferred<Unit>()
+            val allowFirstWriteToFinish = CompletableDeferred<Unit>()
+            val fakeDao =
+                ControlledFakeRecurringCommitmentDao(
+                    onAfterFirstUpsert = {
+                        firstWriteStarted.complete(Unit)
+                        allowFirstWriteToFinish.await()
+                    },
+                )
+            val store =
+                RoomPassbookRecurringCommitmentStore(
+                    dao = fakeDao,
+                    ioDispatcher = Dispatchers.IO,
+                    clockMillis = { 1_800_000_000_000L },
+                )
+
+            store.setLifecycleState("hdfc-emi", PassbookCommitmentLifecycleState.PAUSED)
+            firstWriteStarted.await()
+
+            // Enqueue a second write while the first is in flight, then erase all data
+            store.setLifecycleState("icici-emi", PassbookCommitmentLifecycleState.CANCELLED)
+            fakeDao.clearAll()
+            DatabaseDataErasureNotifier.notifyAllAppDataErased()
+
+            allowFirstWriteToFinish.complete(Unit)
+            store.awaitPendingWrites()
+
+            // Queued pre-erasure write for icici-emi must be dropped instead of resurrecting data
+            assertTrue(store.overrides.value.isEmpty())
+            assertNull(fakeDao.getByMerchantKey("icici-emi"))
+            assertEquals(1, fakeDao.upsertCount)
+        }
+
+    @Test
+    fun roomStore_snapshotReloadRethrowsCancellationExceptionAndIgnoresNonCancellationErrors() =
+        runBlocking {
+            val enableErrors = AtomicBoolean(false)
+            val snapshotCallCount = AtomicInteger(0)
+            val firstErrorThrown = CompletableDeferred<Unit>()
+            val observerCompletion = CompletableDeferred<Throwable?>()
+            val fakeDao =
+                ControlledFakeRecurringCommitmentDao(
+                    onGetAllSnapshot = {
+                        if (!enableErrors.get()) {
+                            emptyList()
+                        } else {
+                            when (snapshotCallCount.incrementAndGet()) {
+                                1 -> {
+                                    firstErrorThrown.complete(Unit)
+                                    error("transient db read error")
+                                }
+                                2 -> throw CancellationException("simulated snapshot cancellation")
+                                else -> emptyList()
+                            }
+                        }
+                    },
+                    onObserveCompletion = { cause -> observerCompletion.complete(cause) },
+                )
+            val store =
+                RoomPassbookRecurringCommitmentStore(
+                    dao = fakeDao,
+                    ioDispatcher = Dispatchers.IO,
+                    clockMillis = { 1_800_000_000_000L },
+                )
+
+            // Bump writeGeneration > 0 so observeAll emissions trigger getAllSnapshot() reloads
+            store.setLifecycleState("hdfc-emi", PassbookCommitmentLifecycleState.PAUSED)
+            store.awaitPendingWrites()
+
+            enableErrors.set(true)
+            // First emission hits IllegalStateException and must be ignored without killing observer
+            fakeDao.emitStaleSnapshot(emptyList())
+            withTimeout(5_000L) { firstErrorThrown.await() }
+
+            // Second emission hits CancellationException and must propagate to cancel observer
+            fakeDao.emitStaleSnapshot(emptyList())
+
+            val cause = withTimeout(5_000L) { observerCompletion.await() }
+            assertTrue("Expected CancellationException, got $cause", cause is CancellationException)
+            assertEquals(2, snapshotCallCount.get())
+        }
+
+    @Test
+    fun coordinator_deferredSnapshotRefreshRethrowsCancellationException() =
+        runBlocking {
+            val firstWriteStarted = CompletableDeferred<Unit>()
+            val allowFirstWriteToFinish = CompletableDeferred<Unit>()
+            val stream1RefreshCalled = CompletableDeferred<Unit>()
+            val secondStreamRefreshed = AtomicBoolean(false)
+            val stream1Emissions = MutableSharedFlow<Int>(replay = 0)
+            val stream2Emissions = MutableSharedFlow<Int>(replay = 0)
+            val coordinator =
+                PassbookRoomStoreCoordinator(
+                    ioDispatcher = Dispatchers.Unconfined,
+                    onEraseLocked = {},
+                )
+
+            coordinator.observeStream(
+                flow = stream1Emissions.asSharedFlow(),
+                fetchSnapshot = {
+                    stream1RefreshCalled.complete(Unit)
+                    throw CancellationException("cancelled during deferred refresh")
+                },
+                map = { it },
+                applyLocked = {},
+            )
+            coordinator.observeStream(
+                flow = stream2Emissions.asSharedFlow(),
+                fetchSnapshot = {
+                    secondStreamRefreshed.set(true)
+                    1
+                },
+                map = { it },
+                applyLocked = {},
+            )
+
+            coordinator.withLock {
+                coordinator.enqueuePersistLocked {
+                    firstWriteStarted.complete(Unit)
+                    allowFirstWriteToFinish.await()
+                }
+            }
+            firstWriteStarted.await()
+
+            // With Dispatchers.Unconfined, emit synchronously marks both streams deferred
+            stream1Emissions.emit(1)
+            stream2Emissions.emit(1)
+
+            allowFirstWriteToFinish.complete(Unit)
+            coordinator.awaitPendingWrites()
+
+            withTimeout(5_000L) { stream1RefreshCalled.await() }
+            // If CancellationException was rethrown on stream 1, stream 2's refresh was never reached
+            assertTrue(!secondStreamRefreshed.get())
+        }
 }
 
 private class ControlledFakeRecurringCommitmentDao(
     private val onBeforeFirstUpsert: suspend () -> Unit = {},
+    private val onAfterFirstUpsert: suspend () -> Unit = {},
+    private val onGetAllSnapshot: (suspend () -> List<PassbookRecurringCommitmentEntity>)? = null,
+    private val onObserveCompletion: ((Throwable?) -> Unit)? = null,
 ) : PassbookRecurringCommitmentDao {
     private val lock = Any()
     private val rows = LinkedHashMap<String, PassbookRecurringCommitmentEntity>()
@@ -162,21 +311,27 @@ private class ControlledFakeRecurringCommitmentDao(
         emissions.emit(snapshot)
     }
 
-    override fun observeAll(): Flow<List<PassbookRecurringCommitmentEntity>> = emissions.asSharedFlow()
+    override fun observeAll(): Flow<List<PassbookRecurringCommitmentEntity>> =
+        if (onObserveCompletion != null) {
+            emissions.asSharedFlow().onCompletion { cause -> onObserveCompletion.invoke(cause) }
+        } else {
+            emissions.asSharedFlow()
+        }
 
-    override suspend fun getAllSnapshot(): List<PassbookRecurringCommitmentEntity> = synchronized(lock) { rows.values.toList() }
+    override suspend fun getAllSnapshot(): List<PassbookRecurringCommitmentEntity> =
+        onGetAllSnapshot?.invoke() ?: synchronized(lock) { rows.values.toList() }
 
     override suspend fun getByMerchantKey(merchantKey: String): PassbookRecurringCommitmentEntity? =
         synchronized(lock) { rows[merchantKey] }
 
     override suspend fun upsert(entity: PassbookRecurringCommitmentEntity) {
-        val shouldPause =
+        val isFirstUpsert =
             synchronized(lock) {
-                val pause = !firstUpsertHandled
+                val first = !firstUpsertHandled
                 firstUpsertHandled = true
-                pause
+                first
             }
-        if (shouldPause) {
+        if (isFirstUpsert) {
             onBeforeFirstUpsert()
         }
         val snapshot =
@@ -186,6 +341,9 @@ private class ControlledFakeRecurringCommitmentDao(
                 rows.values.toList()
             }
         emissions.emit(snapshot)
+        if (isFirstUpsert) {
+            onAfterFirstUpsert()
+        }
     }
 
     override suspend fun deleteByMerchantKey(merchantKey: String) {
