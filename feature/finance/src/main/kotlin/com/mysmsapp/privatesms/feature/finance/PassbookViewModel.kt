@@ -1365,6 +1365,14 @@ data class PassbookUiState(
         }
     }
 
+    val liquidPositionSummary: PassbookLiquidPositionSummary by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        computeLiquidPositionSummary(
+            accounts = summary.accounts,
+            hiddenAccountIds = hiddenAccountIds,
+            cardBillDueByAccountId = cardBillDueByAccountId,
+        )
+    }
+
     val selectedYearMonth: YearMonth?
         get() = derivedCache.monthMetadata(summary, persistedAvailableYearMonths, financialMonthStartDay).selectedYearMonth
 
@@ -3255,6 +3263,7 @@ class PassbookViewModel(
                         userOverrides = current.userOverrides,
                         referenceTimeEpochMillis = epochMillis,
                         monthLabelOverride = monthLabelOverride,
+                        persistedAccounts = current.summary.accounts,
                     )
                 baseSummaryFlow.value =
                     BaseLedgerState(
@@ -3280,6 +3289,12 @@ class PassbookViewModel(
                 monthLabelOverride = monthLabelOverride,
             )
         val overrides = _uiState.value.userOverrides
+        val persistedAccounts =
+            repository?.let { repo ->
+                withContext(ioDispatcher) {
+                    repo.getAccountsSnapshot()
+                }
+            } ?: _uiState.value.summary.accounts
         val summary =
             withContext(defaultDispatcher) {
                 engine.processCorpus(
@@ -3287,6 +3302,7 @@ class PassbookViewModel(
                     userOverrides = overrides,
                     referenceTimeEpochMillis = referenceTimeMillis,
                     monthLabelOverride = monthLabelOverride,
+                    persistedAccounts = persistedAccounts,
                 )
             }
         repository?.let { repo ->
@@ -3739,6 +3755,7 @@ private suspend fun computeOverriddenSummary(
                     userOverrides = nextOverrides,
                     referenceTimeEpochMillis = now,
                     monthLabelOverride = monthLabelOverride,
+                    persistedAccounts = current.summary.accounts,
                 ),
             previousSnapshot = null,
         )

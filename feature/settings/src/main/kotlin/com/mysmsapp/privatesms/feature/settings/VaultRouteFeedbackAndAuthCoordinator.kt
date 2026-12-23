@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.res.stringResource
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.TrashLeadItemProjection
@@ -18,6 +19,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -88,6 +90,7 @@ internal data class VaultRouteBanner(
 internal class VaultRouteFeedbackCoordinator(
     internal val scope: CoroutineScope,
     val snackbarHostState: SnackbarHostState = SnackbarHostState(),
+    private val accessibilityManager: AccessibilityManager? = null,
 ) {
     var statusBanner by mutableStateOf<VaultRouteBanner?>(null)
         private set
@@ -115,15 +118,23 @@ internal class VaultRouteFeedbackCoordinator(
     ) {
         scope.launch(Dispatchers.Main.immediate) {
             snackbarHostState.currentSnackbarData?.dismiss()
-            val result =
+            if (onRetry != null) {
+                val result =
+                    showAccessibleActionSnackbar(
+                        snackbarHostState = snackbarHostState,
+                        accessibilityManager = accessibilityManager,
+                        message = message,
+                        actionLabel = retryLabel,
+                    )
+                if (result == SnackbarResult.ActionPerformed) {
+                    onRetry.invoke()
+                }
+            } else {
                 snackbarHostState.showSnackbar(
                     message = message,
-                    actionLabel = if (onRetry != null) retryLabel else null,
                     withDismissAction = true,
-                    duration = if (onRetry != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                    duration = SnackbarDuration.Short,
                 )
-            if (result == SnackbarResult.ActionPerformed) {
-                onRetry?.invoke()
             }
         }
     }

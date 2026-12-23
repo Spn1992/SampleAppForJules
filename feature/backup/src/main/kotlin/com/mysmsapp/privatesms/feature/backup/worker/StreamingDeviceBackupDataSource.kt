@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.ReminderRecord
@@ -62,6 +63,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupR
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsPartBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PinnedMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ReminderLifecycleMetadata
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
@@ -339,6 +341,48 @@ internal class StreamingDeviceBackupDataSource(
                 )
             }
         }
+
+    override fun pinnedMessages(): Flow<PinnedMessageBackupRecord> =
+        flow {
+            val entities = database.pinnedMessageDao().getAllPinnedMessages()
+            if (entities.isEmpty()) return@flow
+            val vaultTrashDao = database.vaultTrashDao()
+            val addressByThreadId = getOrLoadNormalizedAddressByThreadId()
+            for (entity in entities) {
+                currentCoroutineContext().ensureActive()
+                if (!isPinnedMessageActiveForBackup(vaultTrashDao, entity.messageId)) {
+                    continue
+                }
+                emit(
+                    PinnedMessageBackupRecord(
+                        threadId = entity.threadId,
+                        messageId = entity.messageId,
+                        previewText = entity.previewText,
+                        messageTimestampEpochMillis = entity.messageTimestampEpochMillis,
+                        pinnedAtEpochMillis = entity.pinnedAtEpochMillis,
+                        normalizedAddressKey = addressByThreadId[entity.threadId],
+                    ),
+                )
+            }
+        }
+
+    private suspend fun isPinnedMessageActiveForBackup(
+        vaultTrashDao: com.mysmsapp.privatesms.core.database.VaultTrashDao,
+        messageId: String,
+    ): Boolean {
+        val parsed = CanonicalMessageIdCodec.parse(messageId) ?: return false
+        val protocol =
+            when (parsed.protocol) {
+                CanonicalMessageIdCodec.PROTOCOL_SMS -> MessageProtocol.SMS
+                CanonicalMessageIdCodec.PROTOCOL_MMS -> MessageProtocol.MMS
+                else -> return false
+            }
+        if (vaultTrashDao.findTombstoneByProviderId(protocol, parsed.providerId) != null) {
+            return false
+        }
+        val meta = vaultTrashDao.findByProviderMessage(protocol, parsed.providerId)
+        return meta == null || meta.storageState == MessageStorageState.PROVIDER_BACKED
+    }
 
     override fun singleMessageOverrides(): Flow<SingleMessageOverrideBackupRecord> =
         flow {

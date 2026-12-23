@@ -7,16 +7,19 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 class DeterministicSmartCardExtractorTest {
     private val extractor = DeterministicSmartCardExtractor()
+    private val istZone = ZoneId.of("Asia/Kolkata")
     private val anchorMillis: Long =
         LocalDate
             .of(2026, 12, 10)
             .atTime(10, 0)
-            .atZone(ZoneId.of("Asia/Kolkata"))
+            .atZone(istZone)
             .toInstant()
             .toEpochMilli()
 
@@ -31,6 +34,7 @@ class DeterministicSmartCardExtractorTest {
                         "IRCTC: PNR 8421904412 Train No 12009 Shatabdi Express from Mumbai to Ahmedabad " +
                             "DOJ 16-Dec-2026 06:20 Coach C4 Seat 21 Confirmed.",
                     timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
                 ),
             )
 
@@ -89,6 +93,7 @@ class DeterministicSmartCardExtractorTest {
                     sender = "AD-BESCOM-G",
                     body = "BESCOM Electricity Bill for CA 123456789 of Rs. 1,840.00 is due by 15-Dec-2026.",
                     timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
                 ),
             )
         assertNotNull(bescom)
@@ -305,6 +310,7 @@ class DeterministicSmartCardExtractorTest {
                     body = body,
                     timestampEpochMillis = anchorMillis,
                     parsedHeader = null,
+                    zoneId = istZone,
                 ),
             )
         val fromParsedHeader =
@@ -315,6 +321,7 @@ class DeterministicSmartCardExtractorTest {
                     body = body,
                     timestampEpochMillis = anchorMillis,
                     parsedHeader = preParsed,
+                    zoneId = istZone,
                 ),
             )
         assertNotNull(fromNullFallback)
@@ -329,8 +336,209 @@ class DeterministicSmartCardExtractorTest {
                     body = body,
                     timestampEpochMillis = anchorMillis,
                     parsedHeader = TraiHeaderParser.parse("AD-IRCTCi-P"),
+                    zoneId = istZone,
                 ),
             )
         assertNull(skippedByParsedHeader)
+    }
+
+    @Test
+    fun `schedules bill events and 9 AM alerts in supplied device ZoneId`() {
+        val zones = listOf(ZoneId.of("America/Los_Angeles"), ZoneId.of("Pacific/Auckland"), ZoneOffset.UTC, istZone)
+
+        for (zone in zones) {
+            val localAnchor =
+                LocalDate
+                    .of(2026, 12, 10)
+                    .atTime(8, 0)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            val bill =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:bill-${zone.id}",
+                        sender = "AD-BESCOM-G",
+                        body = "BESCOM Electricity Bill for CA 123456789 of Rs. 1,840.00 is due by 15-Dec-2026.",
+                        timestampEpochMillis = localAnchor,
+                        zoneId = zone,
+                    ),
+                )
+            assertNotNull(bill)
+            val expectedBillEvent =
+                LocalDate
+                    .of(2026, 12, 15)
+                    .atTime(9, 0)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            val expectedThreeDaysBefore =
+                LocalDate
+                    .of(2026, 12, 12)
+                    .atTime(9, 0)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            assertEquals(expectedBillEvent, bill!!.eventEpochMillis)
+            assertEquals(listOf(expectedThreeDaysBefore, expectedBillEvent), bill.alertTriggerEpochMillis)
+        }
+    }
+
+    @Test
+    fun `schedules appointment and package delivery fallback events in supplied device ZoneId`() {
+        val zones = listOf(ZoneId.of("America/Los_Angeles"), ZoneId.of("Pacific/Auckland"), ZoneOffset.UTC, istZone)
+
+        for (zone in zones) {
+            val localAnchor =
+                LocalDate
+                    .of(2026, 12, 10)
+                    .atTime(8, 0)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            val appointment =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:appt-${zone.id}",
+                        sender = "AX-APOLLO-S",
+                        body = "Apollo Clinic appointment confirmed for 15-Dec-2026 at 03:00 PM. Booking ID AP12345.",
+                        timestampEpochMillis = localAnchor,
+                        zoneId = zone,
+                    ),
+                )
+            assertNotNull(appointment)
+            val expectedApptEvent =
+                LocalDate
+                    .of(2026, 12, 15)
+                    .atTime(15, 0)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            assertEquals(expectedApptEvent, appointment!!.eventEpochMillis)
+            assertEquals(listOf(expectedApptEvent - 7_200_000L), appointment.alertTriggerEpochMillis)
+
+            val delivery =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:deliv-${zone.id}",
+                        sender = "VM-AMAZON-S",
+                        body = "Amazon: Your package is out for delivery. Tracking AWB99887766.",
+                        timestampEpochMillis = localAnchor,
+                        zoneId = zone,
+                    ),
+                )
+            assertNotNull(delivery)
+            val expectedDeliveryFallback =
+                LocalDate
+                    .of(2026, 12, 10)
+                    .atTime(10, 0)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            assertEquals(expectedDeliveryFallback, delivery!!.eventEpochMillis)
+        }
+    }
+
+    @Test
+    fun `resolves explicit IST token in flight SMS while keeping 9 AM alert in user device ZoneId`() {
+        val londonZone = ZoneId.of("Europe/London")
+        val anchorLondon =
+            LocalDate
+                .of(2026, 12, 10)
+                .atTime(9, 0)
+                .atZone(londonZone)
+                .toInstant()
+                .toEpochMilli()
+
+        val flightIst =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:flt-ist",
+                    sender = "VM-INDIGO-S",
+                    body =
+                        "Your IndiGo flight 6E-204 BLR to DEL on 18 Dec 2026 at 18:30 IST is confirmed. PNR AB12CD.",
+                    timestampEpochMillis = anchorLondon,
+                    zoneId = londonZone,
+                ),
+            )
+        assertNotNull(flightIst)
+        val expectedIstDeparture =
+            LocalDate
+                .of(2026, 12, 18)
+                .atTime(18, 30)
+                .atZone(istZone)
+                .toInstant()
+                .toEpochMilli()
+        assertEquals(expectedIstDeparture, flightIst!!.eventEpochMillis)
+
+        // 18 Dec 18:30 IST is 18 Dec 13:00 Europe/London -> day-before 9:00 AM alert is 17 Dec 09:00 Europe/London.
+        val expectedLondonMorningAlert =
+            LocalDate
+                .of(2026, 12, 17)
+                .atTime(9, 0)
+                .atZone(londonZone)
+                .toInstant()
+                .toEpochMilli()
+        assertEquals(
+            listOf(expectedLondonMorningAlert, expectedIstDeparture - 10_800_000L),
+            flightIst.alertTriggerEpochMillis,
+        )
+    }
+
+    @Test
+    fun `resolves numeric offset and UTC tokens in flight SMS regardless of device ZoneId`() {
+        val losAngelesZone = ZoneId.of("America/Los_Angeles")
+        val anchorLa =
+            LocalDate
+                .of(2026, 12, 10)
+                .atTime(9, 0)
+                .atZone(losAngelesZone)
+                .toInstant()
+                .toEpochMilli()
+
+        val flightOffset =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:flt-offset",
+                    sender = "VM-INDIGO-S",
+                    body =
+                        "Your IndiGo flight 6E-204 BLR to DEL on 18 Dec 2026 at 18:30 +05:30 is confirmed. PNR AB12CD.",
+                    timestampEpochMillis = anchorLa,
+                    zoneId = losAngelesZone,
+                ),
+            )
+        assertNotNull(flightOffset)
+        val expectedIstDeparture =
+            LocalDate
+                .of(2026, 12, 18)
+                .atTime(18, 30)
+                .atZone(istZone)
+                .toInstant()
+                .toEpochMilli()
+        assertEquals(expectedIstDeparture, flightOffset!!.eventEpochMillis)
+        val firstAlertLa = Instant.ofEpochMilli(flightOffset.alertTriggerEpochMillis.first()).atZone(losAngelesZone)
+        assertEquals(LocalDate.of(2026, 12, 17), firstAlertLa.toLocalDate())
+        assertEquals(9, firstAlertLa.hour)
+
+        val flightUtc =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:flt-utc",
+                    sender = "AX-AIRIND-S",
+                    body = "Air India flight AI-101 DEL to LHR on 20 Dec 2026 at 14:00 UTC is confirmed. PNR XY98ZW.",
+                    timestampEpochMillis = anchorLa,
+                    zoneId = losAngelesZone,
+                ),
+            )
+        assertNotNull(flightUtc)
+        assertEquals(
+            LocalDate
+                .of(2026, 12, 20)
+                .atTime(14, 0)
+                .atZone(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli(),
+            flightUtc!!.eventEpochMillis,
+        )
     }
 }

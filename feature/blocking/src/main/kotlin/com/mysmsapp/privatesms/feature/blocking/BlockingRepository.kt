@@ -24,8 +24,10 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.custody.OfflineUrlDetector
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import dagger.Lazy
 import dagger.Module
 import dagger.Provides
@@ -150,7 +152,7 @@ class BlockingRepository internal constructor(
         get() = classificationAuditDao ?: database?.classificationAuditDao()
     private val resolvedInboxThreadSummaryDao: InboxThreadSummaryDao?
         get() = inboxThreadSummaryDao ?: database?.inboxThreadSummaryDao()
-    private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
+    private val fallbackUnknownSenderQuarantineMode = MutableStateFlow(UnknownSenderQuarantineMode.OFF)
     private val restoredOverrideVersion = MutableStateFlow(0L)
 
     @Volatile
@@ -276,26 +278,41 @@ class BlockingRepository internal constructor(
             }
         }
 
-    fun observeQuarantineUnknownSenders(): Flow<Boolean> =
+    fun observeUnknownSenderQuarantineMode(): Flow<UnknownSenderQuarantineMode> =
         appMetadataDao
             ?.observeByKey(KEY_QUARANTINE_UNKNOWN_SENDERS)
-            ?.map { entity -> entity?.metadataValue.equals("true", ignoreCase = true) }
+            ?.map { entity -> UnknownSenderQuarantineMode.fromMetadataValue(entity?.metadataValue) }
             ?.distinctUntilChanged()
-            ?: fallbackQuarantineUnknownSenders.asStateFlow()
+            ?: fallbackUnknownSenderQuarantineMode.asStateFlow()
 
-    suspend fun setQuarantineUnknownSenders(
-        enabled: Boolean,
+    suspend fun setUnknownSenderQuarantineMode(
+        mode: UnknownSenderQuarantineMode,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
         val dao = appMetadataDao
         if (dao != null) {
             dao.upsertValue(
                 key = KEY_QUARANTINE_UNKNOWN_SENDERS,
-                value = enabled.toString(),
+                value = mode.toMetadataValue(),
                 nowMillis = nowEpochMillis,
             )
         }
-        fallbackQuarantineUnknownSenders.value = enabled
+        fallbackUnknownSenderQuarantineMode.value = mode
+    }
+
+    fun observeQuarantineUnknownSenders(): Flow<Boolean> =
+        observeUnknownSenderQuarantineMode()
+            .map { mode -> mode.isEnabled }
+            .distinctUntilChanged()
+
+    suspend fun setQuarantineUnknownSenders(
+        enabled: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        setUnknownSenderQuarantineMode(
+            mode = if (enabled) UnknownSenderQuarantineMode.ALL else UnknownSenderQuarantineMode.OFF,
+            nowEpochMillis = nowEpochMillis,
+        )
     }
 
     fun observeRules(): Flow<List<BlockRuleItem>> =
@@ -325,7 +342,7 @@ class BlockingRepository internal constructor(
                         observeUnknownSenderContext(),
                         observeTrustedSenders().conflate(),
                         restoredOverrideVersion,
-                    ) { messages, rules, (quarantineUnknownSenders, outboundParticipatedSenders), trustedSenders, _ ->
+                    ) { messages, rules, (quarantineMode, outboundParticipatedSenders), trustedSenders, _ ->
                         if (trustedSenders != cachedTrustedSendersSource) {
                             cachedTrustedSendersSource = trustedSenders.toList()
                             compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
@@ -335,9 +352,9 @@ class BlockingRepository internal constructor(
                                 candidates = messages,
                                 compiledTrustedSenders = compiledTrustedSenders,
                             )
-                        val isUnknownSender =
+                        val isUnknownSenderMessage =
                             buildUnknownSenderPredicate(
-                                quarantineUnknownSenders = quarantineUnknownSenders,
+                                quarantineMode = quarantineMode,
                                 messages = messages,
                                 outboundParticipatedSenders = outboundParticipatedSenders,
                             )
@@ -346,7 +363,7 @@ class BlockingRepository internal constructor(
                                 messages = messages,
                                 rules = rules,
                                 matcher = blockRuleMatcher,
-                                isUnknownSender = isUnknownSender,
+                                isUnknownSenderMessage = isUnknownSenderMessage,
                             )
                         if (matched.isEmpty()) return@combine emptyList()
                         val restoredIds = loadRestoredOverrideMessageIds(matched.map { it.smsId })
@@ -362,11 +379,11 @@ class BlockingRepository internal constructor(
         }.flowOn(scanConfig.computeDispatcher)
     }
 
-    private fun observeUnknownSenderContext(): Flow<Pair<Boolean, List<String>>> =
-        observeQuarantineUnknownSenders()
+    private fun observeUnknownSenderContext(): Flow<Pair<UnknownSenderQuarantineMode, List<String>>> =
+        observeUnknownSenderQuarantineMode()
             .conflate()
-            .combine(observeOutboundParticipatedSenders().conflate()) { enabled, outboundSenders ->
-                enabled to outboundSenders
+            .combine(observeOutboundParticipatedSenders().conflate()) { mode, outboundSenders ->
+                mode to outboundSenders
             }
 
     private fun observeOutboundParticipatedSenders(): Flow<List<String>> =
@@ -375,13 +392,14 @@ class BlockingRepository internal constructor(
             ?: flowOf(emptyList())
 
     private fun buildUnknownSenderPredicate(
-        quarantineUnknownSenders: Boolean,
+        quarantineMode: UnknownSenderQuarantineMode,
         messages: List<QuarantineCandidateMessageProjection>,
         outboundParticipatedSenders: List<String> = emptyList(),
-    ): (String) -> Boolean {
-        if (!quarantineUnknownSenders || !contactsResolver.hasReadContactsPermission()) {
-            return { false }
+    ): (String, String) -> Boolean {
+        if (!quarantineMode.isEnabled || !contactsResolver.hasReadContactsPermission()) {
+            return { _, _ -> false }
         }
+        val requireUrl = quarantineMode == UnknownSenderQuarantineMode.LINKS_ONLY
         val normalizedOutboundSenders =
             outboundParticipatedSenders
                 .asSequence()
@@ -392,6 +410,7 @@ class BlockingRepository internal constructor(
             messages
                 .asSequence()
                 .take(scanConfig.maxMessagesToScan)
+                .filter { message -> !requireUrl || OfflineUrlDetector.containsUrl(message.previewBody) }
                 .map { it.senderAddress }
                 .filter { AndroidContactsResolver.isPhoneLookupCandidate(it) }
                 .filterNot { sender ->
@@ -400,19 +419,23 @@ class BlockingRepository internal constructor(
                 }.distinct()
                 .toList()
         if (phoneSenders.isEmpty()) {
-            return { false }
+            return { _, _ -> false }
         }
         val savedStatusBySender =
             runCatching { contactsResolver.resolveSavedContactStatus(phoneSenders) }
                 .getOrNull()
-                ?: return { false }
-        return { sender ->
-            val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
-            val hasOutboundParticipation =
-                normalized.isNotBlank() && normalized in normalizedOutboundSenders
-            !hasOutboundParticipation &&
-                AndroidContactsResolver.isPhoneLookupCandidate(sender) &&
-                savedStatusBySender[sender] == false
+                ?: return { _, _ -> false }
+        return { sender, body ->
+            if (requireUrl && !OfflineUrlDetector.containsUrl(body)) {
+                false
+            } else {
+                val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
+                val hasOutboundParticipation =
+                    normalized.isNotBlank() && normalized in normalizedOutboundSenders
+                !hasOutboundParticipation &&
+                    AndroidContactsResolver.isPhoneLookupCandidate(sender) &&
+                    savedStatusBySender[sender] == false
+            }
         }
     }
 

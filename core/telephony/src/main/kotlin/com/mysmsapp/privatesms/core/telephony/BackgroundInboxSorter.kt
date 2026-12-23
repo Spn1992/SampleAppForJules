@@ -24,7 +24,9 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
+import com.mysmsapp.privatesms.core.telephony.custody.OfflineUrlDetector
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
 import dagger.Lazy
@@ -493,7 +495,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private var cachedTriageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap()
 
     @Volatile
-    private var cachedQuarantineUnknownSenders: Boolean = false
+    private var cachedQuarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF
 
     @Volatile
     private var cachedRestoredOverrideMessageIds: Set<String> = emptySet()
@@ -568,7 +570,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return snapshotSortedThreads(
             nowMs = nowMs,
             triageByThreadKey = cachedTriageByThreadKey,
-            quarantineUnknownSenders = cachedQuarantineUnknownSenders,
+            quarantineUnknownSendersMode = cachedQuarantineUnknownSendersMode,
             restoredOverrideMessageIds = cachedRestoredOverrideMessageIds,
             trustedSenders = cachedTrustedSenders,
         )
@@ -828,10 +830,12 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 }.getOrDefault(emptyMap())
             cachedTriageByThreadKey = triageByThreadKey
 
-            val quarantineUnknownSenders =
-                runCatching { preferenceReader.isQuarantineUnknownSendersEnabledSuspend() }.getOrDefault(false)
+            val quarantineUnknownSendersMode =
+                runCatching { preferenceReader.getQuarantineUnknownSendersModeSuspend() }
+                    .getOrDefault(UnknownSenderQuarantineMode.OFF)
+            val quarantineEnabled = quarantineUnknownSendersMode.isEnabled
             val restoredOverrideMessageIds =
-                if (quarantineUnknownSenders) {
+                if (quarantineEnabled) {
                     runCatching {
                         singleMessageOverrideDaoLazy
                             .get()
@@ -843,7 +847,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     emptySet()
                 }
             val trustedSenders =
-                if (quarantineUnknownSenders) {
+                if (quarantineEnabled) {
                     runCatching {
                         trustedSenderDaoLazy
                             .get()
@@ -855,7 +859,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 } else {
                     emptySet()
                 }
-            cachedQuarantineUnknownSenders = quarantineUnknownSenders
+            cachedQuarantineUnknownSendersMode = quarantineUnknownSendersMode
             cachedRestoredOverrideMessageIds = restoredOverrideMessageIds
             cachedTrustedSenders = trustedSenders
 
@@ -865,7 +869,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 passResolvedContacts = passResolvedContacts,
                 dirtyThreadKeys = dirtyThreadKeys,
                 forceFullRebuild = hydrationState.wasFullScan || prunedCount > 0 || rulesReconciled,
-                quarantineUnknownSenders = quarantineUnknownSenders,
+                quarantineUnknownSendersMode = quarantineUnknownSendersMode,
                 restoredOverrideMessageIds = restoredOverrideMessageIds,
                 trustedSenders = trustedSenders,
             )
@@ -1660,7 +1664,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val contactCacheGeneration: Long?,
         val activeSims: List<ActiveSimSlot>,
         val triageByThreadKey: Map<String, ThreadTriageStateEntity>,
-        val quarantineUnknownSenders: Boolean = false,
+        val quarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF,
         val restoredOverrideMessageIds: Set<String> = emptySet(),
         val trustedSenders: Set<String> = emptySet(),
     )
@@ -1680,7 +1684,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         passResolvedContacts: Map<String, ContactSummary?> = emptyMap(),
         dirtyThreadKeys: Set<String>? = null,
         forceFullRebuild: Boolean = true,
-        quarantineUnknownSenders: Boolean = false,
+        quarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF,
         restoredOverrideMessageIds: Set<String> = emptySet(),
         trustedSenders: Set<String> = emptySet(),
     ): List<InboxThreadSummary> {
@@ -1688,7 +1692,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             buildCurrentSnapshotMeta(
                 nowMs = nowMs,
                 triageByThreadKey = triageByThreadKey,
-                quarantineUnknownSenders = quarantineUnknownSenders,
+                quarantineUnknownSendersMode = quarantineUnknownSendersMode,
                 restoredOverrideMessageIds = restoredOverrideMessageIds,
                 trustedSenders = trustedSenders,
             )
@@ -1704,7 +1708,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun buildCurrentSnapshotMeta(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity>,
-        quarantineUnknownSenders: Boolean,
+        quarantineUnknownSendersMode: UnknownSenderQuarantineMode,
         restoredOverrideMessageIds: Set<String>,
         trustedSenders: Set<String>,
     ): SummarySnapshotMeta {
@@ -1724,7 +1728,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             contactCacheGeneration = cacheGenerationBefore,
             activeSims = activeSims,
             triageByThreadKey = triageByThreadKey,
-            quarantineUnknownSenders = quarantineUnknownSenders,
+            quarantineUnknownSendersMode = quarantineUnknownSendersMode,
             restoredOverrideMessageIds = restoredOverrideMessageIds,
             trustedSenders = trustedSenders,
         )
@@ -1773,7 +1777,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         currentMeta: SummarySnapshotMeta,
         resolvedBySender: Map<String, ContactSummary?>,
     ): Pair<List<ThreadSnapshotInput>, Set<String>> {
-        if (!currentMeta.quarantineUnknownSenders || !currentMeta.hasContactsPermission) {
+        if (!currentMeta.quarantineUnknownSendersMode.isEnabled || !currentMeta.hasContactsPermission) {
             return inputs to emptySet()
         }
         val visible = ArrayList<ThreadSnapshotInput>(inputs.size)
@@ -1788,11 +1792,21 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return visible to quarantined
     }
 
+    @Suppress("ReturnCount")
     private fun shouldQuarantineUnknownSenderInput(
         input: ThreadSnapshotInput,
         currentMeta: SummarySnapshotMeta,
         resolvedBySender: Map<String, ContactSummary?>,
     ): Boolean {
+        if (!currentMeta.quarantineUnknownSendersMode.isEnabled) {
+            return false
+        }
+        if (
+            currentMeta.quarantineUnknownSendersMode == UnknownSenderQuarantineMode.LINKS_ONLY &&
+            !OfflineUrlDetector.containsUrl(input.snippet)
+        ) {
+            return false
+        }
         if (input.isLatestMessageOutbound == true || input.hasOutboundMessage == true) {
             return false
         }
@@ -1884,7 +1898,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         previousSortedSize: Int,
     ): Boolean {
         if (cachedSummariesByThreadKey.size != previousSortedSize) return false
-        if (previousMeta.quarantineUnknownSenders != currentMeta.quarantineUnknownSenders) return false
+        if (previousMeta.quarantineUnknownSendersMode != currentMeta.quarantineUnknownSendersMode) return false
         if (previousMeta.restoredOverrideMessageIds != currentMeta.restoredOverrideMessageIds) return false
         if (previousMeta.trustedSenders != currentMeta.trustedSenders) return false
         if (previousMeta.hasContactsPermission != currentMeta.hasContactsPermission) return false
@@ -2601,31 +2615,19 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         chunk: List<Long>,
         preferRecipientById: Map<Long, Boolean>,
         resolved: MutableMap<Long, String>,
-    ): Boolean {
-        val accumulators = BatchAddrAccumulators(chunk.size)
-        val batchReturnedRows =
-            MmsBatchQueryHelper.queryAddrBatchChunk(
-                contentResolver = context.contentResolver,
-                chunk = chunk,
-            ) { cursor, idSet ->
-                readBatchAddrRowsInto(
-                    cursor = cursor,
-                    idSet = idSet,
-                    accumulators = accumulators,
-                )
-            }
-        if (!batchReturnedRows) return false
-        for (mmsId in chunk) {
-            resolved[mmsId] =
-                selectPreferredMmsAddress(
-                    fromAddress = accumulators.fromById[mmsId],
-                    recipientAddress = accumulators.recipientsById[mmsId]?.firstOrNull(),
-                    fallbackAddress = accumulators.fallbackById[mmsId],
-                    preferRecipient = preferRecipientById[mmsId] ?: false,
-                )
+    ): Boolean =
+        MmsBatchQueryHelper.tryQueryAddrBatchChunkMapped(
+            contentResolver = context.contentResolver,
+            chunk = chunk,
+            resolved = resolved,
+        ) { mmsId, parsed ->
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = parsed.fromAddress,
+                recipientAddress = parsed.recipientAddresses.firstOrNull(),
+                fallbackAddress = parsed.fallbackAddress,
+                preferRecipient = preferRecipientById[mmsId] ?: false,
+            )
         }
-        return true
-    }
 
     private fun queryMmsPartsBatch(mmsIds: List<Long>): Map<Long, MmsPartsPreview> =
         MmsBatchQueryHelper.queryChunkedWithFallback(
@@ -3003,55 +3005,18 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         mmsId: Long,
         preferRecipient: Boolean = false,
     ): String {
-        val addrUri = MmsUris.addrUriForMessage(mmsId)
-        var fromAddress: String? = null
-        var recipientAddress: String? = null
-        var fallbackAddress: String? = null
-        val cursor =
-            runCatching {
-                context.contentResolver.query(
-                    addrUri,
-                    arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS),
-                    null,
-                    null,
-                    null,
-                )
-            }.getOrNull()
-        cursor?.use { c ->
-            while (c.moveToNext()) {
-                val addr = c.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-                if (addr.isEmpty() || addr.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) {
-                    continue
-                }
-                when (c.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)) {
-                    MMS_ADDR_TYPE_FROM -> fromAddress = fromAddress ?: addr
-                    MMS_ADDR_TYPE_TO,
-                    MMS_ADDR_TYPE_CC,
-                    MMS_ADDR_TYPE_BCC,
-                    -> recipientAddress = recipientAddress ?: addr
-                    else -> fallbackAddress = fallbackAddress ?: addr
-                }
-            }
-        }
-        return selectPreferredMmsAddress(
-            fromAddress = fromAddress,
-            recipientAddress = recipientAddress,
-            fallbackAddress = fallbackAddress,
+        val parsed =
+            MmsBatchQueryHelper.queryAddressesForMessage(
+                contentResolver = context.contentResolver,
+                mmsId = mmsId,
+            )
+        return MmsBatchQueryHelper.selectPreferredMmsAddress(
+            fromAddress = parsed.fromAddress,
+            recipientAddress = parsed.recipientAddresses.firstOrNull(),
+            fallbackAddress = parsed.fallbackAddress,
             preferRecipient = preferRecipient,
         )
     }
-
-    private fun selectPreferredMmsAddress(
-        fromAddress: String?,
-        recipientAddress: String?,
-        fallbackAddress: String?,
-        preferRecipient: Boolean,
-    ): String =
-        if (preferRecipient) {
-            recipientAddress ?: fromAddress ?: fallbackAddress.orEmpty()
-        } else {
-            fromAddress ?: recipientAddress ?: fallbackAddress.orEmpty()
-        }
 
     private data class MmsPartsPreview(
         val mediaLabel: String? = null,
@@ -3088,15 +3053,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                                 captionText = txt
                             }
                         } else if (mediaLabel == null) {
-                            mediaLabel =
-                                when {
-                                    contentType.startsWith("image/") -> "MMS photo"
-                                    contentType.startsWith("video/") -> "MMS video"
-                                    contentType.startsWith("audio/") -> "MMS audio"
-                                    contentType.contains("vcard") -> "MMS contact card"
-                                    contentType.isNotEmpty() -> "MMS attachment"
-                                    else -> null
-                                }
+                            mediaLabel = resolveMediaLabel(contentType)
                         }
                     }
                 }

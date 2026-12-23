@@ -13,8 +13,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.R
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver
+import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Instant
 import java.time.ZoneId
@@ -79,128 +82,164 @@ private fun formatAwayModeExpiryTime(expiresAtEpochMillis: Long): String {
 }
 
 @Singleton
-class AndroidAwayModeStatusNotifier
+class AndroidAwayModeStatusNotifier private constructor(
+    private val context: Context,
+    private val vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
+) : AwayModeStatusNotifier {
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
-    ) : AwayModeStatusNotifier {
-        @SuppressLint("MissingPermission")
-        override fun showOrUpdate(
-            settings: AwayModeSettings,
-            nowEpochMillis: Long,
-        ) {
-            if (!settings.isEnabled || settings.isExpiredAt(nowEpochMillis)) {
-                cancel()
-                return
+        @ApplicationContext context: Context,
+        vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
+    ) : this(
+        context = context,
+        vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
+    )
+
+    constructor(
+        context: Context,
+        vaultAuthSessionManager: VaultAuthSessionManager? = null,
+    ) : this(
+        context = context,
+        vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
+    )
+
+    private val isWholeAppLocked: Boolean
+        get() {
+            val provider = vaultAuthSessionManagerProvider ?: return false
+            return runCatching { provider.invoke() }.fold(
+                onSuccess = { manager -> manager?.isWholeAppLocked() == true },
+                onFailure = { true },
+            )
+        }
+
+    @SuppressLint("MissingPermission")
+    override fun showOrUpdate(
+        settings: AwayModeSettings,
+        nowEpochMillis: Long,
+    ) {
+        if (!settings.isEnabled || settings.isExpiredAt(nowEpochMillis)) {
+            cancel()
+            return
+        }
+        if (!canPostNotifications()) return
+        ensureStatusChannel()
+
+        val presetLabel = presetLabel(settings.activePreset)
+        val title = context.getString(R.string.away_mode_notification_title, presetLabel)
+        val expiresAt = settings.expiresAtEpochMillis
+        val contentText =
+            if (expiresAt != null && expiresAt > nowEpochMillis) {
+                val formattedTime = formatAwayModeExpiryTime(expiresAt)
+                context.getString(R.string.away_mode_notification_body_until, formattedTime)
+            } else {
+                context.getString(R.string.away_mode_notification_body_manual)
             }
-            if (!canPostNotifications()) return
-            ensureStatusChannel()
 
-            val presetLabel = presetLabel(settings.activePreset)
-            val title = context.getString(R.string.away_mode_notification_title, presetLabel)
-            val expiresAt = settings.expiresAtEpochMillis
-            val contentText =
-                if (expiresAt != null && expiresAt > nowEpochMillis) {
-                    val formattedTime = formatAwayModeExpiryTime(expiresAt)
-                    context.getString(R.string.away_mode_notification_body_until, formattedTime)
-                } else {
-                    context.getString(R.string.away_mode_notification_body_manual)
-                }
-
-            val turnOffPendingIntent =
-                PendingIntent.getBroadcast(
-                    context,
-                    REQUEST_CODE_TURN_OFF,
-                    AwayModeStatusNotifier.buildTurnOffIntent(context),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        val isLocked = isWholeAppLocked
+        val builder =
+            NotificationCompat
+                .Builder(context, AwayModeStatusNotifier.CHANNEL_AWAY_MODE_STATUS)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(
+                    if (isLocked) {
+                        NotificationCompat.VISIBILITY_PRIVATE
+                    } else {
+                        NotificationCompat.VISIBILITY_PUBLIC
+                    },
                 )
 
-            val builder =
-                NotificationCompat
-                    .Builder(context, AwayModeStatusNotifier.CHANNEL_AWAY_MODE_STATUS)
-                    .setSmallIcon(android.R.drawable.stat_notify_chat)
-                    .setContentTitle(title)
-                    .setContentText(contentText)
-                    .setOngoing(true)
-                    .setOnlyAlertOnce(true)
-                    .setSilent(true)
-                    .setCategory(NotificationCompat.CATEGORY_STATUS)
-                    .setPriority(NotificationCompat.PRIORITY_LOW)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .addAction(
-                        0,
-                        context.getString(R.string.away_mode_notification_action_turn_off),
-                        turnOffPendingIntent,
-                    )
-
-            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launchIntent ->
-                val contentPendingIntent =
-                    PendingIntent.getActivity(
-                        context,
-                        REQUEST_CODE_OPEN_APP,
-                        launchIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
-                builder.setContentIntent(contentPendingIntent)
-            }
-
-            runCatching {
-                NotificationManagerCompat
-                    .from(context)
-                    .notify(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID, builder.build())
-            }
+        if (!isLocked) {
+            builder.addAction(
+                0,
+                context.getString(R.string.away_mode_notification_action_turn_off),
+                buildTurnOffPendingIntent(),
+            )
         }
 
-        override fun cancel() {
-            runCatching {
-                NotificationManagerCompat
-                    .from(context)
-                    .cancel(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID)
-            }
-        }
+        buildContentPendingIntent()?.let { builder.setContentIntent(it) }
 
-        private fun canPostNotifications(): Boolean {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val granted =
-                    ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.POST_NOTIFICATIONS,
-                    ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) return false
-            }
-            return runCatching {
-                NotificationManagerCompat.from(context).areNotificationsEnabled()
-            }.getOrDefault(false)
-        }
-
-        private fun ensureStatusChannel() {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            if (manager.getNotificationChannel(AwayModeStatusNotifier.CHANNEL_AWAY_MODE_STATUS) != null) {
-                return
-            }
-            val channel =
-                NotificationChannel(
-                    AwayModeStatusNotifier.CHANNEL_AWAY_MODE_STATUS,
-                    context.getString(R.string.away_mode_notification_channel_name),
-                    NotificationManager.IMPORTANCE_LOW,
-                ).apply {
-                    description = context.getString(R.string.away_mode_notification_channel_description)
-                    setShowBadge(false)
-                    setSound(null, null)
-                    enableVibration(false)
-                }
-            runCatching { manager.createNotificationChannel(channel) }
-        }
-
-        private fun presetLabel(preset: AwayModePreset): String =
-            when (preset) {
-                AwayModePreset.DRIVING -> context.getString(R.string.away_mode_preset_driving)
-                AwayModePreset.MEETING -> context.getString(R.string.away_mode_preset_meeting)
-                AwayModePreset.VACATION -> context.getString(R.string.away_mode_preset_vacation)
-            }
-
-        companion object {
-            private const val REQUEST_CODE_TURN_OFF = 10901
-            private const val REQUEST_CODE_OPEN_APP = 10902
+        runCatching {
+            NotificationManagerCompat
+                .from(context)
+                .notify(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID, builder.build())
         }
     }
+
+    private fun buildTurnOffPendingIntent(): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_TURN_OFF,
+            AwayModeStatusNotifier.buildTurnOffIntent(context),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun buildContentPendingIntent(): PendingIntent? =
+        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launchIntent ->
+            PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_OPEN_APP,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+    override fun cancel() {
+        runCatching {
+            NotificationManagerCompat
+                .from(context)
+                .cancel(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID)
+        }
+    }
+
+    private fun canPostNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted =
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        return runCatching {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }.getOrDefault(false)
+    }
+
+    private fun ensureStatusChannel() {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(AwayModeStatusNotifier.CHANNEL_AWAY_MODE_STATUS) != null) {
+            return
+        }
+        val channel =
+            NotificationChannel(
+                AwayModeStatusNotifier.CHANNEL_AWAY_MODE_STATUS,
+                context.getString(R.string.away_mode_notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = context.getString(R.string.away_mode_notification_channel_description)
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
+        runCatching { manager.createNotificationChannel(channel) }
+    }
+
+    private fun presetLabel(preset: AwayModePreset): String =
+        when (preset) {
+            AwayModePreset.DRIVING -> context.getString(R.string.away_mode_preset_driving)
+            AwayModePreset.MEETING -> context.getString(R.string.away_mode_preset_meeting)
+            AwayModePreset.VACATION -> context.getString(R.string.away_mode_preset_vacation)
+        }
+
+    companion object {
+        private const val REQUEST_CODE_TURN_OFF = 10901
+        private const val REQUEST_CODE_OPEN_APP = 10902
+    }
+}

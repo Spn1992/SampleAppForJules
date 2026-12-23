@@ -8,6 +8,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,9 +29,11 @@ import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
 import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
+import com.mysmsapp.privatesms.feature.settings.SettingsExperiencePreferencesStore
 import com.mysmsapp.privatesms.feature.settings.SettingsTestTags
 import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesStore
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import dagger.Lazy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -140,6 +143,127 @@ class AppMainActivityWiringFixesTest {
         assertEquals(1.45f, resolveEffectiveChatFontScale(settingsLarge, newerPinch, 1.0f, hasLocalPinch = false), 0.001f)
         // Active in-session pinch scale takes immediate precedence.
         assertEquals(1.55f, resolveEffectiveChatFontScale(settingsLarge, olderPinch, 1.55f, hasLocalPinch = true), 0.001f)
+    }
+
+    @Test
+    fun rememberEffectiveChatFontScaleState_observesLiveFontKeysResetsPinchAndRunsOnIoDispatcher() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context).also { openDb = it }
+        val workerName = "test-font-scale-io-worker"
+        val ioDispatcher =
+            Executors
+                .newSingleThreadExecutor { runnable -> Thread(runnable, workerName) }
+                .asCoroutineDispatcher()
+        try {
+            val providerThreadName = AtomicReference<String?>(null)
+            val lazyDb =
+                Lazy {
+                    providerThreadName.set(Thread.currentThread().name)
+                    db
+                }
+            var liveFontScale by mutableFloatStateOf(1.0f)
+            var latestScale = 0f
+            var markLocalPinchAction: (() -> Unit)? = null
+
+            composeRule.setContent {
+                val state =
+                    rememberEffectiveChatFontScaleState(
+                        privateSmsDatabase = lazyDb,
+                        liveFontScale = liveFontScale,
+                        ioDispatcher = ioDispatcher,
+                    )
+                latestScale = state.fontScale
+                markLocalPinchAction = state.markLocalPinch
+                Text("scale=${state.fontScale}")
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000L) { providerThreadName.get() != null }
+            composeRule.waitForIdle()
+            assertTrue(
+                "Expected database resolution on $workerName, got ${providerThreadName.get()}",
+                providerThreadName.get().orEmpty().startsWith(workerName),
+            )
+            assertEquals(1.0f, latestScale, 0.001f)
+
+            upsertFontMetadata(db, SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SIZE, ChatFontSizeOption.LARGE.storageValue, 2_000L)
+            composeRule.waitUntil(timeoutMillis = 5_000L) { kotlin.math.abs(latestScale - 1.2f) < 0.001f }
+
+            composeRule.runOnIdle {
+                markLocalPinchAction?.invoke()
+                liveFontScale = 1.45f
+            }
+            composeRule.waitForIdle()
+            assertEquals(1.45f, latestScale, 0.001f)
+            upsertFontMetadata(db, METADATA_KEY_CHAT_FONT_SCALE, "1.45", 3_000L)
+            composeRule.waitForIdle()
+            assertEquals(1.45f, latestScale, 0.001f)
+
+            upsertFontMetadata(db, SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SIZE, ChatFontSizeOption.SMALL.storageValue, 4_000L)
+            composeRule.waitUntil(timeoutMillis = 5_000L) { kotlin.math.abs(latestScale - 0.85f) < 0.001f }
+            assertEquals(0.85f, latestScale, 0.001f)
+        } finally {
+            ioDispatcher.close()
+        }
+    }
+
+    private fun upsertFontMetadata(
+        db: PrivateSmsDatabase,
+        key: String,
+        value: String,
+        nowMillis: Long,
+    ) {
+        runBlocking {
+            db.appMetadataDao().upsertValue(key = key, value = value, nowMillis = nowMillis)
+        }
+    }
+
+    @Test
+    fun rememberEffectiveChatFontScaleState_fallsBackOnInvalidMetadataAndResetsPinchOnFirstSettingsWrite() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context).also { openDb = it }
+        runBlocking {
+            db.appMetadataDao().upsertValue(
+                key = METADATA_KEY_CHAT_FONT_SCALE,
+                value = "not-a-number",
+                nowMillis = 1_000L,
+            )
+        }
+
+        var liveFontScale by mutableFloatStateOf(1.15f)
+        var latestScale = 0f
+        var markLocalPinchAction: (() -> Unit)? = null
+
+        composeRule.setContent {
+            val state =
+                rememberEffectiveChatFontScaleState(
+                    privateSmsDatabase = Lazy { db },
+                    liveFontScale = liveFontScale,
+                )
+            latestScale = state.fontScale
+            markLocalPinchAction = state.markLocalPinch
+            Text("scale=${state.fontScale}")
+        }
+        composeRule.waitForIdle()
+        // Missing Settings row + invalid pinch row falls back to sanitized ViewModel font scale.
+        assertEquals(1.15f, latestScale, 0.001f)
+
+        // Pinch locally before Settings has ever written KEY_CHAT_FONT_SIZE.
+        composeRule.runOnIdle {
+            markLocalPinchAction?.invoke()
+            liveFontScale = 1.5f
+        }
+        composeRule.waitForIdle()
+        assertEquals(1.5f, latestScale, 0.001f)
+
+        // First-ever Settings write must clear local pinch state and apply EXTRA_LARGE (1.4f).
+        runBlocking {
+            db.appMetadataDao().upsertValue(
+                key = SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SIZE,
+                value = ChatFontSizeOption.EXTRA_LARGE.storageValue,
+                nowMillis = 5_000L,
+            )
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { kotlin.math.abs(latestScale - 1.4f) < 0.001f }
+        assertEquals(1.4f, latestScale, 0.001f)
     }
 
     private fun metadataEntity(

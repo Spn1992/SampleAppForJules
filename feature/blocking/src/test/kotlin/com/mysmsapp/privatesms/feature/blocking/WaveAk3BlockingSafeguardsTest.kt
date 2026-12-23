@@ -8,12 +8,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -25,6 +26,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -221,22 +223,27 @@ class WaveAk3BlockingSafeguardsTest {
 
     @Test
     fun unknownSenderQuarantineCard_exposesRowLevelSwitchSemantics() {
-        var toggledValue: Boolean? = null
+        var selectedMode: UnknownSenderQuarantineMode? = null
         composeRule.setContent {
             MySmsTheme {
                 UnknownSenderQuarantineCard(
-                    enabled = false,
-                    onToggle = { toggledValue = it },
+                    mode = UnknownSenderQuarantineMode.OFF,
+                    onSelectMode = { selectedMode = it },
                 )
             }
         }
 
         composeRule
-            .onNodeWithTag("blocking_unknown_sender_quarantine_switch")
+            .onNodeWithTag("blocking_unknown_sender_mode_OFF")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag("blocking_unknown_sender_mode_LINKS_ONLY")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
             .performClick()
-        assertEquals(true, toggledValue)
+        assertEquals(UnknownSenderQuarantineMode.LINKS_ONLY, selectedMode)
     }
 }

@@ -13,8 +13,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FilterListOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
@@ -131,6 +137,7 @@ fun AllMessagesScreen(
     selectedSimSubscriptionId: Int? = null,
     onSelectSimFilter: ((Int?) -> Unit)? = null,
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
+    onClearCustomFolderFilter: (() -> Unit)? = null,
 ) {
     val surfaceColor = MaterialTheme.colorScheme.surface
     val isDarkTheme = surfaceColor.luminance() < 0.5f
@@ -295,30 +302,84 @@ fun AllMessagesScreen(
         }
 
         if (ordered.isEmpty()) {
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            val activeFolderName = selectedCustomFolderFilter?.trim()?.takeIf { it.isNotEmpty() }
+            val activeSimLabel =
+                if (activeSimFilterId != null) {
+                    simBySubscriptionId[activeSimFilterId]
+                        ?.chipLabel
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: stringResource(R.string.all_messages_filtered_empty_sim_fallback)
+                } else {
+                    null
+                }
+            val activeFilterLabel =
+                when {
+                    activeFolderName != null && activeSimLabel != null ->
+                        stringResource(
+                            R.string.all_messages_filtered_empty_combined_label,
+                            activeFolderName,
+                            activeSimLabel,
+                        )
+
+                    activeFolderName != null -> activeFolderName
+                    activeSimLabel != null -> activeSimLabel
+                    else -> null
+                }
+            val canClearFilter =
+                activeSimFilterId != null || (activeFolderName != null && onClearCustomFolderFilter != null)
+            val clearFilterAction: (() -> Unit)? =
+                if (canClearFilter) {
+                    {
+                        if (activeSimFilterId != null) {
+                            if (onSelectSimFilter != null) {
+                                onSelectSimFilter(null)
+                            } else {
+                                localSelectedSimId = null
+                            }
+                        }
+                        if (activeFolderName != null) {
+                            onClearCustomFolderFilter?.invoke()
+                        }
+                    }
+                } else {
+                    null
+                }
+            if (activeFilterLabel != null) {
+                AllMessagesFilteredEmptyContent(
+                    activeFilterLabel = activeFilterLabel,
+                    onClearFilter = clearFilterAction,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                )
+            } else {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
-                    Text(
-                        text = stringResource(R.string.all_messages_empty_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = stringResource(R.string.all_messages_empty_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.all_messages_empty_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = stringResource(R.string.all_messages_empty_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         } else {
@@ -362,6 +423,45 @@ fun AllMessagesScreen(
             }
         }
     }
+}
+
+@Composable
+private fun AllMessagesFilteredEmptyContent(
+    activeFilterLabel: String,
+    onClearFilter: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val bodyRes =
+        if (onClearFilter != null) {
+            R.string.all_messages_filtered_empty_body
+        } else {
+            R.string.all_messages_filtered_empty_body_read_only
+        }
+    AccessibleListEmptyState(
+        icon = Icons.Outlined.FilterListOff,
+        title = stringResource(R.string.all_messages_filtered_empty_title, activeFilterLabel),
+        message = stringResource(bodyRes, activeFilterLabel),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .testTag("all_messages_filtered_empty_state"),
+        actionContent =
+            onClearFilter?.let { clearFilter ->
+                {
+                    Button(
+                        onClick = clearFilter,
+                        shape = CircleShape,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("all_messages_clear_filter_btn"),
+                    ) {
+                        Text(stringResource(R.string.all_messages_clear_filter_cta))
+                    }
+                }
+            },
+    )
 }
 
 @Suppress("LongParameterList")

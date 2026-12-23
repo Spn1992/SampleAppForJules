@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.DriveDeleteAllOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveDeleteOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult
@@ -17,8 +18,11 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
+import com.mysmsapp.privatesms.feature.backup.ui.DriveDeleteAllResult
 import com.mysmsapp.privatesms.feature.backup.ui.DriveSingleDeleteResult
+import com.mysmsapp.privatesms.feature.backup.ui.deleteAllDriveBackupsForActiveScope
 import com.mysmsapp.privatesms.feature.backup.ui.deleteSingleDriveArchiveWithSafeBlobPruning
+import com.mysmsapp.privatesms.feature.backup.ui.formatDriveAuthErrorMessage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -249,10 +253,63 @@ class WaveD11DriveDeleteConcurrencyTest {
             }
         }
 
+    @Test
+    fun deleteAllDriveBackupsForActiveScope_mapsAuthAndTransientFailures() =
+        runBlocking {
+            val configRepository = FakeBackupConfigRepository("pass".toCharArray())
+
+            val authFailure =
+                deleteAllDriveBackupsForActiveScope(
+                    configRepository = configRepository,
+                    driveOAuthClient = FakeDriveOAuthClient,
+                    driveSyncClient =
+                        FakeDriveSyncClient(
+                            remainingArchives = emptyList(),
+                            openArchive = { ByteArrayInputStream(ByteArray(0)) },
+                            deleteAllOutcome =
+                                DriveDeleteAllOutcome.Failure(
+                                    errorType = DriveOAuthErrorType.INVALID_GRANT,
+                                    diagnosticCode = "blob_delete_http_401",
+                                ),
+                        ),
+                    nowEpochMs = 1_766_000_100_000L,
+                    ioDispatcher = Dispatchers.IO,
+                )
+            assertTrue(authFailure is DriveDeleteAllResult.Failed)
+            assertEquals(
+                formatDriveAuthErrorMessage(DriveOAuthErrorType.INVALID_GRANT, "blob_delete_http_401"),
+                (authFailure as DriveDeleteAllResult.Failed).message,
+            )
+
+            val transientFailure =
+                deleteAllDriveBackupsForActiveScope(
+                    configRepository = configRepository,
+                    driveOAuthClient = FakeDriveOAuthClient,
+                    driveSyncClient =
+                        FakeDriveSyncClient(
+                            remainingArchives = emptyList(),
+                            openArchive = { ByteArrayInputStream(ByteArray(0)) },
+                            deleteAllOutcome =
+                                DriveDeleteAllOutcome.Failure(
+                                    errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                                    diagnosticCode = "blob_delete_http_500",
+                                ),
+                        ),
+                    nowEpochMs = 1_766_000_100_000L,
+                    ioDispatcher = Dispatchers.IO,
+                )
+            assertTrue(transientFailure is DriveDeleteAllResult.Failed)
+            assertEquals(
+                "Could not delete cloud backups from Google Drive. Please try again.",
+                (transientFailure as DriveDeleteAllResult.Failed).message,
+            )
+        }
+
     private class FakeDriveSyncClient(
         private val remainingArchives: List<DriveRemoteArchive>,
         private val openArchive: suspend (String) -> InputStream,
         private val onPrune: suspend (Set<String>) -> Int = { 0 },
+        private val deleteAllOutcome: DriveDeleteAllOutcome = DriveDeleteAllOutcome.Success(0, 0),
     ) : DriveSyncClient {
         override val isSupportedInFlavor: Boolean = true
 
@@ -287,6 +344,11 @@ class WaveD11DriveDeleteConcurrencyTest {
             scopeMode: DriveSyncScopeMode,
             referencedBlobShas: Set<String>,
         ): Int = onPrune(referencedBlobShas)
+
+        override suspend fun deleteAllRemoteBackups(
+            accessToken: String,
+            scopeMode: DriveSyncScopeMode,
+        ): DriveDeleteAllOutcome = deleteAllOutcome
     }
 
     private class FakeBackupConfigRepository(

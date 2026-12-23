@@ -111,6 +111,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -544,14 +545,8 @@ data class ConversationMoveUiState(
     val selectedSimChipLabel: String
         get() = toDualSimSelectionState().selectedSimChipLabel
 
-    val activeThreadSearchMatchId: String?
-        get() = threadSearchMatchIds.getOrNull(activeThreadSearchMatchIndex)
-
     val isMmsReply: Boolean
         get() = pendingAttachments.isNotEmpty() || isGroupMmsThread
-
-    val canSendReply: Boolean
-        get() = isSmsRoleHeld && !isSendingReply && (replyDraft.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val canScheduleReply: Boolean
         get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank() && pendingAttachments.isEmpty() && !isGroupMmsThread
@@ -790,7 +785,8 @@ fun ConversationMoveRuleScreen(
         }
     val effectivePinnedMessage =
         rawEffectivePinnedMessage?.takeIf { pin ->
-            state.hasMoreOlderMessages || state.messages.any { it.sms.messageId == pin.messageId }
+            state.messages.any { it.sms.messageId == pin.messageId } ||
+                (state.hasMoreOlderMessages && state.messages.isNotEmpty() && pin.isVerifiedProviderBacked)
         }
     val effectiveDateJumpStatusMessage = state.dateJumpStatusMessage ?: localDateJumpStatusMessage
     val effectiveHighlightJumpNonce = highlightJumpNonce + state.highlightJumpNonce
@@ -1801,19 +1797,22 @@ fun ConversationMoveRuleScreen(
                 onDeleteMessage(messageToDelete)
                 coroutineScope.launch {
                     snackbarHostState.currentSnackbarData?.dismiss()
-                    val result =
+                    if (onUndoDeleteMessage != null) {
+                        val result =
+                            showAccessibleActionSnackbar(
+                                snackbarHostState = snackbarHostState,
+                                accessibilityManager = accessibilityManager,
+                                message = trashMovedSnackbarText,
+                                actionLabel = resources.getString(R.string.inbox_action_undo),
+                            )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            onUndoDeleteMessage.invoke(messageToDelete)
+                        }
+                    } else {
                         snackbarHostState.showSnackbar(
                             message = trashMovedSnackbarText,
-                            actionLabel =
-                                if (onUndoDeleteMessage != null) {
-                                    resources.getString(R.string.inbox_action_undo)
-                                } else {
-                                    null
-                                },
-                            duration = TRASH_UNDO_SNACKBAR_DURATION,
+                            duration = SnackbarDuration.Short,
                         )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        onUndoDeleteMessage?.invoke(messageToDelete)
                     }
                 }
             },

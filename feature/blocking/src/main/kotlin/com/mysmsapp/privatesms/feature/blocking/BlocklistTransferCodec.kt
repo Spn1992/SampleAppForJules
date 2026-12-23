@@ -6,7 +6,6 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 internal object BlocklistTransferCodec {
@@ -64,7 +63,7 @@ internal object BlocklistTransferCodec {
         val rawBytes =
             readBoundedBytes(inputStream, maxBytes)
                 ?: return BlocklistParseResult.Failure(BlocklistTransferErrorReason.FILE_TOO_LARGE)
-        val rawText = String(rawBytes, StandardCharsets.UTF_8).removePrefix(UTF8_BOM.toString())
+        val rawText = String(rawBytes, Charsets.UTF_8).removePrefix(UTF8_BOM.toString())
         return parseText(rawText = rawText, fileNameHint = fileNameHint, maxRows = maxRows)
     }
 

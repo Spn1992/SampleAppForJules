@@ -4,7 +4,6 @@ import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.UnicodeNfcFastPath
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -254,8 +253,8 @@ private class CanonicalFrameDigester(
     }
 
     fun appendField(value: String): CanonicalFrameDigester {
-        val valueBytes = value.toByteArray(StandardCharsets.UTF_8)
-        val prefixBytes = "${valueBytes.size}:".toByteArray(StandardCharsets.US_ASCII)
+        val valueBytes = value.toByteArray(Charsets.UTF_8)
+        val prefixBytes = "${valueBytes.size}:".toByteArray(Charsets.US_ASCII)
         digest.update(prefixBytes)
         digest.update(valueBytes)
         digest.update(NEWLINE_BYTE)

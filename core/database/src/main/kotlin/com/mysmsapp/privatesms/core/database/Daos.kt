@@ -879,22 +879,8 @@ interface PassbookDao {
             } else {
                 messages.filter { it.smsId !in suppressedIds }
             }
-        val filteredTransactions =
-            if (suppressedIds.isEmpty()) {
-                transactions
-            } else {
-                transactions
-                    .asSequence()
-                    .filter { it.sourceSmsId !in suppressedIds }
-                    .map { unlinkIfPairedSuppressed(it, suppressedIds) }
-                    .toList()
-            }
-        val filteredReminders =
-            if (suppressedIds.isEmpty()) {
-                reminders
-            } else {
-                reminders.filter { it.sourceSmsId !in suppressedIds }
-            }
+        val filteredTransactions = filterSuppressedTransactions(transactions, suppressedIds)
+        val filteredReminders = filterSuppressedReminders(reminders, suppressedIds)
         val activeAccountIds = filteredTransactions.map { it.accountId }.toSet()
         val filteredAccounts =
             if (suppressedIds.isEmpty()) {
@@ -943,43 +929,14 @@ interface PassbookDao {
             deleteAccountsByIds(chunk)
         }
 
-        val changedAccounts =
-            filteredAccounts.mapNotNull { candidate ->
-                val existing = existingAccountsById[candidate.accountId]
-                when {
-                    existing == null -> candidate
-                    !sameAccountBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
-                    else -> null
-                }
-            }
-        val changedTransactions =
-            filteredTransactions.mapNotNull { candidate ->
-                val existing = existingTransactionsById[candidate.id]
-                when {
-                    existing == null -> candidate
-                    !sameTransactionBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
-                    else -> null
-                }
-            }
-        val changedReminders =
-            filteredReminders.mapNotNull { candidate ->
-                val existing = existingRemindersById[candidate.reminderId]
-                when {
-                    existing == null -> candidate
-                    !sameReminderBusinessFields(existing, candidate) -> candidate.copy(createdAt = existing.createdAt)
-                    else -> null
-                }
-            }
-
-        if (changedAccounts.isNotEmpty()) {
-            upsertAccounts(changedAccounts)
-        }
-        if (changedTransactions.isNotEmpty()) {
-            upsertTransactions(changedTransactions)
-        }
-        if (changedReminders.isNotEmpty()) {
-            upsertReminders(changedReminders)
-        }
+        upsertChangedDerivedEntities(
+            accounts = filteredAccounts,
+            existingAccountsById = existingAccountsById,
+            transactions = filteredTransactions,
+            existingTransactionsById = existingTransactionsById,
+            reminders = filteredReminders,
+            existingRemindersById = existingRemindersById,
+        )
     }
 
     @Transaction
@@ -1004,22 +961,8 @@ interface PassbookDao {
             pruneHiddenSuppressedMessages()
         }
 
-        val filteredTransactions =
-            if (suppressedIds.isEmpty()) {
-                transactions
-            } else {
-                transactions
-                    .asSequence()
-                    .filter { it.sourceSmsId !in suppressedIds }
-                    .map { unlinkIfPairedSuppressed(it, suppressedIds) }
-                    .toList()
-            }
-        val filteredReminders =
-            if (suppressedIds.isEmpty()) {
-                reminders
-            } else {
-                reminders.filter { it.sourceSmsId !in suppressedIds }
-            }
+        val filteredTransactions = filterSuppressedTransactions(transactions, suppressedIds)
+        val filteredReminders = filterSuppressedReminders(reminders, suppressedIds)
 
         val existingRemindersById =
             if (filteredReminders.isEmpty()) {
@@ -1072,6 +1015,25 @@ interface PassbookDao {
             deleteAccountsByIds(chunk)
         }
 
+        upsertChangedDerivedEntities(
+            accounts = accounts,
+            existingAccountsById = existingAccountsById,
+            transactions = filteredTransactions,
+            existingTransactionsById = existingTransactionsById,
+            reminders = filteredReminders,
+            existingRemindersById = existingRemindersById,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun upsertChangedDerivedEntities(
+        accounts: List<FinancialAccountEntity>,
+        existingAccountsById: Map<String, FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        existingTransactionsById: Map<String, FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>,
+        existingRemindersById: Map<String, SmartReminderEntity>,
+    ) {
         val changedAccounts =
             accounts.mapNotNull { candidate ->
                 val existing = existingAccountsById[candidate.accountId]
@@ -1082,7 +1044,7 @@ interface PassbookDao {
                 }
             }
         val changedTransactions =
-            filteredTransactions.mapNotNull { candidate ->
+            transactions.mapNotNull { candidate ->
                 val existing = existingTransactionsById[candidate.id]
                 when {
                     existing == null -> candidate
@@ -1091,7 +1053,7 @@ interface PassbookDao {
                 }
             }
         val changedReminders =
-            filteredReminders.mapNotNull { candidate ->
+            reminders.mapNotNull { candidate ->
                 val existing = existingRemindersById[candidate.reminderId]
                 when {
                     existing == null -> candidate
@@ -1155,6 +1117,30 @@ interface PassbookDao {
     companion object {
         const val DEFAULT_SEARCH_LIMIT = 200
         private const val DELETE_CHUNK_SIZE = 250
+
+        private fun filterSuppressedTransactions(
+            transactions: List<FinancialTransactionEntity>,
+            suppressedIds: Set<String>,
+        ): List<FinancialTransactionEntity> =
+            if (suppressedIds.isEmpty()) {
+                transactions
+            } else {
+                transactions
+                    .asSequence()
+                    .filter { it.sourceSmsId !in suppressedIds }
+                    .map { unlinkIfPairedSuppressed(it, suppressedIds) }
+                    .toList()
+            }
+
+        private fun filterSuppressedReminders(
+            reminders: List<SmartReminderEntity>,
+            suppressedIds: Set<String>,
+        ): List<SmartReminderEntity> =
+            if (suppressedIds.isEmpty()) {
+                reminders
+            } else {
+                reminders.filter { it.sourceSmsId !in suppressedIds }
+            }
 
         private fun sameAccountBusinessFields(
             existing: FinancialAccountEntity,

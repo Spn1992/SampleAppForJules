@@ -1,4 +1,9 @@
+import com.android.SdkConstants
 import com.android.Version
+import com.android.build.gradle.BasePlugin
+import com.google.devtools.ksp.gradle.KSP_COROUTINES_VERSION
+import com.google.devtools.ksp.gradle.KSP_KOTLIN_BASE_VERSION
+import com.google.devtools.ksp.gradle.KSP_VERSION
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
@@ -25,6 +30,7 @@ import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.Properties
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -193,9 +199,77 @@ val spotlessKtlintVerificationAudit: Configuration =
         }
     }
 
+val androidAapt2VerificationAudit: Configuration =
+    configurations.create("androidAapt2VerificationAudit") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+    }
+
+val kspVerificationAudit: Configuration =
+    configurations.create("kspVerificationAudit") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+        attributes {
+            attribute(
+                Usage.USAGE_ATTRIBUTE,
+                objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+            )
+            attribute(
+                Category.CATEGORY_ATTRIBUTE,
+                objects.named(Category::class.java, Category.LIBRARY),
+            )
+            attribute(
+                Bundling.BUNDLING_ATTRIBUTE,
+                objects.named(Bundling::class.java, Bundling.EXTERNAL),
+            )
+            attribute(
+                LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                objects.named(LibraryElements::class.java, LibraryElements.JAR),
+            )
+            attribute(
+                TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                objects.named(TargetJvmEnvironment::class.java, TargetJvmEnvironment.STANDARD_JVM),
+            )
+        }
+    }
+
+val aapt2BuildNumber: String =
+    checkNotNull(
+        BasePlugin::class.java.classLoader.getResourceAsStream(
+            "com/android/build/gradle/internal/res/aapt2_version.properties",
+        ),
+    ) {
+        "Unable to locate AGP aapt2_version.properties on BasePlugin classpath."
+    }.use { stream ->
+        Properties()
+            .apply { load(stream) }
+            .getProperty("aapt2Version")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: error("Missing or empty 'aapt2Version' property in AGP aapt2_version.properties.")
+    }
+
+val aapt2Classifier: String =
+    when (SdkConstants.currentPlatform()) {
+        SdkConstants.PLATFORM_LINUX -> "linux"
+        SdkConstants.PLATFORM_DARWIN -> "osx"
+        SdkConstants.PLATFORM_WINDOWS -> "windows"
+        else -> error("Unsupported host platform for aapt2 verification audit: ${SdkConstants.currentPlatform()}")
+    }
+
 dependencies {
     androidLintVerificationAudit("com.android.tools.lint:lint-gradle:${Version.ANDROID_TOOLS_BASE_VERSION}")
     spotlessKtlintVerificationAudit("com.pinterest.ktlint:ktlint-cli:${libs.versions.ktlint.get()}")
+    androidAapt2VerificationAudit(
+        "com.android.tools.build:aapt2:${Version.ANDROID_GRADLE_PLUGIN_VERSION}-$aapt2BuildNumber:$aapt2Classifier",
+    )
+    kspVerificationAudit("com.google.devtools.ksp:symbol-processing-api:$KSP_VERSION")
+    kspVerificationAudit("com.google.devtools.ksp:symbol-processing-common-deps:$KSP_VERSION")
+    kspVerificationAudit("com.google.devtools.ksp:symbol-processing-aa-embeddable:$KSP_VERSION")
+    kspVerificationAudit("org.jetbrains.kotlin:kotlin-stdlib:$KSP_KOTLIN_BASE_VERSION")
+    kspVerificationAudit("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:$KSP_COROUTINES_VERSION")
 }
 
 @CacheableTask
@@ -1143,6 +1217,8 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
                 ":feature:backup/src/main/kotlin/com/mysmsapp/privatesms/feature/backup/BackupExternalPreferencesContributor.kt",
             )
         val rawUriParseRegex = Regex("""\bUri\s*\.\s*parse\s*\(""")
+        val standardCharsetsRegex =
+            Regex("""(?:import\s+java\.nio\.charset\.StandardCharsets\b|\bStandardCharsets\s*\.)""")
         var declaredDatabaseVersion: Int? = null
         var checkedFiles = 0
 
@@ -1230,6 +1306,13 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
                                         violations +=
                                             "$qualifiedRelPath: Uri.parse(...) is forbidden; use String.toUri() from androidx.core.net.toUri"
                                     }
+                                    if (
+                                        entry.extension == "kt" &&
+                                        standardCharsetsRegex.containsMatchIn(text)
+                                    ) {
+                                        violations +=
+                                            "$qualifiedRelPath: java.nio.charset.StandardCharsets is forbidden in production Kotlin sources; use auto-imported Kotlin Charsets (e.g. Charsets.UTF_8)"
+                                    }
                                 }
                             }
                         }
@@ -1277,11 +1360,12 @@ val verifyArchitectureBoundaries =
     tasks.register<VerifyArchitectureBoundariesTask>("verifyArchitectureBoundaries") {
         group = "verification"
         description =
-            "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, consolidated theme/logger boundaries, SharedPreferences KTX edit usage, and androidx.core.net.toUri usage."
+            "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, consolidated theme/logger boundaries, SharedPreferences KTX edit usage, androidx.core.net.toUri usage, and Kotlin Charsets usage."
         subprojectSourceDirs.from(subprojects.map { it.file("src") }.filter { it.exists() })
         schemaDirectory.set(layout.projectDirectory.dir("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase"))
         rootDirectory.set(layout.projectDirectory)
         reportFile.set(layout.buildDirectory.file("reports/guardrails/architecture-boundaries-report.txt"))
+        dependsOn("verifyAccessibleActionSnackbars")
     }
 
 abstract class InstallGitHooksTask : DefaultTask() {
@@ -1406,6 +1490,7 @@ tasks.named("check") {
         verifyNetworkIsolation,
         verifyOfflineManifestNoInternet,
         verifyArchitectureBoundaries,
+        "verifyAccessibleActionSnackbars",
         tasks.named("detekt"),
         tasks.named("spotlessCheck"),
         ":app:licensee",
