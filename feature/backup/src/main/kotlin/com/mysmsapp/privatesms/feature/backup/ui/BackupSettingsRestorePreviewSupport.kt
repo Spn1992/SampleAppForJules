@@ -41,7 +41,7 @@ internal suspend fun executePendingPreviewStreamingRestore(
                     verifiedPayloadSha256 = pending.verifiedPayloadSha256,
                     conflictingMessageCount = pending.preview.conflictingMessageCount,
                     totalArchiveMessages = pending.preview.smsCount,
-                    credential = pending.credential,
+                    credential = pending.credential ?: BackupUnlockCredential.RecoveryKey(""),
                     restoreSession = null,
                     blobTreeUri = pending.blobTreeUri,
                 ),

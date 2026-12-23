@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -338,5 +340,96 @@ class StandardDrivePaginationAndCacheTest {
             val failure = deleteAllOutcome as DriveDeleteAllOutcome.Failure
             assertEquals(DriveOAuthErrorType.NETWORK_UNAVAILABLE, failure.errorType)
             assertEquals("delete_all_incomplete_blob_list", failure.diagnosticCode)
+        }
+
+    @Test
+    fun listRemoteBlobs_throwsIOExceptionWithSanitizedCode_onRootFolderLookupHttpErrors() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            for (statusCode in listOf(401, 429, 500, 503)) {
+                val token = "test-root-error-token-$statusCode"
+                val rawBody = """{"error": {"message": "sensitive-root-body-$statusCode"}}"""
+                server.enqueue(MockResponse().setResponseCode(statusCode).setBody(rawBody))
+
+                try {
+                    client.listRemoteBlobs(token, DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                    fail("Expected IOException when root folder lookup returns HTTP $statusCode")
+                } catch (e: IOException) {
+                    val message = e.message.orEmpty()
+                    assertTrue(
+                        "Expected diagnosticCode folder_query_$statusCode in '$message'",
+                        message.contains("folder_query_$statusCode"),
+                    )
+                    assertTrue("Must not leak access token", !message.contains(token))
+                    assertTrue("Must not leak raw Drive body", !message.contains("sensitive-root-body-$statusCode"))
+                }
+            }
+        }
+
+    @Test
+    fun listRemoteBlobs_throwsIOExceptionWithSanitizedCode_onBlobsSubfolderLookupHttpErrors() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            for (statusCode in listOf(401, 429, 500, 503)) {
+                val token = "test-blobs-error-token-$statusCode"
+                val rawBody = """{"error": {"message": "sensitive-blobs-body-$statusCode"}}"""
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"files": [{"id": "root_$statusCode", "name": "PrivateSMS Backups"}]}"""),
+                )
+                server.enqueue(MockResponse().setResponseCode(statusCode).setBody(rawBody))
+
+                try {
+                    client.listRemoteBlobs(token, DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                    fail("Expected IOException when blobs subfolder lookup returns HTTP $statusCode")
+                } catch (e: IOException) {
+                    val message = e.message.orEmpty()
+                    assertTrue(
+                        "Expected diagnosticCode subfolder_query_$statusCode in '$message'",
+                        message.contains("subfolder_query_$statusCode"),
+                    )
+                    assertTrue("Must not leak access token", !message.contains(token))
+                    assertTrue("Must not leak raw Drive body", !message.contains("sensitive-blobs-body-$statusCode"))
+                }
+            }
+        }
+
+    @Test
+    fun listRemoteBlobs_returnsEmptySet_whenRootOrBlobsFolderNotFound() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            // Root folder does not exist (HTTP 200 with empty files array)
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+            val rootMissing = client.listRemoteBlobs("test-missing-root", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            assertEquals(emptySet<String>(), rootMissing)
+
+            // Root folder exists, blobs subfolder does not exist (HTTP 200 with empty files array)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"files": [{"id": "root_empty_blobs", "name": "PrivateSMS Backups"}]}"""),
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+            val blobsMissing = client.listRemoteBlobs("test-missing-blobs", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            assertEquals(emptySet<String>(), blobsMissing)
         }
 }

@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -405,12 +406,14 @@ class ScopedTabObserversAndSyncBenchmarkTest {
             java.util.concurrent.atomic
                 .AtomicBoolean(false)
 
+        @Suppress("LongParameterList")
         override fun processCorpus(
             messages: List<PassbookSmsRecord>,
             userOverrides: Map<String, UserTransactionOverride>,
             referenceTimeEpochMillis: Long?,
             monthLabelOverride: String?,
             alreadyGated: Boolean,
+            persistedAccounts: List<FinancialAccountRef>?,
         ): MonthlyPassbookSummary {
             finalizeCalls.incrementAndGet()
             lastInputSize.set(messages.size)
@@ -421,6 +424,7 @@ class ScopedTabObserversAndSyncBenchmarkTest {
                 referenceTimeEpochMillis = referenceTimeEpochMillis,
                 monthLabelOverride = monthLabelOverride,
                 alreadyGated = alreadyGated,
+                persistedAccounts = persistedAccounts,
             )
         }
     }

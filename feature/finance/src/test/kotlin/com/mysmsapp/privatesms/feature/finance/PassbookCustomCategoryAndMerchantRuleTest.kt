@@ -8,10 +8,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -429,6 +432,22 @@ class PassbookCustomCategoryAndMerchantRuleTest {
 
         composeRule.onNodeWithTag("merchant_rule_clear_button").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.DIALOG).assertIsDisplayed()
+        assertEquals(1, vm.uiState.value.merchantCategoryRules.size)
+
+        // Canceling keeps the rule and sheet open
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.CANCEL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
+        assertEquals(1, vm.uiState.value.merchantCategoryRules.size)
+
+        // Confirming clears the merchant rule immediately
+        composeRule.onNodeWithTag("merchant_rule_clear_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.DIALOG).assertDoesNotExist()
         assertTrue(
             vm.uiState.value.merchantCategoryRules
                 .isEmpty(),
@@ -443,6 +462,106 @@ class PassbookCustomCategoryAndMerchantRuleTest {
         composeRule.waitForIdle()
         assertTrue(
             vm.uiState.value.customCategories
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun composeUi_clearMerchantRuleConfirm_preservesUnsavedEditsOnCancelAndResetsApplyToMerchantOnConfirm() {
+        val nov14 = 1_794_652_800_000L
+        val smsRecords =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "sms-ui-rule-confirm",
+                    senderAddress = "AD-HDFCBK",
+                    body = "Spent Rs.600.00 on HDFC Bank A/c XX4821 at PetCare Clinic on 14-11-2026 via UPI Ref 222222.",
+                    timestampEpochMillis = nov14,
+                    category = "TRANSACTIONS",
+                ),
+            )
+        val vm = createSeededViewModel(smsRecords, nov14 + 86_400_000L)
+        val txn =
+            vm.uiState.value.summary.settledActivity
+                .first()
+        val merchantKey = normalizeMerchantRuleKey(txn.merchantNormalized)
+        val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        vm.setCategoryKeyOverride(txn.id, foodKey)
+        vm.setMerchantCategoryRule(merchantKey, foodKey)
+
+        var savedNote: String? = null
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookScreen(
+                    state = state,
+                    onToggleHideBalances = vm::toggleHideBalances,
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = vm::selectTransaction,
+                    onApplyOverride = vm::applyTransactionOverride,
+                    onOpenSourceSms = {},
+                    onToggleCategoryFilter = vm::toggleCategoryFilter,
+                    onToggleCategoryKeyFilter = vm::toggleCategoryKeyFilter,
+                    onSetCategoryKeyOverride = vm::setCategoryKeyOverride,
+                    onSetMerchantCategoryRule = vm::setMerchantCategoryRule,
+                    onAddCustomCategory = vm::addCustomCategory,
+                    onDeleteCustomCategory = vm::deleteCustomCategory,
+                    onSaveTransactionAnnotation = { _, note, _ -> savedNote = note },
+                )
+            }
+        }
+
+        composeRule.runOnIdle { vm.selectTransaction(txn.id) }
+        composeRule.waitForIdle()
+
+        // Make an unsaved note edit and check "Apply to all transactions"
+        composeRule.onNodeWithTag("detail_note_input").performScrollTo().performTextInput("Checkup receipt")
+        composeRule
+            .onNodeWithTag("merchant_rule_apply_all_checkbox")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("merchant_rule_apply_all_checkbox").assertIsOn()
+
+        // Tap Clear merchant rule -> confirmation dialog mentions merchant and immediate impact
+        composeRule.onNodeWithTag("merchant_rule_clear_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.DIALOG).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("automatic category rule for \"${txn.merchantDisplayName}\"", substring = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("immediately", substring = true).assertIsDisplayed()
+        assertEquals(foodKey, vm.uiState.value.merchantCategoryRules[merchantKey])
+
+        // Cancel preserves bottom sheet, unsaved note, checked applyToMerchant, and rule
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.CANCEL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag("transaction_detail_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_note_input").assertTextContains("Checkup receipt")
+        composeRule.onNodeWithTag("merchant_rule_apply_all_checkbox").assertIsOn()
+        assertEquals(foodKey, vm.uiState.value.merchantCategoryRules[merchantKey])
+
+        // Confirm clears the rule immediately and resets applyToMerchant so Save won't recreate it
+        composeRule.onNodeWithTag("merchant_rule_clear_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookMerchantRuleClearTestTags.DIALOG).assertDoesNotExist()
+        assertTrue(
+            vm.uiState.value.merchantCategoryRules
+                .isEmpty(),
+        )
+        composeRule.onNodeWithTag("merchant_rule_apply_all_checkbox").performScrollTo().assertIsOff()
+        composeRule.onNodeWithTag("detail_note_input").assertTextContains("Checkup receipt")
+
+        // Saving buffered changes persists the note without recreating the cleared merchant rule
+        composeRule.onNodeWithTag("save_override_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Checkup receipt", savedNote)
+        assertTrue(
+            vm.uiState.value.merchantCategoryRules
                 .isEmpty(),
         )
     }

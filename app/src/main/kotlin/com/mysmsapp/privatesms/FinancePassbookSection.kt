@@ -389,6 +389,8 @@ internal fun FinancePassbookSection(
             onSetCategoryOverride = passbookViewModel::setCategoryOverride,
             onSetCreditCardConfig = passbookViewModel::setAccountCreditCardConfig,
             onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
+            selectedTab = passbookState.selectedTab,
+            onSelectTab = passbookViewModel::selectTab,
             unacknowledgedIntrusionCount = if (isFinanceUnlocked) financeUnacknowledgedFailedAttempts else 0,
             intrusionAuditEntries = if (isFinanceUnlocked) financeIntrusionAuditEntries else emptyList(),
             onDismissIntrusionAlert = {

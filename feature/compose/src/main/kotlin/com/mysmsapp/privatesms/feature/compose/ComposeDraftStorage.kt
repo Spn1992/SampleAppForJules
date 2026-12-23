@@ -7,7 +7,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 internal data class RestoredComposeDraft(
     val recipients: String,
@@ -225,10 +224,9 @@ internal class ComposeDraftStorage(
             )
         }
 
-        private fun urlEncode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+        private fun urlEncode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 
-        private fun urlDecode(value: String): String =
-            runCatching { URLDecoder.decode(value, StandardCharsets.UTF_8.name()) }.getOrDefault(value)
+        private fun urlDecode(value: String): String = runCatching { URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrDefault(value)
     }
 }
 

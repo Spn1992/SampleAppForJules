@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupR
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PinnedMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
@@ -61,6 +62,7 @@ class InMemorySmsRestoreStore(
     private val keywordSortingRules = mutableListOf<KeywordSortingRuleBackupRecord>()
     private val customFolders = mutableListOf<CustomFolderBackupRecord>()
     private val starredMessages = mutableListOf<StarredMessageBackupRecord>()
+    private val pinnedMessages = mutableListOf<PinnedMessageBackupRecord>()
     private val singleMessageOverrides = mutableListOf<SingleMessageOverrideBackupRecord>()
     private val threadTriageStates = mutableListOf<ThreadTriageStateBackupRecord>()
     private val conversationNotificationPreferences = mutableListOf<ConversationNotificationPreferenceBackupRecord>()
@@ -250,6 +252,17 @@ class InMemorySmsRestoreStore(
         starredMessages.addAll(items)
         return items.size
     }
+
+    override suspend fun restorePinnedMessagesBatch(
+        items: List<PinnedMessageBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
+        pinnedMessages.addAll(items)
+        return items.size
+    }
+
+    fun currentPinnedMessages(): List<PinnedMessageBackupRecord> = pinnedMessages.toList()
 
     override suspend fun restoreSingleMessageOverridesBatch(
         items: List<SingleMessageOverrideBackupRecord>,

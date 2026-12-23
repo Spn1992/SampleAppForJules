@@ -9,7 +9,6 @@ import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.notifications.ConversationBubbleSupport
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -52,7 +51,7 @@ internal object ConversationShortcutManager {
         val digest =
             MessageDigest
                 .getInstance("SHA-256")
-                .digest(canonicalKey.toByteArray(StandardCharsets.UTF_8))
+                .digest(canonicalKey.toByteArray(Charsets.UTF_8))
         val hex =
             buildString(SHORTCUT_HASH_HEX_LENGTH) {
                 for (i in 0 until SHORTCUT_HASH_HEX_LENGTH / 2) {

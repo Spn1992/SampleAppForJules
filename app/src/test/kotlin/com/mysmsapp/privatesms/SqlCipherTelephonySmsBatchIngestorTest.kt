@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
@@ -178,6 +179,72 @@ class SqlCipherTelephonySmsBatchIngestorTest {
             assertTrue(passbookDb.passbookDao().getTransactionsSnapshot().isEmpty())
             assertTrue(passbookDb.passbookDao().getAccountsSnapshot().isEmpty())
             assertTrue(passbookDb.passbookDao().getRemindersSnapshot().isEmpty())
+        }
+
+    @Test
+    fun `reconcileDeletedTelephonyIdsDetailed sweeps bounded pages with resuming cursor and returns pruned IDs`() =
+        runTest {
+            val nowMs = System.currentTimeMillis()
+            val boundedIngestor =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository =
+                        ScopedInboxRepository(
+                            database = passbookDb,
+                            passbookRepository = offlinePassbookRepository,
+                        ),
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    pruneReconcileIntervalMs = 0L,
+                    maxPrunePagesPerPass = 1,
+                )
+            boundedIngestor.ingestBatch(
+                (1..4).map { i ->
+                    IngestedTelephonyMessage(
+                        smsId = "sms:0$i",
+                        threadId = i.toLong(),
+                        senderAddress = "+91980000000$i",
+                        body = "Hello $i",
+                        timestampEpochMs = nowMs - (10 - i) * 1000L,
+                        formattedTime = "Now",
+                        simSlot = 0,
+                        isMms = false,
+                    )
+                },
+            )
+
+            // Pass 1 (pageSize=2, maxPrunePagesPerPass=1): probes sms:01, sms:02 and prunes sms:02
+            val pass1Chunks = mutableListOf<List<String>>()
+            val pass1 =
+                boundedIngestor.reconcileDeletedTelephonyIdsDetailed(pageSize = 2) { chunk ->
+                    pass1Chunks += chunk
+                    chunk.filterNot { it == "sms:02" }.toSet()
+                }
+            assertEquals(listOf(listOf("sms:01", "sms:02")), pass1Chunks)
+            assertEquals(1, pass1.prunedCount)
+            assertEquals(setOf("sms:02"), pass1.prunedIds)
+
+            // Pass 2 resumes after sms:02 -> probes sms:03, sms:04 and prunes sms:04
+            val pass2Chunks = mutableListOf<List<String>>()
+            val pass2 =
+                boundedIngestor.reconcileDeletedTelephonyIdsDetailed(pageSize = 2) { chunk ->
+                    pass2Chunks += chunk
+                    chunk.filterNot { it == "sms:04" }.toSet()
+                }
+            assertEquals(listOf(listOf("sms:03", "sms:04")), pass2Chunks)
+            assertEquals(1, pass2.prunedCount)
+            assertEquals(setOf("sms:04"), pass2.prunedIds)
+
+            // Pass 3 reaches end -> resets cursor to ""
+            val pass3 =
+                boundedIngestor.reconcileDeletedTelephonyIdsDetailed(pageSize = 2) { chunk -> chunk.toSet() }
+            assertEquals(0, pass3.prunedCount)
+
+            // Pass 4 starts again from beginning (sms:01, sms:03)
+            val pass4Chunks = mutableListOf<List<String>>()
+            boundedIngestor.reconcileDeletedTelephonyIdsDetailed(pageSize = 2) { chunk ->
+                pass4Chunks += chunk
+                chunk.toSet()
+            }
+            assertEquals(listOf(listOf("sms:01", "sms:03")), pass4Chunks)
         }
 
     @Test
@@ -735,12 +802,14 @@ class SqlCipherTelephonySmsBatchIngestorTest {
     private class RecordingPassbookLedgerEngine : PassbookLedgerEngine() {
         val calls = mutableListOf<ProcessCorpusInvocation>()
 
+        @Suppress("LongParameterList")
         override fun processCorpus(
             messages: List<PassbookSmsRecord>,
             userOverrides: Map<String, UserTransactionOverride>,
             referenceTimeEpochMillis: Long?,
             monthLabelOverride: String?,
             alreadyGated: Boolean,
+            persistedAccounts: List<FinancialAccountRef>?,
         ): MonthlyPassbookSummary {
             calls.add(
                 ProcessCorpusInvocation(
@@ -754,6 +823,7 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                 referenceTimeEpochMillis = referenceTimeEpochMillis,
                 monthLabelOverride = monthLabelOverride,
                 alreadyGated = alreadyGated,
+                persistedAccounts = persistedAccounts,
             )
         }
     }

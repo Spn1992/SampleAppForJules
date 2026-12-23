@@ -1,35 +1,17 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsNavigationCard
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 
 internal enum class SettingsSubScreen {
@@ -94,62 +76,19 @@ internal fun SettingsHubCategoryCard(
     modifier: Modifier = Modifier,
 ) {
     val openCd = stringResource(R.string.settings_hub_open_chevron_cd, title)
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(cardTestTag)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = openCd,
-                    onClick = onClick,
-                ),
+    PrivateSmsNavigationCard(
+        title = title,
+        summary = summary,
+        onClickLabel = openCd,
+        onClick = onClick,
+        modifier = modifier.testTag(cardTestTag),
+        leadingIcon = icon,
+        titleModifier = Modifier.testTag(headingTestTag),
+        titleStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, extended.cardBorder),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 68.dp)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = title,
-                    modifier =
-                        Modifier
-                            .testTag(headingTestTag)
-                            .semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+        minHeight = 68.dp,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    )
 }
 
 @Composable
@@ -162,54 +101,18 @@ internal fun SettingsSubScreenDrillDownCard(
 ) {
     val openCd = stringResource(R.string.settings_hub_open_chevron_cd, title)
     val cardCd = stringResource(R.string.settings_subscreen_drilldown_cd_format, title, summary)
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(testTag)
-                .semantics { contentDescription = cardCd }
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = openCd,
-                    onClick = onClick,
-                ),
+    PrivateSmsNavigationCard(
+        title = title,
+        summary = summary,
+        onClickLabel = openCd,
+        onClick = onClick,
+        modifier = modifier.testTag(testTag),
+        titleStyle = MaterialTheme.typography.titleMedium,
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, extended.cardBorder),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 60.dp)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = title,
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+        minHeight = 60.dp,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentDescription = cardCd,
+    )
 }
 
 internal data class SettingsSearchResultItem(

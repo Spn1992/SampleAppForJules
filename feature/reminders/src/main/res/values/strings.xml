@@ -152,4 +152,5 @@
     <string name="reminder_editor_discard_body">Your unsaved reminder edits will be lost if you leave now.</string>
     <string name="reminder_editor_discard_confirm_cta">Discard</string>
     <string name="reminder_editor_discard_keep_cta">Keep editing</string>
+    <string name="reminders_notification_permission_blocked">Notifications are turned off. Reminders are still saved, but alerts won\'t appear until you allow notifications in Settings.</string>
 </resources>

@@ -68,11 +68,11 @@ private fun assembleBoundedChunks(
     val result = ByteArray(totalBytes)
     var destPos = 0
     for (chunk in chunks) {
-        System.arraycopy(chunk, 0, result, destPos, chunk.size)
+        chunk.copyInto(result, destinationOffset = destPos)
         destPos += chunk.size
     }
     if (tailLength > 0) {
-        System.arraycopy(tailChunk, 0, result, destPos, tailLength)
+        tailChunk.copyInto(result, destinationOffset = destPos, endIndex = tailLength)
     }
     return result
 }
