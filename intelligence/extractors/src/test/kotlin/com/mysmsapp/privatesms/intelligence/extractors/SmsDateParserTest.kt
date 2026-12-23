@@ -7,13 +7,16 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
 import java.time.Month
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 class SmsDateParserTest {
+    private val istZone = ZoneId.of("Asia/Kolkata")
     private val anchorDate = LocalDate.of(2026, 12, 20)
     private val anchorMillis =
         anchorDate
             .atTime(10, 0)
-            .atZone(SmsDateParser.IST_ZONE)
+            .atZone(istZone)
             .toInstant()
             .toEpochMilli()
 
@@ -90,42 +93,113 @@ class SmsDateParserTest {
 
     @Test
     fun `CouponExpiryParser and SmartCardParsingSupport share aligned rollover and format parsing`() {
-        val couponMillis =
-            CouponExpiryParser.parseExpiryEpochMillis(
-                body = "Use code NY2027 valid until Jan 5th!",
-                lower = "use code ny2027 valid until jan 5th!",
-                anchorEpochMillis = anchorMillis,
+        val zones =
+            listOf(
+                istZone,
+                ZoneId.of("America/Los_Angeles"),
+                ZoneId.of("Pacific/Auckland"),
+                ZoneOffset.UTC,
             )
-        assertNotNull(couponMillis)
-        assertEquals(
-            LocalDate.of(2027, Month.JANUARY, 5),
-            Instant.ofEpochMilli(couponMillis!!).atZone(SmsDateParser.IST_ZONE).toLocalDate(),
-        )
+        for (zone in zones) {
+            val zonedAnchorMillis =
+                anchorDate
+                    .atTime(10, 0)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
 
-        val smartCardRolloverMillis =
-            SmartCardParsingSupport.parseEventEpochMillis(
-                body = "BESCOM Electricity Bill due by 5th Jan",
-                anchorMillis = anchorMillis,
-                defaultHour = 9,
-                defaultMinute = 0,
+            val couponMillis =
+                CouponExpiryParser.parseExpiryEpochMillis(
+                    body = "Use code NY2027 valid until Jan 5th!",
+                    lower = "use code ny2027 valid until jan 5th!",
+                    anchorEpochMillis = zonedAnchorMillis,
+                    zoneId = zone,
+                )
+            assertNotNull(couponMillis)
+            assertEquals(
+                LocalDate.of(2027, Month.JANUARY, 5),
+                Instant.ofEpochMilli(couponMillis!!).atZone(zone).toLocalDate(),
             )
-        assertNotNull(smartCardRolloverMillis)
-        assertEquals(
-            LocalDate.of(2027, Month.JANUARY, 5),
-            Instant.ofEpochMilli(smartCardRolloverMillis!!).atZone(SmsDateParser.IST_ZONE).toLocalDate(),
-        )
 
-        val smartCardGraceMillis =
-            SmartCardParsingSupport.parseEventEpochMillis(
-                body = "BESCOM Electricity Bill due by 10 Dec",
-                anchorMillis = anchorMillis,
-                defaultHour = 9,
-                defaultMinute = 0,
+            val smartCardRolloverMillis =
+                SmartCardParsingSupport.parseEventEpochMillis(
+                    body = "BESCOM Electricity Bill due by 5th Jan",
+                    anchorMillis = zonedAnchorMillis,
+                    defaultHour = 9,
+                    defaultMinute = 0,
+                    zoneId = zone,
+                )
+            assertNotNull(smartCardRolloverMillis)
+            assertEquals(
+                LocalDate.of(2027, Month.JANUARY, 5),
+                Instant.ofEpochMilli(smartCardRolloverMillis!!).atZone(zone).toLocalDate(),
             )
-        assertNotNull(smartCardGraceMillis)
-        assertEquals(
-            LocalDate.of(2026, Month.DECEMBER, 10),
-            Instant.ofEpochMilli(smartCardGraceMillis!!).atZone(SmsDateParser.IST_ZONE).toLocalDate(),
-        )
+
+            val smartCardGraceMillis =
+                SmartCardParsingSupport.parseEventEpochMillis(
+                    body = "BESCOM Electricity Bill due by 10 Dec",
+                    anchorMillis = zonedAnchorMillis,
+                    defaultHour = 9,
+                    defaultMinute = 0,
+                    zoneId = zone,
+                )
+            assertNotNull(smartCardGraceMillis)
+            assertEquals(
+                LocalDate.of(2026, Month.DECEMBER, 10),
+                Instant.ofEpochMilli(smartCardGraceMillis!!).atZone(zone).toLocalDate(),
+            )
+        }
+    }
+
+    @Test
+    fun `parses bounded explicit timezone abbreviations and numeric offsets adjacent to dates or times`() {
+        val positiveSamples =
+            listOf(
+                "18:30 IST." to ZoneId.of("Asia/Kolkata"),
+                "18:30 (IST)" to ZoneId.of("Asia/Kolkata"),
+                "18:30 UTC" to ZoneOffset.UTC,
+                "18:30 GMT" to ZoneOffset.UTC,
+                "18:30 PST" to ZoneOffset.ofHours(-8),
+                "18:30 PDT" to ZoneOffset.ofHours(-7),
+                "18:30 EST" to ZoneOffset.ofHours(-5),
+                "18:30 EDT" to ZoneOffset.ofHours(-4),
+                "18:30 BST" to ZoneOffset.ofHours(1),
+                "18:30 CET" to ZoneOffset.ofHours(1),
+                "18:30 SGT" to ZoneId.of("Asia/Singapore"),
+                "18:30 AEST" to ZoneOffset.ofHours(10),
+                "18:30 +05:30" to ZoneOffset.of("+05:30"),
+                "18:30 -08:00" to ZoneOffset.of("-08:00"),
+                "18:30 +0530" to ZoneOffset.of("+05:30"),
+                "18:30 UTC+5:30" to ZoneOffset.of("+05:30"),
+                "18:30 UTC+05:30" to ZoneOffset.of("+05:30"),
+                "18:30 GMT-8" to ZoneOffset.ofHours(-8),
+            )
+        positiveSamples.forEach { (sample, expectedZone) ->
+            val afterTime = "18:30".length
+            assertEquals(expectedZone, SmsDateParser.parseAdjacentZoneId(sample, afterTime), "Failed for '$sample'")
+        }
+    }
+
+    @Test
+    fun `rejects single-letter tokens, common English words, and time ranges as timezone tokens`() {
+        val negativeSamples =
+            listOf(
+                "18:30 Z",
+                "18:30 T",
+                "18:30 E",
+                "18:30 at Mumbai",
+                "18:30 in Delhi",
+                "18:30 on Monday",
+                "18:30 ested",
+                "18:30 istanbul",
+                "10:00-12:00",
+                "10:00 - 12:00",
+                "18:30 -20%",
+                "18:30 +25:00",
+            )
+        negativeSamples.forEach { sample ->
+            val afterTime = 5
+            assertNull(SmsDateParser.parseAdjacentZoneId(sample, afterTime), "Should not match '$sample'")
+        }
     }
 }

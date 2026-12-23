@@ -53,7 +53,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -76,6 +75,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -109,6 +109,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandl
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -501,7 +502,7 @@ private fun computeVisibleExpiredCount(state: OffersUiState): Int =
 
 @Composable
 @Suppress("LongParameterList")
-private fun OffersExpiredClearEventEffect(
+internal fun OffersExpiredClearEventEffect(
     expiredClearEvents: Flow<ExpiredOffersClearedEvent>,
     resources: android.content.res.Resources,
     snackbarHostState: SnackbarHostState,
@@ -512,6 +513,7 @@ private fun OffersExpiredClearEventEffect(
     val latestUndoClearExpired by rememberUpdatedState(onUndoClearExpiredOffers)
     val latestReplaceJob by rememberUpdatedState(onReplaceSnackbarJob)
     val undoLabel = stringResource(R.string.offers_dismissed_undo)
+    val accessibilityManager = LocalAccessibilityManager.current
     LaunchedEffect(expiredClearEvents) {
         expiredClearEvents.collect { event ->
             val count = event.clearedOfferIds.size
@@ -521,10 +523,11 @@ private fun OffersExpiredClearEventEffect(
             val job =
                 scope.launch {
                     val result =
-                        snackbarHostState.showSnackbar(
+                        showAccessibleActionSnackbar(
+                            snackbarHostState = snackbarHostState,
+                            accessibilityManager = accessibilityManager,
                             message = message,
                             actionLabel = undoLabel,
-                            duration = SnackbarDuration.Long,
                         )
                     if (result == SnackbarResult.ActionPerformed) {
                         latestUndoClearExpired(event.clearedOfferIds)
@@ -545,6 +548,7 @@ private fun rememberAutoRemindToggleHandler(
     onToggleAutoRemindBookmarkedOffers: (Boolean) -> Unit,
     notificationPermissionGuard: NotificationPermissionGuardState,
 ): (Boolean) -> Unit {
+    val accessibilityManager = LocalAccessibilityManager.current
     val showSnackbar: (String) -> Unit = { message ->
         snackbarHostState.currentSnackbarData?.dismiss()
         onReplaceSnackbarJob(scope.launch { snackbarHostState.showSnackbar(message = message) })
@@ -554,10 +558,11 @@ private fun rememberAutoRemindToggleHandler(
         onReplaceSnackbarJob(
             scope.launch {
                 val result =
-                    snackbarHostState.showSnackbar(
+                    showAccessibleActionSnackbar(
+                        snackbarHostState = snackbarHostState,
+                        accessibilityManager = accessibilityManager,
                         message = resources.getString(R.string.offers_auto_remind_permission_denied_snackbar),
                         actionLabel = resources.getString(R.string.offers_auto_remind_open_settings),
-                        duration = SnackbarDuration.Long,
                     )
                 if (result == SnackbarResult.ActionPerformed) {
                     notificationPermissionGuard.openSettings()

@@ -84,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -123,6 +124,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateIte
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
@@ -491,6 +493,7 @@ fun RemindersScreen(
     var showAutoPayRecoveryGuidance by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    val accessibilityManager = LocalAccessibilityManager.current
 
     val selectedFilter =
         runCatching { ReminderFilterCategory.valueOf(selectedFilterName) }
@@ -774,15 +777,17 @@ fun RemindersScreen(
                             onDismissClick = {
                                 onDismissSuggestedReminderClick(suggestion.reminderId)
                                 coroutineScope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
                                     val result =
-                                        snackbarHostState.showSnackbar(
+                                        showAccessibleActionSnackbar(
+                                            snackbarHostState = snackbarHostState,
+                                            accessibilityManager = accessibilityManager,
                                             message =
                                                 resources.getString(
                                                     R.string.reminders_dismissed_snackbar,
                                                     suggestion.title,
                                                 ),
                                             actionLabel = undoActionLabel,
-                                            duration = SnackbarDuration.Long,
                                         )
                                     if (result == SnackbarResult.ActionPerformed) {
                                         onRestoreSuggestedReminderClick(suggestion.reminderId)
@@ -867,11 +872,13 @@ fun RemindersScreen(
                                     R.string.reminders_marked_done_snackbar
                                 }
                             coroutineScope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
                                 val result =
-                                    snackbarHostState.showSnackbar(
+                                    showAccessibleActionSnackbar(
+                                        snackbarHostState = snackbarHostState,
+                                        accessibilityManager = accessibilityManager,
                                         message = resources.getString(snackbarRes, reminder.title),
                                         actionLabel = undoActionLabel,
-                                        duration = SnackbarDuration.Long,
                                     )
                                 if (useStagedCompletion) {
                                     when (result) {
@@ -911,6 +918,7 @@ fun RemindersScreen(
                                     }
                                 }
                             coroutineScope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
                                 snackbarHostState.showSnackbar(
                                     message = message,
                                     duration = SnackbarDuration.Short,
@@ -1272,13 +1280,16 @@ fun RemindersScreen(
                     }
                     snoozingReminderId = null
                     coroutineScope.launch {
-                        val result =
-                            snackbarHostState.showSnackbar(
-                                message = resources.getString(R.string.reminders_snoozed_snackbar, target.title, summaryLabel),
-                                actionLabel = if (useStagedSnooze) undoActionLabel else null,
-                                duration = SnackbarDuration.Long,
-                            )
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val message = resources.getString(R.string.reminders_snoozed_snackbar, target.title, summaryLabel)
                         if (useStagedSnooze) {
+                            val result =
+                                showAccessibleActionSnackbar(
+                                    snackbarHostState = snackbarHostState,
+                                    accessibilityManager = accessibilityManager,
+                                    message = message,
+                                    actionLabel = undoActionLabel,
+                                )
                             when (result) {
                                 SnackbarResult.ActionPerformed -> {
                                     onCancelStagedReminderSnoozeClick?.invoke(target.reminderId)
@@ -1287,6 +1298,11 @@ fun RemindersScreen(
                                     onCommitStagedReminderSnoozeClick?.invoke(target.reminderId)
                                 }
                             }
+                        } else {
+                            snackbarHostState.showSnackbar(
+                                message = message,
+                                duration = SnackbarDuration.Short,
+                            )
                         }
                     }
                 },

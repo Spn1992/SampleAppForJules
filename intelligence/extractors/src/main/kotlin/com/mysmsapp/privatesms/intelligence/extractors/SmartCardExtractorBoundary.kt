@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.intelligence.extractors
 
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
+import java.time.ZoneId
 
 /**
  * Architectural boundary for `:intelligence:extractors` on-device bill, travel,
@@ -39,6 +40,7 @@ data class SmartCardInput(
     val body: String,
     val timestampEpochMillis: Long,
     val parsedHeader: TraiHeaderInfo? = null,
+    val zoneId: ZoneId = ZoneId.systemDefault(),
 )
 
 data class ExtractedSmartCard(
@@ -76,6 +78,7 @@ data class CouponExtractionInput(
     val body: String,
     val timestampEpochMillis: Long,
     val phishingFlagged: Boolean = false,
+    val zoneId: ZoneId = ZoneId.systemDefault(),
 )
 
 /**

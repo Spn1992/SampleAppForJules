@@ -7,6 +7,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony
+import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.MmsEnvelope
@@ -598,12 +599,12 @@ class AndroidTelephonyProviderGateway(
             val addrUri = MmsUris.addrUriForMessage(newPduId)
             envelope.addresses.sortedBy { it.seqOrder }.forEach { addr ->
                 val addrValues =
-                    ContentValues().apply {
-                        put(Telephony.Mms.Addr.MSG_ID, newPduId)
-                        put(Telephony.Mms.Addr.ADDRESS, addr.address)
-                        put(Telephony.Mms.Addr.TYPE, addr.addrType)
-                        put(Telephony.Mms.Addr.CHARSET, addr.charset)
-                    }
+                    contentValuesOf(
+                        Telephony.Mms.Addr.MSG_ID to newPduId,
+                        Telephony.Mms.Addr.ADDRESS to addr.address,
+                        Telephony.Mms.Addr.TYPE to addr.addrType,
+                        Telephony.Mms.Addr.CHARSET to addr.charset,
+                    )
                 resolver.insert(addrUri, addrValues)
                     ?: throw IOException("Failed to insert MMS addr row for PDU $newPduId")
             }

@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDefaults
 import androidx.compose.material3.SnackbarHost
@@ -51,10 +50,8 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -63,6 +60,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.telephony.ContactLabelGroup
 
@@ -681,32 +679,22 @@ internal fun ComposeSaveRecipientListDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                OutlinedTextField(
+                PrivateSmsLabeledTextField(
                     value = nameInput,
                     onValueChange = { next ->
                         nameInput = next.take(ComposeSavedListsStorage.MAX_LIST_NAME_LENGTH)
                     },
+                    label = stringResource(R.string.compose_save_list_name_label),
+                    placeholder = stringResource(R.string.compose_save_list_name_placeholder),
+                    errorMessage = errorMessage,
+                    errorTestTag = ComposeTestTags.SAVE_LIST_ERROR_TEXT,
                     singleLine = true,
-                    label = { Text(stringResource(R.string.compose_save_list_name_label)) },
-                    placeholder = { Text(stringResource(R.string.compose_save_list_name_placeholder)) },
-                    isError = errorMessage != null,
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .semantics { contentDescription = nameFieldCd }
                             .testTag(ComposeTestTags.SAVE_LIST_NAME_INPUT),
                 )
-                errorMessage?.let { error ->
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .testTag(ComposeTestTags.SAVE_LIST_ERROR_TEXT)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
             }
         },
         confirmButton = {
