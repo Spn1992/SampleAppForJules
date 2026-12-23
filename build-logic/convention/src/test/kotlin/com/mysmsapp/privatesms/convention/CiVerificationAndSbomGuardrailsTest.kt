@@ -136,6 +136,8 @@ class CiVerificationAndSbomGuardrailsTest {
             "nativeAlignmentAudit",
             "androidLintVerificationAudit",
             "spotlessKtlintVerificationAudit",
+            "androidAapt2VerificationAudit",
+            "kspVerificationAudit",
         ).forEach { configName ->
             assertTrue(
                 rootGradle.contains("configurations.create(\"$configName\")"),
@@ -166,6 +168,37 @@ class CiVerificationAndSbomGuardrailsTest {
             workflow.contains("dependabot[bot]") && workflow.contains("gradle/libs.versions.toml"),
             "refresh-gradle-verification.yml must preserve Dependabot PR author and file allowlist validations",
         )
+    }
+
+    @Test
+    fun `root build dynamically resolves aapt2 and KSP2 runtime artifacts for verification audit`() {
+        val rootGradle = File(repoRoot, "build.gradle.kts").readText()
+        listOf(
+            "com/android/build/gradle/internal/res/aapt2_version.properties",
+            "Version.ANDROID_GRADLE_PLUGIN_VERSION",
+            "SdkConstants.currentPlatform()",
+            "com.android.tools.build:aapt2:",
+        ).forEach { expectedToken ->
+            assertTrue(
+                rootGradle.contains(expectedToken),
+                "build.gradle.kts must reference '$expectedToken' for androidAapt2VerificationAudit",
+            )
+        }
+        listOf(
+            "KSP_VERSION",
+            "KSP_KOTLIN_BASE_VERSION",
+            "KSP_COROUTINES_VERSION",
+            "com.google.devtools.ksp:symbol-processing-api:",
+            "com.google.devtools.ksp:symbol-processing-common-deps:",
+            "com.google.devtools.ksp:symbol-processing-aa-embeddable:",
+            "org.jetbrains.kotlin:kotlin-stdlib:",
+            "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:",
+        ).forEach { expectedToken ->
+            assertTrue(
+                rootGradle.contains(expectedToken),
+                "build.gradle.kts must reference '$expectedToken' for kspVerificationAudit",
+            )
+        }
     }
 
     @Test
