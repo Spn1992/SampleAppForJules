@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.telephony.DeletedTelephonyReconciliationResu
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
+import com.mysmsapp.privatesms.core.telephony.MessageDeletionCleanupCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
@@ -70,6 +71,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val budgetAlertEvaluator: PassbookBudgetAlertEvaluator? = null,
     private val passbookDao: PassbookDao? = null,
     private val maxPrunePagesPerPass: Int = DEFAULT_MAX_PRUNE_PAGES_PER_PASS,
+    private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) : TelephonySmsBatchIngestor {
     @Inject
@@ -83,6 +85,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         threadTriageStateDao: ThreadTriageStateDao,
         budgetAlertEvaluator: PassbookBudgetAlertEvaluator,
         passbookDao: PassbookDao,
+        deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -97,6 +100,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         threadTriageStateDao = threadTriageStateDao,
         budgetAlertEvaluator = budgetAlertEvaluator,
         passbookDao = passbookDao,
+        deletionCleanupCoordinator = deletionCleanupCoordinator,
         zoneIdProvider = ZoneId::systemDefault,
     )
 
@@ -353,6 +357,17 @@ class SqlCipherTelephonySmsBatchIngestor(
             } else {
                 pruneSweepCursor.set(if (result.reachedEnd) "" else result.nextAfterSmsId)
                 lastPruneReconcileEpochMs.set(clockMillis())
+            }
+            if (result.prunedIds.isNotEmpty()) {
+                runCatching {
+                    deletionCleanupCoordinator?.cleanupDeletedMessages(
+                        canonicalMessageIds = result.prunedIds,
+                        includePassbook = false,
+                        includeOffers = false,
+                    )
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }
             }
             if (result.prunedFinancialCount > 0) {
                 fullRebuildRequired.set(true)

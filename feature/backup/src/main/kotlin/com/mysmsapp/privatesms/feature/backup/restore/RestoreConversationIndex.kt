@@ -1,0 +1,272 @@
+package com.mysmsapp.privatesms.feature.backup.restore
+
+import android.provider.Telephony
+import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.model.SmsMessageRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
+import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
+
+/**
+ * Deterministic conversation-key and display-label normalizer shared across `.psmsbak` Pass 1/2
+ * streaming restore and SyncTech `.xml` Pass 1/2 streaming import.
+ *
+ * Ensures 1:1 SMS, 1:1 MMS, and Vault/Trash records for the same counterparty resolve to the
+ * exact same [RestoreConversationSummary.conversationKey], and group MMS records resolve to a
+ * deterministic sorted comma-joined normalized participant key.
+ */
+internal object RestoreConversationKeyNormalizer {
+    private val addressNormalizer = SenderAddressNormalizer()
+    private val whitespaceRegex = Regex("\\s+")
+
+    const val UNKNOWN_CONVERSATION_KEY: String = "unknown"
+    const val MAX_SNIPPET_LENGTH: Int = 80
+    const val MAX_DISPLAY_LABEL_LENGTH: Int = 80
+    const val MAX_CONVERSATION_SUMMARIES: Int = 5_000
+
+    fun smsKey(address: String): String {
+        val normalized = addressNormalizer.normalize(address)
+        if (normalized.isNotEmpty()) return normalized
+        return address.trim().ifEmpty { UNKNOWN_CONVERSATION_KEY }
+    }
+
+    fun smsDisplayLabel(
+        address: String,
+        contactName: String? = null,
+    ): String {
+        val cleanName = sanitizeDisplayLabel(contactName)
+        if (cleanName != null) return cleanName
+        return sanitizeDisplayLabel(address) ?: smsKey(address)
+    }
+
+    fun mmsKey(
+        messageBox: Int,
+        addresses: List<Pair<Int, String>>,
+        fallbackAddress: String? = null,
+    ): String {
+        val normalizedEntries =
+            addresses
+                .mapNotNull { (type, raw) ->
+                    val normalized = addressNormalizer.normalize(raw)
+                    if (normalized.isEmpty()) null else type to normalized
+                }.distinct()
+
+        val hasRecipientRoles = normalizedEntries.any { (type, _) -> type != MmsAddressRole.TYPE_FROM }
+        val effective =
+            if (messageBox != Telephony.Mms.MESSAGE_BOX_INBOX && hasRecipientRoles) {
+                normalizedEntries.filter { (type, _) -> type != MmsAddressRole.TYPE_FROM }
+            } else {
+                normalizedEntries
+            }
+
+        val sortedKeys = effective.map { it.second }.distinct().sorted()
+        return when {
+            sortedKeys.isNotEmpty() -> sortedKeys.joinToString(",")
+            !fallbackAddress.isNullOrBlank() -> smsKey(fallbackAddress)
+            else -> UNKNOWN_CONVERSATION_KEY
+        }
+    }
+
+    fun mmsKey(record: MmsMessageRecord): String =
+        mmsKey(
+            messageBox = record.messageBox,
+            addresses = record.addresses.map { it.type to it.address },
+        )
+
+    fun mmsDisplayLabel(
+        messageBox: Int,
+        addresses: List<Pair<Int, String>>,
+        contactName: String? = null,
+        fallbackAddress: String? = null,
+    ): String {
+        val cleanName = sanitizeDisplayLabel(contactName)
+        if (cleanName != null) return cleanName
+
+        val validEntries =
+            addresses.filter { (_, raw) ->
+                val trimmed = raw.trim()
+                trimmed.isNotEmpty() && !trimmed.equals("insert-address-token", ignoreCase = true)
+            }
+        val hasRecipientRoles = validEntries.any { (type, _) -> type != MmsAddressRole.TYPE_FROM }
+        val effective =
+            if (messageBox != Telephony.Mms.MESSAGE_BOX_INBOX && hasRecipientRoles) {
+                validEntries.filter { (type, _) -> type != MmsAddressRole.TYPE_FROM }
+            } else {
+                validEntries
+            }
+        val joined =
+            effective
+                .map { it.second.trim() }
+                .distinct()
+                .joinToString(", ")
+                .take(MAX_DISPLAY_LABEL_LENGTH)
+        return joined.ifEmpty {
+            sanitizeDisplayLabel(fallbackAddress) ?: mmsKey(messageBox, addresses, fallbackAddress)
+        }
+    }
+
+    fun mmsDisplayLabel(record: MmsMessageRecord): String =
+        mmsDisplayLabel(
+            messageBox = record.messageBox,
+            addresses = record.addresses.map { it.type to it.address },
+        )
+
+    fun vaultTrashSmsKey(record: VaultTrashSmsRecord): String = smsKey(record.address)
+
+    fun vaultTrashMmsKey(record: VaultTrashMmsRecord): String =
+        mmsKey(
+            messageBox = record.pdu.msgBox,
+            addresses = record.addresses.map { it.addrType to it.address },
+            fallbackAddress = record.address,
+        )
+
+    fun vaultedThreadKey(record: VaultedThreadRecord): String = smsKey(record.normalizedAddressKey)
+
+    fun truncateSnippet(
+        raw: String?,
+        maxLength: Int = MAX_SNIPPET_LENGTH,
+    ): String {
+        if (raw.isNullOrBlank()) return ""
+        val collapsed = raw.trim().replace(whitespaceRegex, " ")
+        if (collapsed.length <= maxLength) return collapsed
+        return collapsed.take((maxLength - 1).coerceAtLeast(1)).trimEnd() + "…"
+    }
+}
+
+private fun sanitizeDisplayLabel(raw: String?): String? {
+    val trimmed = raw?.trim() ?: return null
+    if (trimmed.isEmpty()) return null
+    if (trimmed.equals("null", ignoreCase = true) || trimmed.equals("(Unknown)", ignoreCase = true)) {
+        return null
+    }
+    return trimmed.take(RestoreConversationKeyNormalizer.MAX_DISPLAY_LABEL_LENGTH)
+}
+
+internal object RestoreSnippetFormatter {
+    fun smsSnippet(record: SmsMessageRecord): String = RestoreConversationKeyNormalizer.truncateSnippet(record.body)
+
+    fun mmsSnippet(record: MmsMessageRecord): String {
+        val textPart =
+            record.parts
+                .firstOrNull { part ->
+                    part.contentType.startsWith("text/plain", ignoreCase = true) && !part.inlineText.isNullOrBlank()
+                }?.inlineText
+        return RestoreConversationKeyNormalizer.truncateSnippet(textPart ?: record.subject.orEmpty())
+    }
+
+    fun vaultTrashSmsSnippet(record: VaultTrashSmsRecord): String =
+        RestoreConversationKeyNormalizer.truncateSnippet(record.previewSummary.ifBlank { record.body })
+
+    fun vaultTrashMmsSnippet(record: VaultTrashMmsRecord): String {
+        val textPart =
+            record.parts
+                .firstOrNull { part ->
+                    part.contentType.startsWith("text/plain", ignoreCase = true) && !part.textContent.isNullOrBlank()
+                }?.textContent
+        val raw = record.previewSummary.ifBlank { textPart ?: record.pdu.subject.orEmpty() }
+        return RestoreConversationKeyNormalizer.truncateSnippet(raw)
+    }
+}
+
+/**
+ * Bounded streaming accumulator that builds per-conversation summaries and archive-wide date bounds
+ * during Pass 1 scanning without retaining full message bodies or attachment payloads in RAM.
+ */
+internal class RestoreConversationSummaryAccumulator(
+    private val maxConversations: Int = RestoreConversationKeyNormalizer.MAX_CONVERSATION_SUMMARIES,
+) {
+    private class MutableConversationStats(
+        val conversationKey: String,
+        var displayLabel: String,
+        var messageCount: Int,
+        var earliestTimestampEpochMs: Long,
+        var latestTimestampEpochMs: Long,
+        var latestSnippet: String,
+    )
+
+    private val conversationsByKey = LinkedHashMap<String, MutableConversationStats>()
+    var earliestTimestampEpochMs: Long? = null
+        private set
+    var latestTimestampEpochMs: Long? = null
+        private set
+
+    fun recordMessage(
+        conversationKey: String,
+        displayLabel: String,
+        timestampEpochMs: Long,
+        rawSnippet: String?,
+    ) {
+        updateArchiveDateBounds(timestampEpochMs)
+        val snippet = RestoreConversationKeyNormalizer.truncateSnippet(rawSnippet)
+        val existing = conversationsByKey[conversationKey]
+        if (existing != null) {
+            updateExistingStats(existing, displayLabel, timestampEpochMs, snippet)
+        } else if (conversationsByKey.size < maxConversations) {
+            conversationsByKey[conversationKey] =
+                MutableConversationStats(
+                    conversationKey = conversationKey,
+                    displayLabel = displayLabel.ifBlank { conversationKey },
+                    messageCount = 1,
+                    earliestTimestampEpochMs = timestampEpochMs,
+                    latestTimestampEpochMs = timestampEpochMs,
+                    latestSnippet = snippet,
+                )
+        }
+    }
+
+    private fun updateArchiveDateBounds(timestampEpochMs: Long) {
+        if (timestampEpochMs <= 0L) return
+        val currentMin = earliestTimestampEpochMs
+        if (currentMin == null || timestampEpochMs < currentMin) {
+            earliestTimestampEpochMs = timestampEpochMs
+        }
+        val currentMax = latestTimestampEpochMs
+        if (currentMax == null || timestampEpochMs > currentMax) {
+            latestTimestampEpochMs = timestampEpochMs
+        }
+    }
+
+    private fun updateExistingStats(
+        existing: MutableConversationStats,
+        displayLabel: String,
+        timestampEpochMs: Long,
+        snippet: String,
+    ) {
+        existing.messageCount++
+        if (timestampEpochMs > 0L &&
+            (existing.earliestTimestampEpochMs <= 0L || timestampEpochMs < existing.earliestTimestampEpochMs)
+        ) {
+            existing.earliestTimestampEpochMs = timestampEpochMs
+        }
+        if (timestampEpochMs >= existing.latestTimestampEpochMs) {
+            existing.latestTimestampEpochMs = timestampEpochMs
+            if (snippet.isNotEmpty()) existing.latestSnippet = snippet
+        } else if (existing.latestSnippet.isEmpty() && snippet.isNotEmpty()) {
+            existing.latestSnippet = snippet
+        }
+        if (existing.displayLabel == existing.conversationKey &&
+            displayLabel.isNotBlank() &&
+            displayLabel != existing.conversationKey
+        ) {
+            existing.displayLabel = displayLabel
+        }
+    }
+
+    fun buildSummaries(): List<RestoreConversationSummary> =
+        conversationsByKey.values
+            .map { stats ->
+                RestoreConversationSummary(
+                    conversationKey = stats.conversationKey,
+                    displayLabel = stats.displayLabel,
+                    messageCount = stats.messageCount,
+                    earliestTimestampEpochMs = stats.earliestTimestampEpochMs,
+                    latestTimestampEpochMs = stats.latestTimestampEpochMs,
+                    latestSnippet = stats.latestSnippet,
+                )
+            }.sortedWith(
+                compareByDescending<RestoreConversationSummary> { it.latestTimestampEpochMs }
+                    .thenBy { it.displayLabel.lowercase() },
+            )
+}

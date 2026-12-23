@@ -102,6 +102,7 @@ class PinnedMessageVaultIsolationViewModelTest {
                 ),
             )
             val meta = insertMeta(threadId, providerId, MessageProtocol.SMS, now)
+            assertEquals("sms:$providerId", db.pinnedMessageDao().getPinnedMessage(threadId)?.messageId)
             val emptyRepo = FakeMultiPagePinRepo(threadId = threadId, newerPage = emptyList(), olderPage = emptyList())
             val vm = createViewModel(emptyRepo)
             vm.bindConversation(senderAddress = "+15550100030", threadId = threadId)

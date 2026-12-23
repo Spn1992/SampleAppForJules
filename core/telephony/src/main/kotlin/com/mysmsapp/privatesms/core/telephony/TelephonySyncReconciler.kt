@@ -51,6 +51,7 @@ class TelephonySyncReconciler(
     private val isUserUnlocked: () -> Boolean = { true },
     private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
     private val collectionWatermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
+    private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
 ) {
     private class RefCountedMutex {
         val mutex = Mutex()
@@ -386,6 +387,7 @@ class TelephonySyncReconciler(
     private data class CollectionDiffState(
         val pendingUpdates: MutableList<MessageMetaEntity> = mutableListOf(),
         val prunedMetaIds: MutableList<Long> = mutableListOf(),
+        val prunedCanonicalMessageIds: MutableList<String> = mutableListOf(),
         var prunedCount: Int = 0,
         var suppressedMatches: Int = 0,
     )
@@ -599,6 +601,10 @@ class TelephonySyncReconciler(
 
     private suspend fun pruneExistingMetaIfPresent(existingMeta: MessageMetaEntity?): SingleRowOutcome {
         if (existingMeta == null) return SingleRowOutcome()
+        val canonicalMessageId =
+            existingMeta.providerMessageId?.let { pid ->
+                MessageDeletionCleanupCoordinator.formatCanonicalMessageId(existingMeta.protocol, pid)
+            }
         runInTransaction {
             dao.deleteMessageMetaById(existingMeta.messageMetaId)
             dao.deleteFtsEntry(existingMeta.messageMetaId)
@@ -608,6 +614,9 @@ class TelephonySyncReconciler(
                 MessageProtocol.SMS -> trackedSmsMetaByProviderId.remove(pid)
                 MessageProtocol.MMS -> trackedMmsMetaByProviderId.remove(pid)
             }
+        }
+        if (canonicalMessageId != null) {
+            runExternalDeletionCleanupSafely(listOf(canonicalMessageId))
         }
         return SingleRowOutcome(pruned = 1)
     }
@@ -972,6 +981,8 @@ class TelephonySyncReconciler(
                 diffState.suppressedMatches += 1
             } else {
                 diffState.prunedMetaIds += metaId
+                diffState.prunedCanonicalMessageIds +=
+                    MessageDeletionCleanupCoordinator.formatCanonicalMessageId(existingMeta.protocol, pid)
                 diffState.prunedCount += 1
                 trackedMap.remove(pid)
             }
@@ -1071,6 +1082,29 @@ class TelephonySyncReconciler(
                 }
             }
             diffState.prunedMetaIds.clear()
+        }
+        if (diffState.prunedCanonicalMessageIds.isNotEmpty()) {
+            val canonicalIds = diffState.prunedCanonicalMessageIds.toList()
+            diffState.prunedCanonicalMessageIds.clear()
+            runExternalDeletionCleanupSafely(canonicalIds)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun runExternalDeletionCleanupSafely(canonicalIds: List<String>) {
+        val coordinator = deletionCleanupCoordinator ?: return
+        if (canonicalIds.isEmpty()) return
+        try {
+            coordinator.cleanupDeletedMessages(
+                canonicalMessageIds = canonicalIds,
+                includePassbook = false,
+                includeOffers = false,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Each store inside the coordinator already ran independently; do not abort the rest
+            // of the external sync pass after message_meta rows were pruned.
         }
     }
 

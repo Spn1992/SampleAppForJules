@@ -86,6 +86,7 @@ enum class ReminderStatus {
 @Serializable
 enum class ScheduledMessageState {
     SCHEDULED,
+    PAUSED,
     SENDING,
     SENT,
     FAILED,
