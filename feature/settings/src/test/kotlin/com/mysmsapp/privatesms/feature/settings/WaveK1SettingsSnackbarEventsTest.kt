@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockGuideTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -78,11 +79,13 @@ class WaveK1SettingsSnackbarEventsTest {
             advanceUntilIdle()
 
             viewModel.onCopyDiagnosticsClicked()
+            viewModel.onDiagnosticsCopied(ClipboardCopyResult.Copied)
             val firstEvent = viewModel.uiState.value.snackbarEvent
             assertNotNull(firstEvent)
             assertEquals("Privacy-safe diagnostics copied to clipboard.", firstEvent?.message)
 
             viewModel.onCopyDiagnosticsClicked()
+            viewModel.onDiagnosticsCopied(ClipboardCopyResult.Copied)
             val secondEvent = viewModel.uiState.value.snackbarEvent
             assertNotNull(secondEvent)
             assertEquals(firstEvent?.message, secondEvent?.message)
@@ -136,6 +139,7 @@ class WaveK1SettingsSnackbarEventsTest {
             assertEquals(unlockMessage, viewModel.uiState.value.restrictedUnlockStatusMessage)
 
             viewModel.onCopyDiagnosticsClicked()
+            viewModel.onDiagnosticsCopied(ClipboardCopyResult.Copied)
             assertEquals(
                 "Privacy-safe diagnostics copied to clipboard.",
                 viewModel.uiState.value.snackbarEvent
@@ -171,7 +175,10 @@ class WaveK1SettingsSnackbarEventsTest {
         composeRule.waitForIdle()
 
         // First trigger
-        composeRule.runOnIdle { viewModel.onCopyDiagnosticsClicked() }
+        composeRule.runOnIdle {
+            viewModel.onCopyDiagnosticsClicked()
+            viewModel.onDiagnosticsCopied(ClipboardCopyResult.Copied)
+        }
         composeRule.waitForIdle()
         composeRule
             .onNodeWithText("Privacy-safe diagnostics copied to clipboard.")
@@ -189,7 +196,10 @@ class WaveK1SettingsSnackbarEventsTest {
         )
 
         // Second identical trigger must show the confirmation snackbar again
-        composeRule.runOnIdle { viewModel.onCopyDiagnosticsClicked() }
+        composeRule.runOnIdle {
+            viewModel.onCopyDiagnosticsClicked()
+            viewModel.onDiagnosticsCopied(ClipboardCopyResult.Copied)
+        }
         composeRule.waitForIdle()
         composeRule
             .onNodeWithText("Privacy-safe diagnostics copied to clipboard.")
@@ -223,7 +233,10 @@ class WaveK1SettingsSnackbarEventsTest {
         composeRule.waitForIdle()
 
         // Trigger snackbar on Settings
-        composeRule.runOnIdle { viewModel.onCopyDiagnosticsClicked() }
+        composeRule.runOnIdle {
+            viewModel.onCopyDiagnosticsClicked()
+            viewModel.onDiagnosticsCopied(ClipboardCopyResult.Copied)
+        }
         composeRule.waitForIdle()
         composeRule
             .onNodeWithText("Privacy-safe diagnostics copied to clipboard.")

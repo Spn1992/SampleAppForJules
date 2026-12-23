@@ -411,4 +411,87 @@ class SensitiveClipboardCopierTest {
         )
         assertEquals(0, scheduler.scheduleCount)
     }
+
+    @Test
+    fun `copyTextWithResult returns typed failures when setPrimaryClip throws SecurityException or RuntimeException`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val scheduler = RecordingScheduler()
+
+        val securityDeniedManager = mockk<ClipboardManager>(relaxed = true)
+        every { securityDeniedManager.setPrimaryClip(any()) } throws SecurityException("Clipboard blocked")
+        val securityResult =
+            SensitiveClipboardCopier.copyTextWithResultInternal(
+                context = mockContextWithClipboard(securityDeniedManager),
+                label = "Code",
+                text = "123456",
+                isSensitive = true,
+                autoClearDelaySeconds = 30,
+                clearScheduler = scheduler,
+                platform = platform,
+            )
+        assertEquals(ClipboardCopyResult.SecurityDenied, securityResult)
+        assertFalse(securityResult.isSuccess)
+        assertEquals(0, scheduler.scheduleCount)
+
+        val runtimeErrorManager = mockk<ClipboardManager>(relaxed = true)
+        every { runtimeErrorManager.setPrimaryClip(any()) } throws RuntimeException("Binder failure")
+        val runtimeResult =
+            SensitiveClipboardCopier.copyTextWithResultInternal(
+                context = mockContextWithClipboard(runtimeErrorManager),
+                label = "Diagnostics",
+                text = "report",
+                isSensitive = false,
+                autoClearDelaySeconds = 30,
+                clearScheduler = scheduler,
+                platform = platform,
+            )
+        assertEquals(ClipboardCopyResult.Failed, runtimeResult)
+        assertFalse(runtimeResult.isSuccess)
+        assertEquals(0, scheduler.scheduleCount)
+
+        val unavailableResult =
+            SensitiveClipboardCopier.copyTextWithResultInternal(
+                context = mockContextWithClipboard(null),
+                label = "Diagnostics",
+                text = "report",
+                isSensitive = false,
+                platform = platform,
+            )
+        assertEquals(ClipboardCopyResult.ClipboardUnavailable, unavailableResult)
+        assertFalse(unavailableResult.isSuccess)
+    }
+
+    @Test
+    fun `copyOtpWithResult returns Copied on success and SecurityDenied when system service throws`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val scheduler = RecordingScheduler()
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+
+        val success =
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
+                context = mockContextWithClipboard(clipboardManager),
+                otpCode = "998877",
+                autoClearDelaySeconds = 60,
+                clearScheduler = scheduler,
+                platform = platform,
+            )
+        assertEquals(ClipboardCopyResult.Copied, success)
+        assertTrue(success.isSuccess)
+        assertEquals(1, scheduler.scheduleCount)
+        assertEquals(1, platform.sensitiveClips.size)
+
+        val throwingContext = mockk<Context>()
+        every { throwingContext.getSystemService(ClipboardManager::class.java) } throws SecurityException("Denied")
+        val denied =
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
+                context = throwingContext,
+                otpCode = "998877",
+                autoClearDelaySeconds = 60,
+                clearScheduler = scheduler,
+                platform = platform,
+            )
+        assertEquals(ClipboardCopyResult.SecurityDenied, denied)
+        assertFalse(denied.isSuccess)
+        assertEquals(1, scheduler.scheduleCount)
+    }
 }

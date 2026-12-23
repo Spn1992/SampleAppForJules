@@ -1,8 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -79,6 +77,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -519,30 +520,39 @@ fun SettingsRoute(
                 }
 
                 SettingsEffect.OpenAppInfoSettings -> {
-                    runCatching {
-                        context.startActivity(viewModel.buildAppInfoSettingsIntent())
-                    }
+                    val result =
+                        SafeActivityLauncher.startActivity(
+                            context = context,
+                            primaryIntent = viewModel.buildAppInfoSettingsIntent(),
+                        )
+                    viewModel.onAppInfoSettingsLaunchResult(result)
                 }
 
                 SettingsEffect.OpenAppNotificationSettings -> {
-                    runCatching {
-                        context.startActivity(
-                            SettingsNotificationIntentFactory.buildAppNotificationSettingsIntent(
-                                packageName = uiState.packageName,
-                            ),
+                    val result =
+                        SafeActivityLauncher.startActivity(
+                            context = context,
+                            primaryIntent =
+                                SettingsNotificationIntentFactory.buildAppNotificationSettingsIntent(
+                                    packageName = uiState.packageName,
+                                ),
+                            fallbackIntent = viewModel.buildAppInfoSettingsIntent(),
                         )
-                    }
+                    viewModel.onNotificationSettingsLaunchResult(result)
                 }
 
                 is SettingsEffect.OpenChannelNotificationSettings -> {
-                    runCatching {
-                        context.startActivity(
-                            SettingsNotificationIntentFactory.buildChannelNotificationSettingsIntent(
-                                packageName = uiState.packageName,
-                                channelId = effect.channelId,
-                            ),
+                    val result =
+                        SafeActivityLauncher.startActivity(
+                            context = context,
+                            primaryIntent =
+                                SettingsNotificationIntentFactory.buildChannelNotificationSettingsIntent(
+                                    packageName = uiState.packageName,
+                                    channelId = effect.channelId,
+                                ),
+                            fallbackIntent = viewModel.buildAppInfoSettingsIntent(),
                         )
-                    }
+                    viewModel.onNotificationSettingsLaunchResult(result)
                 }
 
                 SettingsEffect.RequestContactsPermission -> {
@@ -554,13 +564,17 @@ fun SettingsRoute(
                 }
 
                 SettingsEffect.OpenContactsAppInfoSettings -> {
-                    runCatching {
-                        context.startActivity(viewModel.buildAppInfoSettingsIntent())
-                    }
+                    val result =
+                        SafeActivityLauncher.startActivity(
+                            context = context,
+                            primaryIntent = viewModel.buildAppInfoSettingsIntent(),
+                        )
+                    viewModel.onContactsAppInfoSettingsLaunchResult(result)
                 }
 
                 is SettingsEffect.CopyDiagnosticsReport -> {
-                    copyDiagnosticsToClipboard(context = context, report = effect.report)
+                    val result = copyDiagnosticsToClipboard(context = context, report = effect.report)
+                    viewModel.onDiagnosticsCopied(result)
                 }
 
                 is SettingsEffect.ExportDiagnosticsReport -> {
@@ -1895,20 +1909,16 @@ internal fun resolveAppVersionLabel(context: Context): String =
         }
     }.getOrDefault("")
 
-private fun copyDiagnosticsToClipboard(
+internal fun copyDiagnosticsToClipboard(
     context: Context,
     report: String,
-) {
-    runCatching {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(
-            ClipData.newPlainText(
-                context.getString(R.string.settings_diagnostics_clip_label),
-                report,
-            ),
-        )
-    }
-}
+): ClipboardCopyResult =
+    SensitiveClipboardCopier.copyTextWithResult(
+        context = context,
+        label = context.getString(R.string.settings_diagnostics_clip_label),
+        text = report,
+        isSensitive = false,
+    )
 
 private fun shareDiagnosticsReport(
     context: Context,

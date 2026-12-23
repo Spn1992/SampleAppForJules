@@ -8,6 +8,7 @@
     <string name="offers_search_clear_cd">Clear search</string>
     <string name="offers_loading">Loading offers...</string>
     <string name="offers_copied_snackbar">Copied %1$s</string>
+    <string name="offers_copy_failed_snackbar">Could not copy coupon code to clipboard.</string>
     <string name="offers_dismissed_snackbar">Offer dismissed</string>
     <string name="offers_marked_used_snackbar">Offer marked as used</string>
     <string name="offers_restored_active_snackbar">Offer restored to Active</string>

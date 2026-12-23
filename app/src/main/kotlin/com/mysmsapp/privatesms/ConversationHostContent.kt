@@ -15,9 +15,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -54,8 +58,26 @@ internal data class ConversationHostCallbacks(
     val onOpenBlocking: (sender: String, reportBody: String?, openReport: Boolean) -> Unit,
     val onOpenScheduler: () -> Unit,
     val onMessageParticipant: suspend (participantAddress: String) -> Unit,
-    val onOpenSystemNotificationSettings: () -> Unit,
+    val onOpenSystemNotificationSettings: () -> ActivityLaunchResult,
 )
+
+internal fun copyConversationOtpWithFeedback(
+    context: Context,
+    otpCode: String,
+    otpClipboardAutoClearSeconds: Int,
+): String {
+    val result =
+        SensitiveClipboardCopier.copyOtpWithResult(
+            context = context,
+            otpCode = otpCode,
+            autoClearDelaySeconds = otpClipboardAutoClearSeconds.coerceAtLeast(0),
+        )
+    return if (result.isSuccess) {
+        context.getString(R.string.inbox_feedback_code_copied)
+    } else {
+        context.getString(R.string.inbox_feedback_copy_failed)
+    }
+}
 
 internal fun copyConversationMessageWithFeedback(
     context: Context,
@@ -63,13 +85,17 @@ internal fun copyConversationMessageWithFeedback(
     isOtp: Boolean,
     otpClipboardAutoClearSeconds: Int,
 ): String {
-    copyConversationMessageToClipboard(
-        context = context,
-        label = context.getString(R.string.inbox_feedback_message_clipboard_label),
-        messageBody = messageBody,
-        isOtp = isOtp,
-        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
-    )
+    val copied =
+        copyConversationMessageToClipboard(
+            context = context,
+            label = context.getString(R.string.inbox_feedback_message_clipboard_label),
+            messageBody = messageBody,
+            isOtp = isOtp,
+            otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
+        )
+    if (!copied) {
+        return context.getString(R.string.inbox_feedback_copy_failed)
+    }
     return if (isOtp) {
         context.getString(R.string.inbox_feedback_code_copied)
     } else {
@@ -77,15 +103,15 @@ internal fun copyConversationMessageWithFeedback(
     }
 }
 
-internal fun openAppSystemNotificationSettings(context: Context) {
-    runCatching {
-        context.startActivity(
+internal fun openAppSystemNotificationSettings(context: Context): ActivityLaunchResult =
+    SafeActivityLauncher.startActivity(
+        context = context,
+        primaryIntent =
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             },
-        )
-    }
-}
+        fallbackIntent = SafeActivityLauncher.buildAppDetailsSettingsIntent(context.packageName),
+    )
 
 /**
  * Shared internal conversation host composable used by both [MainActivity] and
@@ -117,6 +143,8 @@ internal fun ConversationHostContent(
     conversationViewModel: LiveConversationViewModel = hiltViewModel(),
 ) {
     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
+    val notificationSettingsUnavailableMessage =
+        stringResource(R.string.inbox_feedback_notification_settings_unavailable)
     val conversationScope = rememberCoroutineScope()
     val trashedMetaIdsByMessageId =
         remember(senderAddress, threadId) { ConcurrentHashMap<String, Deferred<List<Long>>>() }
@@ -378,6 +406,17 @@ internal fun ConversationHostContent(
         remember(conversationViewModel, batchMoveToTrash) {
             { conversationViewModel.emptySpamMessages(batchMoveToTrash) }
         }
+    val onOpenSystemNotificationSettings =
+        remember(conversationViewModel, callbacks, notificationSettingsUnavailableMessage) {
+            {
+                val result = callbacks.onOpenSystemNotificationSettings()
+                if (!result.isSuccess) {
+                    conversationViewModel.showActionFeedback(
+                        notificationSettingsUnavailableMessage,
+                    )
+                }
+            }
+        }
 
     ConversationHostChrome(
         appName = appName,
@@ -500,7 +539,7 @@ internal fun ConversationHostContent(
             onCancelScheduledMessage = conversationViewModel::onCancelScheduledMessage,
             onToggleMuteChat = conversationViewModel::setChatMuted,
             onSelectNotificationMode = conversationViewModel::setChatNotificationMode,
-            onOpenSystemNotificationSettings = callbacks.onOpenSystemNotificationSettings,
+            onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
             onSelectChatThemeColor = conversationViewModel::setChatThemeColor,
             modifier = Modifier.fillMaxSize(),
         )

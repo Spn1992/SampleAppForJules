@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -182,10 +183,12 @@ internal fun ChatNotificationSettingsSheet(
     mutedUntilEpochMillis: Long? = null,
     onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
     nowMillisProvider: () -> Long = System::currentTimeMillis,
+    onShowActionFeedback: ((String) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
     val context = LocalContext.current
+    val systemSettingsUnavailableMessage = stringResource(R.string.inbox_notif_system_settings_unavailable)
     val muteStateLabel =
         stringResource(
             if (isMuted) R.string.inbox_notif_state_muted else R.string.inbox_notif_state_active,
@@ -376,15 +379,21 @@ internal fun ChatNotificationSettingsSheet(
                     if (onOpenSystemNotificationSettings != null) {
                         onOpenSystemNotificationSettings()
                     } else {
-                        runCatching {
-                            context.startActivity(
-                                buildSystemNotificationSettingsIntent(
-                                    context = context,
-                                    threadId = threadId,
-                                    senderAddress = senderAddress,
-                                    notificationMode = notificationMode,
-                                ),
+                        val result =
+                            SafeActivityLauncher.startActivity(
+                                context = context,
+                                primaryIntent =
+                                    buildSystemNotificationSettingsIntent(
+                                        context = context,
+                                        threadId = threadId,
+                                        senderAddress = senderAddress,
+                                        notificationMode = notificationMode,
+                                    ),
+                                fallbackIntent = SafeActivityLauncher.buildAppDetailsSettingsIntent(context.packageName),
                             )
+                        if (!result.isSuccess) {
+                            onDismiss()
+                            onShowActionFeedback?.invoke(systemSettingsUnavailableMessage)
                         }
                     }
                 },

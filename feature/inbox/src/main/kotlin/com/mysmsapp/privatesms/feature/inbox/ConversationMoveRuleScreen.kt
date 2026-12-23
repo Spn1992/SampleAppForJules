@@ -2198,6 +2198,7 @@ fun ConversationMoveRuleScreen(
             onDismiss = { showNotificationSettingsSheet = false },
             threadId = state.threadId.takeIf { it > 0L },
             senderAddress = state.threadHeader.rawSender,
+            onShowActionFeedback = reportActionFeedback,
         )
     }
 

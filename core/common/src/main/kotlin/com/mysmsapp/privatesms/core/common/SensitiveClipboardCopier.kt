@@ -60,6 +60,22 @@ private object AndroidClipboardPlatform : ClipboardPlatform {
 }
 
 /**
+ * Typed outcome of writing text to the Android system clipboard.
+ */
+sealed interface ClipboardCopyResult {
+    val isSuccess: Boolean
+        get() = this is Copied
+
+    data object Copied : ClipboardCopyResult
+
+    data object ClipboardUnavailable : ClipboardCopyResult
+
+    data object SecurityDenied : ClipboardCopyResult
+
+    data object Failed : ClipboardCopyResult
+}
+
+/**
  * Centralized clipboard writer that marks sensitive content (such as OTP codes, OTP messages, and
  * recovery keys) with [ClipDescription.EXTRA_IS_SENSITIVE] on Android 13+ (API 33+) so clipboard
  * previews hide sensitive characters (`SPEC.md` Section 4.4), and supports opt-in delayed
@@ -83,7 +99,21 @@ object SensitiveClipboardCopier {
         autoClearDelaySeconds: Int = 0,
         clearScheduler: ClipboardClearScheduler = defaultScheduler,
     ): Boolean =
-        copyOtpInternal(
+        copyOtpWithResult(
+            context = context,
+            otpCode = otpCode,
+            autoClearDelaySeconds = autoClearDelaySeconds,
+            clearScheduler = clearScheduler,
+        ).isSuccess
+
+    @JvmOverloads
+    fun copyOtpWithResult(
+        context: Context,
+        otpCode: String,
+        autoClearDelaySeconds: Int = 0,
+        clearScheduler: ClipboardClearScheduler = defaultScheduler,
+    ): ClipboardCopyResult =
+        copyOtpWithResultInternal(
             context = context,
             otpCode = otpCode,
             autoClearDelaySeconds = autoClearDelaySeconds,
@@ -101,7 +131,26 @@ object SensitiveClipboardCopier {
         autoClearDelaySeconds: Int = 0,
         clearScheduler: ClipboardClearScheduler = defaultScheduler,
     ): Boolean =
-        copyTextInternal(
+        copyTextWithResult(
+            context = context,
+            label = label,
+            text = text,
+            isSensitive = isSensitive,
+            autoClearDelaySeconds = autoClearDelaySeconds,
+            clearScheduler = clearScheduler,
+        ).isSuccess
+
+    @Suppress("LongParameterList")
+    @JvmOverloads
+    fun copyTextWithResult(
+        context: Context,
+        label: String,
+        text: String,
+        isSensitive: Boolean,
+        autoClearDelaySeconds: Int = 0,
+        clearScheduler: ClipboardClearScheduler = defaultScheduler,
+    ): ClipboardCopyResult =
+        copyTextWithResultInternal(
             context = context,
             label = label,
             text = text,
@@ -118,7 +167,22 @@ object SensitiveClipboardCopier {
         clearScheduler: ClipboardClearScheduler = defaultScheduler,
         platform: ClipboardPlatform = AndroidClipboardPlatform,
     ): Boolean =
-        copyTextInternal(
+        copyOtpWithResultInternal(
+            context = context,
+            otpCode = otpCode,
+            autoClearDelaySeconds = autoClearDelaySeconds,
+            clearScheduler = clearScheduler,
+            platform = platform,
+        ).isSuccess
+
+    internal fun copyOtpWithResultInternal(
+        context: Context,
+        otpCode: String,
+        autoClearDelaySeconds: Int = 0,
+        clearScheduler: ClipboardClearScheduler = defaultScheduler,
+        platform: ClipboardPlatform = AndroidClipboardPlatform,
+    ): ClipboardCopyResult =
+        copyTextWithResultInternal(
             context = context,
             label = OTP_CLIP_LABEL,
             text = otpCode,
@@ -138,9 +202,38 @@ object SensitiveClipboardCopier {
         autoClearDelaySeconds: Int = 0,
         clearScheduler: ClipboardClearScheduler = defaultScheduler,
         platform: ClipboardPlatform = AndroidClipboardPlatform,
-    ): Boolean {
-        val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return false
-        val copied =
+    ): Boolean =
+        copyTextWithResultInternal(
+            context = context,
+            label = label,
+            text = text,
+            isSensitive = isSensitive,
+            autoClearDelaySeconds = autoClearDelaySeconds,
+            clearScheduler = clearScheduler,
+            platform = platform,
+        ).isSuccess
+
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    @JvmOverloads
+    internal fun copyTextWithResultInternal(
+        context: Context,
+        label: String,
+        text: String,
+        isSensitive: Boolean,
+        autoClearDelaySeconds: Int = 0,
+        clearScheduler: ClipboardClearScheduler = defaultScheduler,
+        platform: ClipboardPlatform = AndroidClipboardPlatform,
+    ): ClipboardCopyResult {
+        val clipboardManager =
+            try {
+                context.getSystemService(ClipboardManager::class.java)
+            } catch (_: SecurityException) {
+                return ClipboardCopyResult.SecurityDenied
+            } catch (_: RuntimeException) {
+                return ClipboardCopyResult.Failed
+            } ?: return ClipboardCopyResult.ClipboardUnavailable
+
+        val result =
             copyTextToManager(
                 clipboardManager = clipboardManager,
                 label = label,
@@ -148,7 +241,7 @@ object SensitiveClipboardCopier {
                 isSensitive = isSensitive,
                 platform = platform,
             )
-        if (!copied) return false
+        if (!result.isSuccess) return result
 
         if (autoClearDelaySeconds > 0) {
             val delayMillis = autoClearDelaySeconds.toLong() * MILLIS_PER_SECOND
@@ -160,23 +253,29 @@ object SensitiveClipboardCopier {
                 )
             }
         }
-        return true
+        return ClipboardCopyResult.Copied
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun copyTextToManager(
         clipboardManager: ClipboardManager,
         label: String,
         text: String,
         isSensitive: Boolean,
         platform: ClipboardPlatform,
-    ): Boolean {
-        val clip = platform.newPlainText(label, text)
-        if (isSensitive && platform.sdkInt >= Build.VERSION_CODES.TIRAMISU) {
-            platform.applySensitiveExtra(clip)
+    ): ClipboardCopyResult =
+        try {
+            val clip = platform.newPlainText(label, text)
+            if (isSensitive && platform.sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+                platform.applySensitiveExtra(clip)
+            }
+            clipboardManager.setPrimaryClip(clip)
+            ClipboardCopyResult.Copied
+        } catch (_: SecurityException) {
+            ClipboardCopyResult.SecurityDenied
+        } catch (_: RuntimeException) {
+            ClipboardCopyResult.Failed
         }
-        clipboardManager.setPrimaryClip(clip)
-        return true
-    }
 
     private fun clearIfMatchingText(
         clipboardManager: ClipboardManager,

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -17,6 +18,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -98,9 +101,13 @@ class SettingsRecoveryTest {
                 vm.onSmsRoleRequestResult()
                 assertTrue(vm.uiState.value.showRestrictedUnlockGuide)
 
-                // Open App Info -> return to foreground -> launches final ROLE_SMS request
+                // Open App Info -> confirm launch -> return to foreground -> launches final ROLE_SMS request
                 vm.onOpenAppInfoClicked()
                 assertEquals(SettingsEffect.OpenAppInfoSettings, awaitItem())
+                assertFalse(vm.uiState.value.awaitingReturnFromAppInfo)
+
+                vm.onAppInfoSettingsLaunchResult(ActivityLaunchResult.LaunchedPrimary)
+                assertTrue(vm.uiState.value.awaitingReturnFromAppInfo)
 
                 vm.onForegroundResume()
                 assertEquals(SettingsEffect.LaunchSmsRoleRequest, awaitItem())
@@ -168,6 +175,116 @@ class SettingsRecoveryTest {
                 }
             }
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `settings launch failures show plain-language snackbars without optimistic state`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val vm = createSideloadedRecoveryViewModel(context, UnconfinedTestDispatcher(testScheduler))
+
+            vm.effects.test {
+                vm.onRestoreDefaultSmsClicked()
+                assertEquals(SettingsEffect.LaunchSmsRoleRequest, awaitItem())
+
+                // App Info failure must not set awaitingReturnFromAppInfo and must emit error snackbar
+                vm.onOpenAppInfoClicked()
+                assertEquals(SettingsEffect.OpenAppInfoSettings, awaitItem())
+                assertFalse(vm.uiState.value.awaitingReturnFromAppInfo)
+
+                vm.onAppInfoSettingsLaunchResult(ActivityLaunchResult.Unavailable)
+                assertFalse(vm.uiState.value.awaitingReturnFromAppInfo)
+                assertEquals(
+                    context.getString(R.string.settings_status_app_info_unavailable),
+                    vm.uiState.value.snackbarEvent
+                        ?.message,
+                )
+
+                // Notification settings failure emits plain-language error snackbar
+                vm.onNotificationSettingsLaunchResult(ActivityLaunchResult.SecurityDenied)
+                assertEquals(
+                    context.getString(R.string.settings_status_notification_settings_unavailable),
+                    vm.uiState.value.snackbarEvent
+                        ?.message,
+                )
+
+                // Contacts App Info emits snackbar only after launch result
+                vm.onOpenContactsAppInfoClicked()
+                assertEquals(SettingsEffect.OpenContactsAppInfoSettings, awaitItem())
+                vm.onContactsAppInfoSettingsLaunchResult(ActivityLaunchResult.Unavailable)
+                assertEquals(
+                    context.getString(R.string.settings_status_app_info_unavailable),
+                    vm.uiState.value.snackbarEvent
+                        ?.message,
+                )
+                vm.onContactsAppInfoSettingsLaunchResult(ActivityLaunchResult.LaunchedPrimary)
+                assertEquals(
+                    context.getString(R.string.settings_status_opening_app_info_contacts),
+                    vm.uiState.value.snackbarEvent
+                        ?.message,
+                )
+            }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `diagnostics copy emits snackbar only after clipboard result`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val vm = createSideloadedRecoveryViewModel(context, UnconfinedTestDispatcher(testScheduler))
+
+            vm.effects.test {
+                vm.onCopyDiagnosticsClicked()
+                awaitItem() as SettingsEffect.CopyDiagnosticsReport
+                assertEquals(null, vm.uiState.value.snackbarEvent)
+
+                vm.onDiagnosticsCopied(ClipboardCopyResult.Failed)
+                assertEquals(
+                    context.getString(R.string.settings_status_diagnostics_copy_failed),
+                    vm.uiState.value.snackbarEvent
+                        ?.message,
+                )
+                vm.onDiagnosticsCopied(ClipboardCopyResult.Copied)
+                assertEquals(
+                    context.getString(R.string.settings_status_diagnostics_copied),
+                    vm.uiState.value.snackbarEvent
+                        ?.message,
+                )
+            }
+        }
+
+    private fun createSideloadedRecoveryViewModel(
+        context: Context,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    ): SettingsViewModel {
+        val store = FakeCompletedStore()
+        val roleController = FakeRoleController(roleHeld = false)
+        val guard = TelephonyAccessGuard(store, roleController)
+        val sorter =
+            DefaultBackgroundInboxSorter(
+                onboardingStateStore = store,
+                smsRoleController = roleController,
+                accessGuard = guard,
+                inboxCounter =
+                    object : TelephonyInboxCounter {
+                        override suspend fun countInboxMessagesReadOnly(): Int = 64
+                    },
+                ioDispatcher = dispatcher,
+            )
+        val detector =
+            object : InstallSourceDetector {
+                override fun classifyInstallSource(): InstallSourceClassification =
+                    InstallSourceClassification.fromApi33InstallSource(34, 4)
+
+                override fun detectOemSkin(): OemSkin = OemSkin.SAMSUNG
+            }
+        return SettingsViewModel(
+            context = context,
+            installSourceDetector = detector,
+            smsRoleController = roleController,
+            backgroundInboxSorter = sorter,
+        )
     }
 
     private class FakeCompletedStore : OnboardingStateStore {

@@ -17,7 +17,8 @@ import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
@@ -39,6 +40,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -188,12 +190,24 @@ class BubbleConversationActivity : FragmentActivity() {
                 appName = appName,
             ) { isLocked ->
                 val resolvedTarget = target ?: return@BubbleConversationRootHost
+                val snackbarHostState = remember { SnackbarHostState() }
+                val feedbackScope = rememberCoroutineScope()
+                val onShowError =
+                    remember(snackbarHostState, feedbackScope) {
+                        { message: String ->
+                            feedbackScope.launch {
+                                snackbarHostState.showSnackbar(message)
+                            }
+                            Unit
+                        }
+                    }
                 val actions =
-                    remember(resolvedTarget, otpClipboardAutoClearSeconds) {
+                    remember(resolvedTarget, otpClipboardAutoClearSeconds, onShowError) {
                         createBubbleConversationHostActions(
                             target = resolvedTarget,
                             authSessionManager = authSessionManager,
                             otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
+                            onShowError = onShowError,
                         )
                     }
                 BubbleConversationContent(
@@ -205,6 +219,7 @@ class BubbleConversationActivity : FragmentActivity() {
                     smsRoleController = smsRoleController,
                     defaultSmsRoleController = defaultSmsRoleController,
                     backgroundInboxSorter = backgroundInboxSorter,
+                    snackbarHostState = snackbarHostState,
                     privateSmsDatabase = privateSmsDatabase,
                 )
             }
@@ -215,6 +230,7 @@ class BubbleConversationActivity : FragmentActivity() {
         target: BubbleConversationTarget,
         authSessionManager: VaultAuthSessionManager,
         otpClipboardAutoClearSeconds: Int,
+        onShowError: (String) -> Unit,
     ): BubbleConversationHostActions =
         BubbleConversationHostActions(
             onClose = ::finish,
@@ -225,8 +241,7 @@ class BubbleConversationActivity : FragmentActivity() {
                 }
             },
             onCopyOtp = { otpCode ->
-                SensitiveClipboardCopier.copyOtp(this, otpCode, otpClipboardAutoClearSeconds)
-                getString(R.string.inbox_feedback_code_copied)
+                copyConversationOtpWithFeedback(this, otpCode, otpClipboardAutoClearSeconds)
             },
             onCopyMessage = { messageBody, isOtp ->
                 copyConversationMessageWithFeedback(this, messageBody, isOtp, otpClipboardAutoClearSeconds)
@@ -241,30 +256,54 @@ class BubbleConversationActivity : FragmentActivity() {
             onHandoffVaultPinSetup = {
                 val intent =
                     BubbleMainActivityHandoff.createVaultPinSetupForConversationIntent(this, target.senderAddress, target.threadId)
-                startBubbleMainActivityHandoff(this, intent)
+                launchBubbleHandoffOrReport(intent, onShowError)
             },
             onHandoffForward = { body, attachmentUris ->
-                startBubbleMainActivityHandoff(this, BubbleMainActivityHandoff.createForwardIntent(this, body, attachmentUris))
+                launchBubbleHandoffOrReport(BubbleMainActivityHandoff.createForwardIntent(this, body, attachmentUris), onShowError)
             },
             onHandoffBlocking = { sender, reportBody, openReport ->
-                startBubbleMainActivityHandoff(this, BubbleMainActivityHandoff.createBlockingIntent(this, sender, reportBody, openReport))
+                launchBubbleHandoffOrReport(
+                    BubbleMainActivityHandoff.createBlockingIntent(this, sender, reportBody, openReport),
+                    onShowError,
+                )
             },
             onHandoffScheduler = {
-                startBubbleMainActivityHandoff(this, BubbleMainActivityHandoff.createSchedulerIntent(this))
+                launchBubbleHandoffOrReport(BubbleMainActivityHandoff.createSchedulerIntent(this), onShowError)
             },
             onHandoffMessageParticipant = { participantAddress ->
-                handoffMessageParticipant(target.threadId, participantAddress)
+                handoffMessageParticipant(target.threadId, participantAddress, onShowError)
             },
-            onOpenSystemNotificationSettings = { openAppSystemNotificationSettings(this) },
-            onFallbackOpenDefaultSmsSettings = { openBubbleDefaultSmsSettingsFallback(target) },
+            onOpenSystemNotificationSettings = {
+                val result = openAppSystemNotificationSettings(this)
+                if (!result.isSuccess) {
+                    onShowError(getString(R.string.inbox_feedback_notification_settings_unavailable))
+                }
+            },
+            onFallbackOpenDefaultSmsSettings = { openBubbleDefaultSmsSettingsFallback(target, onShowError) },
         )
 
-    private fun openBubbleDefaultSmsSettingsFallback(target: BubbleConversationTarget) {
+    private fun launchBubbleHandoffOrReport(
+        intent: Intent,
+        onShowError: (String) -> Unit,
+    ): ActivityLaunchResult {
+        val result = startBubbleMainActivityHandoff(this, intent)
+        if (!result.isSuccess) {
+            onShowError(getString(R.string.bubble_handoff_unavailable_error))
+        }
+        return result
+    }
+
+    private fun openBubbleDefaultSmsSettingsFallback(
+        target: BubbleConversationTarget,
+        onShowError: (String) -> Unit,
+    ) {
         val openedDefaultAppsSettings =
             if (::defaultSmsRoleController.isInitialized) {
-                runCatching {
-                    startActivity(defaultSmsRoleController.get().createSwitchDefaultSmsAppSettingsIntent())
-                }.isSuccess
+                SafeActivityLauncher
+                    .startActivity(
+                        context = this,
+                        primaryIntent = defaultSmsRoleController.get().createSwitchDefaultSmsAppSettingsIntent(),
+                    ).isSuccess
             } else {
                 false
             }
@@ -272,27 +311,31 @@ class BubbleConversationActivity : FragmentActivity() {
 
         val openedAppInfo =
             if (::smsRoleController.isInitialized) {
-                runCatching {
-                    startActivity(smsRoleController.createAppInfoSettingsIntent())
-                }.isSuccess
+                SafeActivityLauncher
+                    .startActivity(
+                        context = this,
+                        primaryIntent = smsRoleController.createAppInfoSettingsIntent(),
+                    ).isSuccess
             } else {
                 false
             }
         if (openedAppInfo) return
 
-        startBubbleMainActivityHandoff(
-            this,
-            BubbleMainActivityHandoff.createConversationIntent(
-                context = this,
-                senderAddress = target.senderAddress,
-                threadId = target.threadId,
-            ),
+        launchBubbleHandoffOrReport(
+            intent =
+                BubbleMainActivityHandoff.createConversationIntent(
+                    context = this,
+                    senderAddress = target.senderAddress,
+                    threadId = target.threadId,
+                ),
+            onShowError = onShowError,
         )
     }
 
     private suspend fun handoffMessageParticipant(
         currentThreadId: Long,
         participantAddress: String,
+        onShowError: (String) -> Unit,
     ) {
         val existingThreadId =
             withContext(Dispatchers.IO) {
@@ -309,7 +352,7 @@ class BubbleConversationActivity : FragmentActivity() {
             } else {
                 BubbleMainActivityHandoff.createComposeToRecipientIntent(this, participantAddress)
             }
-        startBubbleMainActivityHandoff(this, handoffIntent)
+        launchBubbleHandoffOrReport(handoffIntent, onShowError)
     }
 
     internal companion object {
@@ -335,12 +378,10 @@ class BubbleConversationActivity : FragmentActivity() {
         }
 }
 
-private fun startBubbleMainActivityHandoff(
+internal fun startBubbleMainActivityHandoff(
     context: android.content.Context,
     intent: Intent,
-) {
-    runCatching { context.startActivity(intent) }
-}
+): ActivityLaunchResult = SafeActivityLauncher.startActivity(context = context, primaryIntent = intent)
 
 @Immutable
 internal data class BubbleConversationHostActions(
@@ -396,6 +437,7 @@ internal fun BubbleConversationContent(
     defaultSmsRoleController: Lazy<DefaultSmsRoleController>,
     backgroundInboxSorter: BackgroundInboxSorter,
     appName: String = AppBrandConfig.DEFAULT_APP_NAME,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     privateSmsDatabase: Lazy<PrivateSmsDatabase>? = null,
     conversationViewModel: LiveConversationViewModel = hiltViewModel(),
 ) {
@@ -407,7 +449,7 @@ internal fun BubbleConversationContent(
             privateSmsDatabase = privateSmsDatabase,
             liveFontScale = conversationState.chatFontScale,
         )
-    val trashSnackbarHostState = remember { SnackbarHostState() }
+    val trashSnackbarHostState = snackbarHostState
     val trashUndoMessages = remember(context) { context.trashUndoMessages() }
     val accessibilityManager = LocalAccessibilityManager.current
     val trashUndoCoordinator =
@@ -448,7 +490,10 @@ internal fun BubbleConversationContent(
                 onOpenBlocking = actions.onHandoffBlocking,
                 onOpenScheduler = actions.onHandoffScheduler,
                 onMessageParticipant = actions.onHandoffMessageParticipant,
-                onOpenSystemNotificationSettings = actions.onOpenSystemNotificationSettings,
+                onOpenSystemNotificationSettings = {
+                    actions.onOpenSystemNotificationSettings()
+                    ActivityLaunchResult.LaunchedPrimary
+                },
             )
         }
 

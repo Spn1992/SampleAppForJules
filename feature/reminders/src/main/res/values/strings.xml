@@ -103,6 +103,7 @@
     <string name="reminders_copy_pnr_cd">Copy PNR %1$s to clipboard</string>
     <string name="reminders_copy_pnr_clipboard_label">Travel PNR</string>
     <string name="reminders_pnr_copied_snackbar">Copied PNR %1$s</string>
+    <string name="reminders_pnr_copy_failed_snackbar">Could not copy PNR to clipboard.</string>
     <string name="reminders_marked_done_snackbar">Marked \"%1$s\" as done</string>
     <string name="reminders_marked_paid_snackbar">Marked \"%1$s\" as paid</string>
     <string name="reminders_dismissed_snackbar">Dismissed \"%1$s\"</string>

@@ -629,7 +629,10 @@
     <string name="settings_status_contacts_granted">Contacts access granted. Updating conversation names offline.</string>
     <string name="settings_status_contacts_not_granted">Contacts permission was not granted. Open App Info to enable Contacts.</string>
     <string name="settings_status_opening_app_info_contacts">Opening App Info. Enable Contacts permission and return here.</string>
+    <string name="settings_status_app_info_unavailable">App Info settings are not available on this device.</string>
+    <string name="settings_status_notification_settings_unavailable">Notification settings are not available on this device.</string>
     <string name="settings_status_diagnostics_copied">Privacy-safe diagnostics copied to clipboard.</string>
+    <string name="settings_status_diagnostics_copy_failed">Could not copy diagnostics to clipboard.</string>
     <string name="settings_status_diagnostics_exported">Redacted diagnostics exported to file.</string>
     <string name="settings_status_diagnostics_export_failed">Could not export diagnostics file.</string>
     <string name="settings_status_screenshot_protection_enabled">Whole-app screenshot protection enabled.</string>

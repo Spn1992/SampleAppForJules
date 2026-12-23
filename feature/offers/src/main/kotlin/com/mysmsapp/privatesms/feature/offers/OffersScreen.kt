@@ -3,8 +3,6 @@
 package com.mysmsapp.privatesms.feature.offers
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
@@ -98,6 +96,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -215,7 +215,8 @@ fun OffersRoute(
         onQueryChange = viewModel::onQueryChange,
         onSelectFilter = viewModel::onSelectFilter,
         onSelectOffer = viewModel::onSelectOffer,
-        onCopyCode = { code -> copyCouponCodeToClipboard(context, code) },
+        onCopyCode = {},
+        onCopyCodeWithResult = { code -> copyCouponCodeToClipboard(context, code) },
         onMarkAsUsed = viewModel::markAsUsed,
         onMarkAsActive = viewModel::markAsActive,
         onDismissOffer = viewModel::dismissOffer,
@@ -269,6 +270,7 @@ fun OffersScreen(
     onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
     nowEpochMillisProvider: () -> Long = { System.currentTimeMillis() },
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
+    onCopyCodeWithResult: ((String) -> ClipboardCopyResult)? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -306,8 +308,14 @@ fun OffersScreen(
         )
 
     val triggerCopyWithConfirmation: (String) -> Unit = { code ->
-        onCopyCode(code)
-        showTransientSnackbar(resources.getString(R.string.offers_copied_snackbar, code))
+        val message =
+            resolveCouponCopySnackbarMessage(
+                resources = resources,
+                code = code,
+                onCopyCode = onCopyCode,
+                onCopyCodeWithResult = onCopyCodeWithResult,
+            )
+        showTransientSnackbar(message)
     }
 
     val locale = LocalLocale.current.platformLocale
@@ -1766,13 +1774,36 @@ internal fun resolveOfferFilterChipLeadingIconTint(
         }
     }
 
-private fun copyCouponCodeToClipboard(
+private fun resolveCouponCopySnackbarMessage(
+    resources: android.content.res.Resources,
+    code: String,
+    onCopyCode: (String) -> Unit,
+    onCopyCodeWithResult: ((String) -> ClipboardCopyResult)?,
+): String {
+    val copyResult =
+        if (onCopyCodeWithResult != null) {
+            onCopyCodeWithResult(code)
+        } else {
+            onCopyCode(code)
+            ClipboardCopyResult.Copied
+        }
+    return if (copyResult.isSuccess) {
+        resources.getString(R.string.offers_copied_snackbar, code)
+    } else {
+        resources.getString(R.string.offers_copy_failed_snackbar)
+    }
+}
+
+internal fun copyCouponCodeToClipboard(
     context: Context,
     code: String,
-) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.offers_clipboard_label), code))
-}
+): ClipboardCopyResult =
+    SensitiveClipboardCopier.copyTextWithResult(
+        context = context,
+        label = context.getString(R.string.offers_clipboard_label),
+        text = code,
+        isSensitive = false,
+    )
 
 private fun resolveOfferExpiryLabelForShare(
     resources: android.content.res.Resources,
