@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -98,6 +99,7 @@ fun VaultAndRecycleBinStatefulRoute(
     retentionPreferencesStore: RetentionPreferencesStore? = null,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val accessibilityManager = LocalAccessibilityManager.current
     val scope = rememberCoroutineScope()
     val strings = rememberVaultRouteStrings()
@@ -353,7 +355,7 @@ fun VaultAndRecycleBinStatefulRoute(
                 scope = scope,
                 feedback = feedback,
                 formatUpdatedStatusMessage = { selectedWindow ->
-                    context.getString(
+                    resources.getString(
                         R.string.recycle_bin_retention_updated_status_format,
                         selectedWindow.days,
                     )
