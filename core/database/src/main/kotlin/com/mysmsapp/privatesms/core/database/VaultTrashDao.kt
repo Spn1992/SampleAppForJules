@@ -283,6 +283,15 @@ interface VaultTrashDao {
 
     @Query(
         """
+        SELECT DISTINCT thread_id, address
+        FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+        """,
+    )
+    suspend fun getDistinctTrashedThreadAddresses(): List<TrashedThreadAddressProjection>
+
+    @Query(
+        """
         SELECT EXISTS(
             SELECT 1 FROM message_meta
             WHERE thread_id = :threadId
@@ -1378,6 +1387,13 @@ data class ArchivedMmsTextPartProjection(
     val messageMetaId: Long,
     @ColumnInfo(name = "text_content")
     val textContent: String,
+)
+
+data class TrashedThreadAddressProjection(
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "address")
+    val address: String,
 )
 
 data class HiddenMessageInventoryProjection(

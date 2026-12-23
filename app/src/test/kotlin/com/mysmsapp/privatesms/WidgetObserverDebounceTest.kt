@@ -1,0 +1,236 @@
+package com.mysmsapp.privatesms
+
+import android.content.Context
+import android.os.Build
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class WidgetObserverDebounceTest {
+    private lateinit var context: Context
+    private lateinit var db: PrivateSmsDatabase
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        ConversationShortcutManager.clearAllShortcuts(context)
+        db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+    }
+
+    @After
+    fun tearDown() {
+        ConversationShortcutManager.clearAllShortcuts(context)
+        db.close()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun tenRapidThreadEmissionsWithin100MsTriggerSingleWidgetRefreshAfter300MsDebounce() =
+        runTest {
+            val threadsFlow = MutableStateFlow<List<InboxThreadSummary>>(emptyList())
+            val refreshCount = AtomicInteger(0)
+            val collectorJob =
+                launch {
+                    collectInboxUnreadWidgetRefreshes(
+                        threadsFlow = threadsFlow,
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+
+            val baseTs = 1_760_000_000_000L
+            for (i in 1..10) {
+                threadsFlow.value =
+                    listOf(
+                        sampleThread(
+                            threadId = 1L,
+                            snippet = "Burst message #$i",
+                            timestampMs = baseTs + i * 1_000L,
+                            unreadCount = i,
+                        ),
+                    )
+                advanceTimeBy(10L)
+                runCurrent()
+            }
+
+            assertEquals("No refresh should fire before the 300ms debounce window elapses", 0, refreshCount.get())
+
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS - 11L)
+            runCurrent()
+            assertEquals("Still inside debounce window", 0, refreshCount.get())
+
+            advanceTimeBy(20L)
+            runCurrent()
+            assertEquals("10 rapid emissions must coalesce into 1 widget refresh", 1, refreshCount.get())
+
+            collectorJob.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun readOnlyAndDraftOnlyThreadUpdatesTriggerZeroWidgetRefreshes() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            val initialUnread = sampleThread(threadId = 1L, snippet = "Unread hello", timestampMs = baseTs, unreadCount = 2)
+            val initialRead = sampleThread(threadId = 2L, snippet = "Read hello", timestampMs = baseTs - 1_000L, unreadCount = 0)
+            val threadsFlow = MutableStateFlow(listOf(initialUnread, initialRead))
+            val refreshCount = AtomicInteger(0)
+            val collectorJob =
+                launch {
+                    collectInboxUnreadWidgetRefreshes(
+                        threadsFlow = threadsFlow,
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+
+            threadsFlow.value =
+                listOf(
+                    initialUnread.copy(draftPreview = "Typing reply..."),
+                    initialRead.copy(snippet = "Updated read thread", timestampEpochMs = baseTs + 5_000L, draftPreview = "Draft"),
+                )
+            advanceTimeBy(1_000L)
+            runCurrent()
+
+            threadsFlow.value =
+                listOf(
+                    initialUnread.copy(draftPreview = "Typing reply updated", displayTitle = "Renamed Group"),
+                    initialRead.copy(snippet = "Another read-only change", isPinned = true),
+                )
+            advanceTimeBy(1_000L)
+            runCurrent()
+
+            assertEquals("Read-only and draft-only updates must trigger 0 widget refreshes", 0, refreshCount.get())
+            collectorJob.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun enablingWholeAppLockImmediatelyClearsShortcutsAndUpdatesWidgetToLockedWithoutDebounce() =
+        runTest {
+            val auth =
+                VaultAuthSessionManager(
+                    pinStore = InMemoryVaultPinStore(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                ).apply { setAppLockEnabled(false) }
+            seedUnreadSummaryAndShortcut()
+            assertEquals(1, ShortcutManagerCompat.getDynamicShortcuts(context).size)
+
+            val refreshCount = AtomicInteger(0)
+            val lockObserverJob =
+                launch {
+                    collectAppLockWidgetRefreshes(
+                        isAppLockEnabledFlow = auth.isAppLockEnabled,
+                        onClearShortcuts = { ConversationShortcutManager.clearAllShortcuts(context) },
+                        onRefreshWidget = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+
+            auth.setAppLockEnabled(true)
+            runCurrent()
+
+            assertEquals("App-lock widget refresh must fire immediately without debounce", 1, refreshCount.get())
+            assertTrue(
+                "Dynamic shortcuts must be cleared immediately when Whole-App Lock is enabled",
+                ShortcutManagerCompat.getDynamicShortcuts(context).isEmpty(),
+            )
+            val lockedState =
+                loadInboxUnreadWidgetState(
+                    isUserUnlocked = true,
+                    authSessionManager = auth,
+                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                )
+            assertEquals(InboxUnreadWidgetState.Locked, lockedState)
+            lockObserverJob.cancel()
+        }
+
+    private suspend fun seedUnreadSummaryAndShortcut() {
+        val ts = 1_760_000_000_000L
+        db.inboxThreadSummaryDao().upsertAll(
+            listOf(
+                InboxThreadSummaryEntity(
+                    threadKey = "thread:1",
+                    threadId = 1L,
+                    latestMessageRowId = 101L,
+                    latestMessageIsMms = false,
+                    senderAddress = "SecretBank",
+                    snippet = "Sensitive message",
+                    timestampEpochMs = ts,
+                    latestMessageIsRead = false,
+                    subId = 1,
+                    mmsDownloadState = "NOT_APPLICABLE",
+                    unreadCount = 1,
+                    isOtp = false,
+                    hasAutoPayNotice = false,
+                    category = SmsCategory.PERSONAL.name,
+                    updatedAtEpochMs = ts,
+                ),
+            ),
+        )
+        val candidates =
+            ConversationShortcutManager.selectCandidates(
+                threads = listOf(sampleThread(threadId = 1L, snippet = "Sensitive message", timestampMs = ts, unreadCount = 1)),
+                isAppLockEnabled = false,
+                isAuthStateHydrated = true,
+            )
+        ConversationShortcutManager.syncDynamicShortcuts(
+            context = context,
+            candidates = candidates,
+            isAppLockEnabled = false,
+            isAuthStateHydrated = true,
+        )
+    }
+
+    private fun sampleThread(
+        threadId: Long,
+        snippet: String,
+        timestampMs: Long,
+        unreadCount: Int,
+    ): InboxThreadSummary =
+        InboxThreadSummary(
+            threadKey = "thread:$threadId",
+            threadId = threadId,
+            senderAddress = "+1555000000$threadId",
+            displayTitle = "Sender $threadId",
+            avatarInitials = "S$threadId",
+            snippet = snippet,
+            isMms = false,
+            timestampEpochMs = timestampMs,
+            formattedTimestamp = "10:00 AM",
+            unreadCount = unreadCount,
+            category = SmsCategory.PERSONAL,
+        )
+}

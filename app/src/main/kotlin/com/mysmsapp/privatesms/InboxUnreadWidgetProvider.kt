@@ -16,9 +16,13 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Zero-dependency `RemoteViews` Home Screen App Widget displaying up to 5 unread non-vaulted,
@@ -36,22 +40,38 @@ class InboxUnreadWidgetProvider : AppWidgetProvider() {
         if (appWidgetIds.isEmpty()) return
         val isUserUnlocked = isUserCredentialStorageUnlocked(context)
         if (!isUserUnlocked) {
+            activeUpdateJob.getAndSet(null)?.cancel()
             val lockedViews = InboxUnreadWidgetRenderer.buildRemoteViews(context, InboxUnreadWidgetState.Locked)
             appWidgetManager.updateAppWidget(appWidgetIds, lockedViews)
             return
         }
 
         val pendingResult = goAsync()
-        val appContext = context.applicationContext
-        widgetScope.launch {
-            try {
-                val state = resolveWidgetState(appContext, isUserUnlocked = true)
-                val views = InboxUnreadWidgetRenderer.buildRemoteViews(appContext, state)
-                appWidgetManager.updateAppWidget(appWidgetIds, views)
-            } finally {
+        val pendingResultFinished = AtomicBoolean(false)
+        val finishPendingResult = {
+            if (pendingResultFinished.compareAndSet(false, true)) {
                 runCatching { pendingResult?.finish() }
             }
         }
+        val appContext = context.applicationContext
+        val widgetIdsCopy = appWidgetIds.copyOf()
+        val job =
+            widgetScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val state = resolveWidgetState(appContext, isUserUnlocked = true)
+                    val views = InboxUnreadWidgetRenderer.buildRemoteViews(appContext, state)
+                    appWidgetManager.updateAppWidget(widgetIdsCopy, views)
+                } finally {
+                    finishPendingResult()
+                }
+            }
+        job.invokeOnCompletion {
+            activeUpdateJob.compareAndSet(job, null)
+            finishPendingResult()
+        }
+        val previousJob = activeUpdateJob.getAndSet(job)
+        previousJob?.cancel()
+        job.start()
     }
 
     private suspend fun resolveWidgetState(
@@ -81,6 +101,10 @@ class InboxUnreadWidgetProvider : AppWidgetProvider() {
 
     companion object {
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val activeUpdateJob = AtomicReference<Job?>(null)
+
+        internal val activeUpdateJobForTesting: Job?
+            get() = activeUpdateJob.get()
 
         internal var testStateLoader: (suspend (Context) -> InboxUnreadWidgetState)? = null
 
@@ -100,6 +124,7 @@ class InboxUnreadWidgetProvider : AppWidgetProvider() {
         }
 
         fun clearWidgetsForErasure(context: Context) {
+            activeUpdateJob.getAndSet(null)?.cancel()
             runCatching {
                 val appContext = context.applicationContext
                 val manager = AppWidgetManager.getInstance(appContext) ?: return

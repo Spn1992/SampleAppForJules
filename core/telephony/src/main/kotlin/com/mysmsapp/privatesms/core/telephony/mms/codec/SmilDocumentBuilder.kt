@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.core.telephony.mms.codec
 
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
@@ -197,7 +196,7 @@ object SmilDocumentBuilder {
                 charsetMibEnum = MmsCharset.MIB_UTF_8,
                 name = SMIL_CONTENT_LOCATION,
                 filename = SMIL_CONTENT_LOCATION,
-                payload = smilXml.toByteArray(StandardCharsets.UTF_8),
+                payload = smilXml.toByteArray(Charsets.UTF_8),
             )
 
         return buildList(parts.size + 1) {

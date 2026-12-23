@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.rules
 
 import com.mysmsapp.privatesms.core.model.MessageLabel
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -239,7 +238,7 @@ object SmsTemplateNormalizer {
     private fun sha256Hex(input: String): String {
         val digest = SHA256_DIGEST.get() ?: MessageDigest.getInstance("SHA-256")
         digest.reset()
-        val bytes = digest.digest(input.toByteArray(StandardCharsets.UTF_8))
+        val bytes = digest.digest(input.toByteArray(Charsets.UTF_8))
         val chars = CharArray(bytes.size * 2)
         for (i in bytes.indices) {
             val unsigned = bytes[i].toInt() and 0xFF

@@ -390,6 +390,49 @@ class VaultTrashDaoBatchQueryTest {
         )
         return metaId
     }
+
+    @Test
+    fun getDistinctTrashedThreadAddresses_returnsDistinctPairsForTrashOwnedOnly() =
+        runTest {
+            insertSimpleMeta(
+                threadId = 10L,
+                protocol = MessageProtocol.SMS,
+                storageState = MessageStorageState.PROVIDER_BACKED,
+                providerMessageId = 10L,
+            )
+            insertSimpleMeta(
+                threadId = 20L,
+                protocol = MessageProtocol.SMS,
+                storageState = MessageStorageState.VAULT_OWNED,
+            )
+            // Duplicate (thread_id, address) TRASH_OWNED rows should collapse to one entry.
+            insertSimpleMeta(
+                threadId = 30L,
+                protocol = MessageProtocol.SMS,
+                storageState = MessageStorageState.TRASH_OWNED,
+            )
+            insertSimpleMeta(
+                threadId = 30L,
+                protocol = MessageProtocol.MMS,
+                storageState = MessageStorageState.TRASH_OWNED,
+            )
+            insertSimpleMeta(
+                threadId = 40L,
+                protocol = MessageProtocol.SMS,
+                storageState = MessageStorageState.TRASH_OWNED,
+                originBeforeTrash = MessageStorageState.VAULT_OWNED,
+            )
+
+            val projections = dao.getDistinctTrashedThreadAddresses().toSet()
+
+            assertEquals(
+                setOf(
+                    TrashedThreadAddressProjection(threadId = 30L, address = "+91980000030"),
+                    TrashedThreadAddressProjection(threadId = 40L, address = "+91980000040"),
+                ),
+                projections,
+            )
+        }
 }
 
 private fun buildTestPartEntity(

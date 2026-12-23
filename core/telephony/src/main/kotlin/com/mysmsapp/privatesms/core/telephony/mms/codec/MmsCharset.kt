@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.telephony.mms.codec
 
 import java.nio.charset.Charset
-import java.nio.charset.StandardCharsets
 
 /**
  * Clean-room IANA MIBenum character set registry per WAP-230-WSP Appendix A Table 42
@@ -15,13 +14,13 @@ enum class MmsCharset(
     val mimeName: String,
     val jvmCharset: Charset,
 ) {
-    ANY(mibEnum = 0, mimeName = "*", jvmCharset = StandardCharsets.UTF_8),
-    US_ASCII(mibEnum = 3, mimeName = "us-ascii", jvmCharset = StandardCharsets.US_ASCII),
-    ISO_8859_1(mibEnum = 4, mimeName = "iso-8859-1", jvmCharset = StandardCharsets.ISO_8859_1),
-    UTF_8(mibEnum = 106, mimeName = "utf-8", jvmCharset = StandardCharsets.UTF_8),
-    UTF_16BE(mibEnum = 1013, mimeName = "utf-16be", jvmCharset = StandardCharsets.UTF_16BE),
-    UTF_16LE(mibEnum = 1014, mimeName = "utf-16le", jvmCharset = StandardCharsets.UTF_16LE),
-    UTF_16(mibEnum = 1015, mimeName = "utf-16", jvmCharset = StandardCharsets.UTF_16),
+    ANY(mibEnum = 0, mimeName = "*", jvmCharset = Charsets.UTF_8),
+    US_ASCII(mibEnum = 3, mimeName = "us-ascii", jvmCharset = Charsets.US_ASCII),
+    ISO_8859_1(mibEnum = 4, mimeName = "iso-8859-1", jvmCharset = Charsets.ISO_8859_1),
+    UTF_8(mibEnum = 106, mimeName = "utf-8", jvmCharset = Charsets.UTF_8),
+    UTF_16BE(mibEnum = 1013, mimeName = "utf-16be", jvmCharset = Charsets.UTF_16BE),
+    UTF_16LE(mibEnum = 1014, mimeName = "utf-16le", jvmCharset = Charsets.UTF_16LE),
+    UTF_16(mibEnum = 1015, mimeName = "utf-16", jvmCharset = Charsets.UTF_16),
     ;
 
     companion object {
@@ -33,7 +32,7 @@ enum class MmsCharset(
 
         private val byMib: Map<Int, MmsCharset> = entries.associateBy { it.mibEnum }
 
-        fun resolveJvmCharset(mibEnum: Int): Charset = byMib[mibEnum]?.jvmCharset ?: StandardCharsets.UTF_8
+        fun resolveJvmCharset(mibEnum: Int): Charset = byMib[mibEnum]?.jvmCharset ?: Charsets.UTF_8
 
         fun encodeText(
             text: String,
@@ -45,7 +44,7 @@ enum class MmsCharset(
                     if (text.isEmpty()) {
                         ByteArray(0)
                     } else {
-                        val utf16Be = text.toByteArray(StandardCharsets.UTF_16BE)
+                        val utf16Be = text.toByteArray(Charsets.UTF_16BE)
                         ByteArray(2 + utf16Be.size).also { out ->
                             out[0] = 0xFE.toByte()
                             out[1] = 0xFF.toByte()
@@ -53,8 +52,8 @@ enum class MmsCharset(
                         }
                     }
                 }
-                MIB_UTF_16BE -> text.toByteArray(StandardCharsets.UTF_16BE)
-                MIB_UTF_16LE -> text.toByteArray(StandardCharsets.UTF_16LE)
+                MIB_UTF_16BE -> text.toByteArray(Charsets.UTF_16BE)
+                MIB_UTF_16LE -> text.toByteArray(Charsets.UTF_16LE)
                 else -> text.toByteArray(resolveJvmCharset(mibEnum))
             }
 
@@ -72,23 +71,23 @@ enum class MmsCharset(
                         (trimmed[0].toInt() and 0xFF) == 0xFF &&
                         (trimmed[1].toInt() and 0xFF) == 0xFE
                     ) {
-                        String(trimmed, 2, trimmed.size - 2, StandardCharsets.UTF_16LE)
+                        String(trimmed, 2, trimmed.size - 2, Charsets.UTF_16LE)
                     } else if (trimmed.size >= 2 &&
                         (trimmed[0].toInt() and 0xFF) == 0xFE &&
                         (trimmed[1].toInt() and 0xFF) == 0xFF
                     ) {
-                        String(trimmed, 2, trimmed.size - 2, StandardCharsets.UTF_16BE)
+                        String(trimmed, 2, trimmed.size - 2, Charsets.UTF_16BE)
                     } else {
-                        String(trimmed, StandardCharsets.UTF_16BE)
+                        String(trimmed, Charsets.UTF_16BE)
                     }
                 }
                 MIB_UTF_16BE -> {
                     val trimmed = stripTrailingUtf16NullCodeUnit(rawBytes)
-                    String(trimmed, StandardCharsets.UTF_16BE)
+                    String(trimmed, Charsets.UTF_16BE)
                 }
                 MIB_UTF_16LE -> {
                     val trimmed = stripTrailingUtf16NullCodeUnit(rawBytes)
-                    String(trimmed, StandardCharsets.UTF_16LE)
+                    String(trimmed, Charsets.UTF_16LE)
                 }
                 else -> {
                     val end = if (rawBytes.last() == 0.toByte()) rawBytes.size - 1 else rawBytes.size

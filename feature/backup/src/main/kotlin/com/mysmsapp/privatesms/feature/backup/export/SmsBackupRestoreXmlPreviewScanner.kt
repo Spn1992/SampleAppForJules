@@ -10,7 +10,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 
 /**
  * Pass 1 streaming preview scanner for SyncTech `.xml` exports.
@@ -23,7 +22,7 @@ internal object SmsBackupRestoreXmlPreviewScanner {
     suspend fun scanPreview(inputStream: InputStream): RestoreArchivePreview {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(inputStream, StandardCharsets.UTF_8.name())
+        parser.setInput(inputStream, Charsets.UTF_8.name())
 
         val accumulator = RestoreConversationSummaryAccumulator()
         val counters = ScanCounters()
