@@ -657,19 +657,23 @@ fun ScheduleSendModalBottomSheet(
     }
 }
 
+/**
+ * Shared date and time picker modals for custom schedule selection with UTC-to-local timezone
+ * conversions, configurable labels, and test tags.
+ */
 @Composable
-private fun ScheduleSendPickerModals(
+fun ScheduleSendPickerModals(
     showDatePicker: Boolean,
     showTimePicker: Boolean,
     baseCustomMillis: Long,
-    testTags: ScheduleSendSheetTestTags,
-    pickerConfirmLabel: String,
-    pickerDismissLabel: String,
-    timePickerTitle: String,
     onDismissDatePicker: () -> Unit,
     onDismissTimePicker: () -> Unit,
-    onSetCustomScheduleEpochMillis: ((Long) -> Unit)?,
-    onAdjustCustomSchedule: (deltaDays: Long, deltaMinutes: Long) -> Unit,
+    onSetCustomScheduleEpochMillis: ((Long) -> Unit)? = null,
+    onAdjustCustomSchedule: (deltaDays: Long, deltaMinutes: Long) -> Unit = { _, _ -> },
+    testTags: ScheduleSendSheetTestTags = ScheduleSendSheetTestTags.Default,
+    pickerConfirmLabel: String = stringResource(R.string.date_time_picker_ok),
+    pickerDismissLabel: String = stringResource(R.string.date_time_picker_cancel),
+    timePickerTitle: String = stringResource(R.string.date_time_picker_select_time),
 ) {
     if (showDatePicker) {
         val zoneId = remember { ZoneId.systemDefault() }
@@ -753,57 +757,30 @@ private fun ScheduleSendCustomControls(
     val minus15MinCd = stringResource(R.string.schedule_send_subtract_15_min_cd)
     val plusHourCd = stringResource(R.string.schedule_send_add_hour_cd)
     val adjustPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-    val fontScale = LocalDensity.current.fontScale
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackPickers = fontScale >= 1.5f || maxWidth < 340.dp
-            if (stackPickers) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ScheduleSendPickActionButton(
-                        icon = Icons.Outlined.CalendarToday,
-                        label = pickDateButtonLabel,
-                        testTag = testTags.customPickDateButton,
-                        contentPadding = adjustPadding,
-                        onClick = onOpenDatePicker,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ScheduleSendPickActionButton(
-                        icon = Icons.Outlined.Schedule,
-                        label = pickTimeButtonLabel,
-                        testTag = testTags.customPickTimeButton,
-                        contentPadding = adjustPadding,
-                        onClick = onOpenTimePicker,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ScheduleSendPickActionButton(
-                        icon = Icons.Outlined.CalendarToday,
-                        label = pickDateButtonLabel,
-                        testTag = testTags.customPickDateButton,
-                        contentPadding = adjustPadding,
-                        onClick = onOpenDatePicker,
-                        modifier = Modifier.weight(1f),
-                    )
-                    ScheduleSendPickActionButton(
-                        icon = Icons.Outlined.Schedule,
-                        label = pickTimeButtonLabel,
-                        testTag = testTags.customPickTimeButton,
-                        contentPadding = adjustPadding,
-                        onClick = onOpenTimePicker,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
+        AdaptiveEqualButtonRow(
+            firstButton = { buttonModifier, _ ->
+                ScheduleSendPickActionButton(
+                    icon = Icons.Outlined.CalendarToday,
+                    label = pickDateButtonLabel,
+                    testTag = testTags.customPickDateButton,
+                    contentPadding = adjustPadding,
+                    onClick = onOpenDatePicker,
+                    modifier = buttonModifier,
+                )
+            },
+            secondButton = { buttonModifier, _ ->
+                ScheduleSendPickActionButton(
+                    icon = Icons.Outlined.Schedule,
+                    label = pickTimeButtonLabel,
+                    testTag = testTags.customPickTimeButton,
+                    contentPadding = adjustPadding,
+                    onClick = onOpenTimePicker,
+                    modifier = buttonModifier,
+                )
+            },
+        )
 
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
