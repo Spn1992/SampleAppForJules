@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
+import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.common.SmsInlineQuoteParser
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -107,8 +108,8 @@ class IndianFinancialSmsExtractor {
         if (!hasCurrencyToken(lower)) return null
 
         // Reject pure OTP messages and promotional discount spam
-        if (isPureOtpMessage(lower)) return null
         val hasDebitVerb = hasDebitVerb(lower)
+        if (isPureOtpMessage(body, lower, hasDebitVerb)) return null
         if (isPromotionalCopy(lower, hasDebitVerb)) return null
 
         // Reject failed, declined, reversed, or timed-out transactions (SPEC.md Section 4.6)
@@ -374,15 +375,23 @@ class IndianFinancialSmsExtractor {
             SmsFastTextScanners.containsAsciiWord(lower, "could not be processed") ||
             SmsFastTextScanners.containsAsciiWord(lower, "timed out")
 
-    private fun isPureOtpMessage(lower: String): Boolean {
+    private fun isPureOtpMessage(
+        body: String,
+        lower: String,
+        hasDebitVerb: Boolean,
+    ): Boolean {
         val isOtp =
             SmsFastTextScanners.containsAsciiWord(lower, "otp") ||
                 SmsFastTextScanners.containsAsciiWord(lower, "one time password") ||
                 SmsFastTextScanners.containsAsciiWord(lower, "verification code") ||
                 SmsFastTextScanners.containsAsciiWord(lower, "login code")
-        if (!isOtp) return false
-        val hasSettledDebit = lower.contains("debited") || lower.contains("mandate registered") || lower.contains("will be debited")
-        return !hasSettledDebit
+        if (!isOtp || !OtpCodeExtractor.isOtpMessage(body)) return false
+        val hasLedgerVerb = hasDebitVerb || hasCreditOnlyVerb(lower)
+        val hasMandateOrReceipt =
+            isMandateRegistrationAlert(lower) ||
+                isUpcomingMandateAlert(lower) ||
+                isCreditCardBillReceipt(lower)
+        return !hasLedgerVerb && !hasMandateOrReceipt
     }
 
     private fun isPromotionalCopy(
