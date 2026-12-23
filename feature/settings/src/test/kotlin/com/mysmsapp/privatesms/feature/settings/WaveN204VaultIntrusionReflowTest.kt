@@ -84,7 +84,8 @@ class WaveN204VaultIntrusionReflowTest {
             ) {
                 MySmsTheme {
                     Box(modifier = Modifier.width(320.dp)) {
-                        VaultIntrusionHistoryCard(
+                        VaultIntrusionHistoryCardSection(
+                            isAuthenticated = true,
                             entries = listOf(sampleEntry),
                             onClearHistory = {},
                             formatTimestamp = { sampleTimestamp },
@@ -124,7 +125,8 @@ class WaveN204VaultIntrusionReflowTest {
         composeRule.setContent {
             MySmsTheme {
                 Box(modifier = Modifier.width(412.dp)) {
-                    VaultIntrusionHistoryCard(
+                    VaultIntrusionHistoryCardSection(
+                        isAuthenticated = true,
                         entries = listOf(sampleEntry),
                         onClearHistory = {},
                         formatTimestamp = { sampleTimestamp },

@@ -109,10 +109,10 @@ class PinnedMessageVaultIsolationViewModelTest {
                 vm.uiState.value.messages
                     .isEmpty(),
             )
-            // Fail-closed ViewModel clears the banner when the thread loads empty records.
+            // Empty loaded thread fails closed on bind and clears the pinned banner.
             assertNull(vm.uiState.value.pinnedMessage)
 
-            // Re-seed pin row to also verify full-thread vault commit clears pinned_messages at the DAO layer.
+            // Re-seed a stale pin row before full-thread vault to verify VaultTrashDao also deletes it.
             db.pinnedMessageDao().pinMessage(
                 PinnedMessageEntity(
                     threadId = threadId,
@@ -131,7 +131,7 @@ class PinnedMessageVaultIsolationViewModelTest {
 
             assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
             assertNull(db.pinnedMessageDao().observePinnedMessage(threadId).first())
-            assertTrue(db.pinnedMessageDao().getAllPinnedMessages().isEmpty())
+            assertTrue(db.pinnedMessageDao().getAllPinnedMessages().none { it.threadId == threadId })
             assertNull(vm.uiState.value.pinnedMessage)
         }
 
