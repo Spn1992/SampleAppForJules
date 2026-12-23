@@ -73,6 +73,7 @@ import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
 import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
+import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
@@ -80,13 +81,15 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.security.GeneralSecurityException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 
 /**
- * Abstraction for resolving encrypted sidecar MMS blobs (`blobs/<sha256>.psmsblob`) during restore.
+ * Abstraction for resolving encrypted sidecar MMS blobs (`blobs/<sha256>-<keyTag>.psmsblob` with
+ * legacy `<sha256>.psmsblob` fallback) during restore.
  */
 interface SidecarBlobSource {
     fun blobExists(sha256Hex: String): Boolean
@@ -99,6 +102,40 @@ interface SidecarBlobSource {
     suspend fun blobExistsSuspend(sha256Hex: String): Boolean = blobExists(sha256Hex)
 
     suspend fun openBlobInputStreamSuspend(sha256Hex: String): InputStream = openBlobInputStream(sha256Hex)
+
+    fun resolveBlobId(blobRef: SidecarBlobReference): String? {
+        val storageId = blobRef.storageIdOrNull()
+        if (storageId != null && blobExists(storageId)) return storageId
+        val legacySha = blobRef.sha256Hex.trim().lowercase(Locale.ROOT)
+        return legacySha.takeIf { it.isNotEmpty() && blobExists(it) }
+    }
+
+    suspend fun resolveBlobIdSuspend(blobRef: SidecarBlobReference): String? {
+        val storageId = blobRef.storageIdOrNull()
+        if (storageId != null && blobExistsSuspend(storageId)) return storageId
+        val legacySha = blobRef.sha256Hex.trim().lowercase(Locale.ROOT)
+        return legacySha.takeIf { it.isNotEmpty() && blobExistsSuspend(it) }
+    }
+
+    fun blobExists(blobRef: SidecarBlobReference): Boolean = resolveBlobId(blobRef) != null
+
+    suspend fun blobExistsSuspend(blobRef: SidecarBlobReference): Boolean = resolveBlobIdSuspend(blobRef) != null
+
+    fun openBlobInputStream(blobRef: SidecarBlobReference): InputStream {
+        val resolvedId =
+            resolveBlobId(blobRef)
+                ?: blobRef.storageIdOrNull()
+                ?: blobRef.sha256Hex.trim().lowercase(Locale.ROOT)
+        return openBlobInputStream(resolvedId)
+    }
+
+    suspend fun openBlobInputStreamSuspend(blobRef: SidecarBlobReference): InputStream {
+        val resolvedId =
+            resolveBlobIdSuspend(blobRef)
+                ?: blobRef.storageIdOrNull()
+                ?: blobRef.sha256Hex.trim().lowercase(Locale.ROOT)
+        return openBlobInputStreamSuspend(resolvedId)
+    }
 }
 
 /**
@@ -2600,7 +2637,7 @@ private suspend fun restoreAttachmentPart(
         )
         return
     }
-    if (blobSource == null || !blobSource.blobExistsSuspend(blobSha)) {
+    if (blobSource == null || !blobSource.blobExistsSuspend(blobRef)) {
         acc.missingAttachments++
         acc.warnings.add(
             "Sidecar blobs/ folder or attachment '${part.fileName.ifEmpty {
@@ -2611,7 +2648,7 @@ private suspend fun restoreAttachmentPart(
     }
 
     val originBackupUuid = UUID.fromString(blobRef.originBackupId)
-    blobSource.openBlobInputStreamSuspend(blobSha).use { encryptedBlobIn ->
+    blobSource.openBlobInputStreamSuspend(blobRef).use { encryptedBlobIn ->
         store.writeRestoredAttachment(
             sha256Hex = blobSha,
             contentType = part.contentType,

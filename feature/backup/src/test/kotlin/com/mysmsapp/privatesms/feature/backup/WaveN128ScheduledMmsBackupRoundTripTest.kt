@@ -328,7 +328,10 @@ class WaveN128ScheduledMmsBackupRoundTripTest {
             val blobIndexAfterGc = harness.safStorage.openBlobIndex(harness.treeUri)
             assertTrue(
                 "Scheduled MMS blob must be retained by mark-and-sweep GC",
-                blobIndexAfterGc.contains(expectedSha),
+                blobIndexAfterGc.listBlobs().any {
+                    com.mysmsapp.privatesms.core.security.SidecarBlobCipher
+                        .extractPlaintextSha256(it) == expectedSha
+                },
             )
             assertFalse(
                 "Unreferenced orphan blob must be swept by mark-and-sweep GC",

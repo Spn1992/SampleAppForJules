@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
+import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import java.io.InputStream
 import java.util.UUID
 
@@ -34,13 +35,16 @@ internal fun ensureSidecarBlobEncrypted(
         return SidecarBlobCountsDelta()
     }
     val reusableRef = existingBlobRefs[normalizedSha]
-    if (reusableRef != null && blobIndex.contains(normalizedSha)) {
+    val reusableStorageId = reusableRef?.storageIdOrNull()
+    if (reusableRef != null && reusableStorageId != null && blobIndex.contains(reusableStorageId)) {
         referencedBlobTable[normalizedSha] = reusableRef
         return SidecarBlobCountsDelta(existingSkipped = 1)
     }
 
+    val keyBase64 = SidecarBlobCipher.generateBlobKeyBase64()
+    val storageId = SidecarBlobCipher.blobStorageId(normalizedSha, backupId, keyBase64)
     var encryptedResult: EncryptedBlobResult? = null
-    blobIndex.writeBlobStream(normalizedSha) { blobOut ->
+    blobIndex.writeBlobStream(storageId) { blobOut ->
         openPlaintextStream().use { plaintextStream ->
             encryptedResult =
                 SidecarBlobCipher.encryptBlob(
@@ -48,6 +52,7 @@ internal fun ensureSidecarBlobEncrypted(
                     ciphertextOutput = blobOut,
                     expectedSha256Hex = normalizedSha,
                     backupId = backupId,
+                    keyBase64 = keyBase64,
                 )
         }
     }

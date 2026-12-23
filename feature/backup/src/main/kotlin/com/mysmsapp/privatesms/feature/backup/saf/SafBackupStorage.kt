@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.SafDocumentBackupStore
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.readBytesBounded
+import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import java.io.FileNotFoundException
 import java.io.FilterOutputStream
 import java.io.IOException
@@ -32,7 +33,6 @@ import java.security.GeneralSecurityException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 import java.util.UUID
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
@@ -620,16 +620,20 @@ class SafBackupStorage(
                     ?: throw GeneralSecurityException(
                         "Backup manifest is missing sidecar blob key reference",
                     )
-            if (!blobIndex.contains(sha)) {
-                throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
-            }
+            val storageId = blobRef.storageIdOrNull()
+            val resolvedBlobId =
+                when {
+                    storageId != null && blobIndex.contains(storageId) -> storageId
+                    blobIndex.contains(sha) -> sha
+                    else -> throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
+                }
             val originBackupId =
                 try {
                     UUID.fromString(blobRef.originBackupId)
                 } catch (e: IllegalArgumentException) {
                     throw GeneralSecurityException("Malformed sidecar blob originBackupId UUID", e)
                 }
-            blobIndex.openInputStream(sha).use { blobStream ->
+            blobIndex.openInputStream(resolvedBlobId).use { blobStream ->
                 SidecarBlobCipher.verifyBlob(
                     ciphertextInput = blobStream,
                     keyBase64 = blobRef.keyBase64,
@@ -674,7 +678,7 @@ class SafBackupStorage(
             }
             try {
                 val extracted = extractManifestBlobsFromArchive(treeUri, archive, passphrase, recoveryKey)
-                referencedShasByArchiveUri[archive.uriString] = extracted.referencedBlobShas
+                referencedShasByArchiveUri[archive.uriString] = extracted.referencedBlobStorageIds
                 recordKnownBlobRefs(existingOnDisk, extracted.blobReferencesBySha, knownRefs)
             } catch (_: Exception) {
                 unauthenticatedArchiveUris.add(archive.uriString)
@@ -693,7 +697,8 @@ class SafBackupStorage(
         target: MutableMap<String, SidecarBlobReference>,
     ) {
         for ((sha, ref) in extractedRefs) {
-            if (sha in existingOnDisk && sha !in target) {
+            val storageId = ref.storageIdOrNull()
+            if (storageId != null && storageId in existingOnDisk && sha !in target) {
                 target[sha] = ref
             }
         }
@@ -952,7 +957,7 @@ class SafBackupStorage(
             }
         }
         return try {
-            extractManifestBlobsFromArchive(treeUri, archive, passphrase, recoveryKey).referencedBlobShas
+            extractManifestBlobsFromArchive(treeUri, archive, passphrase, recoveryKey).referencedBlobStorageIds
         } catch (_: Exception) {
             null
         }
@@ -1019,8 +1024,4 @@ class SafBackupStorage(
         }
 }
 
-internal fun parseBlobShaFromName(fileName: String?): String? {
-    if (fileName == null || !fileName.endsWith(SidecarBlobCipher.BLOB_EXTENSION)) return null
-    val stem = fileName.removeSuffix(SidecarBlobCipher.BLOB_EXTENSION).lowercase(Locale.ROOT)
-    return if (stem.length == 64 && stem.all { it in '0'..'9' || it in 'a'..'f' }) stem else null
-}
+internal fun parseBlobShaFromName(fileName: String?): String? = SidecarBlobCipher.parseBlobStorageIdFromFileName(fileName)

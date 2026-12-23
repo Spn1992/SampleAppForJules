@@ -252,6 +252,7 @@ sealed interface NdjsonArchiveRecord {
 data class ExtractedManifestBlobs(
     val referencedBlobShas: Set<String>,
     val blobReferencesBySha: Map<String, SidecarBlobReference>,
+    val referencedBlobStorageIds: Set<String> = referencedBlobShas,
 )
 
 /**
@@ -334,13 +335,17 @@ object BackupArchiveNdjsonCodec {
         maxLineBytes: Int = DEFAULT_MAX_LINE_BYTES,
     ): ExtractedManifestBlobs {
         val referencedShas = LinkedHashSet<String>()
+        val referencedStorageIds = LinkedHashSet<String>()
         val blobRefs = LinkedHashMap<String, SidecarBlobReference>()
         forEachRecord(inputStream, maxLineBytes) { record ->
             when (record) {
                 is NdjsonArchiveRecord.BlobRef -> {
                     val normalizedSha = record.record.sha256Hex.lowercase()
+                    val normalizedRef = record.record.copy(sha256Hex = normalizedSha)
                     referencedShas.add(normalizedSha)
-                    blobRefs[normalizedSha] = record.record.copy(sha256Hex = normalizedSha)
+                    referencedStorageIds.add(normalizedSha)
+                    normalizedRef.storageIdOrNull()?.let { referencedStorageIds.add(it) }
+                    blobRefs[normalizedSha] = normalizedRef
                 }
                 is NdjsonArchiveRecord.Mms -> {
                     for (part in record.record.parts) {
@@ -351,6 +356,7 @@ object BackupArchiveNdjsonCodec {
                                 ?.takeIf { it.isNotEmpty() }
                         if (sha != null) {
                             referencedShas.add(sha)
+                            referencedStorageIds.add(sha)
                         }
                     }
                 }
@@ -363,6 +369,7 @@ object BackupArchiveNdjsonCodec {
                                 ?.takeIf { it.isNotEmpty() }
                         if (sha != null) {
                             referencedShas.add(sha)
+                            referencedStorageIds.add(sha)
                         }
                     }
                 }
@@ -372,6 +379,7 @@ object BackupArchiveNdjsonCodec {
         return ExtractedManifestBlobs(
             referencedBlobShas = referencedShas,
             blobReferencesBySha = blobRefs,
+            referencedBlobStorageIds = referencedStorageIds,
         )
     }
 
