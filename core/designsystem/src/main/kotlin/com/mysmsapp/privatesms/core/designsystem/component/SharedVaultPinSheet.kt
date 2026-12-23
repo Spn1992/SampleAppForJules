@@ -87,7 +87,6 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
-import java.util.Arrays
 import java.util.Locale
 
 private const val SHARED_MIN_PIN_LENGTH = 4
@@ -130,7 +129,7 @@ internal object VaultPinInputHelper {
         source: CharSequence,
         destination: CharArray,
     ): Int {
-        Arrays.fill(destination, '\u0000')
+        destination.fill('\u0000')
         val count = minOf(source.length, destination.size)
         for (i in 0 until count) {
             destination[i] = source[i]
@@ -259,12 +258,12 @@ fun SharedVaultPinSheet(
     var localError by remember { mutableStateOf<String?>(null) }
 
     fun clearCurrentBuffer() {
-        Arrays.fill(currentBuffer, '\u0000')
+        currentBuffer.fill('\u0000')
         currentLength = 0
     }
 
     fun clearPendingCreateBuffer() {
-        Arrays.fill(pendingCreateBuffer, '\u0000')
+        pendingCreateBuffer.fill('\u0000')
         pendingCreateLength = 0
     }
 

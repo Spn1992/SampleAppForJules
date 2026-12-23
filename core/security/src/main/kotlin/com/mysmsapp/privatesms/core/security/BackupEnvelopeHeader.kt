@@ -198,8 +198,12 @@ class BackupEnvelopeHeader internal constructor(
             val remainingBytes = readExact(inputStream, remainingLength, "backup envelope header body")
 
             val rawHeaderBytes = ByteArray(totalLength)
-            System.arraycopy(preamble, 0, rawHeaderBytes, 0, PREAMBLE_LENGTH)
-            System.arraycopy(remainingBytes, 0, rawHeaderBytes, PREAMBLE_LENGTH, remainingLength)
+            preamble.copyInto(rawHeaderBytes, endIndex = PREAMBLE_LENGTH)
+            remainingBytes.copyInto(
+                destination = rawHeaderBytes,
+                destinationOffset = PREAMBLE_LENGTH,
+                endIndex = remainingLength,
+            )
 
             return parseRawHeader(rawHeaderBytes)
         }
