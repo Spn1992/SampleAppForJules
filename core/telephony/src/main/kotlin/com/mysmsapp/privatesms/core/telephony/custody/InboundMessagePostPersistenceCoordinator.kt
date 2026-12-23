@@ -270,6 +270,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 vaultTrashDaoProvider = vaultTrashDaoProvider,
                 threadId = request.threadId,
                 messageUri = request.messageUri,
+                messageBody = request.previewText,
                 isUserUnlocked = isUserUnlocked,
             )
         if (!isQuarantined) return false

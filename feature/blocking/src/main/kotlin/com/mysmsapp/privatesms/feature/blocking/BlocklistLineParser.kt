@@ -181,6 +181,7 @@ internal object BlocklistLineParser {
             "wildcard", "glob" -> BlockingRuleKind.WILDCARD
             "non_numeric", "non-numeric", "nonnumeric" -> BlockingRuleKind.NON_NUMERIC
             "international_prefix", "intl_prefix", "international" -> BlockingRuleKind.INTERNATIONAL_PREFIX
+            "regex", "regexp", "regular_expression" -> BlockingRuleKind.REGEX
             else -> BlockingRuleKind.fromStorageType(normalizedType.uppercase(Locale.ROOT))
         }
 

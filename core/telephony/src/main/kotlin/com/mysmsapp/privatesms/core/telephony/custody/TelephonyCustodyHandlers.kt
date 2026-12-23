@@ -39,6 +39,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
@@ -2072,9 +2073,15 @@ internal suspend fun shouldQuarantineUnknownSenderSuspend(
     vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
     threadId: Long? = null,
     messageUri: Uri? = null,
+    messageBody: String? = null,
     isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
 ): Boolean {
-    if (!preferenceReader.isQuarantineUnknownSendersEnabledSuspend()) return false
+    val quarantineMode = preferenceReader.getQuarantineUnknownSendersModeSuspend()
+    if (!quarantineMode.isEnabled) return false
+    if (quarantineMode == UnknownSenderQuarantineMode.LINKS_ONLY && !OfflineUrlDetector.containsUrl(messageBody)) {
+        return false
+    }
+    if (!AndroidContactsResolver.isPhoneLookupCandidate(senderAddress.orEmpty())) return false
     if (!runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false)) return false
     if (!runCatchingNonCancellation { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)) return false
     val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)

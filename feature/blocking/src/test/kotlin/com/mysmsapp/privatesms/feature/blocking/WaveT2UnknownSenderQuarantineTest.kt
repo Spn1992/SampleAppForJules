@@ -2,8 +2,8 @@ package com.mysmsapp.privatesms.feature.blocking
 
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -256,9 +256,13 @@ class WaveT2UnknownSenderQuarantineTest {
 
         composeRule.onNodeWithTag("blocking_unknown_sender_quarantine_card").assertIsDisplayed()
         composeRule
-            .onNodeWithTag("blocking_unknown_sender_quarantine_switch")
+            .onNodeWithTag("blocking_unknown_sender_mode_OFF")
             .assertIsDisplayed()
-            .assertIsOff()
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag("blocking_unknown_sender_mode_ALL")
+            .assertIsDisplayed()
+            .assertIsNotSelected()
             .performClick()
 
         assertEquals(true, toggledValue)
@@ -279,9 +283,9 @@ class WaveT2UnknownSenderQuarantineTest {
         }
 
         composeRule
-            .onNodeWithTag("blocking_unknown_sender_quarantine_switch")
+            .onNodeWithTag("blocking_unknown_sender_mode_ALL")
             .assertIsDisplayed()
-            .assertIsOn()
+            .assertIsSelected()
     }
 
     private fun dummyPassbookDao(): PassbookDao =
