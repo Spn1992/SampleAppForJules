@@ -179,6 +179,7 @@ class AndroidLegacyKeyCleanup(
  * - Records completion flag in `app_metadata` so subsequent launches are fast no-ops.
  */
 @Singleton
+@Suppress("LongParameterList")
 class LegacyDatabaseImporter(
     private val context: Context,
     private val targetDatabase: PrivateSmsDatabase,
@@ -187,6 +188,7 @@ class LegacyDatabaseImporter(
     private val logger: AppLogger = PrivacySafeLogger(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val verifyAfterCommit: suspend (LegacyImportSnapshot) -> Boolean = { true },
+    private val passbookDaoProvider: () -> PassbookDao = { targetDatabase.passbookDao() },
 ) {
     @Inject
     constructor(
@@ -299,7 +301,7 @@ class LegacyDatabaseImporter(
     }
 
     private suspend fun verifyCommittedCountsAndKeys(snapshot: LegacyImportSnapshot): Boolean {
-        val ledgerDao = targetDatabase.passbookDao()
+        val ledgerDao = passbookDaoProvider()
         if (ledgerDao.countMessages() < snapshot.smsMessages.size) return false
         if (ledgerDao.countAccounts() < snapshot.accounts.size) return false
         if (ledgerDao.countTransactions() < snapshot.transactions.size) return false
@@ -309,7 +311,7 @@ class LegacyDatabaseImporter(
         if (targetDatabase.singleMessageOverrideDao().countAll() < snapshot.singleMessageOverrides.size) return false
         if (targetDatabase.classificationAuditDao().countAll() < snapshot.auditRecords.size) return false
 
-        val committedTxnIds = ledgerDao.getTransactionsSnapshot().mapTo(HashSet()) { it.id }
+        val committedTxnIds = ledgerDao.getTransactionIdsSnapshot().toHashSet()
         if (!snapshot.transactions.all { it.id in committedTxnIds }) return false
 
         val committedOverrideIds = ledgerDao.getOverridesSnapshot().mapTo(HashSet()) { it.transactionId }

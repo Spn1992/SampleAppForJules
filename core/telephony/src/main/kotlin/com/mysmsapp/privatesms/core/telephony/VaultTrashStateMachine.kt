@@ -351,14 +351,19 @@ class VaultTrashStateMachine(
                 )
             }
 
-            val allHidden =
-                dao.getMessagesByState(MessageStorageState.VAULT_OWNED) +
-                    dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
-
             val matchingMessages =
-                allHidden.filter { meta ->
-                    HiddenThreadSelectionKey(meta.threadId, meta.storageState) in selectedHiddenKeys
-                }
+                selectedHiddenKeys
+                    .asSequence()
+                    .filter {
+                        it.storageState == MessageStorageState.VAULT_OWNED ||
+                            it.storageState == MessageStorageState.TRASH_OWNED
+                    }.groupBy(keySelector = { it.storageState }, valueTransform = { it.threadId })
+                    .flatMap { (storageState, threadIds) ->
+                        dao.getMessagesByStateAndThreadIds(
+                            state = storageState,
+                            threadIds = threadIds,
+                        )
+                    }
 
             var restoredAttachments = 0
             val restoredThreads = mutableSetOf<Long>()
