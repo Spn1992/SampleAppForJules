@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
@@ -94,22 +93,13 @@ class AndroidBatteryOptimizationChecker
         @ApplicationContext private val context: Context,
     ) : BatteryOptimizationChecker {
         override fun checkStatus(): BatteryOptimizationStatus =
-            evaluate(
-                sdkInt = Build.VERSION.SDK_INT,
-                isIgnoringBatteryOptimizations = {
-                    val powerManager = context.getSystemService(PowerManager::class.java)
-                    powerManager?.isIgnoringBatteryOptimizations(context.packageName)
-                },
-            )
+            evaluate {
+                val powerManager = context.getSystemService(PowerManager::class.java)
+                powerManager?.isIgnoringBatteryOptimizations(context.packageName)
+            }
 
         companion object {
-            fun evaluate(
-                sdkInt: Int,
-                isIgnoringBatteryOptimizations: () -> Boolean?,
-            ): BatteryOptimizationStatus {
-                if (sdkInt < Build.VERSION_CODES.M) {
-                    return BatteryOptimizationStatus.EXEMPTED
-                }
+            fun evaluate(isIgnoringBatteryOptimizations: () -> Boolean?): BatteryOptimizationStatus {
                 val ignored =
                     runCatching {
                         isIgnoringBatteryOptimizations()
