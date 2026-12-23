@@ -3,11 +3,9 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionAlertBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionAlertBannerSection
 import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionAuditDisplayItem
 import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionAuditTestTags
-import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionHistoryCard
 import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionHistoryCardSection
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 import com.mysmsapp.privatesms.core.security.PinIntrusionSurface
@@ -54,36 +52,6 @@ internal fun VaultIntrusionHistoryCardSection(
 ) {
     PinIntrusionHistoryCardSection(
         isAuthenticated = isAuthenticated,
-        entries = entries.map { PinIntrusionAuditDisplayItem(it.timestampMillis, surfaceLabelFor(it.surface)) },
-        onClearHistory = onClearHistory,
-        formatTimestamp = formatTimestamp,
-        modifier = modifier,
-        testTags = vaultIntrusionTestTags,
-    )
-}
-
-@Composable
-internal fun VaultIntrusionAlertBanner(
-    unacknowledgedCount: Int,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    PinIntrusionAlertBanner(
-        unacknowledgedCount = unacknowledgedCount,
-        onDismiss = onDismiss,
-        modifier = modifier,
-        testTags = vaultIntrusionTestTags,
-    )
-}
-
-@Composable
-internal fun VaultIntrusionHistoryCard(
-    entries: List<PinIntrusionAuditEntry>,
-    onClearHistory: () -> Unit,
-    formatTimestamp: ((Long) -> String)? = null,
-    modifier: Modifier = Modifier,
-) {
-    PinIntrusionHistoryCard(
         entries = entries.map { PinIntrusionAuditDisplayItem(it.timestampMillis, surfaceLabelFor(it.surface)) },
         onClearHistory = onClearHistory,
         formatTimestamp = formatTimestamp,

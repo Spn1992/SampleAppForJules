@@ -34,7 +34,6 @@ data class MmsNotificationInd(
     val dateSent: EpochMillis = EpochMillis.ZERO,
 ) {
     companion object {
-        const val MESSAGE_TYPE_NOTIFICATION_IND = 0x82 // 130
         const val DEFAULT_MMS_VERSION_1_2 = 0x12 // 18
     }
 }

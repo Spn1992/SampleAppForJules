@@ -5,6 +5,12 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -236,6 +242,45 @@ class BackupHubNavigationTest {
         assertEquals(1, folderClicks)
         assertEquals(1, driveClicks)
         composeRule.onNodeWithText("Restore messages").assertIsDisplayed()
+    }
+
+    @Test
+    fun hubCategoryCards_exposeButtonRoleWithOnClickLabelAndNoHeadingSemantics() {
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(state = BackupSettingsTestFixtures.previewMockupState())
+            }
+        }
+        composeRule.waitForIdle()
+
+        val isButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val noHeading = SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading)
+
+        fun assertNoHeadingInSubtree(node: SemanticsNode) {
+            assertFalse(
+                "Clickable BackupHubCategoryCard must not define Heading semantics on card or descendants",
+                SemanticsProperties.Heading in node.config,
+            )
+            node.children.forEach { child -> assertNoHeadingInSubtree(child) }
+        }
+
+        listOf(
+            BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE,
+            BackupHubTestTags.HUB_CARD_SECURITY_RECOVERY,
+            BackupHubTestTags.HUB_CARD_CONTENT_SELECTION,
+            BackupHubTestTags.HUB_CARD_IMPORT_EXPORT,
+        ).forEach { cardTag ->
+            val card = composeRule.onNodeWithTag(cardTag)
+            card
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .assert(isButton)
+                .assert(noHeading)
+            val clickLabel = card.fetchSemanticsNode().config[SemanticsActions.OnClick].label
+            assertFalse("Card $cardTag must expose non-blank onClickLabel", clickLabel.isNullOrBlank())
+            assertNoHeadingInSubtree(composeRule.onNodeWithTag(cardTag, useUnmergedTree = true).fetchSemanticsNode())
+        }
     }
 
     private class TestBackDispatcherOwner :

@@ -37,6 +37,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 
 @Composable
 internal fun BlockRulesHeaderSection(
@@ -44,6 +45,7 @@ internal fun BlockRulesHeaderSection(
     onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit,
     onRequestContactsPermission: () -> Unit = {},
+    onSelectUnknownSenderQuarantineMode: ((UnknownSenderQuarantineMode) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
@@ -84,8 +86,14 @@ internal fun BlockRulesHeaderSection(
                 stats = state.effectiveSpamStats,
             )
             UnknownSenderQuarantineCard(
-                enabled = state.quarantineUnknownSenders,
-                onToggle = onToggleQuarantineUnknownSenders,
+                mode = state.unknownSenderQuarantineMode,
+                onSelectMode = { mode ->
+                    if (onSelectUnknownSenderQuarantineMode != null) {
+                        onSelectUnknownSenderQuarantineMode(mode)
+                    } else {
+                        onToggleQuarantineUnknownSenders(mode.isEnabled)
+                    }
+                },
                 isContactsPermissionGranted = state.isContactsPermissionGranted,
                 isContactsPermissionPermanentlyDenied = state.isContactsPermissionPermanentlyDenied,
                 onRequestContactsPermission = onRequestContactsPermission,
@@ -138,6 +146,7 @@ internal fun BlockRulesFilteredEmptyContent(
     onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
     onOpenAddRule: () -> Unit,
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit,
+    onSelectUnknownSenderQuarantineMode: ((UnknownSenderQuarantineMode) -> Unit)? = null,
     onRequestContactsPermission: () -> Unit,
     onTrustedSenderInputChanged: (String) -> Unit,
     onAddTrustedSender: () -> Unit,
@@ -155,6 +164,7 @@ internal fun BlockRulesFilteredEmptyContent(
             state = state,
             onSelectRuleKindFilter = onSelectRuleKindFilter,
             onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+            onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
             onRequestContactsPermission = onRequestContactsPermission,
         )
         AccessibleListEmptyState(

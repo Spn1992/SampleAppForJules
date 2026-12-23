@@ -7,7 +7,6 @@ import com.lambdapioneer.argon2kt.Argon2Version
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator
 import org.bouncycastle.crypto.params.Argon2Parameters
 import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.util.UUID
 import javax.crypto.SecretKeyFactory
@@ -414,7 +413,7 @@ class BackupKeyDerivation(
     }
 
     private fun buildSlot2HkdfInfo(backupId: UUID): ByteArray {
-        val prefix = SLOT2_HKDF_DOMAIN_PREFIX.toByteArray(StandardCharsets.UTF_8)
+        val prefix = SLOT2_HKDF_DOMAIN_PREFIX.toByteArray(Charsets.UTF_8)
         return ByteBuffer
             .allocate(prefix.size + 16)
             .put(prefix)

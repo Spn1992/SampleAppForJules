@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -158,6 +159,7 @@ import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferences
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -185,7 +187,6 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -277,6 +278,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import com.mysmsapp.privatesms.feature.search.OfflineSearchTab as FeatureOfflineSearchTab
 
@@ -367,7 +369,6 @@ object InboxTestTags {
     const val MOVE_TO_CONFIRM_BUTTON = "inbox_move_to_confirm"
     const val MOVE_TO_CANCEL_BUTTON = "inbox_move_to_cancel"
     const val OFFLINE_SEARCH_INPUT = "offline_search_input"
-    const val OFFLINE_SEARCH_RESULTS = "offline_search_results_list"
     const val DEVICE_INTEGRITY_WARNING_BANNER = "device_integrity_warning_banner"
     const val DEVICE_INTEGRITY_DISMISS_BUTTON = "device_integrity_dismiss_button"
     const val MARK_ALL_READ_BUTTON = "inbox_mark_all_read_button"
@@ -425,6 +426,7 @@ enum class PrimarySectionTab(
 }
 
 private const val CONTENT_OBSERVER_DEBOUNCE_MS = 200L
+internal const val LAUNCHER_SHORTCUT_SYNC_DEBOUNCE_MS = 300L
 private const val RESUME_RECONCILE_MIN_INTERVAL_MS = 60_000L
 private const val STATE_PENDING_NOTIFICATION_DESTINATION = "pending_notification_destination"
 
@@ -536,6 +538,10 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var foregroundActivityTracker: AppForegroundActivityTracker
 
+    @Inject
+    lateinit var blockRuleMatcher: Lazy<BlockRuleMatcher>
+
+    private val lastSyncedShortcutSignature = AtomicReference<LauncherShortcutSyncSignature?>(null)
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
     private val resumeSyncCoordinator = ResumeSyncCoordinator(RESUME_RECONCILE_MIN_INTERVAL_MS)
     private val vaultTrashCoordinator: ConversationVaultTrashCoordinator by lazyConversationVaultTrashCoordinator(
@@ -1412,6 +1418,9 @@ class MainActivity : FragmentActivity() {
                                         isAppLockRequired,
                                         isAuthStateHydrated,
                                     ) {
+                                        if (isAuthStateHydrated && !isAppLockRequired) {
+                                            delay(LAUNCHER_SHORTCUT_SYNC_DEBOUNCE_MS)
+                                        }
                                         withContext(Dispatchers.IO) {
                                             syncLauncherShortcutsAndWidget(
                                                 threads = displayThreads,
@@ -3045,65 +3054,148 @@ class MainActivity : FragmentActivity() {
         isAppLockEnabled: Boolean,
         isAuthStateHydrated: Boolean,
     ) {
-        fun failClosed() {
-            ConversationShortcutManager.clearAllShortcuts(this)
-            InboxUnreadWidgetProvider.requestRefresh(this)
-        }
-        if (!isAuthStateHydrated || isAppLockEnabled) {
-            failClosed()
-            return
-        }
-        val db =
-            runCatching { privateSmsDatabase.get() }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                }.getOrNull()
-                ?: return failClosed()
-        val vaultedThreads =
-            runCatchingNonCancellation { db.vaultTrashDao().getAllVaultedThreads() }
-                .getOrNull()
-                ?: return failClosed()
-        val trashedMessages =
-            runCatchingNonCancellation { db.vaultTrashDao().getMessagesByState(MessageStorageState.TRASH_OWNED) }
-                .getOrNull()
-                ?: return failClosed()
-        val matcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao())
-        val blockSnapshot =
-            runCatchingNonCancellation { matcher.loadCompiledSnapshot() }
-                .getOrNull()
-                ?: return failClosed()
-        val vaultedIds = vaultedThreads.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
-        val vaultedAddresses =
-            vaultedThreads
-                .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey).ifEmpty { null } }
-                .toHashSet()
-        val trashedIds = trashedMessages.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
-        val trashedAddresses =
-            trashedMessages
-                .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.address).ifEmpty { null } }
-                .toHashSet()
-        val candidates =
-            ConversationShortcutManager.selectCandidates(
-                threads = threads,
-                isAppLockEnabled = false,
-                isAuthStateHydrated = true,
-                vaultedThreadIds = vaultedIds,
-                vaultedNormalizedAddresses = vaultedAddresses,
-                trashedThreadIds = trashedIds,
-                isBlocked = { thread ->
-                    matcher.isBlocked(blockSnapshot, thread.senderAddress, thread.snippet)
-                },
-            )
-        ConversationShortcutManager.syncDynamicShortcuts(
+        syncLauncherShortcuts(
             context = this,
+            threads = threads,
+            isAppLockEnabled = isAppLockEnabled,
+            isAuthStateHydrated = isAuthStateHydrated,
+            vaultTrashDaoProvider = { privateSmsDatabase.get().vaultTrashDao() },
+            blockRuleMatcherProvider = { blockRuleMatcher.get() },
+            lastSyncedSignature = lastSyncedShortcutSignature,
+        )
+    }
+}
+
+internal data class ShortcutCandidateSignature(
+    val shortcutId: String,
+    val displayTitle: String,
+    val isPinned: Boolean,
+    val timestampEpochMs: Long,
+)
+
+internal data class LauncherShortcutSyncSignature(
+    val isAppLockEnabled: Boolean,
+    val isAuthStateHydrated: Boolean,
+    val candidates: List<ShortcutCandidateSignature>,
+    val revokedThreadIds: Set<Long>,
+    val revokedSenderAddresses: Set<String>,
+)
+
+private data class ShortcutFilterInputs(
+    val matcher: BlockRuleMatcher,
+    val blockSnapshot: com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot,
+    val vaultedIds: Set<Long>,
+    val vaultedAddresses: Set<String>,
+    val trashedIds: Set<Long>,
+    val trashedAddresses: Set<String>,
+)
+
+private suspend fun loadShortcutFilterInputs(
+    vaultTrashDaoProvider: () -> VaultTrashDao,
+    blockRuleMatcherProvider: () -> BlockRuleMatcher,
+): ShortcutFilterInputs? {
+    val vaultTrashDao = runCatchingNonCancellation { vaultTrashDaoProvider() }.getOrNull() ?: return null
+    val vaultedThreads = runCatchingNonCancellation { vaultTrashDao.getAllVaultedThreads() }.getOrNull() ?: return null
+    val trashedMessages = runCatchingNonCancellation { vaultTrashDao.getDistinctTrashedThreadAddresses() }.getOrNull() ?: return null
+    val matcher = runCatchingNonCancellation { blockRuleMatcherProvider() }.getOrNull() ?: return null
+    val blockSnapshot = runCatchingNonCancellation { matcher.loadCompiledSnapshot() }.getOrNull() ?: return null
+    val vaultedIds = vaultedThreads.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
+    val vaultedAddresses =
+        vaultedThreads
+            .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey).ifEmpty { null } }
+            .toHashSet()
+    val trashedIds = trashedMessages.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
+    val trashedAddresses =
+        trashedMessages
+            .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.address).ifEmpty { null } }
+            .toHashSet()
+    return ShortcutFilterInputs(
+        matcher = matcher,
+        blockSnapshot = blockSnapshot,
+        vaultedIds = vaultedIds,
+        vaultedAddresses = vaultedAddresses,
+        trashedIds = trashedIds,
+        trashedAddresses = trashedAddresses,
+    )
+}
+
+private fun buildLauncherShortcutSyncSignature(
+    candidates: List<ConversationShortcutCandidate>,
+    revokedThreadIds: Set<Long>,
+    revokedSenderAddresses: Set<String>,
+): LauncherShortcutSyncSignature =
+    LauncherShortcutSyncSignature(
+        isAppLockEnabled = false,
+        isAuthStateHydrated = true,
+        candidates =
+            candidates.map { candidate ->
+                ShortcutCandidateSignature(
+                    shortcutId = candidate.shortcutId,
+                    displayTitle = candidate.displayTitle,
+                    isPinned = candidate.isPinned,
+                    timestampEpochMs = candidate.timestampEpochMs,
+                )
+            },
+        revokedThreadIds = revokedThreadIds,
+        revokedSenderAddresses = revokedSenderAddresses,
+    )
+
+@Suppress("LongParameterList", "ReturnCount")
+internal suspend fun syncLauncherShortcuts(
+    context: Context,
+    threads: List<InboxThreadSummary>,
+    isAppLockEnabled: Boolean,
+    isAuthStateHydrated: Boolean,
+    vaultTrashDaoProvider: () -> VaultTrashDao,
+    blockRuleMatcherProvider: () -> BlockRuleMatcher,
+    lastSyncedSignature: AtomicReference<LauncherShortcutSyncSignature?>,
+    onClearAllShortcuts: (Context) -> Unit = ConversationShortcutManager::clearAllShortcuts,
+    onSyncDynamicShortcuts: (
+        Context,
+        List<ConversationShortcutCandidate>,
+        Boolean,
+        Boolean,
+        Collection<Long>,
+        Collection<String>,
+    ) -> Boolean = { ctx, candidates, appLockEnabled, authHydrated, revokedIds, revokedSenders ->
+        ConversationShortcutManager.syncDynamicShortcuts(
+            context = ctx,
             candidates = candidates,
+            isAppLockEnabled = appLockEnabled,
+            isAuthStateHydrated = authHydrated,
+            revokedThreadIds = revokedIds,
+            revokedSenderAddresses = revokedSenders,
+        )
+    },
+): Boolean {
+    fun failClosed(): Boolean {
+        lastSyncedSignature.set(null)
+        onClearAllShortcuts(context)
+        return false
+    }
+    if (!isAuthStateHydrated || isAppLockEnabled) return failClosed()
+    val inputs = loadShortcutFilterInputs(vaultTrashDaoProvider, blockRuleMatcherProvider) ?: return failClosed()
+    val candidates =
+        ConversationShortcutManager.selectCandidates(
+            threads = threads,
             isAppLockEnabled = false,
             isAuthStateHydrated = true,
-            revokedThreadIds = vaultedIds + trashedIds,
-            revokedSenderAddresses = vaultedAddresses + trashedAddresses,
+            vaultedThreadIds = inputs.vaultedIds,
+            vaultedNormalizedAddresses = inputs.vaultedAddresses,
+            trashedThreadIds = inputs.trashedIds,
+            isBlocked = { thread ->
+                inputs.matcher.isBlocked(inputs.blockSnapshot, thread.senderAddress, thread.snippet)
+            },
         )
-        InboxUnreadWidgetProvider.requestRefresh(this)
+    val revokedThreadIds = inputs.vaultedIds + inputs.trashedIds
+    val revokedSenderAddresses = inputs.vaultedAddresses + inputs.trashedAddresses
+    val nextSignature = buildLauncherShortcutSyncSignature(candidates, revokedThreadIds, revokedSenderAddresses)
+    if (lastSyncedSignature.get() == nextSignature) return false
+    val synced = onSyncDynamicShortcuts(context, candidates, false, true, revokedThreadIds, revokedSenderAddresses)
+    if (candidates.isEmpty() || synced) {
+        lastSyncedSignature.set(nextSignature)
     }
+    return synced
 }
 
 internal fun extractComposeDraftFromActivityIntent(

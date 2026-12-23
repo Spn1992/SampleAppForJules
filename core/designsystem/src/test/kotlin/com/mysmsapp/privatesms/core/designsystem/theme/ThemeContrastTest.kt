@@ -914,6 +914,18 @@ class QuoteAndInteractiveChipGuardrailTest {
         assertTrue(
             findInteractiveOutlineVariantBorders(
                 """
+                val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                Surface(
+                    modifier = Modifier.selectable(selected = selected, onClick = {}),
+                    border = BorderStroke(width = 1.dp, color = borderColor),
+                )
+                """.trimIndent(),
+            ).isNotEmpty(),
+            "Expected detector to catch indirect local-variable outlineVariant border on selectable Surface",
+        )
+        assertTrue(
+            findInteractiveOutlineVariantBorders(
+                """
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Surface(
                     shape = MaterialTheme.shapes.medium,
@@ -994,9 +1006,13 @@ class QuoteAndInteractiveChipGuardrailTest {
         val borderOutlineVariantRegex = Regex("""\bborder\s*=\s*BorderStroke\([^)]*\boutlineVariant\b""")
         val interactiveControlRegex =
             Regex("""(\bonClick\s*=|\.clickable\s*\(|\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
+        val indirectOutlineVars = findLocalOutlineVariantVars(source)
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\(""")).forEach { args ->
-            if (borderOutlineVariantRegex.containsMatchIn(args) && interactiveControlRegex.containsMatchIn(args)) {
+            if (!interactiveControlRegex.containsMatchIn(args)) return@forEach
+            if (borderOutlineVariantRegex.containsMatchIn(args)) {
                 findings += "Surface(..., border = BorderStroke(..., outlineVariant))"
+            } else {
+                findIndirectOutlineVariantBorder(args, indirectOutlineVars)?.let { findings += it }
             }
         }
         val chipBorderCallRegex = Regex("""(?:FilterChipDefaults\.filterChipBorder|InputChipDefaults\.inputChipBorder)\s*\(""")
@@ -1006,6 +1022,32 @@ class QuoteAndInteractiveChipGuardrailTest {
             }
         }
         return findings
+    }
+
+    private fun findIndirectOutlineVariantBorder(
+        surfaceArgs: String,
+        indirectOutlineVars: Set<String>,
+    ): String? {
+        if (indirectOutlineVars.isEmpty()) return null
+        return extractCallBlocks(surfaceArgs, Regex("""\bBorderStroke\s*\(""")).firstNotNullOfOrNull { borderArgs ->
+            indirectOutlineVars
+                .firstOrNull { varName -> Regex("""\b${Regex.escape(varName)}\b""").containsMatchIn(borderArgs) }
+                ?.let { matchedVar -> "Surface(..., border = BorderStroke(..., $matchedVar /* outlineVariant */))" }
+        }
+    }
+
+    private fun findLocalOutlineVariantVars(source: String): Set<String> {
+        if (!source.contains("outlineVariant")) return emptySet()
+        val declRegex = Regex("""\bval\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=""")
+        val boundaryRegex = Regex("""\n\s*(?:val |var |fun |@Composable|Surface\s*\()""")
+        return declRegex
+            .findAll(source)
+            .mapNotNull { match ->
+                val varName = match.groupValues[1]
+                val tail = source.substring(match.range.last + 1, (match.range.last + 301).coerceAtMost(source.length))
+                val snippet = boundaryRegex.find(tail)?.let { tail.substring(0, it.range.first) } ?: tail
+                if (Regex("""\boutlineVariant\b""").containsMatchIn(snippet)) varName else null
+            }.toSet()
     }
 
     private fun extractCallBlocks(
@@ -1090,6 +1132,7 @@ class NonTextContrastGuardrailTest {
             )
 
             val rowBorder = PrivateSmsInteractiveSurfaceDefaults.resolveBorderColor(extended)
+            assertContrast("$name: interactive row border on surface", rowBorder, scheme.surface, 3.0)
             assertContrast("$name: interactive row border on surfaceContainerLowest", rowBorder, scheme.surfaceContainerLowest, 3.0)
             assertContrast("$name: interactive row border on surfaceContainerLow", rowBorder, scheme.surfaceContainerLow, 3.0)
 
@@ -1098,6 +1141,93 @@ class NonTextContrastGuardrailTest {
             assertContrast("$name: progress track border on selected card", extended.controlBorder, selectedCardBg, 3.0)
             assertContrast("$name: destructive outlined button border on surfaceLowest", scheme.error, extended.surfaceLowest, 3.0)
         }
+    }
+
+    @Test
+    fun `migrated onboarding, passbook, and settings control token pairs meet WCAG 2_2 AA across themes`() {
+        matrices.forEach { (name, scheme, extended) ->
+            assertContrast("$name: primaryAction fill on surface", extended.primaryAction.container, scheme.surface, 3.0)
+            assertContrast("$name: primaryAction text on fill", extended.primaryAction.content, extended.primaryAction.container, 4.5)
+            assertContrast("$name: selected chip primary border on surface", scheme.primary, scheme.surface, 3.0)
+            assertContrast("$name: selected chip primary border on surfaceContainerLow", scheme.primary, scheme.surfaceContainerLow, 3.0)
+            assertContrast("$name: selected chip primary border on secondaryContainer", scheme.primary, scheme.secondaryContainer, 3.0)
+            assertContrast("$name: selected chip text on secondaryContainer", scheme.onSecondaryContainer, scheme.secondaryContainer, 4.5)
+            assertContrast("$name: outlined button primary text on surfaceContainerLow", scheme.primary, scheme.surfaceContainerLow, 4.5)
+            assertContrast("$name: unselected chip text on surfaceContainerLow", scheme.onSurfaceVariant, scheme.surfaceContainerLow, 4.5)
+        }
+        val darkControlOnSecondaryContainer =
+            NonTextContrastDetectors.contrastRatio(DarkExtendedColors.controlBorder, DarkColors.secondaryContainer)
+        assertTrue(
+            darkControlOnSecondaryContainer < 3.0,
+            "Expected Dark controlBorder on secondaryContainer ($darkControlOnSecondaryContainer) to stay < 3.0:1 " +
+                "(use primary or onSecondaryContainer instead)",
+        )
+    }
+
+    @Test
+    fun `expanded non-text contrast detectors catch cardBorder, borderless FilledTonalButton, and primaryContainer Button`() {
+        val clickableCardBorder = "Surface(modifier = Modifier.clickable(onClick = {}), border = BorderStroke(1.dp, extended.cardBorder))"
+        val staticCardBorder = "Surface(shape = MaterialTheme.shapes.large, border = BorderStroke(1.dp, extended.cardBorder))"
+        assertTrue(
+            NonTextContrastDetectors.findInteractiveCardBorderSurfaces(clickableCardBorder).isNotEmpty(),
+            "Expected detector to catch clickable Surface with extended.cardBorder",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findInteractiveCardBorderSurfaces(staticCardBorder).isEmpty(),
+            "Expected detector to allow non-interactive decorative card with extended.cardBorder",
+        )
+
+        val rawTonal = "FilledTonalButton(onClick = {}, modifier = Modifier.testTag(\"reveal\")) { Text(\"Show\") }"
+        val borderedTonal =
+            "FilledTonalButton(onClick = {}, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) { Text(\"Show\") }"
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessFilledTonalButtons(rawTonal).isNotEmpty(),
+            "Expected detector to catch raw FilledTonalButton without a border",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessFilledTonalButtons(borderedTonal).isEmpty(),
+            "Expected detector to allow FilledTonalButton with explicit high-contrast border",
+        )
+
+        val primaryContainerBtn =
+            "Button(onClick = {}, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {}"
+        val primaryActionBtn =
+            "PrivateSmsPrimaryButton(onClick = {}, colorPair = LocalPrivateSmsExtendedColors.current.primaryAction) {}"
+        assertTrue(
+            NonTextContrastDetectors.findPrimaryContainerButtons(primaryContainerBtn).isNotEmpty(),
+            "Expected detector to catch Button using primaryContainer on neutral surface",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findPrimaryContainerButtons(primaryActionBtn).isEmpty(),
+            "Expected detector to allow PrivateSmsPrimaryButton with primaryAction",
+        )
+    }
+
+    @Test
+    fun `ui sources enforce expanded cardBorder, FilledTonalButton, and primaryContainer Button guardrails`() {
+        val root = repoRoot()
+        val files = mainUiKotlinFiles(root)
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = files,
+            detector = NonTextContrastDetectors::findInteractiveCardBorderSurfaces,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_INTERACTIVE_CARD_BORDER_COUNTS,
+            guidance = "Interactive Surface calls must not use cardBorder; use PrivateSmsInteractiveRowSurface / controlBorder",
+        )
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = files,
+            detector = NonTextContrastDetectors::findBorderlessFilledTonalButtons,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_BORDERLESS_FILLED_TONAL_BUTTON_COUNTS,
+            guidance = "Raw FilledTonalButton calls without high-contrast borders are forbidden; use PrivateSmsOutlinedButton",
+        )
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = files,
+            detector = NonTextContrastDetectors::findPrimaryContainerButtons,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_PRIMARY_CONTAINER_BUTTON_COUNTS,
+            guidance = "Button calls using primaryContainer on neutral surfaces are forbidden; use PrivateSmsPrimaryButton",
+        )
     }
 
     @Test
@@ -1205,8 +1335,8 @@ class NonTextContrastGuardrailTest {
         val buttonCallRegex = Regex("""(?<![A-Za-z0-9_])(?:PrivateSms)?OutlinedButton\s*\(""")
         val borderCallRegex = Regex("""\bBorderStroke\s*\(""")
         val alphaCopyRegex = Regex("""\.copy\s*\([^)]*(?:alpha\s*=|[0-9]+(?:\.[0-9]+)?f)""")
-        extractCallBlocks(source, buttonCallRegex).forEach { args ->
-            extractCallBlocks(args, borderCallRegex).forEach { borderArgs ->
+        NonTextContrastDetectors.extractCallBlocks(source, buttonCallRegex).forEach { args ->
+            NonTextContrastDetectors.extractCallBlocks(args, borderCallRegex).forEach { borderArgs ->
                 if (alphaCopyRegex.containsMatchIn(borderArgs)) {
                     findings += "OutlinedButton(..., border = BorderStroke(..., .copy(alpha = ...)))"
                 }
@@ -1215,7 +1345,109 @@ class NonTextContrastGuardrailTest {
         return findings
     }
 
-    private fun extractCallBlocks(
+    private fun assertContrast(
+        label: String,
+        foreground: Color,
+        background: Color,
+        minimumRatio: Double,
+    ) {
+        val ratio = NonTextContrastDetectors.contrastRatio(foreground, background)
+        assertTrue(
+            ratio >= minimumRatio,
+            "Contrast failure for $label: got ${"%.2f".format(ratio)}:1, expected >= $minimumRatio:1",
+        )
+    }
+}
+
+private object NonTextContrastDetectors {
+    private val interactiveSurfaceRegex =
+        Regex("""(\bonClick\s*=|\.clickable\s*\(|\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
+    private val cardBorderRegex = Regex("""\bborder\s*=\s*BorderStroke\s*\([^)]*\bcardBorder\b""")
+    private val borderParamRegex = Regex("""\bborder\s*=""")
+    private val primaryContainerRegex = Regex("""\bprimaryContainer\b""")
+
+    val LEGACY_INTERACTIVE_CARD_BORDER_COUNTS: Map<String, Int> = emptyMap()
+
+    val LEGACY_BORDERLESS_FILLED_TONAL_BUTTON_COUNTS: Map<String, Int> =
+        mapOf(
+            "app/src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt" to 3,
+            "feature/finance/src/main/kotlin/com/mysmsapp/privatesms/feature/finance/PassbookRefundLinkingSection.kt" to 1,
+            "feature/finance/src/main/kotlin/com/mysmsapp/privatesms/feature/finance/PassbookScreen.kt" to 1,
+            "feature/offers/src/main/kotlin/com/mysmsapp/privatesms/feature/offers/OfferDetailSheet.kt" to 1,
+        )
+
+    val LEGACY_PRIMARY_CONTAINER_BUTTON_COUNTS: Map<String, Int> =
+        mapOf(
+            "app/src/main/kotlin/com/mysmsapp/privatesms/InboxTriageComponents.kt" to 1,
+            "feature/backup/src/main/kotlin/com/mysmsapp/privatesms/feature/backup/ui/BackupScopePickerComponents.kt" to 1,
+            "feature/onboarding/src/main/kotlin/com/mysmsapp/privatesms/feature/onboarding/OnboardingScreen.kt" to 4,
+            "feature/scheduler/src/main/kotlin/com/mysmsapp/privatesms/feature/scheduler/ScheduledMessageActionSheet.kt" to 1,
+            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsAwayModeCard.kt" to 1,
+            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsScreen.kt" to 3,
+            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsSubScreenSections.kt" to 1,
+            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveAj1Cards.kt" to 1,
+            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveAm1Cards.kt" to 2,
+            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveBCards.kt" to 4,
+            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveD9BatteryExemption.kt" to 1,
+            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveQ4Cards.kt" to 1,
+        )
+
+    fun findInteractiveCardBorderSurfaces(source: String): List<String> =
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
+            .filter { args -> interactiveSurfaceRegex.containsMatchIn(args) && cardBorderRegex.containsMatchIn(args) }
+            .map { "Surface(..., border = BorderStroke(..., cardBorder))" }
+
+    fun findBorderlessFilledTonalButtons(source: String): List<String> =
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])FilledTonalButton\s*\("""))
+            .filter { args -> !borderParamRegex.containsMatchIn(args) }
+            .map { "FilledTonalButton(...) without border" }
+
+    fun findPrimaryContainerButtons(source: String): List<String> =
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Button\s*\("""))
+            .filter { args -> primaryContainerRegex.containsMatchIn(args) }
+            .map { "Button(..., containerColor = ...primaryContainer)" }
+
+    fun assertRatchetedCounts(
+        root: File,
+        files: List<File>,
+        detector: (String) -> List<String>,
+        legacyAllowlist: Map<String, Int>,
+        guidance: String,
+    ) {
+        val actualCounts = mutableMapOf<String, Int>()
+        files.forEach { file ->
+            val relativePath = file.relativeTo(root).path.replace(File.separatorChar, '/')
+            val matches = detector(file.readText())
+            if (matches.isNotEmpty()) {
+                actualCounts[relativePath] = matches.size
+            }
+        }
+        val errors = mutableListOf<String>()
+        actualCounts.forEach { (path, count) ->
+            val allowed = legacyAllowlist[path] ?: 0
+            if (count > allowed) {
+                errors += "$path: found $count (allowed legacy count: $allowed)"
+            }
+        }
+        legacyAllowlist.forEach { (path, allowed) ->
+            val actual = actualCounts[path] ?: 0
+            if (actual < allowed) {
+                errors += "$path: legacy count dropped from $allowed to $actual; tighten allowlist"
+            }
+        }
+        assertTrue(errors.isEmpty(), "$guidance:\n${errors.joinToString("\n")}")
+    }
+
+    fun contrastRatio(
+        foreground: Color,
+        background: Color,
+    ): Double {
+        val l1 = luminance(foreground)
+        val l2 = luminance(background)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    fun extractCallBlocks(
         source: String,
         callRegex: Regex,
     ): List<String> =
@@ -1234,21 +1466,6 @@ class NonTextContrastGuardrailTest {
                 }
                 source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
             }.toList()
-
-    private fun assertContrast(
-        label: String,
-        foreground: Color,
-        background: Color,
-        minimumRatio: Double,
-    ) {
-        val l1 = luminance(foreground)
-        val l2 = luminance(background)
-        val ratio = (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
-        assertTrue(
-            ratio >= minimumRatio,
-            "Contrast failure for $label: got ${"%.2f".format(ratio)}:1, expected >= $minimumRatio:1",
-        )
-    }
 
     private fun luminance(color: Color): Double =
         0.2126 * linearize(color.red.toDouble()) +

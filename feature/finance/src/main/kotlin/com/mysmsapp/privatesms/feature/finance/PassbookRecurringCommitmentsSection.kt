@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -317,22 +318,23 @@ private fun RecurringGroupedList(
             }
             val groupMonthlyDisplay = passbookMaskedAmountDisplay(group.activeMonthlyPaise, hideBalances)
             val groupKindLabel = stringResource(group.kind.labelResId)
-            PassbookMaskedText(
-                visualText =
-                    stringResource(
-                        R.string.passbook_recurring_group_header,
-                        groupKindLabel,
-                        group.items.size,
-                        groupMonthlyDisplay.visualText,
-                    ),
-                spokenText =
-                    stringResource(
-                        R.string.passbook_recurring_group_header,
-                        groupKindLabel,
-                        group.items.size,
-                        groupMonthlyDisplay.spokenText,
-                    ),
-                isMasked = hideBalances,
+            val visualHeaderText =
+                stringResource(
+                    R.string.passbook_recurring_group_header,
+                    groupKindLabel,
+                    group.items.size,
+                    groupMonthlyDisplay.visualText,
+                )
+            val spokenHeaderText =
+                stringResource(
+                    R.string.passbook_recurring_group_header,
+                    groupKindLabel,
+                    group.items.size,
+                    groupMonthlyDisplay.spokenText,
+                )
+            SectionHeader(
+                title = visualHeaderText,
+                contentDescription = if (hideBalances) spokenHeaderText else null,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag(PassbookRecurringCommitmentsTestTags.recurringGroupHeader(group.kind)),
@@ -378,91 +380,99 @@ private fun RecurringCommitmentRow(
         )
     val rowContainerColor =
         if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
-    val rowModifier =
+    val outerModifier =
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(rowContainerColor)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(role = Role.Button, onClick = onClick)
-                } else {
-                    Modifier
-                },
-            ).semantics(mergeDescendants = false) {
-                contentDescription = rowCd
-                selected = isSelected
-            }.testTag(PassbookAnalyticsTestTags.recurringBillRow(index))
             .padding(horizontal = if (isSelected) 8.dp else 4.dp, vertical = 6.dp)
-    Column(
-        modifier = rowModifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    AccessibleActionRowLayout(
+        modifier = outerModifier,
+        horizontalSpacing = 8.dp,
+        footer =
+            onManage?.let { manageAction ->
+                {
+                    val manageCd = stringResource(R.string.passbook_recurring_manage_cd, merchantName)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = manageAction,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookRecurringCommitmentsTestTags.recurringBillManageButton(item.merchantKey))
+                                    .semantics { contentDescription = manageCd },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.passbook_recurring_manage_action),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+            },
+    ) { primaryModifier ->
+        Column(
+            modifier =
+                primaryModifier
+                    .heightIn(min = 48.dp)
+                    .then(
+                        if (onClick != null) {
+                            Modifier.clickable(role = Role.Button, onClick = onClick)
+                        } else {
+                            Modifier
+                        },
+                    ).semantics(mergeDescendants = false) {
+                        contentDescription = rowCd
+                        selected = isSelected
+                    }.testTag(PassbookAnalyticsTestTags.recurringBillRow(index)),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                text = merchantName,
-                style =
-                    MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                color =
-                    if (isSelected) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = merchantName,
+                    style =
+                        MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                    color =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                PassbookMaskedText(
+                    visualText = amountDisplay.visualText,
+                    spokenText = amountDisplay.spokenText,
+                    isMasked = hideBalances && onClick == null,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                )
+            }
+            RecurringCommitmentBadgesRow(
+                item = item,
+                statusLabel = statusLabel,
+                hideBalances = hideBalances,
             )
-            PassbookMaskedText(
-                visualText = amountDisplay.visualText,
-                spokenText = amountDisplay.spokenText,
-                isMasked = hideBalances && onClick == null,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color =
-                    if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-            )
-        }
-        RecurringCommitmentBadgesRow(
-            item = item,
-            statusLabel = statusLabel,
-            hideBalances = hideBalances,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
             Text(
                 text = detailText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
             )
-            if (onManage != null) {
-                val manageCd = stringResource(R.string.passbook_recurring_manage_cd, merchantName)
-                TextButton(
-                    onClick = onManage,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookRecurringCommitmentsTestTags.recurringBillManageButton(item.merchantKey))
-                            .semantics { contentDescription = manageCd },
-                ) {
-                    Text(
-                        text = stringResource(R.string.passbook_recurring_manage_action),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
         }
     }
 }

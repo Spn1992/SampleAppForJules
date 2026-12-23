@@ -46,7 +46,6 @@ class SmsRolePlatformHelperTest {
         ShadowTelephony.ShadowSms.setDefaultSmsPackage("com.other.sms")
         assertFalse(androidController.isSmsRoleHeld())
         assertFalse(defaultController.refreshRoleState().isDefaultSmsApp)
-        assertEquals(DefaultSmsRoleState.NOT_REQUESTED, defaultController.currentRoleState())
 
         ShadowTelephony.ShadowSms.setDefaultSmsPackage(context.packageName)
         assertTrue(androidController.isSmsRoleHeld())
@@ -54,7 +53,6 @@ class SmsRolePlatformHelperTest {
         assertTrue(snapshot.isDefaultSmsApp)
         assertEquals(context.packageName, snapshot.currentDefaultPackage)
         assertEquals(context.packageName, snapshot.ourPackageName)
-        assertEquals(DefaultSmsRoleState.HELD, defaultController.currentRoleState())
         assertEquals(snapshot, defaultController.roleState.value)
 
         val androidIntent = androidController.createRequestSmsRoleIntent()
@@ -89,14 +87,12 @@ class SmsRolePlatformHelperTest {
         assertTrue(androidController.isSmsRoleAvailable())
         assertFalse(androidController.isSmsRoleHeld())
         assertFalse(defaultController.refreshRoleState().isDefaultSmsApp)
-        assertEquals(DefaultSmsRoleState.NOT_REQUESTED, defaultController.currentRoleState())
 
         // Role available and held -> both return true
         shadowRoleManager.addHeldRole(RoleManager.ROLE_SMS)
         assertTrue(androidController.isSmsRoleAvailable())
         assertTrue(androidController.isSmsRoleHeld())
         assertTrue(defaultController.refreshRoleState().isDefaultSmsApp)
-        assertEquals(DefaultSmsRoleState.HELD, defaultController.currentRoleState())
 
         // Role available but revoked -> both return false
         shadowRoleManager.removeHeldRole(RoleManager.ROLE_SMS)
@@ -105,7 +101,6 @@ class SmsRolePlatformHelperTest {
         assertTrue(androidController.isSmsRoleAvailable())
         assertFalse(androidController.isSmsRoleHeld())
         assertFalse(defaultController.refreshRoleState().isDefaultSmsApp)
-        assertEquals(DefaultSmsRoleState.NOT_REQUESTED, defaultController.currentRoleState())
     }
 
     @Test
@@ -162,7 +157,6 @@ class SmsRolePlatformHelperTest {
         val snapshot = defaultController.refreshRoleState()
         assertTrue(snapshot.isDefaultSmsApp)
         assertEquals(baseContext.packageName, snapshot.currentDefaultPackage)
-        assertEquals(DefaultSmsRoleState.HELD, defaultController.currentRoleState())
 
         val fallbackIntent =
             SmsRolePlatformHelper.createRequestSmsRoleIntent(

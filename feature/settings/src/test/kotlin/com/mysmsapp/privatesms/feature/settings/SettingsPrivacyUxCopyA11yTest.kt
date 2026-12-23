@@ -9,6 +9,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
@@ -161,24 +163,8 @@ class SettingsPrivacyUxCopyA11yTest {
             }
         }
 
-        // Section headers expose heading semantics on the Hub (merged inside clickable hub cards)
-        val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
-        composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_APPEARANCE_INBOX, useUnmergedTree = true)
-            .assert(isHeading)
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_MESSAGING, useUnmergedTree = true).assert(isHeading)
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
-        composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY, useUnmergedTree = true)
-            .assert(isHeading)
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE, useUnmergedTree = true).assert(isHeading)
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_ADVANCED, useUnmergedTree = true).assert(isHeading)
-        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT, useUnmergedTree = true).assert(isHeading)
+        // Clickable hub category cards expose Role.Button and do NOT merge conflicting Heading semantics
+        assertHubCategoryCardsExposeButtonWithoutHeading()
 
         // Default SMS role card exposes polite live region on the Hub when inactive
         composeRule
@@ -207,6 +193,72 @@ class SettingsPrivacyUxCopyA11yTest {
             .scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_EMPTY_STATE)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    private fun assertHubCategoryCardsExposeButtonWithoutHeading() {
+        val noHeading = SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading)
+        val isButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        listOf(
+            SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX to SettingsTestTags.SETTINGS_SECTION_APPEARANCE_INBOX,
+            SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING to SettingsTestTags.SETTINGS_SECTION_MESSAGING,
+            SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY to SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY,
+            SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE to SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE,
+            SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED to SettingsTestTags.SETTINGS_SECTION_ADVANCED,
+            SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT to SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT,
+        ).forEach { (cardTag, sectionTag) ->
+            composeRule
+                .scrollToSettingsTag(cardTag)
+                .assertIsDisplayed()
+                .assert(isButton)
+                .assert(noHeading)
+            composeRule
+                .onNodeWithTag(sectionTag, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assert(noHeading)
+        }
+    }
+
+    @Test
+    fun `SettingsSubScreenDrillDownCard exposes Role Button with onClickLabel and no Heading semantics`() {
+        var clicked = false
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsSubScreenDrillDownCard(
+                    title = "Quick replies",
+                    summary = "3 templates",
+                    testTag = "drilldown_quick_replies",
+                    onClick = { clicked = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val noHeading = SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading)
+        val cardNode = composeRule.onNodeWithTag("drilldown_quick_replies")
+        cardNode
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(noHeading)
+        val semanticsNode = cardNode.fetchSemanticsNode()
+        assertFalse(
+            "Drill-down card must expose a non-blank onClickLabel",
+            semanticsNode.config[SemanticsActions.OnClick].label.isNullOrBlank(),
+        )
+
+        fun assertNoHeadingDescendant(node: SemanticsNode) {
+            assertFalse(
+                "Drill-down card descendants must not define Heading semantics",
+                SemanticsProperties.Heading in node.config,
+            )
+            node.children.forEach { child -> assertNoHeadingDescendant(child) }
+        }
+        assertNoHeadingDescendant(
+            composeRule.onNodeWithTag("drilldown_quick_replies", useUnmergedTree = true).fetchSemanticsNode(),
+        )
+
+        cardNode.performClick()
+        composeRule.waitForIdle()
+        assertTrue(clicked)
     }
 
     @Test

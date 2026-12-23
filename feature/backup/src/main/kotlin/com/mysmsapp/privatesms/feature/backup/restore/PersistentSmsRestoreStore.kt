@@ -23,8 +23,10 @@ import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
+import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
+import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
@@ -45,6 +47,8 @@ import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
@@ -94,6 +98,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBacku
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PinnedMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
@@ -109,7 +114,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
@@ -137,6 +141,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val addressNormalizer = SenderAddressNormalizer()
     private val mmsAndVaultHelper: PersistentMmsAndVaultRestoreHelper
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor>
+    private val passbookDaoProvider: () -> PassbookDao
 
     @Inject
     @Suppress("LongParameterList")
@@ -173,6 +178,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         attachmentCrypto: TinkStreamingAttachmentCrypto?,
         externalPreferencesContributors: Set<BackupExternalPreferencesContributor>,
         clockMillis: () -> Long = System::currentTimeMillis,
+        passbookDaoProvider: () -> PassbookDao = {
+            databaseProvider.get().passbookDao()
+        },
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -183,6 +191,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.attachmentCrypto = attachmentCrypto
         this.clockMillis = clockMillis
         this.externalPreferencesContributors = externalPreferencesContributors
+        this.passbookDaoProvider = passbookDaoProvider
         this.mmsAndVaultHelper =
             PersistentMmsAndVaultRestoreHelper(
                 databaseProvider = databaseProvider,
@@ -646,6 +655,121 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             entities.size
         }
+    }
+
+    override suspend fun restorePinnedMessagesBatch(
+        items: List<PinnedMessageBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
+        if (items.isEmpty()) return 0
+        return withRestoreIoContext {
+            val db = databaseProvider.get()
+            val vaultTrashDao = db.vaultTrashDao()
+            val entities =
+                items.mapNotNull { record ->
+                    resolveRestorablePinnedMessage(
+                        record = record,
+                        vaultTrashDao = vaultTrashDao,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                        resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                    )
+                }
+            if (entities.isEmpty()) return@withRestoreIoContext 0
+            val dao = db.pinnedMessageDao()
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.pinMessages(chunk)
+            }
+            entities.size
+        }
+    }
+
+    private suspend fun resolveRestorablePinnedMessage(
+        record: PinnedMessageBackupRecord,
+        vaultTrashDao: com.mysmsapp.privatesms.core.database.VaultTrashDao,
+        resolveSmsProviderId: (String) -> Long?,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): PinnedMessageEntity? {
+        val resolvedMessageId =
+            resolveRelinkedMessageId(
+                originalMessageId = record.messageId,
+                fingerprint = record.messageFingerprint,
+                protocol = record.protocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        val parsed = CanonicalMessageIdCodec.parse(resolvedMessageId) ?: return null
+        val protocol = toMessageProtocolOrNull(parsed.protocol) ?: return null
+        val resolvedThreadId =
+            resolvePinnedTargetThreadId(
+                record = record,
+                protocol = protocol,
+                providerId = parsed.providerId,
+                vaultTrashDao = vaultTrashDao,
+                resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+            ) ?: return null
+        return PinnedMessageEntity(
+            threadId = resolvedThreadId,
+            messageId = resolvedMessageId,
+            previewText = record.previewText,
+            messageTimestampEpochMillis = record.messageTimestampEpochMillis,
+            pinnedAtEpochMillis = record.pinnedAtEpochMillis,
+        )
+    }
+
+    private suspend fun resolvePinnedTargetThreadId(
+        record: PinnedMessageBackupRecord,
+        protocol: MessageProtocol,
+        providerId: Long,
+        vaultTrashDao: com.mysmsapp.privatesms.core.database.VaultTrashDao,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Long? {
+        if (vaultTrashDao.findTombstoneByProviderId(protocol, providerId) != null) return null
+        val meta = vaultTrashDao.findByProviderMessage(protocol, providerId)
+        if (meta != null && meta.storageState != MessageStorageState.PROVIDER_BACKED) return null
+        val providerThreadId = queryProviderThreadId(protocol, providerId)
+        if (record.messageFingerprint.isNullOrBlank() &&
+            providerThreadId == null &&
+            meta?.storageState != MessageStorageState.PROVIDER_BACKED
+        ) {
+            return null
+        }
+        return providerThreadId
+            ?: meta?.threadId?.takeIf { it > 0L }
+            ?: record.normalizedAddressKey
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let(resolveThreadIdByNormalizedAddress)
+                ?.takeIf { it > 0L }
+    }
+
+    private fun toMessageProtocolOrNull(protocol: String): MessageProtocol? =
+        when (protocol) {
+            CanonicalMessageIdCodec.PROTOCOL_SMS -> MessageProtocol.SMS
+            CanonicalMessageIdCodec.PROTOCOL_MMS -> MessageProtocol.MMS
+            else -> null
+        }
+
+    private fun queryProviderThreadId(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): Long? {
+        if (providerId <= 0L) return null
+        val uri =
+            when (protocol) {
+                MessageProtocol.SMS -> ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, providerId)
+                MessageProtocol.MMS -> ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, providerId)
+            }
+        return runCatching {
+            context.contentResolver
+                .query(uri, arrayOf(Telephony.Sms.THREAD_ID), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                        cursor.getLong(0).takeIf { it > 0L }
+                    } else {
+                        null
+                    }
+                }
+        }.getOrNull()
     }
 
     override suspend fun restoreSingleMessageOverridesBatch(
@@ -2101,8 +2225,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (transactions.isEmpty()) return 0
         return withRestoreIoContext {
-            val dao = databaseProvider.get().passbookDao()
-            val existingTransactionIds = dao.getTransactionsSnapshot().mapTo(HashSet()) { it.id }
+            val dao = passbookDaoProvider()
+            val existingTransactionIds = dao.getTransactionIdsSnapshot().toHashSet()
             val existingAccountsByKey =
                 dao
                     .getAccountsSnapshot()
@@ -3125,7 +3249,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
         return UUID
             .nameUUIDFromBytes(
-                "restored-schedule:$reminderId:$rawScheduleId".toByteArray(StandardCharsets.UTF_8),
+                "restored-schedule:$reminderId:$rawScheduleId".toByteArray(Charsets.UTF_8),
             ).toString()
             .lowercase(Locale.ROOT)
     }
@@ -3136,7 +3260,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): String =
         UUID
             .nameUUIDFromBytes(
-                "legacy-reminder-schedule:$reminderId:$dueEpochMs".toByteArray(StandardCharsets.UTF_8),
+                "legacy-reminder-schedule:$reminderId:$dueEpochMs".toByteArray(Charsets.UTF_8),
             ).toString()
             .lowercase(Locale.ROOT)
 

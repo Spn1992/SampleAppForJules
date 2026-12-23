@@ -21,6 +21,8 @@ data class PruneTelephonyResult(
     val prunedMessageCount: Int,
     val prunedFinancialCount: Int,
     val prunedIds: Set<String> = emptySet(),
+    val nextAfterSmsId: String = "",
+    val reachedEnd: Boolean = true,
 )
 
 /**
@@ -245,33 +247,50 @@ class OfflinePassbookRepository
         suspend fun pruneHiddenSuppressedMessages(): Int = dao.pruneHiddenSuppressedMessages()
 
         /**
-         * Scans stored Telephony-backed IDs (`sms:*` and `mms:*`) in keyset-paged chunks, compares
-         * each chunk against live provider IDs returned by [findPresentIds], and deletes any missing
-         * rows along with their derived `financial_transactions`, `smart_reminders`, and orphaned
-         * `financial_accounts`.
+         * Scans stored Telephony-backed IDs (`sms:*` and `mms:*`) in keyset-paged chunks starting
+         * after [afterSmsId] up to [maxPages] pages, compares each chunk against live provider IDs
+         * returned by [findPresentIds], and deletes any missing rows along with their derived
+         * `financial_transactions`, `smart_reminders`, and orphaned `financial_accounts`.
+         *
+         * Resets `nextAfterSmsId` to `""` when the last page is reached or when [findPresentIds]
+         * returns `null` (probe failure) before advancing the cursor.
          */
+        @Suppress("CyclomaticComplexMethod")
         suspend fun pruneMissingTelephonyIds(
             pageSize: Int = DEFAULT_RECONCILE_PAGE_SIZE,
             financialCategory: String = FINANCIAL_CATEGORY_NAME,
+            afterSmsId: String = "",
+            maxPages: Int = Int.MAX_VALUE,
             findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
         ): PruneTelephonyResult {
             val effectivePageSize = pageSize.coerceAtLeast(1)
-            var afterSmsId = ""
+            val effectiveMaxPages = maxPages.coerceAtLeast(1)
+            var cursor = afterSmsId
+            var pagesScanned = 0
+            var reachedEnd = false
+            var probeFailed = false
             var totalPruned = 0
             var financialPruned = 0
             val prunedIds = LinkedHashSet<String>()
 
-            while (true) {
-                val pageIds = dao.getSmsIdsPage(afterSmsId = afterSmsId, limit = effectivePageSize)
-                if (pageIds.isEmpty()) break
-                afterSmsId = pageIds.last()
+            while (pagesScanned < effectiveMaxPages) {
+                val pageIds = dao.getSmsIdsPage(afterSmsId = cursor, limit = effectivePageSize)
+                if (pageIds.isEmpty()) {
+                    reachedEnd = true
+                    break
+                }
+                val pageLastId = pageIds.last()
 
                 val telephonyIds =
                     pageIds.filter { id ->
                         id.startsWith(SMS_ID_PREFIX) || id.startsWith(MMS_ID_PREFIX)
                     }
                 if (telephonyIds.isNotEmpty()) {
-                    val presentIds = findPresentIds(telephonyIds) ?: break
+                    val presentIds = findPresentIds(telephonyIds)
+                    if (presentIds == null) {
+                        probeFailed = true
+                        break
+                    }
                     val missingIds = telephonyIds.filter { it !in presentIds }
                     if (missingIds.isNotEmpty()) {
                         financialPruned += dao.countMessagesByIdsAndCategory(missingIds, financialCategory)
@@ -280,7 +299,12 @@ class OfflinePassbookRepository
                     }
                 }
 
-                if (pageIds.size < effectivePageSize) break
+                cursor = pageLastId
+                pagesScanned += 1
+                if (pageIds.size < effectivePageSize) {
+                    reachedEnd = true
+                    break
+                }
             }
 
             if (totalPruned > 0) {
@@ -290,10 +314,13 @@ class OfflinePassbookRepository
                     mapOf("prunedCount" to totalPruned.toString()),
                 )
             }
+            val nextCursor = if (reachedEnd || probeFailed) "" else cursor
             return PruneTelephonyResult(
                 prunedMessageCount = totalPruned,
                 prunedFinancialCount = financialPruned,
                 prunedIds = prunedIds,
+                nextAfterSmsId = nextCursor,
+                reachedEnd = reachedEnd,
             )
         }
 
@@ -322,6 +349,8 @@ class OfflinePassbookRepository
             dao.observeUserOverrides().map { list ->
                 list.associate { entity -> entity.transactionId to entity.toDomain() }
             }
+
+        suspend fun getAccountsSnapshot(): List<FinancialAccountRef> = dao.getAccountsSnapshot().map { it.toDomain() }
 
         suspend fun getTransactionsSnapshot(): List<FinancialTransaction> = dao.getTransactionsSnapshot().map { it.toDomain() }
 

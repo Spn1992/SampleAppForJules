@@ -198,4 +198,92 @@ class CreditCardConfigPersistenceAndPrivacyTest {
             assertNull(cleared.totalCreditLimitPaise)
             assertNull(cleared.billingCycleDay)
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `ingestMessages preserves persisted credit card config and custom cycle spend across full rebuild`() =
+        runBlocking {
+            val march18 = SamplePassbookCorpus.istEpochMillis(2026, 3, 18, 12, 0)
+            val april05 = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 16, 0)
+            val refTime = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 18, 0)
+            val cardMessages =
+                listOf(
+                    com.mysmsapp.privatesms.core.model.PassbookSmsRecord(
+                        smsId = "VM-CC-1",
+                        senderAddress = "AX-HDFCBK-T",
+                        body =
+                            "INR 5,000.00 spent on HDFC Visa Credit Card XX4821 at Amazon. " +
+                                "Avl Limit: INR 1,45,000.00.",
+                        timestampEpochMillis = march18,
+                    ),
+                    com.mysmsapp.privatesms.core.model.PassbookSmsRecord(
+                        smsId = "VM-CC-2",
+                        senderAddress = "AX-HDFCBK-T",
+                        body =
+                            "INR 3,000.00 spent on HDFC Visa Credit Card XX4821 at Flipkart. " +
+                                "Avl Limit: INR 1,42,000.00.",
+                        timestampEpochMillis = april05,
+                    ),
+                )
+
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = refTime,
+                    repository = repository,
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                    ledgerDebounceMillis = 0L,
+                )
+
+            viewModel.ingestMessages(
+                messages = cardMessages,
+                referenceTimeMillis = refTime,
+                monthLabelOverride = "Apr 2026",
+            )
+            val initialCard =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        state.summary.accounts.any { it.last4 == "4821" }
+                    }
+                }.summary.accounts.single { it.last4 == "4821" }
+
+            // Save custom credit card config
+            viewModel.setAccountCreditCardConfig(
+                accountId = initialCard.accountId,
+                totalCreditLimitPaise = 24_000_000L,
+                billingCycleDay = 15,
+            )
+            withTimeout(5_000L) {
+                viewModel.uiState.first { state ->
+                    val acc = state.summary.accounts.firstOrNull { it.accountId == initialCard.accountId }
+                    acc?.totalCreditLimitPaise == 24_000_000L && acc.billingCycleDay == 15
+                }
+            }
+
+            // Re-ingest via ingestMessages (which runs processCorpus + persistComputedLedger(clearExistingDerived = true))
+            viewModel.ingestMessages(
+                messages = cardMessages,
+                referenceTimeMillis = refTime,
+                monthLabelOverride = "Apr 2026",
+            )
+
+            val persistedAfterReingest =
+                repository.getAccountsSnapshot().single { it.accountId == initialCard.accountId }
+            assertEquals(24_000_000L, persistedAfterReingest.totalCreditLimitPaise)
+            assertEquals(15, persistedAfterReingest.billingCycleDay)
+            assertEquals(800_000L, persistedAfterReingest.cycleTotalSpendPaise)
+
+            val uiCardAfterReingest =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        val acc = state.summary.accounts.firstOrNull { it.accountId == initialCard.accountId }
+                        acc?.cycleTotalSpendPaise == 800_000L &&
+                            acc.totalCreditLimitPaise == 24_000_000L &&
+                            acc.billingCycleDay == 15
+                    }
+                }.summary.accounts.single { it.accountId == initialCard.accountId }
+            assertEquals(24_000_000L, uiCardAfterReingest.totalCreditLimitPaise)
+            assertEquals(15, uiCardAfterReingest.billingCycleDay)
+            assertEquals(800_000L, uiCardAfterReingest.cycleTotalSpendPaise)
+        }
 }

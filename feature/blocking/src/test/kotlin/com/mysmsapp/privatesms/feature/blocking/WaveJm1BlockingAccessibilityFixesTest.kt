@@ -19,7 +19,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -176,8 +175,11 @@ class WaveJm1BlockingAccessibilityFixesTest {
                 .assertIsSelected()
 
             composeRule
-                .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
-                .assertCountEquals(1)
+                .onAllNodes(
+                    hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                        hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
+                    useUnmergedTree = true,
+                ).assertCountEquals(1)
         }
 
         // Switching to All moves selection and keeps exactly one decorative checkmark
@@ -186,7 +188,10 @@ class WaveJm1BlockingAccessibilityFixesTest {
         composeRule.onNodeWithTag("blocking_filter_ALL").assertIsSelected()
         composeRule.onNodeWithTag("blocking_filter_KEYWORD").assertIsNotSelected()
         composeRule
-            .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
-            .assertCountEquals(1)
+            .onAllNodes(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag("blocking_rule_kind_filter_row")),
+                useUnmergedTree = true,
+            ).assertCountEquals(1)
     }
 }

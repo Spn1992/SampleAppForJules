@@ -1045,6 +1045,68 @@ class TelephonySyncReconcilerBatchingTest {
             assertDeletionVerificationMutationsApplied(verifyReport, mutations)
         }
 
+    @Test
+    fun `count-drop deletion verification stops early once expected drop is found on large corpus`() =
+        runTest {
+            val (smsIds, _) = seedProtocolPairsForDeletionVerification(smsCount = 5_000, mmsCount = 0)
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+            assertEquals(5_000, reconciler.reconcileWithProvider().importedProviderMessages)
+
+            // Delete a single SMS in the first 200-row chunk
+            provider.deleteSms(smsIds.first())
+            countingDao.resetCounters()
+
+            val verifyReport = reconciler.reconcileWithProvider()
+
+            assertEquals(1, verifyReport.prunedExternallyDeletedProviderMessages)
+            assertEquals(0, countingDao.getMessageMetaByIdCalls.get())
+            // Early-stops after the 1st chunk instead of scanning all 25 chunks (5000 / 200)
+            assertEquals(1, countingDao.getMessageMetasByIdsCalls.get())
+            assertEquals(null, database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, smsIds.first()))
+        }
+
+    @Test
+    fun `count-drop deletion verification bounds chunks per pass and resumes cursor across passes`() =
+        runTest {
+            val (smsIds, _) = seedProtocolPairsForDeletionVerification(smsCount = 5_000, mmsCount = 0)
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+            assertEquals(5_000, reconciler.reconcileWithProvider().importedProviderMessages)
+
+            // Delete a single SMS near the end of the 5,000-row corpus (beyond the 10-chunk budget)
+            val deletedSmsId = smsIds.last()
+            provider.deleteSms(deletedSmsId)
+
+            var totalPruned = 0
+            var passes = 0
+            while (totalPruned == 0 && passes < 5) {
+                countingDao.resetCounters()
+                val report = reconciler.reconcileWithProvider()
+                val chunkQueries = countingDao.getMessageMetasByIdsCalls.get()
+                assertTrue(
+                    "Each pass must be bounded to <= ${TelephonySyncReconciler.MAX_DELETION_VERIFY_CHUNKS_PER_PASS} chunks, got $chunkQueries",
+                    chunkQueries <= TelephonySyncReconciler.MAX_DELETION_VERIFY_CHUNKS_PER_PASS,
+                )
+                totalPruned += report.prunedExternallyDeletedProviderMessages
+                passes += 1
+            }
+
+            assertEquals(1, totalPruned)
+            assertTrue("Expected cursor sweep to span multiple bounded passes, got $passes", passes >= 2)
+            assertEquals(null, database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, deletedSmsId))
+        }
+
     private data class DeletionVerificationMutations(
         val prunedSmsIds: List<Long>,
         val suppressedSmsId: Long,

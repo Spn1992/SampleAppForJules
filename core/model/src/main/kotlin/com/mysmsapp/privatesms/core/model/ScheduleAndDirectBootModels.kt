@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.core.model
 
 import kotlinx.serialization.Serializable
 import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -87,6 +86,7 @@ enum class ReminderStatus {
 @Serializable
 enum class ScheduledMessageState {
     SCHEDULED,
+    PAUSED,
     SENDING,
     SENT,
     FAILED,
@@ -144,7 +144,7 @@ object PendingIntentRequestCodes {
         val digest =
             MessageDigest
                 .getInstance("SHA-256")
-                .digest(domainInput.toByteArray(StandardCharsets.UTF_8))
+                .digest(domainInput.toByteArray(Charsets.UTF_8))
         val raw = ByteBuffer.wrap(digest, 0, Int.SIZE_BYTES).int and Int.MAX_VALUE
         return if (raw == 0) 1 else raw
     }

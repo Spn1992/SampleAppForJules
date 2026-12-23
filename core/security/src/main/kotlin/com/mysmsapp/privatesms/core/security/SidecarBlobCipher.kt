@@ -11,7 +11,6 @@ import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.util.Base64
@@ -53,7 +52,7 @@ object SidecarBlobCipher {
         backupId: UUID,
     ): ByteArray {
         val canonicalHash = validateSha256Hex(sha256Hex)
-        return "$AAD_PREFIX:$canonicalHash:$backupId".toByteArray(StandardCharsets.UTF_8)
+        return "$AAD_PREFIX:$canonicalHash:$backupId".toByteArray(Charsets.UTF_8)
     }
 
     /**
@@ -122,8 +121,8 @@ object SidecarBlobCipher {
 
         val actualHash = digest.digest().toHexLower()
         if (!SecretMemory.constantTimeEquals(
-                canonicalHash.toByteArray(StandardCharsets.US_ASCII),
-                actualHash.toByteArray(StandardCharsets.US_ASCII),
+                canonicalHash.toByteArray(Charsets.US_ASCII),
+                actualHash.toByteArray(Charsets.US_ASCII),
             )
         ) {
             throw GeneralSecurityException(
@@ -238,8 +237,8 @@ object SidecarBlobCipher {
 
         val actualHash = digest.digest().toHexLower()
         if (!SecretMemory.constantTimeEquals(
-                canonicalHash.toByteArray(StandardCharsets.US_ASCII),
-                actualHash.toByteArray(StandardCharsets.US_ASCII),
+                canonicalHash.toByteArray(Charsets.US_ASCII),
+                actualHash.toByteArray(Charsets.US_ASCII),
             )
         ) {
             throw GeneralSecurityException(

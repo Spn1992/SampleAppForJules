@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.compose
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -13,17 +12,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ContactPage
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -52,7 +43,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -62,7 +52,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
-import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
+import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
@@ -96,20 +87,23 @@ internal fun ComposeControlsAndCounterRow(
             uiState.availableSims.map { SimSelectorOption(it.subscriptionId, it.chipLabel) }
         }
     val simChipColors = rememberComposeSimChipColors(uiState)
-    val combinedBodyWithSignature =
-        remember(uiState.body, uiState.activeSignature) {
-            SmsSignatureResolver.applySignatureToBody(
-                body = uiState.body,
-                activeSignature = uiState.activeSignature,
-            )
-        }
     val showSimpleCharsChip =
-        onToggleSimpleCharacters != null &&
-            !uiState.isMmsMode &&
-            (
-                uiState.simpleCharactersEnabled ||
-                    SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combinedBodyWithSignature)
-            )
+        if (onToggleSimpleCharacters == null || uiState.isMmsMode) {
+            false
+        } else if (uiState.simpleCharactersEnabled) {
+            true
+        } else {
+            val combinedBodyWithSignature =
+                remember(uiState.body, uiState.activeSignature) {
+                    SmsSignatureResolver.applySignatureToBody(
+                        body = uiState.body,
+                        activeSignature = uiState.activeSignature,
+                    )
+                }
+            remember(combinedBodyWithSignature) {
+                SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combinedBodyWithSignature)
+            }
+        }
 
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -176,7 +170,7 @@ internal fun ComposeControlsAndCounterRow(
                 PrivateSmsFilterChip(
                     selected = uiState.simpleCharactersEnabled,
                     enabled = !controlsLocked,
-                    onClick = { onToggleSimpleCharacters.invoke(!uiState.simpleCharactersEnabled) },
+                    onClick = { onToggleSimpleCharacters?.invoke(!uiState.simpleCharactersEnabled) },
                     label = {
                         Text(
                             text = stringResource(R.string.compose_simple_chars_label),
@@ -428,61 +422,21 @@ internal object ComposeReadOnlyAttachments {
         attachments: List<ScheduledMmsAttachmentSummary>,
         modifier: Modifier = Modifier,
     ) {
-        val colors = MaterialTheme.colorScheme
-        Row(
-            modifier =
-                modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(top = 4.dp, bottom = 2.dp)
-                    .testTag(ComposeTestTags.ATTACHMENT_STRIP),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            attachments.forEachIndexed { index, attachment ->
-                val chipIcon =
-                    when (attachment.kind) {
-                        StagedAttachmentKind.IMAGE -> Icons.Outlined.Image
-                        StagedAttachmentKind.VCARD -> Icons.Outlined.ContactPage
-                        StagedAttachmentKind.AUDIO -> Icons.Outlined.AudioFile
-                        StagedAttachmentKind.VIDEO -> Icons.Outlined.Videocam
-                        StagedAttachmentKind.FILE -> Icons.Outlined.Description
-                    }
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 56.dp)
-                            .semantics(mergeDescendants = true) {}
-                            .testTag(ComposeTestTags.scheduledAttachmentItem(index)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = chipIcon,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        val fontScale = LocalDensity.current.fontScale
-                        val chipTextMaxWidth = (140f * fontScale.coerceAtLeast(1f)).dp.coerceAtMost(240.dp)
-                        Text(
-                            text = attachment.displayName,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurface,
-                            maxLines = if (fontScale >= 1.5f) 2 else 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = chipTextMaxWidth),
-                        )
-                    }
-                }
-            }
-        }
+        StagedAttachmentStrip(
+            attachments =
+                attachments.map { attachment ->
+                    StagedAttachmentItem(
+                        uri = "",
+                        displayName = attachment.displayName,
+                        kind = attachment.kind,
+                    )
+                },
+            onRemoveAttachment = null,
+            modifier = modifier,
+            stripTestTag = ComposeTestTags.ATTACHMENT_STRIP,
+            itemTestTag = ComposeTestTags::scheduledAttachmentItem,
+            showImageThumbnails = false,
+        )
     }
 }
 

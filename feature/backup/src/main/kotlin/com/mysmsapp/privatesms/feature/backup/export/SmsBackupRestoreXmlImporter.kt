@@ -14,6 +14,9 @@ import com.mysmsapp.privatesms.feature.backup.MmsPartDigest
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.restore.PlaintextAttachmentSource
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
 import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -26,7 +29,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.util.Base64
 
 data class XmlImportProgress(
@@ -63,16 +65,29 @@ class SmsBackupRestoreXmlImporter(
     private val stagingDirectory: File? = null,
     private val spillThresholdBytes: Int = DEFAULT_SPILL_THRESHOLD_BYTES,
 ) {
+    /**
+     * Pass 1 streaming scan for SyncTech `.xml` exports.
+     *
+     * Collects bounded per-conversation summaries, archive date bounds, and aggregate SMS/MMS/
+     * attachment counts without writing to [SmsRestoreStore], decoding base64 payloads, or
+     * retaining full message bodies in RAM.
+     */
+    suspend fun scanPreview(inputStream: InputStream): RestoreArchivePreview = SmsBackupRestoreXmlPreviewScanner.scanPreview(inputStream)
+
     @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
     suspend fun importStream(
         inputStream: InputStream,
         restoreStore: SmsRestoreStore,
         overwriteExisting: Boolean = false,
         onProgress: ((XmlImportProgress) -> Unit)? = null,
+        contentSelection: RestoreContentSelection = RestoreContentSelection(),
     ): XmlImportReport {
+        if (!contentSelection.includeSms) {
+            return XmlImportReport()
+        }
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(inputStream, StandardCharsets.UTF_8.name())
+        parser.setInput(inputStream, Charsets.UTF_8.name())
 
         val conflictPolicy =
             if (overwriteExisting) {
@@ -110,7 +125,12 @@ class SmsBackupRestoreXmlImporter(
                             val record = parseSmsElement(parser)
                             if (record == null) {
                                 skippedMalformed++
-                            } else {
+                            } else if (
+                                contentSelection.matchesMessage(
+                                    conversationKey = RestoreConversationKeyNormalizer.smsKey(record.address),
+                                    timestampEpochMs = record.timestampEpochMs,
+                                )
+                            ) {
                                 val fp =
                                     fingerprinter
                                         .fingerprintSms(
@@ -143,41 +163,61 @@ class SmsBackupRestoreXmlImporter(
 
                         "mms" -> {
                             processed++
-                            val parsedMms = parseMmsElement(parser)
-                            if (parsedMms == null) {
+                            val rawDate = parser.getAttributeValue(null, "date")?.trim()?.toLongOrNull()
+                            val mmsTimestampMs = rawDate?.let { normalizeXmlMmsTimestamp(it) }
+                            if (mmsTimestampMs == null || mmsTimestampMs <= 0L) {
+                                skipCurrentXmlSubtree(parser)
                                 skippedMalformed++
+                            } else if (!contentSelection.matchesTimestamp(mmsTimestampMs)) {
+                                skipCurrentXmlSubtree(parser)
                             } else {
-                                parsedMms.use { staged ->
-                                    val mmsRecord = staged.record
-                                    val fp = fingerprintMmsRecord(mmsRecord)
-                                    if (!seenMmsFingerprints.add(fp)) {
-                                        skippedDuplicates++
-                                    } else if (useStreamingMms) {
-                                        val result =
-                                            restoreStore.insertRestoredMms(
-                                                record = mmsRecord,
-                                                blobTable = emptyMap(),
-                                                blobSource = null,
-                                                plaintextAttachmentSource = staged.attachmentSource,
+                                val parsedMms =
+                                    parseMmsElement(
+                                        parser = parser,
+                                        includeAttachments = contentSelection.includeMmsAttachments,
+                                    )
+                                if (parsedMms == null) {
+                                    skippedMalformed++
+                                } else {
+                                    parsedMms.use { staged ->
+                                        val mmsRecord = staged.record
+                                        if (
+                                            !contentSelection.matchesConversation(
+                                                RestoreConversationKeyNormalizer.mmsKey(mmsRecord),
                                             )
-                                        if (result.inserted) {
-                                            importedMms++
-                                            attachmentsRestored += result.attachmentsRestored
-                                            missingAttachments += staged.missingAttachments + result.missingAttachments
-                                            warnings.addAll(staged.warnings)
-                                            warnings.addAll(result.warnings)
-                                        } else if (result.duplicateSkipped) {
-                                            skippedDuplicates++
-                                        } else {
-                                            missingAttachments += staged.missingAttachments + result.missingAttachments
-                                            warnings.addAll(staged.warnings)
-                                            warnings.addAll(result.warnings)
+                                        ) {
+                                            return@use
                                         }
-                                    } else {
-                                        newMmsRecords += mmsRecord
-                                        importedMms++
-                                        missingAttachments += staged.missingAttachments
-                                        warnings.addAll(staged.warnings)
+                                        val fp = fingerprintMmsRecord(mmsRecord)
+                                        if (!seenMmsFingerprints.add(fp)) {
+                                            skippedDuplicates++
+                                        } else if (useStreamingMms) {
+                                            val result =
+                                                restoreStore.insertRestoredMms(
+                                                    record = mmsRecord,
+                                                    blobTable = emptyMap(),
+                                                    blobSource = null,
+                                                    plaintextAttachmentSource = staged.attachmentSource,
+                                                )
+                                            if (result.inserted) {
+                                                importedMms++
+                                                attachmentsRestored += result.attachmentsRestored
+                                                missingAttachments += staged.missingAttachments + result.missingAttachments
+                                                warnings.addAll(staged.warnings)
+                                                warnings.addAll(result.warnings)
+                                            } else if (result.duplicateSkipped) {
+                                                skippedDuplicates++
+                                            } else {
+                                                missingAttachments += staged.missingAttachments + result.missingAttachments
+                                                warnings.addAll(staged.warnings)
+                                                warnings.addAll(result.warnings)
+                                            }
+                                        } else {
+                                            newMmsRecords += mmsRecord
+                                            importedMms++
+                                            missingAttachments += staged.missingAttachments
+                                            warnings.addAll(staged.warnings)
+                                        }
                                     }
                                 }
                             }
@@ -229,36 +269,13 @@ class SmsBackupRestoreXmlImporter(
         )
     }
 
-    private fun parseSmsElement(parser: XmlPullParser): SmsMessageRecord? {
-        val address = parser.getAttributeValue(null, "address")?.trim().orEmpty()
-        val dateRaw = parser.getAttributeValue(null, "date")?.trim()
-        val timestampMs = dateRaw?.toLongOrNull() ?: return null
-        if (address.isEmpty() || timestampMs <= 0L) return null
-
-        val body = parser.getAttributeValue(null, "body").orEmpty()
-        val type =
-            parser
-                .getAttributeValue(null, "type")
-                ?.toIntOrNull()
-                ?.takeIf { it > 0 }
-                ?: Telephony.Sms.MESSAGE_TYPE_INBOX
-        val simSlot = parser.getAttributeValue(null, "sub_id")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
-
-        return SmsMessageRecord(
-            address = address,
-            body = body,
-            timestampEpochMs = timestampMs,
-            isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX,
-            simSlot = simSlot,
-            smsType = type,
-        )
-    }
-
     @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
-    private fun parseMmsElement(parser: XmlPullParser): ParsedXmlMms? {
+    private fun parseMmsElement(
+        parser: XmlPullParser,
+        includeAttachments: Boolean = true,
+    ): ParsedXmlMms? {
         val rawDate = parser.getAttributeValue(null, "date")?.trim()?.toLongOrNull() ?: return null
-        // SMS Backup & Restore writes MMS date in epoch milliseconds (or occasionally seconds if < 1e11)
-        val timestampMs = if (rawDate in 1L..99_999_999_999L) rawDate * 1000L else rawDate
+        val timestampMs = normalizeXmlMmsTimestamp(rawDate)
         if (timestampMs <= 0L) return null
 
         val messageBox =
@@ -308,7 +325,7 @@ class SmsBackupRestoreXmlImporter(
                                 val text = parser.getAttributeValue(null, "text")?.takeIf { it != "null" }
                                 val data = parser.getAttributeValue(null, "data")?.takeIf { it.isNotBlank() && it != "null" }
                                 if (ct.isNotEmpty() && !ct.equals("application/smil", ignoreCase = true)) {
-                                    if (data != null) {
+                                    if (data != null && includeAttachments) {
                                         val decoded = decodeBase64PartOrNull(data)
                                         if (decoded != null) {
                                             val existing = stagedAttachments.putIfAbsent(decoded.sha256Hex, decoded.staged)
@@ -340,8 +357,8 @@ class SmsBackupRestoreXmlImporter(
                                                     byteSize = 0L,
                                                 )
                                         }
-                                    } else {
-                                        val textBytes = text?.toByteArray(StandardCharsets.UTF_8)?.size?.toLong() ?: 0L
+                                    } else if (data == null) {
+                                        val textBytes = text?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
                                         parts +=
                                             MmsPartRecord(
                                                 seq = seq,
@@ -610,5 +627,43 @@ class SmsBackupRestoreXmlImporter(
         private const val TEMP_PART_PREFIX = "xml-mms-part-"
         private const val TEMP_PART_SUFFIX = ".bin"
         const val DEFAULT_SPILL_THRESHOLD_BYTES: Int = 256 * 1024
+    }
+}
+
+private fun parseSmsElement(parser: XmlPullParser): SmsMessageRecord? {
+    val address = parser.getAttributeValue(null, "address")?.trim().orEmpty()
+    val dateRaw = parser.getAttributeValue(null, "date")?.trim()
+    val timestampMs = dateRaw?.toLongOrNull() ?: return null
+    if (address.isEmpty() || timestampMs <= 0L) return null
+
+    val body = parser.getAttributeValue(null, "body").orEmpty()
+    val type =
+        parser
+            .getAttributeValue(null, "type")
+            ?.toIntOrNull()
+            ?.takeIf { it > 0 }
+            ?: Telephony.Sms.MESSAGE_TYPE_INBOX
+    val simSlot = parser.getAttributeValue(null, "sub_id")?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+
+    return SmsMessageRecord(
+        address = address,
+        body = body,
+        timestampEpochMs = timestampMs,
+        isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX,
+        simSlot = simSlot,
+        smsType = type,
+    )
+}
+
+private fun normalizeXmlMmsTimestamp(rawDate: Long): Long = if (rawDate in 1L..99_999_999_999L) rawDate * 1000L else rawDate
+
+private fun skipCurrentXmlSubtree(parser: XmlPullParser) {
+    var depth = 1
+    while (depth > 0) {
+        when (parser.next()) {
+            XmlPullParser.START_TAG -> depth++
+            XmlPullParser.END_TAG -> depth--
+            XmlPullParser.END_DOCUMENT -> break
+        }
     }
 }

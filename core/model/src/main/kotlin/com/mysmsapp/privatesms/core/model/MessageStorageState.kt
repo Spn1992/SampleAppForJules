@@ -16,13 +16,6 @@ enum class MessageStorageState {
     PROVIDER_BACKED,
     VAULT_OWNED,
     TRASH_OWNED,
-    ;
-
-    val isAppOwnedEncryptedOnly: Boolean
-        get() = this == VAULT_OWNED || this == TRASH_OWNED
-
-    val isExcludedFromInboxSearchAndNotifications: Boolean
-        get() = this == VAULT_OWNED || this == TRASH_OWNED
 }
 
 enum class MessageProtocol {
