@@ -1,0 +1,459 @@
+package com.mysmsapp.privatesms
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Build
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.room.Room
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
+class InboxStarredMessageListTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        val componentActivityInfo =
+            ActivityInfo().apply {
+                name = ComponentActivity::class.java.name
+                packageName = context.packageName
+            }
+        shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
+    }
+
+    @Test
+    fun observeStarredMessageItems_resolvesOnlyStarredProviderBackedReverseChronologicallyAndUnstarsIndividually() =
+        runBlocking {
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .build()
+            try {
+                seedStarredMessagesDatabase(db)
+
+                val initial = observeStarredMessageItems(db, Dispatchers.IO).first()
+                assertEquals(listOf("sms:502", "mms:801", "sms:501"), initial.map { it.messageId })
+                assertEquals("Gate code for Saturday is 4829#", initial.last().bodySnippet)
+                assertEquals(true, initial.first().isUnread)
+                assertEquals(true, initial[1].isMms)
+                assertEquals(2, initial[1].mmsPhotoCount)
+
+                // Unstarring sms:502 removes only sms:502 while keeping sms:501 in the same thread.
+                db.starredMessageDao().unstar("sms:502")
+                val afterUnstar = observeStarredMessageItems(db, Dispatchers.IO).first()
+                assertEquals(listOf("mms:801", "sms:501"), afterUnstar.map { it.messageId })
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun inboxHomeScreen_starredTabRendersStarredMessagesJumpToMessageUnstarAndThreadFallback() {
+        var starredMessages by mutableStateOf(sampleStarredMessagesForUi())
+        var openedStarredItem: InboxStarredMessageItem? = null
+        val unstarredIds = mutableListOf<String>()
+
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            launchStarredInbox(
+                scenario = scenario,
+                threads = sampleThreadsForStarredMessageUi(),
+                starredIndex = StarredMessageThreadIndex(threadIds = setOf(11L, 12L)),
+                starredMessagesProvider = { starredMessages },
+                availableSims = sampleDualSims(),
+                onOpenStarredMessageClick = { openedStarredItem = it },
+                onUnstarMessageClick = { item ->
+                    unstarredIds += item.messageId
+                    starredMessages = starredMessages.filterNot { it.messageId == item.messageId }
+                },
+            )
+            scenario.onActivity { activity ->
+                captureViewToPng(
+                    view = activity.window.decorView.rootView,
+                    outputFile = File("/tmp/inbox_starred_message_list.png"),
+                )
+            }
+
+            assertStarredMessageRowsAndThreadFallbackDisplayed()
+
+            composeRule.onNodeWithTag(InboxTestTags.starredMessageRow("sms:501")).performClick()
+            composeRule.waitForIdle()
+            assertEquals("sms:501", openedStarredItem?.messageId)
+            assertEquals(11L, openedStarredItem?.threadId)
+            val route =
+                AppRoutes.conversationRoute(
+                    senderAddress = openedStarredItem!!.senderAddress,
+                    threadId = openedStarredItem!!.threadId,
+                    highlightSmsId = openedStarredItem!!.messageId,
+                )
+            assertTrue(route.contains("highlightSmsId=sms%3A501"))
+
+            composeRule.onNodeWithTag(InboxTestTags.starredMessageUnstarButton("sms:502")).performClick()
+            composeRule.waitForIdle()
+            assertEquals(listOf("sms:502"), unstarredIds)
+            composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertDoesNotExist()
+            composeRule.onNodeWithText("Gate code for Saturday is 4829#").assertIsDisplayed()
+
+            composeRule.onNodeWithTag(InboxTestTags.simFilterChip(2)).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Gate code for Saturday is 4829#").assertIsDisplayed()
+            composeRule.onNodeWithText("HDFC Bank").assertIsDisplayed()
+            composeRule.onNodeWithText("2 photos").assertDoesNotExist()
+
+            composeRule.onNodeWithTag(InboxTestTags.UNREAD_FILTER_CHIP).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("HDFC Bank").assertIsDisplayed()
+            composeRule.onNodeWithText("Gate code for Saturday is 4829#").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun inboxHomeScreen_starredTabShowsEmptyStateWhenLastStarredMessageIsUnstarred() {
+        val singleStarredMessage =
+            listOf(
+                InboxStarredMessageItem(
+                    messageId = "sms:501",
+                    threadId = 11L,
+                    senderAddress = "+919876543210",
+                    senderDisplayName = "Aarav Sharma",
+                    bodySnippet = "Only starred message",
+                    timestampEpochMs = 1_796_425_000_000L,
+                    formattedTimestamp = "Mon",
+                ),
+            )
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            launchStarredInbox(
+                scenario = scenario,
+                threads = listOf(sampleThreadsForStarredMessageUi().first()),
+                starredIndex = StarredMessageThreadIndex(threadIds = setOf(11L)),
+                starredMessagesProvider = { singleStarredMessage },
+            )
+            composeRule.onNodeWithText("Only starred message").assertIsDisplayed()
+            composeRule.onNodeWithTag(InboxTestTags.starredMessageUnstarButton("sms:501")).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(InboxTestTags.EMPTY_STATE).assertIsDisplayed()
+            composeRule.onNodeWithText("Only starred message").assertDoesNotExist()
+        }
+    }
+
+    private fun assertStarredMessageRowsAndThreadFallbackDisplayed() {
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_MESSAGES_SECTION_HEADER).assertIsDisplayed()
+        composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
+        composeRule.onNodeWithText("Gate code for Saturday is 4829#").assertIsDisplayed()
+        composeRule.onNodeWithText("2 photos").assertIsDisplayed()
+        composeRule.onNodeWithText("Latest casual reply (not the starred text)").assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.starredMessageStarIcon("sms:502"), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.STARRED_CONVERSATIONS_SECTION_HEADER).assertIsDisplayed()
+        composeRule.onNodeWithText("HDFC Bank").assertIsDisplayed()
+        composeRule.onNodeWithText("Statement ready for December.").assertIsDisplayed()
+    }
+
+    @Suppress("LongParameterList")
+    private fun launchStarredInbox(
+        scenario: ActivityScenario<ComponentActivity>,
+        threads: List<InboxThreadSummary>,
+        starredIndex: StarredMessageThreadIndex,
+        starredMessagesProvider: () -> List<InboxStarredMessageItem>,
+        availableSims: List<ActiveSimSlot> = emptyList(),
+        onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
+        onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    ) {
+        scenario.onActivity { activity ->
+            activity.setContentView(
+                ComposeView(activity).apply {
+                    setContent {
+                        MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                            InboxHomeScreen(
+                                appName = "PrivateSMS",
+                                isSmsRoleHeld = true,
+                                sortingState = InboxSortingState.UpToDate(categorizedMessages = threads.size),
+                                onOpenSettingsClick = {},
+                                threads = threads,
+                                starredMessageIndex = starredIndex,
+                                starredMessages = starredMessagesProvider(),
+                                defaultInboxTab = InboxFilterTab.STARRED,
+                                availableSims = availableSims,
+                                onOpenStarredMessageClick = onOpenStarredMessageClick,
+                                onUnstarMessageClick = onUnstarMessageClick,
+                            )
+                        }
+                    }
+                },
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
+    private suspend fun seedStarredMessagesDatabase(db: PrivateSmsDatabase) {
+        seedStarredSmsFixtures(db)
+        seedStarredMmsAndVaultFixtures(db)
+        db.starredMessageDao().starAll(
+            listOf(
+                StarredMessageEntity("sms:501", 1_796_400_100_000L),
+                StarredMessageEntity("sms:502", 1_796_410_100_000L),
+                StarredMessageEntity("sms:701", 1_796_430_100_000L),
+                StarredMessageEntity("mms:801", 1_796_405_100_000L),
+            ),
+        )
+    }
+
+    private suspend fun seedStarredSmsFixtures(db: PrivateSmsDatabase) {
+        val metaDao = db.vaultTrashDao()
+        val ftsDao = db.boundedMessageQueryDao()
+        val olderId =
+            metaDao.insertMessageMeta(
+                metaEntity(
+                    101L,
+                    "+14155550101",
+                    501L,
+                    1_796_400_000_000L,
+                    displayTitle = "Aarav Sharma",
+                    previewSummary = "Truncated...",
+                    simSlot = 1,
+                ),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(olderId, "+14155550101", "Aarav Sharma", "Gate code for Saturday is 4829#"))
+        val newerId =
+            metaDao.insertMessageMeta(
+                metaEntity(
+                    101L,
+                    "+14155550101",
+                    502L,
+                    1_796_410_000_000L,
+                    isRead = false,
+                    displayTitle = "Aarav Sharma",
+                    previewSummary = "Wi-Fi password: sunset-valley-99",
+                    simSlot = 2,
+                ),
+            )
+        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(newerId, "+14155550101", "Aarav Sharma", "Wi-Fi password: sunset-valley-99"))
+    }
+
+    private suspend fun seedStarredMmsAndVaultFixtures(db: PrivateSmsDatabase) {
+        val metaDao = db.vaultTrashDao()
+        metaDao.insertMessageMeta(
+            metaEntity(202L, "+14155550202", 601L, 1_796_420_000_000L, displayTitle = "Unstarred", previewSummary = "Hidden"),
+        )
+        metaDao.insertMessageMeta(
+            metaEntity(
+                303L,
+                "+14155550303",
+                701L,
+                1_796_430_000_000L,
+                storageState = MessageStorageState.VAULT_OWNED,
+                displayTitle = "Vault Secret",
+                previewSummary = "Secret",
+            ),
+        )
+        metaDao.insertMessageMeta(
+            metaEntity(
+                404L,
+                "+14155550404",
+                801L,
+                1_796_405_000_000L,
+                protocol = MessageProtocol.MMS,
+                displayTitle = "Priya Nair",
+                previewSummary = "",
+                attachmentCount = 2,
+                mmsPhotoCount = 2,
+                simSlot = 1,
+            ),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun metaEntity(
+        threadId: Long,
+        address: String,
+        providerId: Long,
+        timestampMillis: Long,
+        protocol: MessageProtocol = MessageProtocol.SMS,
+        storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+        isRead: Boolean = true,
+        displayTitle: String,
+        previewSummary: String,
+        attachmentCount: Int = 0,
+        mmsPhotoCount: Int = 0,
+        simSlot: Int? = null,
+    ): MessageMetaEntity =
+        MessageMetaEntity(
+            threadId = threadId,
+            address = address,
+            protocol = protocol,
+            providerMessageId = providerId,
+            storageState = storageState,
+            timestampMillis = timestampMillis,
+            isRead = isRead,
+            displayTitle = displayTitle,
+            previewSummary = previewSummary,
+            attachmentCount = attachmentCount,
+            mmsPhotoCount = mmsPhotoCount,
+            subscriptionId = simSlot,
+            simSlot = simSlot,
+            createdAtMillis = timestampMillis,
+            updatedAtMillis = timestampMillis,
+        )
+
+    private fun sampleThreadsForStarredMessageUi(): List<InboxThreadSummary> =
+        listOf(
+            InboxThreadSummary(
+                threadKey = "aarav",
+                threadId = 11L,
+                senderAddress = "+919876543210",
+                displayTitle = "Aarav Sharma",
+                avatarInitials = "AS",
+                snippet = "Latest casual reply (not the starred text)",
+                isMms = false,
+                timestampEpochMs = 1_796_450_000_000L,
+                formattedTimestamp = "2m",
+                unreadCount = 0,
+                simBadgeLabel = "SIM 1",
+                isStarred = false,
+                category = SmsCategory.PERSONAL,
+            ),
+            InboxThreadSummary(
+                threadKey = "priya",
+                threadId = 12L,
+                senderAddress = "+919811112222",
+                displayTitle = "Priya Nair",
+                avatarInitials = "PN",
+                snippet = "Talk soon!",
+                isMms = true,
+                timestampEpochMs = 1_796_440_000_000L,
+                formattedTimestamp = "15m",
+                unreadCount = 0,
+                simBadgeLabel = "SIM 1",
+                isStarred = false,
+                category = SmsCategory.PERSONAL,
+            ),
+            InboxThreadSummary(
+                threadKey = "hdfc",
+                threadId = 13L,
+                senderAddress = "AX-HDFCBK",
+                displayTitle = "HDFC Bank",
+                avatarInitials = "HB",
+                snippet = "Statement ready for December.",
+                isMms = false,
+                timestampEpochMs = 1_796_430_000_000L,
+                formattedTimestamp = "10:15 AM",
+                unreadCount = 1,
+                simBadgeLabel = "SIM 2",
+                isStarred = true,
+                category = SmsCategory.TRANSACTIONS,
+            ),
+        )
+
+    private fun sampleStarredMessagesForUi(): List<InboxStarredMessageItem> =
+        listOf(
+            InboxStarredMessageItem(
+                messageId = "sms:502",
+                threadId = 11L,
+                senderAddress = "+919876543210",
+                senderDisplayName = "Aarav Sharma",
+                bodySnippet = "Wi-Fi password: sunset-valley-99",
+                timestampEpochMs = 1_796_445_000_000L,
+                formattedTimestamp = "10:42 AM",
+                isUnread = true,
+                subscriptionId = 1,
+                simSlot = 1,
+                simBadgeLabel = "SIM 1",
+            ),
+            InboxStarredMessageItem(
+                messageId = "mms:801",
+                threadId = 12L,
+                senderAddress = "+919811112222",
+                senderDisplayName = "Priya Nair",
+                bodySnippet = "",
+                timestampEpochMs = 1_796_435_000_000L,
+                formattedTimestamp = "Yesterday",
+                isUnread = false,
+                isMms = true,
+                attachmentCount = 2,
+                mmsPhotoCount = 2,
+                subscriptionId = 1,
+                simSlot = 1,
+                simBadgeLabel = "SIM 1",
+            ),
+            InboxStarredMessageItem(
+                messageId = "sms:501",
+                threadId = 11L,
+                senderAddress = "+919876543210",
+                senderDisplayName = "Aarav Sharma",
+                bodySnippet = "Gate code for Saturday is 4829#",
+                timestampEpochMs = 1_796_425_000_000L,
+                formattedTimestamp = "Mon",
+                isUnread = false,
+                subscriptionId = 2,
+                simSlot = 2,
+                simBadgeLabel = "SIM 2",
+            ),
+        )
+
+    private fun sampleDualSims(): List<ActiveSimSlot> =
+        listOf(
+            ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, displayName = "SIM 1", carrierName = "Jio"),
+            ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, displayName = "SIM 2", carrierName = "Airtel"),
+        )
+
+    private fun captureViewToPng(
+        view: View,
+        outputFile: File,
+    ) {
+        val width = view.width.coerceAtLeast(1)
+        val height = view.height.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        view.draw(canvas)
+        outputFile.parentFile?.mkdirs()
+        FileOutputStream(outputFile).use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+    }
+}
