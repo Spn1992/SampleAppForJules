@@ -595,6 +595,16 @@ fun SettingsRoute(
                         viewModel.onBatteryOptimizationSettingsUnavailable()
                     }
                 }
+
+                SettingsEffect.OpenExactAlarmSettings -> {
+                    val result =
+                        SafeActivityLauncher.startActivity(
+                            context = context,
+                            primaryIntent = viewModel.buildRequestExactAlarmIntent(),
+                            fallbackIntent = viewModel.buildAppInfoSettingsIntent(),
+                        )
+                    viewModel.onExactAlarmSettingsLaunchResult(result)
+                }
             }
         }
     }
@@ -695,6 +705,14 @@ fun SettingsRoute(
             onSelectRightSwipeOption = viewModel::onSelectRightSwipeOption,
             onCreateCustomFolder = viewModel::onCreateCustomFolder,
             onOpenBatteryOptimizationSettingsClick = viewModel::onOpenBatteryOptimizationSettingsClicked,
+            onOpenExactAlarmSettingsClick = viewModel::onOpenExactAlarmSettingsClicked,
+            onRefreshSystemHealthClick = {
+                coroutineScope.launch {
+                    val channels = withContext(Dispatchers.IO) { NotificationChannelStatusReader.readChannels(context) }
+                    viewModel.onRefreshNotificationChannels(channels)
+                    viewModel.onRefreshSystemHealthClicked()
+                }
+            },
             onAddQuickReply = viewModel::onAddQuickReply,
             onEditQuickReply = viewModel::onEditQuickReply,
             onDeleteQuickReply = viewModel::onDeleteQuickReply,
@@ -847,6 +865,8 @@ fun SettingsScreen(
     onToggleGroupMmsDefault: (Boolean) -> Unit = {},
     onCreateCustomFolder: (String) -> Unit = {},
     onOpenBatteryOptimizationSettingsClick: () -> Unit = {},
+    onOpenExactAlarmSettingsClick: () -> Unit = {},
+    onRefreshSystemHealthClick: () -> Unit = {},
     onAddQuickReply: (String) -> Unit = {},
     onEditQuickReply: (index: Int, newText: String) -> Unit = { _, _ -> },
     onDeleteQuickReply: (index: Int) -> Unit = {},
@@ -1212,12 +1232,24 @@ fun SettingsScreen(
                         }
 
                         item(key = "hub_card_about_support") {
+                            val healthChecklist = uiState.systemHealthChecklist
                             SettingsHubCategoryCard(
                                 title = stringResource(R.string.settings_section_about_support),
                                 summary = summaries.aboutSupport,
                                 icon = Icons.Filled.Info,
                                 cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT,
                                 headingTestTag = SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT,
+                                trailingContent =
+                                    if (healthChecklist.warningCount > 0) {
+                                        {
+                                            SettingsHubHealthWarningBadge(
+                                                warningCount = healthChecklist.warningCount,
+                                                hasCritical = healthChecklist.criticalCount > 0,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                                 onClick = {
                                     navigateToSubScreen(
                                         target = SettingsSubScreen.ABOUT_SUPPORT,
@@ -1347,6 +1379,15 @@ fun SettingsScreen(
                         onCopyDiagnosticsClick = onCopyDiagnosticsClick,
                         onExportDiagnosticsFileClick = onExportDiagnosticsFileClick,
                         onShareDiagnosticsClick = onShareDiagnosticsClick,
+                        onRefreshSystemHealthClick = onRefreshSystemHealthClick,
+                        onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                        onOpenAppNotificationSettings = onOpenAppNotificationSettings,
+                        onOpenChannelSettings = onOpenChannelSettings,
+                        onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+                        onOpenExactAlarmSettingsClick = onOpenExactAlarmSettingsClick,
+                        onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+                        onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+                        onOpenBackupClick = onOpenBackupClick,
                     )
                 }
 
@@ -1518,12 +1559,22 @@ internal fun SettingsRestrictedUnlockChecklistCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun SettingsUnifiedDiagnosticsCard(
     uiState: SettingsUiState,
     onCopyDiagnosticsClick: () -> Unit,
     onExportDiagnosticsFileClick: () -> Unit,
     onShareDiagnosticsClick: () -> Unit,
+    onRefreshSystemHealthClick: () -> Unit = {},
+    onRestoreDefaultSmsClick: () -> Unit = {},
+    onOpenAppNotificationSettings: () -> Unit = {},
+    onOpenChannelSettings: (String) -> Unit = {},
+    onOpenBatteryOptimizationSettingsClick: () -> Unit = {},
+    onOpenExactAlarmSettingsClick: () -> Unit = {},
+    onRequestContactsPermissionClick: () -> Unit = {},
+    onOpenContactsAppInfoClick: () -> Unit = {},
+    onOpenBackupClick: (() -> Unit)? = null,
 ) {
     SettingsCardSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -1532,6 +1583,23 @@ internal fun SettingsUnifiedDiagnosticsCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            SettingsSystemHealthChecklistSection(
+                checklist = uiState.systemHealthChecklist,
+                selectedOemSkin = uiState.selectedOemSkin,
+                onRefreshClick = onRefreshSystemHealthClick,
+                onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                onOpenAppNotificationSettings = onOpenAppNotificationSettings,
+                onOpenChannelSettings = onOpenChannelSettings,
+                onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+                onOpenExactAlarmSettingsClick = onOpenExactAlarmSettingsClick,
+                onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+                onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+                onOpenBackupClick = onOpenBackupClick,
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 6.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
             Text(
                 text = stringResource(R.string.settings_summary_title),
                 modifier = Modifier.semantics { heading() },

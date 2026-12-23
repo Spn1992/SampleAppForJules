@@ -1082,4 +1082,67 @@
     <string name="settings_quiet_hours_allow_vip_title">Allow VIP &amp; priority conversations</string>
     <string name="settings_quiet_hours_allow_vip_subtitle">Let priority conversations alert normally during Quiet Hours</string>
     <string name="settings_status_quiet_hours_updated">Quiet Hours schedule updated.</string>
+
+    <!-- Wave N311: Unified Interactive System Health Checklist -->
+    <string name="settings_health_title">System Health Checklist</string>
+    <string name="settings_health_subtitle">Verify Android permissions, background limits, scheduling, and backup readiness in one place.</string>
+    <string name="settings_health_refresh_cta">Refresh</string>
+    <string name="settings_health_refresh_cd">Refresh system health checks</string>
+    <string name="settings_health_status_all_passing">All 6 checks passing</string>
+    <plurals name="settings_health_status_warnings_count">
+        <item quantity="one">%1$d warning</item>
+        <item quantity="other">%1$d warnings</item>
+    </plurals>
+    <plurals name="settings_health_hub_badge_count">
+        <item quantity="one">%1$d issue</item>
+        <item quantity="other">%1$d issues</item>
+    </plurals>
+    <string name="settings_health_hub_badge_cd">System health needs attention: %1$s</string>
+    <string name="settings_health_badge_pass">Pass</string>
+    <string name="settings_health_badge_warning">Warning</string>
+    <string name="settings_health_badge_critical">Critical</string>
+    <string name="settings_health_status_refreshed">System health checks refreshed.</string>
+    <string name="settings_health_exact_alarm_settings_unavailable">Exact alarm settings are unavailable on this device.</string>
+
+    <string name="settings_health_check_default_sms_title">Default SMS app</string>
+    <string name="settings_health_check_default_sms_pass">MySMSApp holds the default SMS role and can receive and send messages normally.</string>
+    <string name="settings_health_check_default_sms_critical">MySMSApp is not your default SMS app. Incoming texts and sending are paused until restored.</string>
+    <string name="settings_health_fix_default_sms_cta">Set default</string>
+
+    <string name="settings_health_check_notifications_title">Notifications &amp; channels</string>
+    <string name="settings_health_check_notifications_pass">Notification permission is enabled and active message channels can alert normally.</string>
+    <string name="settings_health_check_notifications_denied">Notification permission is off on Android 13+. Incoming messages will not alert you.</string>
+    <plurals name="settings_health_check_notifications_muted">
+        <item quantity="one">%1$d message notification channel is muted in Android settings.</item>
+        <item quantity="other">%1$d message notification channels are muted in Android settings.</item>
+    </plurals>
+    <string name="settings_health_fix_notifications_cta">Fix alerts</string>
+    <string name="settings_health_fix_channel_cta">Unmute channel</string>
+
+    <string name="settings_health_check_battery_title">Battery optimization</string>
+    <string name="settings_health_check_battery_pass">Unrestricted background execution is active for reliable message alerts.</string>
+    <string name="settings_health_check_battery_restricted_format">Android battery optimization is restricting background work on %1$s. Set Battery to Unrestricted to prevent delayed texts.</string>
+    <string name="settings_health_check_battery_unknown_format">Could not confirm battery exemption on %1$s. Open battery settings and set this app to Unrestricted.</string>
+    <string name="settings_health_fix_battery_cta">Battery settings</string>
+
+    <string name="settings_health_check_exact_alarms_title">Exact alarms (scheduled texts)</string>
+    <string name="settings_health_check_exact_alarms_pass">Exact alarms are allowed so scheduled messages fire on time.</string>
+    <string name="settings_health_check_exact_alarms_pre_s">Exact alarm restrictions do not apply on this Android version. Scheduled messages can fire on time.</string>
+    <string name="settings_health_check_exact_alarms_denied">Exact alarm access is disabled on Android 12+. Scheduled texts may be delayed until allowed.</string>
+    <string name="settings_health_fix_exact_alarms_cta">Allow alarms</string>
+
+    <string name="settings_health_check_contacts_title">Contacts permission</string>
+    <string name="settings_health_check_contacts_pass">Contacts access is granted so conversations display saved contact names.</string>
+    <string name="settings_health_check_contacts_denied">Contacts access is off. Conversations will show phone numbers instead of saved names.</string>
+    <string name="settings_health_fix_contacts_cta">Grant access</string>
+    <string name="settings_health_fix_contacts_settings_cta">Open App Info</string>
+
+    <string name="settings_health_check_backup_title">Backup folder &amp; schedule</string>
+    <string name="settings_health_check_backup_healthy">Backup configuration and schedule health look good.</string>
+    <string name="settings_health_check_backup_permission_expired">Backup folder access expired. Re-authorize your backup folder in Backup &amp; Restore.</string>
+    <string name="settings_health_check_backup_scheduled_failed">Your latest scheduled backup did not complete. Review Backup &amp; Restore to recover.</string>
+    <string name="settings_health_check_backup_folder_missing">A backup schedule is active, but no backup folder is selected yet.</string>
+    <string name="settings_health_check_backup_never_verified">Your backup schedule has not completed a verified backup yet.</string>
+    <string name="settings_health_check_backup_overdue">Your latest verified backup is older than your scheduled interval.</string>
+    <string name="settings_health_fix_backup_cta">Open Backup</string>
 </resources>

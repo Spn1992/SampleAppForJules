@@ -584,10 +584,14 @@ private val AboutSupportEntries: List<SettingsRegistryEntry> =
             searchKey = "install_summary",
             hostSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
             titleRes = R.string.settings_summary_title,
-            keywords = "install source diagnostics version package network access export",
+            keywords =
+                "install source diagnostics version package network access export " +
+                    "system health checklist battery exact alarm notifications contacts backup",
             localizedSearchResIds =
                 listOf(
                     R.string.settings_summary_title,
+                    R.string.settings_health_title,
+                    R.string.settings_health_subtitle,
                     R.string.settings_summary_copy_diagnostics_cta,
                     R.string.settings_export_diagnostics_file_cta,
                 ),
