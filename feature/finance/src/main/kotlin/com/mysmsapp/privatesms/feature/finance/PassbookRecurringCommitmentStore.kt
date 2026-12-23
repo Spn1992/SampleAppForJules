@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentDao
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import dagger.Module
@@ -10,17 +9,11 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import javax.inject.Singleton
 
 /**
@@ -197,64 +190,26 @@ class RoomPassbookRecurringCommitmentStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookRecurringCommitmentStore {
-    private val lock = Any()
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val persistMutex = Mutex()
-    private var lastPersistJob: Job? = null
-    private var pendingWriteCount: Int = 0
-    private var writeGeneration: Long = 0L
-    private var hasDeferredSnapshot: Boolean = false
-
     private val _overrides = MutableStateFlow<Map<String, PassbookRecurringCommitmentOverride>>(emptyMap())
     override val overrides: StateFlow<Map<String, PassbookRecurringCommitmentOverride>> = _overrides.asStateFlow()
 
-    private val erasureListener: () -> Unit = {
-        synchronized(lock) {
-            writeGeneration++
-            hasDeferredSnapshot = false
-            _overrides.value = emptyMap()
-        }
-    }
+    private val coordinator =
+        PassbookRoomStoreCoordinator(
+            ioDispatcher = ioDispatcher,
+            onEraseLocked = { _overrides.value = emptyMap() },
+        )
 
     init {
-        DatabaseDataErasureNotifier.registerListener(erasureListener)
-        scope.launch {
-            dao.observeAll().collect { entities ->
-                val observedGeneration =
-                    synchronized(lock) {
-                        if (pendingWriteCount > 0) {
-                            hasDeferredSnapshot = true
-                            return@collect
-                        }
-                        writeGeneration
-                    }
-                if (observedGeneration == 0L) {
-                    val mapped = entities.toDomainMap()
-                    synchronized(lock) {
-                        if (pendingWriteCount == 0 && writeGeneration == 0L) {
-                            _overrides.value = mapped
-                        }
-                    }
-                } else {
-                    val freshEntities = persistMutex.withLock { dao.getAllSnapshot() }
-                    val mapped = freshEntities.toDomainMap()
-                    synchronized(lock) {
-                        if (pendingWriteCount == 0 && writeGeneration == observedGeneration) {
-                            _overrides.value = mapped
-                        }
-                    }
-                }
-            }
-        }
+        coordinator.observeStream(
+            flow = dao.observeAll(),
+            fetchSnapshot = { dao.getAllSnapshot() },
+            map = { entities -> entities.toDomainMap() },
+            applyLocked = { mapped -> _overrides.value = mapped },
+        )
     }
 
     internal suspend fun awaitPendingWrites() {
-        while (true) {
-            val job = synchronized(lock) { lastPersistJob } ?: return
-            job.join()
-            val currentJob = synchronized(lock) { lastPersistJob }
-            if (currentJob === job) return
-        }
+        coordinator.awaitPendingWrites()
     }
 
     override fun setLifecycleState(
@@ -319,10 +274,9 @@ class RoomPassbookRecurringCommitmentStore(
     override fun clearOverride(merchantKey: String) {
         val normalized = merchantKey.trim()
         if (normalized.isEmpty()) return
-        synchronized(lock) {
+        coordinator.withLock {
             _overrides.value = _overrides.value - normalized
-            writeGeneration++
-            enqueuePersistLocked {
+            coordinator.enqueuePersistLocked {
                 dao.deleteByMerchantKey(normalized)
             }
         }
@@ -334,7 +288,7 @@ class RoomPassbookRecurringCommitmentStore(
     ) {
         val normalized = merchantKey.trim()
         if (normalized.isEmpty()) return
-        synchronized(lock) {
+        coordinator.withLock {
             val now = clockMillis()
             val current = _overrides.value
             val existing = current[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
@@ -346,48 +300,11 @@ class RoomPassbookRecurringCommitmentStore(
                     updatedAtEpochMillis = now,
                 )
             _overrides.value = current + (normalized to sanitized)
-            writeGeneration++
             val entity = sanitized.toEntity()
-            enqueuePersistLocked {
+            coordinator.enqueuePersistLocked {
                 dao.upsert(entity)
             }
         }
-    }
-
-    private fun enqueuePersistLocked(operation: suspend () -> Unit) {
-        pendingWriteCount++
-        val previousJob = lastPersistJob
-        lastPersistJob =
-            scope.launch {
-                previousJob?.join()
-                persistMutex.withLock {
-                    try {
-                        operation()
-                    } finally {
-                        val refreshGeneration =
-                            synchronized(lock) {
-                                pendingWriteCount = (pendingWriteCount - 1).coerceAtLeast(0)
-                                if (pendingWriteCount == 0 && hasDeferredSnapshot) {
-                                    hasDeferredSnapshot = false
-                                    writeGeneration
-                                } else {
-                                    null
-                                }
-                            }
-                        if (refreshGeneration != null) {
-                            val freshEntities = runCatching { dao.getAllSnapshot() }.getOrNull()
-                            if (freshEntities != null) {
-                                val mapped = freshEntities.toDomainMap()
-                                synchronized(lock) {
-                                    if (pendingWriteCount == 0 && writeGeneration == refreshGeneration) {
-                                        _overrides.value = mapped
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
     }
 }
 
