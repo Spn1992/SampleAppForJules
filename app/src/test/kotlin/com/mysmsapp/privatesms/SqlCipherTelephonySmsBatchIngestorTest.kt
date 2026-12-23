@@ -528,6 +528,7 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                         return null
                     }
                 }
+            val customZone = java.time.ZoneId.of("America/Los_Angeles")
             val smartIngestor =
                 SqlCipherTelephonySmsBatchIngestor(
                     scopedInboxRepository =
@@ -539,6 +540,7 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                     ledgerEngine = spyLedgerEngine,
                     smartCardExtractor = capturingExtractor,
                     scheduleCoordinator = coordinator,
+                    zoneIdProvider = { customZone },
                 )
 
             val decisions =
@@ -561,6 +563,7 @@ class SqlCipherTelephonySmsBatchIngestorTest {
 
             assertEquals(1, capturedInputs.size)
             assertEquals(decisions.getValue("sms:sc-trai-1").traiHeader, capturedInputs.single().parsedHeader)
+            assertEquals(customZone, capturedInputs.single().zoneId)
         }
 
     private fun buildReminderTestCoordinator(

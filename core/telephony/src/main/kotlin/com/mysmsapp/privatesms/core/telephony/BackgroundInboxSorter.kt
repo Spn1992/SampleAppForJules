@@ -2614,31 +2614,19 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         chunk: List<Long>,
         preferRecipientById: Map<Long, Boolean>,
         resolved: MutableMap<Long, String>,
-    ): Boolean {
-        val accumulators = BatchAddrAccumulators(chunk.size)
-        val batchReturnedRows =
-            MmsBatchQueryHelper.queryAddrBatchChunk(
-                contentResolver = context.contentResolver,
-                chunk = chunk,
-            ) { cursor, idSet ->
-                readBatchAddrRowsInto(
-                    cursor = cursor,
-                    idSet = idSet,
-                    accumulators = accumulators,
-                )
-            }
-        if (!batchReturnedRows) return false
-        for (mmsId in chunk) {
-            resolved[mmsId] =
-                selectPreferredMmsAddress(
-                    fromAddress = accumulators.fromById[mmsId],
-                    recipientAddress = accumulators.recipientsById[mmsId]?.firstOrNull(),
-                    fallbackAddress = accumulators.fallbackById[mmsId],
-                    preferRecipient = preferRecipientById[mmsId] ?: false,
-                )
+    ): Boolean =
+        MmsBatchQueryHelper.tryQueryAddrBatchChunkMapped(
+            contentResolver = context.contentResolver,
+            chunk = chunk,
+            resolved = resolved,
+        ) { mmsId, parsed ->
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = parsed.fromAddress,
+                recipientAddress = parsed.recipientAddresses.firstOrNull(),
+                fallbackAddress = parsed.fallbackAddress,
+                preferRecipient = preferRecipientById[mmsId] ?: false,
+            )
         }
-        return true
-    }
 
     private fun queryMmsPartsBatch(mmsIds: List<Long>): Map<Long, MmsPartsPreview> =
         MmsBatchQueryHelper.queryChunkedWithFallback(
@@ -3042,55 +3030,18 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         mmsId: Long,
         preferRecipient: Boolean = false,
     ): String {
-        val addrUri = MmsUris.addrUriForMessage(mmsId)
-        var fromAddress: String? = null
-        var recipientAddress: String? = null
-        var fallbackAddress: String? = null
-        val cursor =
-            runCatching {
-                context.contentResolver.query(
-                    addrUri,
-                    arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS),
-                    null,
-                    null,
-                    null,
-                )
-            }.getOrNull()
-        cursor?.use { c ->
-            while (c.moveToNext()) {
-                val addr = c.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-                if (addr.isEmpty() || addr.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) {
-                    continue
-                }
-                when (c.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)) {
-                    MMS_ADDR_TYPE_FROM -> fromAddress = fromAddress ?: addr
-                    MMS_ADDR_TYPE_TO,
-                    MMS_ADDR_TYPE_CC,
-                    MMS_ADDR_TYPE_BCC,
-                    -> recipientAddress = recipientAddress ?: addr
-                    else -> fallbackAddress = fallbackAddress ?: addr
-                }
-            }
-        }
-        return selectPreferredMmsAddress(
-            fromAddress = fromAddress,
-            recipientAddress = recipientAddress,
-            fallbackAddress = fallbackAddress,
+        val parsed =
+            MmsBatchQueryHelper.queryAddressesForMessage(
+                contentResolver = context.contentResolver,
+                mmsId = mmsId,
+            )
+        return MmsBatchQueryHelper.selectPreferredMmsAddress(
+            fromAddress = parsed.fromAddress,
+            recipientAddress = parsed.recipientAddresses.firstOrNull(),
+            fallbackAddress = parsed.fallbackAddress,
             preferRecipient = preferRecipient,
         )
     }
-
-    private fun selectPreferredMmsAddress(
-        fromAddress: String?,
-        recipientAddress: String?,
-        fallbackAddress: String?,
-        preferRecipient: Boolean,
-    ): String =
-        if (preferRecipient) {
-            recipientAddress ?: fromAddress ?: fallbackAddress.orEmpty()
-        } else {
-            fromAddress ?: recipientAddress ?: fallbackAddress.orEmpty()
-        }
 
     private data class MmsPartsPreview(
         val mediaLabel: String? = null,
@@ -3127,15 +3078,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                                 captionText = txt
                             }
                         } else if (mediaLabel == null) {
-                            mediaLabel =
-                                when {
-                                    contentType.startsWith("image/") -> "MMS photo"
-                                    contentType.startsWith("video/") -> "MMS video"
-                                    contentType.startsWith("audio/") -> "MMS audio"
-                                    contentType.contains("vcard") -> "MMS contact card"
-                                    contentType.isNotEmpty() -> "MMS attachment"
-                                    else -> null
-                                }
+                            mediaLabel = resolveMediaLabel(contentType)
                         }
                     }
                 }

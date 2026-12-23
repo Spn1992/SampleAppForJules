@@ -14,6 +14,7 @@ internal data class ExtractionContext(
     val entityCode: String,
     val anchorMillis: Long,
     val numericSmsId: Long?,
+    val zoneId: ZoneId,
 )
 
 internal data class SmartCardSpec(
@@ -48,7 +49,8 @@ internal data class ProviderMatcher<T>(
 internal object SmartCardParsingSupport {
     const val RULE_VERSION = "smart-card-rules-v1"
     private const val ONE_HOUR_MILLIS = 3_600_000L
-    val IST_ZONE: ZoneId = SmsDateParser.IST_ZONE
+    private const val MORNING_ALERT_HOUR = 9
+    private const val MORNING_ALERT_MINUTE = 0
 
     val BOOKING_REF_REGEX =
         Regex("(?i)\\b(?:booking|ticket|ref|order|appointment|id|pnr)(?:\\s*(?:no|id|ref|#|:|-))?\\s*([A-Z0-9]{5,14})\\b")
@@ -62,6 +64,13 @@ internal object SmartCardParsingSupport {
     private val AMOUNT_REGEX = Regex("(?i)(?:rs\\.?|inr|₹)\\s*([0-9][0-9,]*(?:\\.\\d{1,2})?)")
     private val TIME_12H_REGEX = Regex("(?i)\\b(\\d{1,2}):(\\d{2})\\s*(AM|PM)\\b")
     private val TIME_24H_REGEX = Regex("(?i)\\b([01]?\\d|2[0-3]):([0-5]\\d)(?:\\s*hrs)?\\b")
+    private val TOMORROW_WORD_REGEX = Regex("(?i)\\btomorrow\\b")
+    private val TODAY_WORD_REGEX = Regex("(?i)\\btoday\\b")
+
+    private data class ParsedTimeMatch(
+        val time: LocalTime,
+        val range: IntRange,
+    )
 
     fun buildCard(
         ctx: ExtractionContext,
@@ -80,7 +89,13 @@ internal object SmartCardParsingSupport {
             referenceCode = spec.referenceCode,
             sourceSmsId = ctx.input.smsId,
             sourceMessageNumericId = ctx.numericSmsId,
-            alertTriggerEpochMillis = computeAlertTriggers(spec.category, spec.eventEpochMillis, ctx.anchorMillis),
+            alertTriggerEpochMillis =
+                computeAlertTriggers(
+                    category = spec.category,
+                    eventEpochMillis = spec.eventEpochMillis,
+                    anchorMillis = ctx.anchorMillis,
+                    zoneId = ctx.zoneId,
+                ),
         )
 
     fun extractAmountPaise(body: String): Long? {
@@ -96,13 +111,26 @@ internal object SmartCardParsingSupport {
         anchorMillis: Long,
         defaultHour: Int,
         defaultMinute: Int,
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): Long? {
-        val anchorDate = Instant.ofEpochMilli(anchorMillis).atZone(IST_ZONE).toLocalDate()
-        val parsedDate = parseDate(body, anchorDate) ?: return null
-        val parsedTime = parseTime(body) ?: LocalTime.of(defaultHour, defaultMinute)
-        return parsedDate
+        val timeMatch = parseTimeMatch(body)
+        val timeZone = timeMatch?.let { SmsDateParser.parseAdjacentZoneId(body, it.range.last + 1) }
+        val initialZone = timeZone ?: zoneId
+        val initialAnchorDate = Instant.ofEpochMilli(anchorMillis).atZone(initialZone).toLocalDate()
+        val dateMatch = parseDateMatch(body, initialAnchorDate) ?: return null
+        val explicitZone = timeZone ?: SmsDateParser.parseAdjacentZoneId(body, dateMatch.range.last + 1)
+        val resolvedZone = explicitZone ?: zoneId
+        val resolvedDate =
+            if (timeZone == null && explicitZone != null && explicitZone != initialZone) {
+                val explicitAnchorDate = Instant.ofEpochMilli(anchorMillis).atZone(explicitZone).toLocalDate()
+                parseDateMatch(body, explicitAnchorDate)?.date ?: dateMatch.date
+            } else {
+                dateMatch.date
+            }
+        val parsedTime = timeMatch?.time ?: LocalTime.of(defaultHour, defaultMinute)
+        return resolvedDate
             .atTime(parsedTime)
-            .atZone(IST_ZONE)
+            .atZone(resolvedZone)
             .toInstant()
             .toEpochMilli()
     }
@@ -123,8 +151,9 @@ internal object SmartCardParsingSupport {
         category: SmartCardCategory,
         eventEpochMillis: Long,
         anchorMillis: Long,
+        zoneId: ZoneId,
     ): List<Long> {
-        val eventZoned = Instant.ofEpochMilli(eventEpochMillis).atZone(IST_ZONE)
+        val eventZoned = Instant.ofEpochMilli(eventEpochMillis).atZone(zoneId)
         val candidates =
             when (category) {
                 SmartCardCategory.UTILITY_BILL,
@@ -133,8 +162,8 @@ internal object SmartCardParsingSupport {
                 SmartCardCategory.INSURANCE_RENEWAL,
                 ->
                     listOf(
-                        atIstMorning(eventZoned.toLocalDate().minusDays(3)),
-                        atIstMorning(eventZoned.toLocalDate()),
+                        atLocalMorning(eventZoned.toLocalDate().minusDays(3), zoneId),
+                        atLocalMorning(eventZoned.toLocalDate(), zoneId),
                     )
 
                 SmartCardCategory.TRAIN,
@@ -143,7 +172,7 @@ internal object SmartCardParsingSupport {
                 SmartCardCategory.HOTEL,
                 ->
                     listOf(
-                        atIstMorning(eventZoned.toLocalDate().minusDays(1)),
+                        atLocalMorning(eventZoned.toLocalDate().minusDays(1), zoneId),
                         eventEpochMillis - (3 * ONE_HOUR_MILLIS),
                     )
 
@@ -157,39 +186,48 @@ internal object SmartCardParsingSupport {
         return futureTriggers.ifEmpty { listOf(eventEpochMillis) }
     }
 
-    private fun atIstMorning(date: LocalDate): Long =
+    private fun atLocalMorning(
+        date: LocalDate,
+        zoneId: ZoneId,
+    ): Long =
         date
-            .atTime(9, 0)
-            .atZone(IST_ZONE)
+            .atTime(MORNING_ALERT_HOUR, MORNING_ALERT_MINUTE)
+            .atZone(zoneId)
             .toInstant()
             .toEpochMilli()
 
-    private fun parseDate(
+    private fun parseDateMatch(
         body: String,
         anchorDate: LocalDate,
-    ): LocalDate? {
-        val lower = body.lowercase(Locale.ROOT)
-        if (lower.contains("tomorrow")) return anchorDate.plusDays(1)
-        if (lower.contains("today")) return anchorDate
-        return SmsDateParser.parseIsoDate(body)
-            ?: SmsDateParser.parseAlphaDmy(body, anchorDate)
-            ?: SmsDateParser.parseAlphaMdy(body, anchorDate)
-            ?: SmsDateParser.parseNumericDmy(body)
+    ): ParsedDateMatch? {
+        TOMORROW_WORD_REGEX.find(body)?.let { match ->
+            return ParsedDateMatch(date = anchorDate.plusDays(1), range = match.range)
+        }
+        TODAY_WORD_REGEX.find(body)?.let { match ->
+            return ParsedDateMatch(date = anchorDate, range = match.range)
+        }
+        return SmsDateParser.parseIsoDateMatch(body)
+            ?: SmsDateParser.parseAlphaDmyMatch(body, anchorDate)
+            ?: SmsDateParser.parseAlphaMdyMatch(body, anchorDate)
+            ?: SmsDateParser.parseNumericDmyMatch(body)
     }
 
-    private fun parseTime(body: String): LocalTime? {
+    private fun parseTimeMatch(body: String): ParsedTimeMatch? {
         TIME_12H_REGEX.find(body)?.let { match ->
             var hour = match.groupValues[1].toInt()
             val minute = match.groupValues[2].toInt()
             val meridiem = match.groupValues[3].uppercase(Locale.ROOT)
             if (meridiem == "PM" && hour < 12) hour += 12
             if (meridiem == "AM" && hour == 12) hour = 0
-            return runCatching { LocalTime.of(hour, minute) }.getOrNull()
+            val time = runCatching { LocalTime.of(hour, minute) }.getOrNull() ?: return null
+            return ParsedTimeMatch(time = time, range = match.range)
         }
         TIME_24H_REGEX.find(body)?.let { match ->
-            return runCatching {
-                LocalTime.of(match.groupValues[1].toInt(), match.groupValues[2].toInt())
-            }.getOrNull()
+            val time =
+                runCatching {
+                    LocalTime.of(match.groupValues[1].toInt(), match.groupValues[2].toInt())
+                }.getOrNull() ?: return null
+            return ParsedTimeMatch(time = time, range = match.range)
         }
         return null
     }
