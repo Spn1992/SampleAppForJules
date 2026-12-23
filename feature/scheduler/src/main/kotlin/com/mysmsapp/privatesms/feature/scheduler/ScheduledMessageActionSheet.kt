@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimeDeltaAdjusterControls
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimeDeltaAdjusterTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimePickerMath
@@ -1253,7 +1254,7 @@ private fun ReschedulePresetAndMinuteControls(
         testTags = SchedulerDateTimeDeltaAdjusterTestTags,
     )
 
-    Text(
+    AccessibleInlineStatusText(
         text = stringResource(R.string.scheduler_sheet_edit_time_preview_format, formattedPreview),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.primary,
