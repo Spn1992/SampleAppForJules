@@ -374,6 +374,14 @@ object InboxTestTags {
     const val ARCHIVED_CHATS_ENTRY = "inbox_archived_chats_entry"
     const val SIM_FILTER_ROW = "inbox_sim_filter_row"
     const val SIM_FILTER_ALL = "inbox_sim_filter_all"
+    const val STARRED_MESSAGES_SECTION_HEADER = "inbox_starred_messages_section_header"
+    const val STARRED_CONVERSATIONS_SECTION_HEADER = "inbox_starred_conversations_section_header"
+
+    fun starredMessageRow(messageId: String): String = "inbox_starred_message_$messageId"
+
+    fun starredMessageUnstarButton(messageId: String): String = "inbox_starred_message_unstar_$messageId"
+
+    fun starredMessageStarIcon(messageId: String): String = "inbox_starred_message_star_icon_$messageId"
 
     fun filterChip(tab: InboxFilterTab): String = "inbox_filter_chip_${tab.name.lowercase()}"
 
@@ -1381,6 +1389,17 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    val starredMessages by produceState(
+                                        initialValue = emptyList<InboxStarredMessageItem>(),
+                                    ) {
+                                        val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
+                                        observeStarredMessageItems(database = db).collect { nextItems ->
+                                            if (nextItems != value) {
+                                                value = nextItems
+                                            }
+                                        }
+                                    }
+
                                     val previewDensity by produceState(initialValue = InboxPreviewDensity.DEFAULT) {
                                         val densityFlow =
                                             withContext(Dispatchers.IO) {
@@ -1604,6 +1623,7 @@ class MainActivity : FragmentActivity() {
                                         },
                                         threads = displayThreads,
                                         starredMessageIndex = starredMessageIndex,
+                                        starredMessages = starredMessages,
                                         defaultInboxTab = defaultInboxTab,
                                         customFolders = customFolders,
                                         previewDensity = previewDensity,
@@ -1852,6 +1872,43 @@ class MainActivity : FragmentActivity() {
                                                 ),
                                             ) {
                                                 launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenStarredMessageClick = { item ->
+                                            navController.navigate(
+                                                AppRoutes.conversationRoute(
+                                                    senderAddress = item.senderAddress,
+                                                    threadId = item.threadId,
+                                                    highlightSmsId = item.messageId,
+                                                ),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onUnstarMessageClick = { item ->
+                                            resumeScope.launch(Dispatchers.IO) {
+                                                val result =
+                                                    runCatchingNonCancellation {
+                                                        privateSmsDatabase
+                                                            .get()
+                                                            .starredMessageDao()
+                                                            .unstar(item.messageId)
+                                                    }
+                                                withContext(Dispatchers.Main) {
+                                                    if (result.isSuccess) {
+                                                        showInboxStatus(
+                                                            getString(R.string.inbox_feedback_unstarred_message),
+                                                        )
+                                                    } else {
+                                                        showInboxStatus(
+                                                            message =
+                                                                getString(
+                                                                    R.string.inbox_feedback_unstar_message_failed,
+                                                                ),
+                                                            isError = true,
+                                                        )
+                                                    }
+                                                }
                                             }
                                         },
                                         onOpenSearchConversation = { sender, threadId, highlightSmsId ->
@@ -3488,6 +3545,7 @@ internal fun MainWorkspaceShell(
     hideVaultEntryPoints: Boolean = false,
     threads: List<InboxThreadSummary> = emptyList(),
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
+    starredMessages: List<InboxStarredMessageItem> = emptyList(),
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     customFolders: List<String> = emptyList(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
@@ -3508,6 +3566,8 @@ internal fun MainWorkspaceShell(
     onOpenBlockingClick: () -> Unit = {},
     onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
+    onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
     onOpenSearchConversation: (String, Long, String?) -> Unit = { _, _, _ -> },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
@@ -3579,6 +3639,7 @@ internal fun MainWorkspaceShell(
                                 sortingState = sortingState,
                                 threads = threads,
                                 starredMessageIndex = starredMessageIndex,
+                                starredMessages = starredMessages,
                                 defaultInboxTab = defaultInboxTab,
                                 customFolders = customFolders,
                                 previewDensity = previewDensity,
@@ -3600,6 +3661,8 @@ internal fun MainWorkspaceShell(
                                 onOpenSchedulerClick = onOpenSchedulerClick,
                                 onOpenBlockingClick = onOpenBlockingClick,
                                 onOpenThreadClick = onOpenThreadClick,
+                                onOpenStarredMessageClick = onOpenStarredMessageClick,
+                                onUnstarMessageClick = onUnstarMessageClick,
                                 onLockThreadsToVault = onLockThreadsToVault,
                                 onMoveThreadsToTrash = onMoveThreadsToTrash,
                                 onTogglePinThreads = onTogglePinThreads,
@@ -3706,12 +3769,15 @@ fun InboxHomeScreen(
     onOpenBlockingClick: () -> Unit = {},
     threads: List<InboxThreadSummary> = emptyList(),
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
+    starredMessages: List<InboxStarredMessageItem> = emptyList(),
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     customFolders: List<String> = emptyList(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
     onOpenComposeClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
+    onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
     statusBannerMessage: String? = null,
     statusBannerIsError: Boolean = false,
@@ -3790,6 +3856,17 @@ fun InboxHomeScreen(
     var selectedThreadKeys by remember { mutableStateOf(setOf<String>()) }
     var moveToSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var localOtpCopiedBanner by remember { mutableStateOf<String?>(null) }
+    var pendingUnstarredMessageIds by remember { mutableStateOf(emptySet<String>()) }
+
+    LaunchedEffect(starredMessages) {
+        if (pendingUnstarredMessageIds.isNotEmpty()) {
+            val activeIds = starredMessages.mapTo(HashSet()) { it.messageId }
+            val stillPending = pendingUnstarredMessageIds.filterTo(HashSet()) { it in activeIds }
+            if (stillPending.size != pendingUnstarredMessageIds.size) {
+                pendingUnstarredMessageIds = stillPending
+            }
+        }
+    }
 
     LaunchedEffect(defaultInboxTab) {
         if (defaultInboxTab != lastAppliedDefaultTab) {
@@ -3897,6 +3974,68 @@ fun InboxHomeScreen(
                     )
                 }
             }
+        }
+    val isStarredTabActive = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED
+    val visibleStarredMessages =
+        remember(
+            isStarredTabActive,
+            starredMessages,
+            threads,
+            activeSimFilterId,
+            availableSims,
+            unreadOnly,
+            draftsOnly,
+            pendingUnstarredMessageIds,
+        ) {
+            if (!isStarredTabActive) {
+                emptyList()
+            } else {
+                filterVisibleStarredMessages(
+                    starredMessages = starredMessages,
+                    threads = threads,
+                    criteria =
+                        StarredMessageFilterCriteria(
+                            selectedSimSubscriptionId = activeSimFilterId,
+                            availableSims = availableSims,
+                            unreadOnly = unreadOnly,
+                            draftsOnly = draftsOnly,
+                            pendingUnstarredMessageIds = pendingUnstarredMessageIds,
+                        ),
+                )
+            }
+        }
+    val fallbackStarredThreads =
+        remember(isStarredTabActive, visibleThreads, starredMessages, visibleStarredMessages) {
+            if (!isStarredTabActive) {
+                emptyList()
+            } else {
+                selectFallbackStarredThreads(
+                    visibleThreads = visibleThreads,
+                    allStarredMessages = starredMessages,
+                    visibleStarredMessages = visibleStarredMessages,
+                )
+            }
+        }
+    val threadsByIdForStarred =
+        remember(threads) {
+            threads
+                .asSequence()
+                .filter { it.threadId > 0L }
+                .associateBy { it.threadId }
+        }
+    val threadsByAddressForStarred =
+        remember(threads) {
+            threads
+                .asSequence()
+                .filter { it.senderAddress.isNotBlank() }
+                .associateBy { it.senderAddress.trim().lowercase() }
+        }
+    val displayedThreads = if (isStarredTabActive) fallbackStarredThreads else visibleThreads
+    val isEmptyList =
+        if (isStarredTabActive) {
+            visibleStarredMessages.isEmpty() && fallbackStarredThreads.isEmpty()
+        } else {
+            visibleThreads.isEmpty()
         }
     val selectedThreads =
         remember(threads, selectedThreadKeys) {
@@ -4590,7 +4729,7 @@ fun InboxHomeScreen(
                     }
                 }
 
-                if (visibleThreads.isEmpty()) {
+                if (isEmptyList) {
                     item(key = "empty_threads_card") {
                         val activeSimFilterLabel =
                             remember(activeSimFilterId, availableSims) {
@@ -4621,8 +4760,69 @@ fun InboxHomeScreen(
                         )
                     }
                 } else {
+                    if (isStarredTabActive && visibleStarredMessages.isNotEmpty()) {
+                        item(key = "starred_messages_section_header") {
+                            InboxStarredSectionHeader(
+                                title = stringResource(R.string.inbox_starred_section_messages),
+                                modifier = Modifier.testTag(InboxTestTags.STARRED_MESSAGES_SECTION_HEADER),
+                            )
+                        }
+                        itemsIndexed(
+                            items = visibleStarredMessages,
+                            key = { _, item -> "starred_msg_${item.messageId}" },
+                        ) { index, starredItem ->
+                            val parentThread =
+                                remember(starredItem, threadsByIdForStarred, threadsByAddressForStarred) {
+                                    findParentThreadForStarredMessage(
+                                        item = starredItem,
+                                        threadsById = threadsByIdForStarred,
+                                        threadsByAddress = threadsByAddressForStarred,
+                                    )
+                                }
+                            val onStarredRowClick =
+                                remember(starredItem, onOpenStarredMessageClick) {
+                                    { onOpenStarredMessageClick(starredItem) }
+                                }
+                            val onStarredRowUnstarClick =
+                                remember(starredItem, onUnstarMessageClick) {
+                                    {
+                                        pendingUnstarredMessageIds =
+                                            pendingUnstarredMessageIds + starredItem.messageId
+                                        onUnstarMessageClick(starredItem)
+                                    }
+                                }
+                            InboxStarredMessageRow(
+                                item = starredItem,
+                                parentThread = parentThread,
+                                paletteIndex = index,
+                                simTintPalette = simTintPalette,
+                                previewMaxLines = previewDensity.maxLines,
+                                nowEpochMs = nowEpochMsProvider(),
+                                onClick = onStarredRowClick,
+                                onUnstarClick = onStarredRowUnstarClick,
+                            )
+                            if (index < visibleStarredMessages.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                )
+                            }
+                        }
+                    }
+
+                    if (isStarredTabActive && visibleStarredMessages.isNotEmpty() && displayedThreads.isNotEmpty()) {
+                        item(key = "starred_conversations_section_header") {
+                            InboxStarredSectionHeader(
+                                title = stringResource(R.string.inbox_starred_section_conversations),
+                                modifier =
+                                    Modifier
+                                        .padding(top = 8.dp)
+                                        .testTag(InboxTestTags.STARRED_CONVERSATIONS_SECTION_HEADER),
+                            )
+                        }
+                    }
+
                     itemsIndexed(
-                        items = visibleThreads,
+                        items = displayedThreads,
                         key = { _, item -> item.threadKey },
                     ) { index, thread ->
                         val isThreadSelected = thread.threadKey in selectedThreadKeys
@@ -4712,7 +4912,7 @@ fun InboxHomeScreen(
                                 onRetryMmsClick = onRowRetryMmsClick,
                             )
                         }
-                        if (index < visibleThreads.lastIndex) {
+                        if (index < displayedThreads.lastIndex) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                             )
@@ -5517,7 +5717,7 @@ internal fun InboxThreadRow(
 }
 
 @Composable
-private fun InboxThreadBadge(
+internal fun InboxThreadBadge(
     text: String,
     backgroundColor: Color,
     contentColor: Color,
@@ -5680,7 +5880,7 @@ internal fun InboxEmptyThreadsCard(
 }
 
 @Composable
-private fun avatarPaletteFor(index: Int): Pair<Color, Color> {
+internal fun avatarPaletteFor(index: Int): Pair<Color, Color> {
     val scheme = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
     return when (index % 4) {
