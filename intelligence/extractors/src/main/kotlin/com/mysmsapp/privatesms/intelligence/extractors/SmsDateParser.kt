@@ -6,12 +6,13 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 
-internal data class ParsedDateMatch(
+data class ParsedDateMatch(
     val date: LocalDate,
     val range: IntRange,
 )
 
-internal object SmsDateParser {
+@Suppress("TooManyFunctions")
+object SmsDateParser {
     const val DEFAULT_YEAR_ROLLOVER_GRACE_DAYS = 14L
 
     private val ISO_DATE_REGEX = Regex("""\b(20\d{2})-(\d{2})-(\d{2})\b""")
@@ -60,26 +61,15 @@ internal object SmsDateParser {
 
     fun parseIsoDate(text: String): LocalDate? = parseIsoDateMatch(text)?.date
 
-    fun parseIsoDateMatch(text: String): ParsedDateMatch? {
-        val match = ISO_DATE_REGEX.find(text) ?: return null
-        val year = match.groupValues[1].toIntOrNull() ?: return null
-        val month = match.groupValues[2].toIntOrNull() ?: return null
-        val day = match.groupValues[3].toIntOrNull() ?: return null
-        val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
-        return ParsedDateMatch(date = date, range = match.range)
-    }
+    fun parseIsoDateMatch(text: String): ParsedDateMatch? = ISO_DATE_REGEX.find(text)?.let(::toIsoDateMatch)
+
+    fun findIsoDateMatches(text: String): Sequence<ParsedDateMatch> = ISO_DATE_REGEX.findAll(text).mapNotNull(::toIsoDateMatch)
 
     fun parseNumericDmy(text: String): LocalDate? = parseNumericDmyMatch(text)?.date
 
-    fun parseNumericDmyMatch(text: String): ParsedDateMatch? {
-        val match = DMY_NUMERIC_REGEX.find(text) ?: return null
-        val day = match.groupValues[1].toIntOrNull() ?: return null
-        val month = match.groupValues[2].toIntOrNull() ?: return null
-        val rawYear = match.groupValues[3].toIntOrNull() ?: return null
-        val year = expandYear(rawYear)
-        val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
-        return ParsedDateMatch(date = date, range = match.range)
-    }
+    fun parseNumericDmyMatch(text: String): ParsedDateMatch? = DMY_NUMERIC_REGEX.find(text)?.let(::toNumericDmyMatch)
+
+    fun findNumericDmyMatches(text: String): Sequence<ParsedDateMatch> = DMY_NUMERIC_REGEX.findAll(text).mapNotNull(::toNumericDmyMatch)
 
     fun parseAlphaDmy(
         text: String,
@@ -91,15 +81,19 @@ internal object SmsDateParser {
         text: String,
         anchorDate: LocalDate,
         rolloverGraceDays: Long = DEFAULT_YEAR_ROLLOVER_GRACE_DAYS,
-    ): ParsedDateMatch? {
-        val match = DMY_ALPHA_REGEX.find(text) ?: return null
-        val day = match.groupValues[1].toIntOrNull() ?: return null
-        val month = resolveMonth(match.groupValues[2]) ?: return null
-        val rawYear = match.groupValues[3].toIntOrNull()
-        val year = resolveYear(rawYear, month, day, anchorDate, rolloverGraceDays)
-        val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
-        return ParsedDateMatch(date = date, range = match.range)
-    }
+    ): ParsedDateMatch? =
+        DMY_ALPHA_REGEX.find(text)?.let { match ->
+            toAlphaDmyMatch(match, anchorDate, rolloverGraceDays)
+        }
+
+    fun findAlphaDmyMatches(
+        text: String,
+        anchorDate: LocalDate,
+        rolloverGraceDays: Long = DEFAULT_YEAR_ROLLOVER_GRACE_DAYS,
+    ): Sequence<ParsedDateMatch> =
+        DMY_ALPHA_REGEX.findAll(text).mapNotNull { match ->
+            toAlphaDmyMatch(match, anchorDate, rolloverGraceDays)
+        }
 
     fun parseAlphaMdy(
         text: String,
@@ -111,15 +105,19 @@ internal object SmsDateParser {
         text: String,
         anchorDate: LocalDate,
         rolloverGraceDays: Long = DEFAULT_YEAR_ROLLOVER_GRACE_DAYS,
-    ): ParsedDateMatch? {
-        val match = MDY_ALPHA_REGEX.find(text) ?: return null
-        val month = resolveMonth(match.groupValues[1]) ?: return null
-        val day = match.groupValues[2].toIntOrNull() ?: return null
-        val rawYear = match.groupValues[3].toIntOrNull()
-        val year = resolveYear(rawYear, month, day, anchorDate, rolloverGraceDays)
-        val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
-        return ParsedDateMatch(date = date, range = match.range)
-    }
+    ): ParsedDateMatch? =
+        MDY_ALPHA_REGEX.find(text)?.let { match ->
+            toAlphaMdyMatch(match, anchorDate, rolloverGraceDays)
+        }
+
+    fun findAlphaMdyMatches(
+        text: String,
+        anchorDate: LocalDate,
+        rolloverGraceDays: Long = DEFAULT_YEAR_ROLLOVER_GRACE_DAYS,
+    ): Sequence<ParsedDateMatch> =
+        MDY_ALPHA_REGEX.findAll(text).mapNotNull { match ->
+            toAlphaMdyMatch(match, anchorDate, rolloverGraceDays)
+        }
 
     fun parseAdjacentZoneId(
         text: String,
@@ -205,6 +203,49 @@ private val MONTHS: Map<String, Month> =
         "nov" to Month.NOVEMBER,
         "dec" to Month.DECEMBER,
     )
+
+private fun toIsoDateMatch(match: MatchResult): ParsedDateMatch? {
+    val year = match.groupValues[1].toIntOrNull() ?: return null
+    val month = match.groupValues[2].toIntOrNull() ?: return null
+    val day = match.groupValues[3].toIntOrNull() ?: return null
+    val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
+    return ParsedDateMatch(date = date, range = match.range)
+}
+
+private fun toNumericDmyMatch(match: MatchResult): ParsedDateMatch? {
+    val day = match.groupValues[1].toIntOrNull() ?: return null
+    val month = match.groupValues[2].toIntOrNull() ?: return null
+    val rawYear = match.groupValues[3].toIntOrNull() ?: return null
+    val year = expandYear(rawYear)
+    val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
+    return ParsedDateMatch(date = date, range = match.range)
+}
+
+private fun toAlphaDmyMatch(
+    match: MatchResult,
+    anchorDate: LocalDate,
+    rolloverGraceDays: Long,
+): ParsedDateMatch? {
+    val day = match.groupValues[1].toIntOrNull() ?: return null
+    val month = resolveMonth(match.groupValues[2]) ?: return null
+    val rawYear = match.groupValues[3].toIntOrNull()
+    val year = SmsDateParser.resolveYear(rawYear, month, day, anchorDate, rolloverGraceDays)
+    val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
+    return ParsedDateMatch(date = date, range = match.range)
+}
+
+private fun toAlphaMdyMatch(
+    match: MatchResult,
+    anchorDate: LocalDate,
+    rolloverGraceDays: Long,
+): ParsedDateMatch? {
+    val month = resolveMonth(match.groupValues[1]) ?: return null
+    val day = match.groupValues[2].toIntOrNull() ?: return null
+    val rawYear = match.groupValues[3].toIntOrNull()
+    val year = SmsDateParser.resolveYear(rawYear, month, day, anchorDate, rolloverGraceDays)
+    val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: return null
+    return ParsedDateMatch(date = date, range = match.range)
+}
 
 private fun parseNumericOffset(
     sign: String,
