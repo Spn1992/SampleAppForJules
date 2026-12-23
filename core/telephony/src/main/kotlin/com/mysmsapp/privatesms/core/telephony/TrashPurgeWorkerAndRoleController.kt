@@ -235,16 +235,9 @@ data class DefaultSmsRoleSnapshot(
  */
 class DefaultSmsRoleController(
     private val context: Context,
-) : SmsRoleStatusContract {
+) {
     private val _roleState = MutableStateFlow(queryRoleState())
     val roleState: StateFlow<DefaultSmsRoleSnapshot> = _roleState.asStateFlow()
-
-    override fun currentRoleState(): DefaultSmsRoleState =
-        if (refreshRoleState().isDefaultSmsApp) {
-            DefaultSmsRoleState.HELD
-        } else {
-            DefaultSmsRoleState.NOT_REQUESTED
-        }
 
     fun refreshRoleState(): DefaultSmsRoleSnapshot = queryRoleState().also { _roleState.value = it }
 

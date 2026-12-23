@@ -545,14 +545,8 @@ data class ConversationMoveUiState(
     val selectedSimChipLabel: String
         get() = toDualSimSelectionState().selectedSimChipLabel
 
-    val activeThreadSearchMatchId: String?
-        get() = threadSearchMatchIds.getOrNull(activeThreadSearchMatchIndex)
-
     val isMmsReply: Boolean
         get() = pendingAttachments.isNotEmpty() || isGroupMmsThread
-
-    val canSendReply: Boolean
-        get() = isSmsRoleHeld && !isSendingReply && (replyDraft.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val canScheduleReply: Boolean
         get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank() && pendingAttachments.isEmpty() && !isGroupMmsThread

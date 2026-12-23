@@ -365,7 +365,6 @@ object InboxTestTags {
     const val MOVE_TO_CONFIRM_BUTTON = "inbox_move_to_confirm"
     const val MOVE_TO_CANCEL_BUTTON = "inbox_move_to_cancel"
     const val OFFLINE_SEARCH_INPUT = "offline_search_input"
-    const val OFFLINE_SEARCH_RESULTS = "offline_search_results_list"
     const val DEVICE_INTEGRITY_WARNING_BANNER = "device_integrity_warning_banner"
     const val DEVICE_INTEGRITY_DISMISS_BUTTON = "device_integrity_dismiss_button"
     const val MARK_ALL_READ_BUTTON = "inbox_mark_all_read_button"
