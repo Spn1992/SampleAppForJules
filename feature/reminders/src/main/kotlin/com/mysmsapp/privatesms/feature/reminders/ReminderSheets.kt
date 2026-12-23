@@ -52,6 +52,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuardState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -183,6 +185,7 @@ internal fun ReminderEditorBottomSheet(
     initialRecurrenceRule: String? = null,
     initialAlertOffsetsMillis: List<Long> = listOf(0L),
     nowProvider: () -> Long = System::currentTimeMillis,
+    notificationPermissionGuard: NotificationPermissionGuardState? = null,
     onDismiss: () -> Unit,
     onSave: (String, ReminderType, Long, String?, List<Long>) -> Unit,
 ) {
@@ -349,6 +352,15 @@ internal fun ReminderEditorBottomSheet(
         ) {
             SheetHeaderRow(title = sheetTitle, closeTestTag = "new_reminder_close_button", onDismiss = requestDismiss)
 
+            if (notificationPermissionGuard != null && !notificationPermissionGuard.canPostNotifications) {
+                NotificationPermissionBlockedBanner(
+                    message = stringResource(R.string.reminders_notification_permission_blocked),
+                    onOpenSettings = notificationPermissionGuard::openSettings,
+                    bannerTestTag = RemindersTestTags.SHEET_NOTIFICATION_PERMISSION_BANNER,
+                    settingsButtonTestTag = RemindersTestTags.SHEET_NOTIFICATION_PERMISSION_OPEN_SETTINGS_BUTTON,
+                )
+            }
+
             val showTitleError = (titleDirty || submitAttempted) && titleInput.isBlank()
             val titleErrorMessage =
                 if (showTitleError) {
@@ -506,13 +518,23 @@ internal fun ReminderEditorBottomSheet(
                     val hasFutureSaveTrigger =
                         resolvedTriggerMillis > saveNowMillis && saveAlertTriggers.any { it > saveNowMillis }
                     if (preserveExisting || hasFutureSaveTrigger) {
-                        onSave(
-                            titleInput.trim(),
-                            selectedType,
-                            resolvedTriggerMillis,
-                            resolvedRecurrenceRule,
-                            selectedAlertOffsetsMillis,
-                        )
+                        val trimmedTitle = titleInput.trim()
+                        val performSave = {
+                            onSave(
+                                trimmedTitle,
+                                selectedType,
+                                resolvedTriggerMillis,
+                                resolvedRecurrenceRule,
+                                selectedAlertOffsetsMillis,
+                            )
+                        }
+                        if (notificationPermissionGuard != null) {
+                            notificationPermissionGuard.requestPermission { _ ->
+                                performSave()
+                            }
+                        } else {
+                            performSave()
+                        }
                     }
                 },
                 enabled = isTimestampValid,

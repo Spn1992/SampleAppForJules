@@ -495,8 +495,9 @@ fun BackupSettingsRoute(
             contract = ActivityResultContracts.OpenDocument(),
         ) { selectedUri: Uri? ->
             if (selectedUri != null) {
-                viewModel.onImportXmlStream(
+                viewModel.onPreviewXmlStream(
                     openInputStream = { context.contentResolver.openInputStream(selectedUri) },
+                    displayName = resolveArchiveDisplayName(selectedUri.toString(), null),
                 )
             }
         }

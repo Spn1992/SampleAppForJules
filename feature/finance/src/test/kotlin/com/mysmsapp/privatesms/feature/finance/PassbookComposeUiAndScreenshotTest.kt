@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import android.content.Context
+import android.Manifest
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
@@ -48,6 +49,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
@@ -88,6 +90,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
@@ -107,7 +110,8 @@ class PassbookComposeUiAndScreenshotTest {
 
     @Before
     fun setUp() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         database = PrivateSmsDatabase.buildInMemoryForTest(context)
         repository = OfflinePassbookRepository(database.passbookDao())
     }
@@ -547,8 +551,12 @@ class PassbookComposeUiAndScreenshotTest {
         renderMultiAccountPassbook(viewModel)
 
         composeRule.onNodeWithTag("finance_lock_active_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Accounts & Cards (6)").assertIsDisplayed()
         composeRule.saveScreenshot("src/test/screenshots/passbook_multi_account_unlocked.png")
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasText("Accounts & Cards (6)"))
+        composeRule.onNodeWithText("Accounts & Cards (6)").assertIsDisplayed()
 
         val hdfc = accounts.first { it.last4 == "4821" }
         val carouselAccounts =
@@ -588,11 +596,13 @@ class PassbookComposeUiAndScreenshotTest {
         )
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR))
         composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag(PassbookTabTestTags.ACTIVITY_TAB))
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("clear_account_filter_chip"))
         composeRule.onNodeWithTag("clear_account_filter_chip").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag(PassbookTabTestTags.OVERVIEW_TAB))
         composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("accounts_carousel"))

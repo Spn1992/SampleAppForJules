@@ -186,6 +186,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -201,6 +202,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRational
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
@@ -376,7 +378,12 @@ class ConversationActionBridge(
     val onSetQuotedReply: ((QuotedReplyTarget) -> Unit)? = null,
     val onClearQuotedReply: (() -> Unit)? = null,
     val onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
+    val onSelectScheduleRecurrenceEndEpochMillis: ((Long?) -> Unit)? = null,
+    val onSelectScheduleRecurrenceMaxOccurrences: ((Int?) -> Unit)? = null,
     val onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)? = null,
+    val onEditScheduledMessageWithRecurrenceEndRules: (
+        (String, String, Long, String?, Boolean, Long?, Int?, Boolean) -> Unit
+    )? = null,
     val onTogglePinMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
     val onUnpinMessage: (() -> Unit)? = null,
     val onJumpToPinnedMessage: (() -> Unit)? = null,
@@ -432,6 +439,8 @@ data class ConversationMoveUiState(
     val canScheduleExactAlarms: Boolean = true,
     val selectedSchedulePreset: ScheduleSendPreset = ScheduleSendPreset.TOMORROW_MORNING,
     val selectedScheduleRecurrenceRule: String? = null,
+    val selectedScheduleRecurrenceEndEpochMillis: Long? = null,
+    val selectedScheduleRecurrenceMaxOccurrences: Int? = null,
     val customScheduledEpochMillis: Long? = null,
     val scheduleValidationError: String? = null,
     val scheduleConfirmationMessage: String? = null,
@@ -679,6 +688,7 @@ fun ConversationMoveRuleScreen(
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onExportChat: (() -> Unit)? = null,
     onSelectChatThemeColor: ((ChatThemeColor) -> Unit)? = null,
+    onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -723,6 +733,7 @@ fun ConversationMoveRuleScreen(
     }
     var showRemindMeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var remindMeTargetMessage by remember(state.threadHeader.rawSender) { mutableStateOf<EvaluatedSmsMessage?>(null) }
+    var remindMeBlockedFormattedTime by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var localDismissedPhishingBanner by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showEmptySpamDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localReactionDetailMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
@@ -1101,14 +1112,42 @@ fun ConversationMoveRuleScreen(
         onSetCustomScheduleEpochMillis ?: bridge?.onSetCustomScheduleEpochMillis
     val resolvedOnSelectScheduleRecurrenceRule =
         onSelectScheduleRecurrenceRule ?: bridge?.onSelectScheduleRecurrenceRule
+    val resolvedOnSelectScheduleRecurrenceEndEpochMillis =
+        bridge?.onSelectScheduleRecurrenceEndEpochMillis
+    val resolvedOnSelectScheduleRecurrenceMaxOccurrences =
+        bridge?.onSelectScheduleRecurrenceMaxOccurrences
     val resolvedOnEditScheduledMessage = onEditScheduledMessage ?: bridge?.onEditScheduledMessage
     val resolvedOnEditScheduledMessageWithRecurrence =
         onEditScheduledMessageWithRecurrence ?: bridge?.onEditScheduledMessageWithRecurrence
+    val resolvedOnEditScheduledMessageWithRecurrenceEndRules =
+        bridge?.onEditScheduledMessageWithRecurrenceEndRules
     val resolvedOnSendScheduledMessageNow = onSendScheduledMessageNow ?: bridge?.onSendScheduledMessageNow
     val resolvedOnCancelScheduledMessage = onCancelScheduledMessage ?: bridge?.onCancelScheduledMessage
     val resolvedOnOpenSystemNotificationSettings =
         onOpenSystemNotificationSettings ?: bridge?.onOpenSystemNotificationSettings
     val resolvedOnSelectChatThemeColor = onSelectChatThemeColor ?: bridge?.onSelectChatThemeColor
+    val notificationPermissionGuard =
+        rememberNotificationPermissionGuard(
+            onRequestPermission = onRequestNotificationPermission,
+            onOpenSettings = resolvedOnOpenSystemNotificationSettings,
+        )
+    val remindMeBlockedMessage =
+        remindMeBlockedFormattedTime?.let { formatted ->
+            stringResource(R.string.inbox_feedback_reminder_saved_notifications_blocked_format, formatted)
+        }
+    LaunchedEffect(notificationPermissionGuard.canPostNotifications) {
+        if (notificationPermissionGuard.canPostNotifications) {
+            if (remindMeBlockedMessage != null) {
+                if (localActionFeedback == remindMeBlockedMessage) {
+                    localActionFeedback = null
+                }
+                if (state.actionFeedbackMessage == remindMeBlockedMessage) {
+                    onDismissActionFeedback()
+                }
+            }
+            remindMeBlockedFormattedTime = null
+        }
+    }
 
     val effectiveSnoozedUntil = state.snoozedUntilEpochMillis ?: localSnoozedUntilEpochMillis
     val effectiveChatMuted =
@@ -1204,14 +1243,26 @@ fun ConversationMoveRuleScreen(
     }
     val handleScheduleRemindMe: (RemindMePreset) -> Unit = { preset ->
         val target = remindMeTargetMessage
-        showRemindMeSheet = false
-        remindMeTargetMessage = null
-        if (resolvedOnScheduleRemindMe != null) {
-            resolvedOnScheduleRemindMe(target, preset)
-        } else {
+        notificationPermissionGuard.requestPermission { granted ->
+            showRemindMeSheet = false
+            remindMeTargetMessage = null
             val targetTime = computeRemindMeEpochMillis(preset)
             val formatted = formatScheduleTargetTime(targetTime)
-            reportActionFeedback(resources.getString(R.string.inbox_feedback_reminder_set_format, formatted))
+            if (resolvedOnScheduleRemindMe != null) {
+                resolvedOnScheduleRemindMe(target, preset)
+            } else {
+                val feedback =
+                    if (granted) {
+                        resources.getString(R.string.inbox_feedback_reminder_set_format, formatted)
+                    } else {
+                        resources.getString(
+                            R.string.inbox_feedback_reminder_saved_notifications_blocked_format,
+                            formatted,
+                        )
+                    }
+                reportActionFeedback(feedback)
+            }
+            remindMeBlockedFormattedTime = if (granted) null else formatted
         }
     }
     val handleConfirmEmptySpam: () -> Unit = {
@@ -2159,29 +2210,11 @@ fun ConversationMoveRuleScreen(
     }
 
     editingScheduledMessage?.let { targetScheduled ->
-        EditScheduledMessageDialog(
+        ConversationEditScheduledMessageOverlay(
             scheduled = targetScheduled,
-            onConfirmEdit = { updatedBody, updatedEpochMillis ->
-                editingScheduledMessage = null
-                resolvedOnEditScheduledMessage?.invoke(
-                    targetScheduled.scheduleUuid,
-                    updatedBody,
-                    updatedEpochMillis,
-                )
-            },
-            onConfirmEditWithRecurrence =
-                resolvedOnEditScheduledMessageWithRecurrence?.let { editWithRecurrence ->
-                    { updatedBody, updatedEpochMillis, recurrenceRule, updateRecurrenceRule ->
-                        editingScheduledMessage = null
-                        editWithRecurrence(
-                            targetScheduled.scheduleUuid,
-                            updatedBody,
-                            updatedEpochMillis,
-                            recurrenceRule,
-                            updateRecurrenceRule,
-                        )
-                    }
-                },
+            onEditScheduledMessage = resolvedOnEditScheduledMessage,
+            onEditScheduledMessageWithRecurrence = resolvedOnEditScheduledMessageWithRecurrence,
+            onEditScheduledMessageWithRecurrenceEndRules = resolvedOnEditScheduledMessageWithRecurrenceEndRules,
             onDismiss = { editingScheduledMessage = null },
         )
     }
@@ -2194,6 +2227,8 @@ fun ConversationMoveRuleScreen(
                 showRemindMeSheet = false
                 remindMeTargetMessage = null
             },
+            showNotificationPermissionBlockedBanner = !notificationPermissionGuard.canPostNotifications,
+            onOpenNotificationSettings = notificationPermissionGuard::openSettings,
         )
     }
 
@@ -2853,24 +2888,38 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
-            effectiveActionFeedback?.let { feedback ->
-                AccessibleStatusBanner(
-                    message = feedback,
-                    severity = AccessibleStatusBannerSeverity.Info,
-                    modifier = Modifier.testTag("conversation_action_feedback_banner"),
-                    trailingContent = {
-                        TextButton(
-                            onClick = {
-                                localActionFeedback = null
-                                onDismissActionFeedback()
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(stringResource(R.string.inbox_action_ok), color = colors.primary)
-                        }
-                    },
+            val activeRemindMeBlockedMessage =
+                remindMeBlockedMessage.takeUnless { notificationPermissionGuard.canPostNotifications }
+            activeRemindMeBlockedMessage?.let { blockedMessage ->
+                NotificationPermissionBlockedBanner(
+                    message = blockedMessage,
+                    onOpenSettings = notificationPermissionGuard::openSettings,
+                    bannerTestTag = "conversation_remind_me_permission_blocked_banner",
+                    settingsButtonTestTag = "conversation_remind_me_open_settings_button",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
+
+            effectiveActionFeedback
+                ?.takeUnless { activeRemindMeBlockedMessage != null && it == activeRemindMeBlockedMessage }
+                ?.let { feedback ->
+                    AccessibleStatusBanner(
+                        message = feedback,
+                        severity = AccessibleStatusBannerSeverity.Info,
+                        modifier = Modifier.testTag("conversation_action_feedback_banner"),
+                        trailingContent = {
+                            TextButton(
+                                onClick = {
+                                    localActionFeedback = null
+                                    onDismissActionFeedback()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.inbox_action_ok), color = colors.primary)
+                            }
+                        },
+                    )
+                }
 
             effectiveMmsStatusMessage?.let { statusText ->
                 AccessibleStatusBanner(
@@ -3015,62 +3064,18 @@ fun ConversationMoveRuleScreen(
         }
 
         if (state.showScheduleSheet) {
-            val activeScheduleDraft =
-                replyDraftStateFlow
-                    ?.collectAsStateWithLifecycle()
-                    ?.value
-                    ?.draft
-                    ?.ifEmpty { state.replyDraft }
-                    ?: state.replyDraft
-            val isMmsSchedule =
-                state.isGroupMmsThread ||
-                    state.pendingAttachments.isNotEmpty() ||
-                    state.replySubject.trim().isNotEmpty()
-            val effectiveScheduleDraft =
-                remember(
-                    activeScheduleDraft,
-                    effectiveQuotedReply,
-                    state.activeSignature,
-                    state.simpleCharactersEnabled,
-                    isMmsSchedule,
-                ) {
-                    SmsInlineQuoteSupport.composeOutboundReplyBody(
-                        draft = activeScheduleDraft,
-                        quotedReplyTarget = effectiveQuotedReply,
-                        activeSignature = state.activeSignature,
-                        simpleCharactersEnabled = state.simpleCharactersEnabled,
-                        isMms = isMmsSchedule,
-                    )
-                }
-            val segmentMetrics =
-                remember(effectiveScheduleDraft) {
-                    SmsSegmentCounter.calculate(effectiveScheduleDraft)
-                }
-            InboxScheduleSendModalSheet(
-                selectedPreset = state.selectedSchedulePreset,
-                customScheduledEpochMillis = state.customScheduledEpochMillis,
-                simAndPartSummary =
-                    "${state.selectedSimChipLabel} · ${segmentMetrics.formatUserSummary(includeRemaining = true)}",
-                canScheduleExactAlarms = state.canScheduleExactAlarms,
-                validationError = state.scheduleValidationError,
-                onSelectPreset = onSelectSchedulePreset,
+            ConversationScheduleSheetOverlay(
+                state = state,
+                replyDraftStateFlow = replyDraftStateFlow,
+                effectiveQuotedReply = effectiveQuotedReply,
+                onSelectSchedulePreset = onSelectSchedulePreset,
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
-                onSetCustomScheduleEpochMillis = { epochMillis ->
-                    if (resolvedOnSetCustomScheduleEpochMillis != null) {
-                        resolvedOnSetCustomScheduleEpochMillis(epochMillis)
-                    } else {
-                        val baseline =
-                            state.customScheduledEpochMillis
-                                ?: ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM)
-                        val minuteDelta = ((epochMillis - baseline) / 60_000L)
-                        onAdjustCustomSchedule(0L, minuteDelta)
-                    }
-                },
-                onConfirmClick = onConfirmScheduleReply,
-                onCancelClick = onDismissScheduleSheet,
-                modalTestTag = "conversation_schedule_scrim",
-                selectedRecurrenceRule = state.selectedScheduleRecurrenceRule,
-                onSelectRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule ?: {},
+                onSetCustomScheduleEpochMillis = resolvedOnSetCustomScheduleEpochMillis,
+                onConfirmScheduleReply = onConfirmScheduleReply,
+                onDismissScheduleSheet = onDismissScheduleSheet,
+                onSelectScheduleRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule,
+                onSelectScheduleRecurrenceEndEpochMillis = resolvedOnSelectScheduleRecurrenceEndEpochMillis,
+                onSelectScheduleRecurrenceMaxOccurrences = resolvedOnSelectScheduleRecurrenceMaxOccurrences,
             )
         } else {
             ConversationModalSheetOverlay(
@@ -3237,6 +3242,144 @@ private data class PendingChatExportRequest(
     val scope: ChatExportScope,
     val delivery: ChatExportDelivery,
 )
+
+@Composable
+private fun ConversationEditScheduledMessageOverlay(
+    scheduled: InlineScheduledMessageUiModel,
+    onEditScheduledMessage: ((String, String, Long) -> Unit)?,
+    onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)?,
+    onEditScheduledMessageWithRecurrenceEndRules: (
+        (String, String, Long, String?, Boolean, Long?, Int?, Boolean) -> Unit
+    )?,
+    onDismiss: () -> Unit,
+) {
+    EditScheduledMessageDialog(
+        scheduled = scheduled,
+        onConfirmEdit = { updatedBody, updatedEpochMillis ->
+            onDismiss()
+            onEditScheduledMessage?.invoke(
+                scheduled.scheduleUuid,
+                updatedBody,
+                updatedEpochMillis,
+            )
+        },
+        onConfirmEditWithRecurrence =
+            onEditScheduledMessageWithRecurrence?.let { editWithRecurrence ->
+                { updatedBody, updatedEpochMillis, recurrenceRule, updateRecurrenceRule ->
+                    onDismiss()
+                    editWithRecurrence(
+                        scheduled.scheduleUuid,
+                        updatedBody,
+                        updatedEpochMillis,
+                        recurrenceRule,
+                        updateRecurrenceRule,
+                    )
+                }
+            },
+        onConfirmEditWithRecurrenceEndRules =
+            onEditScheduledMessageWithRecurrenceEndRules?.let { editWithEndRules ->
+                {
+                    updatedBody,
+                    updatedEpochMillis,
+                    recurrenceRule,
+                    updateRecurrenceRule,
+                    recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules,
+                    ->
+                    onDismiss()
+                    editWithEndRules(
+                        scheduled.scheduleUuid,
+                        updatedBody,
+                        updatedEpochMillis,
+                        recurrenceRule,
+                        updateRecurrenceRule,
+                        recurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences,
+                        updateRecurrenceEndRules,
+                    )
+                }
+            },
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+private fun ConversationScheduleSheetOverlay(
+    state: ConversationMoveUiState,
+    replyDraftStateFlow: StateFlow<ConversationReplyDraftState>?,
+    effectiveQuotedReply: QuotedReplyTarget?,
+    onSelectSchedulePreset: (ScheduleSendPreset) -> Unit,
+    onAdjustCustomSchedule: (Long, Long) -> Unit,
+    onSetCustomScheduleEpochMillis: ((Long) -> Unit)?,
+    onConfirmScheduleReply: () -> Unit,
+    onDismissScheduleSheet: () -> Unit,
+    onSelectScheduleRecurrenceRule: ((String?) -> Unit)?,
+    onSelectScheduleRecurrenceEndEpochMillis: ((Long?) -> Unit)?,
+    onSelectScheduleRecurrenceMaxOccurrences: ((Int?) -> Unit)?,
+) {
+    val activeScheduleDraft =
+        replyDraftStateFlow
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            ?.draft
+            ?.ifEmpty { state.replyDraft }
+            ?: state.replyDraft
+    val isMmsSchedule =
+        state.isGroupMmsThread ||
+            state.pendingAttachments.isNotEmpty() ||
+            state.replySubject.trim().isNotEmpty()
+    val effectiveScheduleDraft =
+        remember(
+            activeScheduleDraft,
+            effectiveQuotedReply,
+            state.activeSignature,
+            state.simpleCharactersEnabled,
+            isMmsSchedule,
+        ) {
+            SmsInlineQuoteSupport.composeOutboundReplyBody(
+                draft = activeScheduleDraft,
+                quotedReplyTarget = effectiveQuotedReply,
+                activeSignature = state.activeSignature,
+                simpleCharactersEnabled = state.simpleCharactersEnabled,
+                isMms = isMmsSchedule,
+            )
+        }
+    val segmentMetrics =
+        remember(effectiveScheduleDraft) {
+            SmsSegmentCounter.calculate(effectiveScheduleDraft)
+        }
+    InboxScheduleSendModalSheet(
+        selectedPreset = state.selectedSchedulePreset,
+        customScheduledEpochMillis = state.customScheduledEpochMillis,
+        simAndPartSummary =
+            "${state.selectedSimChipLabel} · ${segmentMetrics.formatUserSummary(includeRemaining = true)}",
+        canScheduleExactAlarms = state.canScheduleExactAlarms,
+        validationError = state.scheduleValidationError,
+        onSelectPreset = onSelectSchedulePreset,
+        onAdjustCustomSchedule = onAdjustCustomSchedule,
+        onSetCustomScheduleEpochMillis = { epochMillis ->
+            if (onSetCustomScheduleEpochMillis != null) {
+                onSetCustomScheduleEpochMillis(epochMillis)
+            } else {
+                val baseline =
+                    state.customScheduledEpochMillis
+                        ?: ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM)
+                val minuteDelta = ((epochMillis - baseline) / 60_000L)
+                onAdjustCustomSchedule(0L, minuteDelta)
+            }
+        },
+        onConfirmClick = onConfirmScheduleReply,
+        onCancelClick = onDismissScheduleSheet,
+        modalTestTag = "conversation_schedule_scrim",
+        selectedRecurrenceRule = state.selectedScheduleRecurrenceRule,
+        onSelectRecurrenceRule = onSelectScheduleRecurrenceRule ?: {},
+        selectedRecurrenceEndEpochMillis = state.selectedScheduleRecurrenceEndEpochMillis,
+        onSelectRecurrenceEndEpochMillis = onSelectScheduleRecurrenceEndEpochMillis ?: {},
+        selectedRecurrenceMaxOccurrences = state.selectedScheduleRecurrenceMaxOccurrences,
+        onSelectRecurrenceMaxOccurrences = onSelectScheduleRecurrenceMaxOccurrences ?: {},
+    )
+}
 
 @Composable
 private fun ConversationModalSheetOverlay(

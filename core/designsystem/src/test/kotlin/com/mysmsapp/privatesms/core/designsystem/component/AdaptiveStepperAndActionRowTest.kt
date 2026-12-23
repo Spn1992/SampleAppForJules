@@ -362,6 +362,70 @@ class AdaptiveStepperAndActionRowTest {
         assertEquals(1, backClicks)
     }
 
+    @Test
+    fun adaptiveEqualButtonRow_inlineAt340dp_stacksAndReversesWhenConstrained() {
+        var rowWidthDp by mutableStateOf(360.dp)
+        var rowFontScale by mutableStateOf(1.0f)
+        var lastFirstStacked = false
+        var lastSecondStacked = false
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = rowFontScale)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(rowWidthDp).testTag("equal_container")) {
+                        AdaptiveEqualButtonRow(
+                            horizontalSpacing = 10.dp,
+                            verticalSpacing = 8.dp,
+                            reverseOrderWhenStacked = true,
+                            firstButton = { buttonModifier, isStacked ->
+                                lastFirstStacked = isStacked
+                                OutlinedButton(
+                                    onClick = {},
+                                    modifier = buttonModifier.heightIn(min = 48.dp).testTag("equal_first"),
+                                ) { Text("Cancel") }
+                            },
+                            secondButton = { buttonModifier, isStacked ->
+                                lastSecondStacked = isStacked
+                                Button(
+                                    onClick = {},
+                                    modifier = buttonModifier.heightIn(min = 48.dp).testTag("equal_second"),
+                                ) { Text("Save") }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val firstInline = boundsOfTag("equal_first")
+        val secondInline = boundsOfTag("equal_second")
+        assertFalse(lastFirstStacked)
+        assertFalse(lastSecondStacked)
+        assertTrue(
+            "Expected Cancel left of Save inline at 360.dp/1.0f",
+            secondInline.left >= firstInline.right && secondInline.top < firstInline.bottom,
+        )
+
+        rowWidthDp = 330.dp
+        composeRule.waitForIdle()
+        assertTrue(lastFirstStacked && lastSecondStacked)
+        assertTrue(
+            "Expected Save above Cancel when stacked below 340.dp",
+            boundsOfTag("equal_first").top >= boundsOfTag("equal_second").bottom,
+        )
+
+        rowWidthDp = 360.dp
+        rowFontScale = 1.5f
+        composeRule.waitForIdle()
+        assertTrue(lastFirstStacked && lastSecondStacked)
+        assertTrue(
+            "Expected Save above Cancel when stacked at 1.5f fontScale",
+            boundsOfTag("equal_first").top >= boundsOfTag("equal_second").bottom,
+        )
+    }
+
     private fun boundsOfTag(tag: String) = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
     private fun assertStepperStackedWithinContainer(caseLabel: String) {

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import android.Manifest
 import android.app.Application
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
@@ -54,6 +55,7 @@ class RemindersScreenComposeAndScreenshotTest {
                         name = ComponentActivity::class.java.name
                     }
                 Shadows.shadowOf(app.packageManager).addOrUpdateActivity(activityInfo)
+                Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
 
