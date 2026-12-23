@@ -128,7 +128,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
-import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
@@ -280,7 +279,6 @@ fun RemindersRoute(
     viewModel: RemindersViewModel,
     onOpenSchedulerClick: () -> Unit = {},
     onOpenSchedulerForSchedule: (String) -> Unit = { onOpenSchedulerClick() },
-    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenSourceSms: (String) -> Unit = {},
     onUnlockFinanceClick: (() -> Unit)? = null,
     focusedReminderId: String? = null,
@@ -441,7 +439,6 @@ fun RemindersRoute(
         focusedReminderId = focusedReminderId,
         onFocusedReminderConsumed = onFocusedReminderConsumed,
         snackbarHostState = snackbarHostState,
-        capabilities = capabilities,
         modifier = modifier,
     )
 }
@@ -464,8 +461,6 @@ fun RemindersScreen(
     onEditOrCancelSmsClick: (String) -> Unit = {},
     onOpenSourceSms: (String) -> Unit = {},
     onCreateReminder: (String, ReminderType, Long, String?) -> Unit = { _, _, _, _ -> },
-    @Suppress("UNUSED_PARAMETER")
-    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     modifier: Modifier = Modifier,
     onSnoozeReminderWithDuration: ((String, Long) -> Unit)? = null,
     onStageReminderSnoozeClick: ((String, Long) -> Unit)? = null,

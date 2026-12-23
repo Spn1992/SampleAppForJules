@@ -9,7 +9,6 @@ import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
-import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -62,7 +61,6 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val ledgerEngine: PassbookLedgerEngine = PassbookLedgerEngine(),
     private val smartCardExtractor: SmartCardExtractorBoundary = DeterministicSmartCardExtractor(),
     private val scheduleCoordinator: DirectBootScheduleCoordinator? = null,
-    private val capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     private val pruneReconcileIntervalMs: Long = DEFAULT_PRUNE_RECONCILE_INTERVAL_MS,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
@@ -92,7 +90,6 @@ class SqlCipherTelephonySmsBatchIngestor(
         ledgerEngine = ledgerEngine,
         smartCardExtractor = DeterministicSmartCardExtractor(),
         scheduleCoordinator = scheduleCoordinator,
-        capabilities = IntelligenceCapabilityFlags.ReleaseDefault,
         pruneReconcileIntervalMs = DEFAULT_PRUNE_RECONCILE_INTERVAL_MS,
         clockMillis = { System.currentTimeMillis() },
         contactsResolver = contactsResolver,
@@ -257,7 +254,6 @@ class SqlCipherTelephonySmsBatchIngestor(
         nowMs: Long,
     ) {
         val coordinator = scheduleCoordinator ?: return
-        if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) return
 
         val requests = mutableListOf<ExtractedReminderRequest>()
         for (record in evaluated) {
