@@ -119,6 +119,8 @@ sealed interface BackupRetryOperation {
 
     data object XmlImport : BackupRetryOperation
 
+    data object RequestDefaultSmsRole : BackupRetryOperation
+
     data object VerifyLatestBackup : BackupRetryOperation
 }
 

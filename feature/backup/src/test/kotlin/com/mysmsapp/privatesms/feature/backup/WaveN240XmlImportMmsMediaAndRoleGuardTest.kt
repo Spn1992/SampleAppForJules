@@ -223,7 +223,7 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
             try {
-                // 1) Missing Default SMS role: both onRequestXmlImport and onImportXmlStream map to ERROR + XmlImport retry
+                // 1) Missing Default SMS role: both onRequestXmlImport and onImportXmlStream map to ERROR + RequestDefaultSmsRole
                 val blockedGateway = FakeTelephonyProviderGateway()
                 val blockedStore = createRestoreStore(providerGateway = blockedGateway, roleHeld = false)
                 val blockedVm = createViewModel(store = blockedStore, dispatcher = dispatcher)
@@ -231,7 +231,12 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
 
                 assertFalse(blockedVm.onRequestXmlImport())
                 assertEquals(BackupStatusKind.ERROR, blockedVm.uiState.value.statusKind)
-                assertEquals(BackupRetryOperation.XmlImport, blockedVm.uiState.value.failedOperation)
+                assertEquals(BackupRetryOperation.RequestDefaultSmsRole, blockedVm.uiState.value.failedOperation)
+                val requestRoleStatus =
+                    blockedVm.uiState.value.statusMessage
+                        .orEmpty()
+                assertFalse("Must not contain ROLE_SMS: $requestRoleStatus", requestRoleStatus.contains("ROLE_SMS"))
+                assertFalse("Must not contain hardcoded MySMSApp: $requestRoleStatus", requestRoleStatus.contains("MySMSApp"))
                 assertNull(blockedVm.uiState.value.xmlImportProgressLabel)
 
                 var openedStream = false
@@ -244,7 +249,7 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
                 advanceUntilIdle()
                 assertFalse("Role-blocked XML import must not even open or write messages", openedStream)
                 assertEquals(BackupStatusKind.ERROR, blockedVm.uiState.value.statusKind)
-                assertEquals(BackupRetryOperation.XmlImport, blockedVm.uiState.value.failedOperation)
+                assertEquals(BackupRetryOperation.RequestDefaultSmsRole, blockedVm.uiState.value.failedOperation)
                 assertNull(blockedVm.uiState.value.xmlImportProgressLabel)
                 assertTrue(blockedGateway.insertedMms.isEmpty())
 

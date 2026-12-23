@@ -124,6 +124,7 @@ class BackupSettingsViewModel
                 BackupSettingsViewModelOptions(
                     onScheduleUpdated = { schedule: BackupScheduleConfig -> scheduleApplier.apply(schedule) },
                     requireRestorePreview = true,
+                    appName = resolveConfiguredAppName(context),
                 ),
             safStorage = safStorage,
             driveSyncClient = driveSyncClient,
@@ -508,6 +509,7 @@ class BackupSettingsViewModel
         }
 
         fun onBackupSettingsResumed() {
+            refreshDefaultSmsRoleStatusOnResume()
             if (!_uiState.value.isDriveSupportedInFlavor || isExchangingOAuthCode || _uiState.value.pendingDriveOAuthUrl != null) return
             viewModelScope.launch {
                 if (isExchangingOAuthCode || _uiState.value.pendingDriveOAuthUrl != null) return@launch
@@ -1017,6 +1019,23 @@ class BackupSettingsViewModel
             }
         }
 
+        private fun refreshDefaultSmsRoleStatusOnResume() {
+            if (_uiState.value.failedOperation != BackupRetryOperation.RequestDefaultSmsRole) return
+            if (restoreManager.canWriteSmsToDevice()) {
+                _uiState.update { current ->
+                    if (current.failedOperation == BackupRetryOperation.RequestDefaultSmsRole) {
+                        current.copy(
+                            statusMessage = null,
+                            statusKind = BackupStatusKind.INFO,
+                            failedOperation = null,
+                        )
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+
         fun onRequestXmlImport(): Boolean {
             if (_uiState.value.isImportingXml) return false
             if (!restoreManager.canWriteSmsToDevice()) {
@@ -1024,12 +1043,14 @@ class BackupSettingsViewModel
                     it.copy(
                         xmlImportProgressLabel = null,
                         statusMessage =
-                            resources.resolveString(
-                                R.string.backup_xml_import_role_required,
-                                XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+                            resolveRoleRequiredMessage(
+                                resId = R.string.backup_xml_import_role_required,
+                                fallback = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+                                resources = resources,
+                                appName = options.appName,
                             ),
                         statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.XmlImport,
+                        failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
                     )
                 }
                 return false
@@ -1110,9 +1131,11 @@ class BackupSettingsViewModel
             when (outcome) {
                 is XmlPreviewOutcome.RoleRequired -> {
                     val roleMessage =
-                        resources.resolveString(
-                            R.string.backup_xml_import_role_required,
-                            outcome.reason,
+                        resolveRoleRequiredMessage(
+                            resId = R.string.backup_xml_import_role_required,
+                            fallback = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+                            resources = resources,
+                            appName = options.appName,
                         )
                     _uiState.update {
                         it.copy(
@@ -1120,7 +1143,7 @@ class BackupSettingsViewModel
                             xmlImportProgressLabel = null,
                             statusMessage = roleMessage,
                             statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.XmlImport,
+                            failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
                         )
                     }
                 }
@@ -1200,9 +1223,11 @@ class BackupSettingsViewModel
             when (outcome) {
                 is XmlImportOutcome.RoleRequired -> {
                     val roleMessage =
-                        resources.resolveString(
-                            R.string.backup_xml_import_role_required,
-                            outcome.reason,
+                        resolveRoleRequiredMessage(
+                            resId = R.string.backup_xml_import_role_required,
+                            fallback = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+                            resources = resources,
+                            appName = options.appName,
                         )
                     _uiState.update {
                         it.copy(
@@ -1210,7 +1235,7 @@ class BackupSettingsViewModel
                             xmlImportProgressLabel = null,
                             statusMessage = roleMessage,
                             statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.XmlImport,
+                            failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
                         )
                     }
                 }
@@ -2003,7 +2028,7 @@ class BackupSettingsViewModel
                             ioDispatcher = effectiveIoDispatcher,
                             resources = resources,
                         )
-                    _uiState.update { current -> result.applyTo(current, resources) }
+                    _uiState.update { current -> result.applyTo(current, resources, options.appName) }
                 } else {
                     runStreamingRestore(
                         request =
@@ -2059,6 +2084,7 @@ class BackupSettingsViewModel
                                 blobTreeUri = request.blobTreeUri,
                                 resources = resources,
                                 displayName = request.displayName,
+                                appName = options.appName,
                             )
                         keep = shouldKeep
                         updated
@@ -2164,7 +2190,7 @@ class BackupSettingsViewModel
                             ioDispatcher = effectiveIoDispatcher,
                             resources = resources,
                         )
-                    _uiState.update { current -> result.applyTo(current, resources) }
+                    _uiState.update { current -> result.applyTo(current, resources, options.appName) }
                 } else {
                     val credential = pending.credential ?: BackupUnlockCredential.RecoveryKey("")
                     runStreamingRestore(

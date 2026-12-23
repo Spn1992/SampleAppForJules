@@ -220,6 +220,7 @@ fun BackupSettingsRoute(
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
     hasExistingProtectedVaultItems: Boolean = false,
     financeAuthSessionManager: FinanceAuthSessionManager? = viewModel.financeAuthSessionManager,
+    onRequestDefaultSmsRole: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
@@ -787,10 +788,13 @@ fun BackupSettingsRoute(
                     }
                     BackupRetryOperation.XmlImport ->
                         launchXmlImportPicker()
+                    BackupRetryOperation.RequestDefaultSmsRole ->
+                        onRequestDefaultSmsRole?.invoke()
                     BackupRetryOperation.VerifyLatestBackup ->
                         viewModel.onVerifyLatestBackup()
                 }
             },
+            onRequestDefaultSmsRole = onRequestDefaultSmsRole,
         )
 
         if (showRecoveryPinSheet) {
@@ -1005,6 +1009,7 @@ fun BackupSettingsScreen(
     onDismissRestoreSummary: () -> Unit = {},
     onDismissStatusMessage: () -> Unit = {},
     onRetryFailedOperation: (() -> Unit)? = null,
+    onRequestDefaultSmsRole: (() -> Unit)? = null,
 ) {
     var currentSubScreen by rememberSaveable { mutableStateOf(BackupSubScreen.HUB) }
     val scrollState = rememberScrollState()
@@ -1077,7 +1082,12 @@ fun BackupSettingsScreen(
                 if (state.statusMessage != null) {
                     val isErrorStatus = isBackupStatusError(state)
                     val isWarningStatus = !isErrorStatus && state.statusKind == BackupStatusKind.WARNING
-                    val canRetryOperation = isErrorStatus && canRetryFailedBackupOperation(state)
+                    val isDefaultSmsRoleRecovery =
+                        isErrorStatus && state.failedOperation == BackupRetryOperation.RequestDefaultSmsRole
+                    val canRetryOperation =
+                        isErrorStatus &&
+                            canRetryFailedBackupOperation(state) &&
+                            (!isDefaultSmsRoleRecovery || onRequestDefaultSmsRole != null)
                     val dismissTextColor =
                         if (isErrorStatus || isWarningStatus) {
                             MaterialTheme.colorScheme.onErrorContainer
@@ -1117,16 +1127,34 @@ fun BackupSettingsScreen(
                                 }
                                 if (canRetryOperation) {
                                     TextButton(
-                                        onClick = { onRetryFailedOperation?.invoke() ?: onBackUpNow() },
+                                        onClick = {
+                                            if (isDefaultSmsRoleRecovery) {
+                                                onRequestDefaultSmsRole?.invoke()
+                                            } else {
+                                                onRetryFailedOperation?.invoke() ?: onBackUpNow()
+                                            }
+                                        },
                                         modifier =
                                             Modifier
                                                 .heightIn(min = 48.dp)
                                                 .testTag("status_error_retry_button"),
                                     ) {
                                         Text(
-                                            text = stringResource(R.string.backup_status_retry),
+                                            text =
+                                                stringResource(
+                                                    if (isDefaultSmsRoleRecovery) {
+                                                        R.string.backup_status_set_default_sms
+                                                    } else {
+                                                        R.string.backup_status_retry
+                                                    },
+                                                ),
                                             color = MaterialTheme.colorScheme.onErrorContainer,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight =
+                                                if (isDefaultSmsRoleRecovery) {
+                                                    FontWeight.Bold
+                                                } else {
+                                                    FontWeight.SemiBold
+                                                },
                                         )
                                     }
                                 }
@@ -1607,6 +1635,7 @@ internal fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolea
         BackupRetryOperation.PlaintextExport,
         BackupRetryOperation.XmlImport,
         -> !state.isExportingPlaintext && !state.isImportingXml
+        BackupRetryOperation.RequestDefaultSmsRole -> !state.isRestoring && !state.isImportingXml
         else -> canRetryDriveBackupOperation(state, op)
     }
 

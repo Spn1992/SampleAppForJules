@@ -2746,6 +2746,7 @@ class MainActivity : FragmentActivity() {
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
                                         hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
+                                        onRequestDefaultSmsRole = ::requestDefaultSmsRoleInline,
                                     )
                                 }
 

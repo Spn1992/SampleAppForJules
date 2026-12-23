@@ -56,6 +56,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
+import com.mysmsapp.privatesms.feature.backup.ui.BackupRetryOperation
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.RestoreArchiveSource
 import com.mysmsapp.privatesms.feature.backup.ui.RestoreStagingDirectoryProvider
@@ -797,8 +798,14 @@ class BackupProductionWiringTest {
                     val status =
                         viewModel.uiState.value.statusMessage
                             .orEmpty()
-                    assertTrue("Expected default SMS role recovery prompt, got: $status", status.contains("ROLE_SMS"))
-                    assertFalse("Must never show 'Restored N messages' without ROLE_SMS, got: $status", status.contains("Restored"))
+                    assertTrue(
+                        "Expected plain-language default SMS role recovery prompt, got: $status",
+                        status.contains("default messaging app", ignoreCase = true),
+                    )
+                    assertFalse("Must not expose raw ROLE_SMS jargon, got: $status", status.contains("ROLE_SMS"))
+                    assertFalse("Must not hardcode MySMSApp branding, got: $status", status.contains("MySMSApp"))
+                    assertFalse("Must never show 'Restored N messages' without default SMS role, got: $status", status.contains("Restored"))
+                    assertEquals(BackupRetryOperation.RequestDefaultSmsRole, viewModel.uiState.value.failedOperation)
                     assertEquals(null, viewModel.uiState.value.lastRestoreSummary)
                     assertEquals(0, smsProvider.rowCount())
                 } finally {
