@@ -1,6 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import com.mysmsapp.privatesms.convention.VerifyAccessibleActionSnackbarTask
 import com.mysmsapp.privatesms.convention.VerifyBytecodeNetworkIsolationTask
 import com.mysmsapp.privatesms.convention.VerifyDetektBaselineTask
 import com.mysmsapp.privatesms.convention.VerifyManifestPermissionsTask
@@ -43,18 +44,16 @@ class IsolationVerificationConventionPlugin : Plugin<Project> {
                 baseAppId = target.resolveBrandingProperty("applicationId"),
             )
         ensureRootDetektBaselineTask(root)
+        val verifyAccessibleActionSnackbars =
+            ensureRootAccessibleSnackbarTask(root = root)
 
         if (target == root) return
 
-        // Register this module's non-test source AndroidManifest.xml files with root XML DOM manifest verification
-        verifyManifestPermissionsAndIsolation.configure {
-            sourceManifests.from(
-                target.fileTree("src") {
-                    include("**/AndroidManifest.xml")
-                    exclude("test/**", "test*/**", "androidTest/**", "androidTest*/**")
-                },
-            )
-        }
+        registerSubprojectInputs(
+            target = target,
+            verifyManifestPermissionsAndIsolation = verifyManifestPermissionsAndIsolation,
+            verifyAccessibleActionSnackbars = verifyAccessibleActionSnackbars,
+        )
 
         target.plugins.withId("com.android.application") {
             configureAndroidModuleVerification(
@@ -78,6 +77,29 @@ class IsolationVerificationConventionPlugin : Plugin<Project> {
                 sub = target,
                 verifyResolvedDependencies = verifyResolvedDependencies,
                 verifyBytecodeIsolation = verifyBytecodeIsolation,
+            )
+        }
+    }
+
+    private fun registerSubprojectInputs(
+        target: Project,
+        verifyManifestPermissionsAndIsolation: TaskProvider<VerifyManifestPermissionsTask>,
+        verifyAccessibleActionSnackbars: TaskProvider<VerifyAccessibleActionSnackbarTask>,
+    ) {
+        // Register this module's non-test source AndroidManifest.xml files with root XML DOM manifest verification
+        verifyManifestPermissionsAndIsolation.configure {
+            sourceManifests.from(
+                target.fileTree("src") {
+                    include("**/AndroidManifest.xml")
+                    exclude("test/**", "test*/**", "androidTest/**", "androidTest*/**")
+                },
+            )
+        }
+        verifyAccessibleActionSnackbars.configure {
+            sourceFiles.from(
+                target.fileTree("src/main") {
+                    include("**/*.kt")
+                },
             )
         }
     }
@@ -137,6 +159,22 @@ class IsolationVerificationConventionPlugin : Plugin<Project> {
                 )
                 reportFile.set(
                     root.layout.buildDirectory.file("reports/guardrails/detekt-baseline-report.txt"),
+                )
+            }
+        }
+
+    private fun ensureRootAccessibleSnackbarTask(root: Project): TaskProvider<VerifyAccessibleActionSnackbarTask> =
+        if ("verifyAccessibleActionSnackbars" in root.tasks.names) {
+            root.tasks.named<VerifyAccessibleActionSnackbarTask>("verifyAccessibleActionSnackbars")
+        } else {
+            root.tasks.register<VerifyAccessibleActionSnackbarTask>("verifyAccessibleActionSnackbars") {
+                group = "verification"
+                description =
+                    "Verifies production src/main Kotlin sources outside AccessibleSnackbar.kt " +
+                    "do not call showSnackbar with a non-null actionLabel."
+                rootDirectory.set(root.layout.projectDirectory)
+                reportFile.set(
+                    root.layout.buildDirectory.file("reports/guardrails/accessible-action-snackbars-report.txt"),
                 )
             }
         }
