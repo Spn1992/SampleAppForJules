@@ -48,13 +48,22 @@ object SmartAssistActionHelper {
         providerName: String?,
         referenceCode: String?,
     ): List<SmartAssistAction> {
+        val effectiveType =
+            ReminderCategoryAssistSupport.resolveEffectiveReminderType(
+                storedType = reminderType,
+                title = title,
+                providerName = providerName,
+                referenceCode = referenceCode,
+            )
         val combined =
             listOfNotNull(title, providerName, referenceCode)
                 .joinToString(" ")
                 .lowercase(Locale.ROOT)
 
-        return when (reminderType) {
+        return when (effectiveType) {
             ReminderType.TRAVEL -> deriveTravelActions(combined)
+            ReminderType.DELIVERY -> ReminderCategoryAssistSupport.deriveDeliveryActions(combined)
+            ReminderType.EVENT -> ReminderCategoryAssistSupport.deriveEventActions(combined, BOOK_CAB_ACTION)
             ReminderType.APPOINTMENT -> listOf(BOOK_CAB_ACTION)
             ReminderType.BILL -> BILL_PAYMENT_ACTIONS
             ReminderType.CUSTOM -> emptyList()

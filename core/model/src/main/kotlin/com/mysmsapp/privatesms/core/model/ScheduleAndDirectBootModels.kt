@@ -60,6 +60,8 @@ data class DirectBootTriggerIndexSnapshot(
 enum class ReminderType {
     TRAVEL,
     BILL,
+    DELIVERY,
+    EVENT,
     APPOINTMENT,
     CUSTOM,
     ;
@@ -68,7 +70,7 @@ enum class ReminderType {
         when (this) {
             TRAVEL -> DirectBootItemType.TRAVEL_REMINDER
             BILL -> DirectBootItemType.BILL_REMINDER
-            APPOINTMENT, CUSTOM -> DirectBootItemType.CUSTOM_REMINDER
+            DELIVERY, EVENT, APPOINTMENT, CUSTOM -> DirectBootItemType.CUSTOM_REMINDER
         }
 }
 

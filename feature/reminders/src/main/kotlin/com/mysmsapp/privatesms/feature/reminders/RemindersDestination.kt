@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.FilterListOff
 import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Repeat
@@ -177,6 +179,8 @@ object RemindersTestTags {
 
     fun copyPnrButton(reminderId: String): String = "reminder_copy_pnr_$reminderId"
 
+    fun copyCodeButton(reminderId: String): String = "reminder_copy_code_$reminderId"
+
     fun overdueBadge(reminderId: String): String = "reminder_overdue_badge_$reminderId"
 
     fun completedPassbookProvenanceBadge(reminderId: String): String = "completed_passbook_provenance_$reminderId"
@@ -188,6 +192,8 @@ enum class ReminderFilterCategory(
     ALL(R.string.reminders_filter_all),
     BILLS(R.string.reminders_filter_bills),
     TRAVEL(R.string.reminders_filter_travel),
+    DELIVERIES(R.string.reminders_filter_deliveries),
+    EVENTS(R.string.reminders_filter_events),
     AUTOPAY(R.string.reminders_filter_autopay),
     CUSTOM(R.string.reminders_filter_custom),
     COMPLETED(R.string.reminders_filter_completed),
@@ -198,10 +204,22 @@ enum class ReminderFilterCategory(
             ALL -> true
             BILLS -> type == ReminderType.BILL
             TRAVEL -> type == ReminderType.TRAVEL
+            DELIVERIES -> type == ReminderType.DELIVERY
+            EVENTS -> type == ReminderType.EVENT
             AUTOPAY -> false
             CUSTOM -> type == ReminderType.CUSTOM || type == ReminderType.APPOINTMENT
             COMPLETED -> false
         }
+
+    fun matches(item: ReminderCardUiModel): Boolean =
+        matchesReminderType(
+            ReminderCategoryAssistSupport.resolveEffectiveReminderType(
+                storedType = item.reminderType,
+                title = item.title,
+                providerName = item.providerName,
+                referenceCode = item.referenceCode,
+            ),
+        )
 }
 
 sealed interface ReminderSubtitleDisplay {
@@ -533,11 +551,11 @@ fun RemindersScreen(
     )
     val filteredSuggested =
         remember(state.suggestedReminders, selectedFilter) {
-            state.suggestedReminders.filter { selectedFilter.matchesReminderType(it.reminderType) }
+            state.suggestedReminders.filter { selectedFilter.matches(it) }
         }
     val filteredActive =
         remember(state.activeReminders, selectedFilter) {
-            state.activeReminders.filter { selectedFilter.matchesReminderType(it.reminderType) }
+            state.activeReminders.filter { selectedFilter.matches(it) }
         }
     val isBillsFilter = selectedFilter == ReminderFilterCategory.BILLS
     val overdueActiveBills =
@@ -926,17 +944,17 @@ fun RemindersScreen(
                         onAddToCalendarClick = { onAddToCalendarClick(reminder) },
                         onShareBillClick = { onShareBillClick(reminder) },
                         onSmartAssistClick = onSmartAssistActionClick,
-                        onCopyPnrClick = { pnrCode ->
+                        onCopyCodeClick = { copyableCode ->
                             val message =
                                 if (onCopyPnrClick != null) {
-                                    onCopyPnrClick(pnrCode)
-                                    resources.getString(R.string.reminders_pnr_copied_snackbar, pnrCode)
+                                    onCopyPnrClick(copyableCode.code)
+                                    formatCopiedCodeSnackbar(resources, copyableCode)
                                 } else {
-                                    val copyResult = copyPnrToClipboard(context, pnrCode)
+                                    val copyResult = copyReferenceCodeToClipboard(context, copyableCode)
                                     if (copyResult.isSuccess) {
-                                        resources.getString(R.string.reminders_pnr_copied_snackbar, pnrCode)
+                                        formatCopiedCodeSnackbar(resources, copyableCode)
                                     } else {
-                                        resources.getString(R.string.reminders_pnr_copy_failed_snackbar)
+                                        formatCopyCodeFailedSnackbar(resources, copyableCode.kind)
                                     }
                                 }
                             coroutineScope.launch {
@@ -2085,16 +2103,17 @@ private fun ReminderDetailCard(
     onAddToCalendarClick: () -> Unit,
     onShareBillClick: () -> Unit,
     onSmartAssistClick: (SmartAssistAction) -> Unit,
-    onCopyPnrClick: (String) -> Unit,
+    onCopyCodeClick: (CopyableReferenceCode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val travelPnrCode =
-        remember(item.reminderType, item.referenceCode) {
-            if (item.reminderType == ReminderType.TRAVEL) {
-                SmartAssistActionHelper.extractPnrCode(item.referenceCode)
-            } else {
-                null
-            }
+    val copyableCode =
+        remember(item.reminderType, item.title, item.providerName, item.referenceCode) {
+            ReminderCategoryAssistSupport.extractCopyableCode(
+                reminderType = item.reminderType,
+                title = item.title,
+                providerName = item.providerName,
+                referenceCode = item.referenceCode,
+            )
         }
     Surface(
         modifier =
@@ -2229,20 +2248,27 @@ private fun ReminderDetailCard(
                 }
             }
 
-            if (travelPnrCode != null) {
-                val copyPnrLabel = stringResource(R.string.reminders_copy_pnr_action, travelPnrCode)
-                val copyPnrCd = stringResource(R.string.reminders_copy_pnr_cd, travelPnrCode)
+            if (copyableCode != null) {
+                val (copyLabelRes, copyCdRes) = copyCodeStringResources(copyableCode.kind)
+                val copyLabel = stringResource(copyLabelRes, copyableCode.code)
+                val copyCd = stringResource(copyCdRes, copyableCode.code)
+                val copyTag =
+                    if (copyableCode.kind == CopyableCodeKind.PNR) {
+                        RemindersTestTags.copyPnrButton(item.reminderId)
+                    } else {
+                        RemindersTestTags.copyCodeButton(item.reminderId)
+                    }
                 OutlinedButton(
-                    onClick = { onCopyPnrClick(travelPnrCode) },
+                    onClick = { onCopyCodeClick(copyableCode) },
                     shape = CircleShape,
                     border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag(RemindersTestTags.copyPnrButton(item.reminderId))
+                            .testTag(copyTag)
                             .semantics {
-                                contentDescription = copyPnrCd
+                                contentDescription = copyCd
                             },
                 ) {
                     Icon(
@@ -2251,7 +2277,7 @@ private fun ReminderDetailCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = copyPnrLabel,
+                        text = copyLabel,
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 6.dp),
                     )
@@ -2639,18 +2665,63 @@ private fun smartAssistIconFor(action: SmartAssistAction): ImageVector =
         "book_cab" -> Icons.Outlined.DirectionsCar
         "web_checkin" -> Icons.Outlined.Language
         "pay_bill" -> Icons.Outlined.Payments
+        "track_package" -> Icons.Outlined.LocalShipping
+        "view_tickets" -> Icons.Outlined.ConfirmationNumber
         else -> Icons.AutoMirrored.Outlined.OpenInNew
     }
+
+private fun copyCodeStringResources(kind: CopyableCodeKind): Pair<Int, Int> =
+    when (kind) {
+        CopyableCodeKind.PNR -> R.string.reminders_copy_pnr_action to R.string.reminders_copy_pnr_cd
+        CopyableCodeKind.TRACKING -> R.string.reminders_copy_tracking_action to R.string.reminders_copy_tracking_cd
+        CopyableCodeKind.BOOKING -> R.string.reminders_copy_booking_action to R.string.reminders_copy_booking_cd
+    }
+
+private fun formatCopiedCodeSnackbar(
+    resources: Resources,
+    copyableCode: CopyableReferenceCode,
+): String =
+    when (copyableCode.kind) {
+        CopyableCodeKind.PNR -> resources.getString(R.string.reminders_pnr_copied_snackbar, copyableCode.code)
+        CopyableCodeKind.TRACKING -> resources.getString(R.string.reminders_tracking_copied_snackbar, copyableCode.code)
+        CopyableCodeKind.BOOKING -> resources.getString(R.string.reminders_booking_copied_snackbar, copyableCode.code)
+    }
+
+private fun formatCopyCodeFailedSnackbar(
+    resources: Resources,
+    kind: CopyableCodeKind,
+): String =
+    when (kind) {
+        CopyableCodeKind.PNR -> resources.getString(R.string.reminders_pnr_copy_failed_snackbar)
+        CopyableCodeKind.TRACKING -> resources.getString(R.string.reminders_tracking_copy_failed_snackbar)
+        CopyableCodeKind.BOOKING -> resources.getString(R.string.reminders_booking_copy_failed_snackbar)
+    }
+
+internal fun copyReferenceCodeToClipboard(
+    context: Context,
+    copyableCode: CopyableReferenceCode,
+): ClipboardCopyResult {
+    val labelRes =
+        when (copyableCode.kind) {
+            CopyableCodeKind.PNR -> R.string.reminders_copy_pnr_clipboard_label
+            CopyableCodeKind.TRACKING -> R.string.reminders_copy_tracking_clipboard_label
+            CopyableCodeKind.BOOKING -> R.string.reminders_copy_booking_clipboard_label
+        }
+    return SensitiveClipboardCopier.copyTextWithResult(
+        context = context,
+        label = context.getString(labelRes),
+        text = copyableCode.code,
+        isSensitive = false,
+    )
+}
 
 internal fun copyPnrToClipboard(
     context: Context,
     pnrCode: String,
 ): ClipboardCopyResult =
-    SensitiveClipboardCopier.copyTextWithResult(
+    copyReferenceCodeToClipboard(
         context = context,
-        label = context.getString(R.string.reminders_copy_pnr_clipboard_label),
-        text = pnrCode,
-        isSensitive = false,
+        copyableCode = CopyableReferenceCode(CopyableCodeKind.PNR, pnrCode),
     )
 
 @Composable
@@ -2755,15 +2826,24 @@ private fun computeFocusedReminderListIndex(
 }
 
 internal fun reminderIconFor(item: ReminderCardUiModel): ImageVector {
-    if (item.reminderType == ReminderType.TRAVEL) {
+    val effectiveType =
+        ReminderCategoryAssistSupport.resolveEffectiveReminderType(
+            storedType = item.reminderType,
+            title = item.title,
+            providerName = item.providerName,
+            referenceCode = item.referenceCode,
+        )
+    if (effectiveType == ReminderType.TRAVEL) {
         return if (SmartAssistActionHelper.isFlightReminder(item.title, item.providerName, item.referenceCode)) {
             Icons.Outlined.Flight
         } else {
             Icons.Outlined.Train
         }
     }
-    return when (item.reminderType) {
+    return when (effectiveType) {
         ReminderType.BILL -> Icons.AutoMirrored.Outlined.ReceiptLong
+        ReminderType.DELIVERY -> Icons.Outlined.LocalShipping
+        ReminderType.EVENT -> Icons.Outlined.ConfirmationNumber
         ReminderType.APPOINTMENT -> Icons.Outlined.EventAvailable
         ReminderType.CUSTOM -> Icons.Outlined.Schedule
         ReminderType.TRAVEL -> Icons.Outlined.Train

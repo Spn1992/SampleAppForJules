@@ -7,6 +7,8 @@
     <string name="reminders_filter_all">All</string>
     <string name="reminders_filter_bills">Bills</string>
     <string name="reminders_filter_travel">Travel</string>
+    <string name="reminders_filter_deliveries">Deliveries</string>
+    <string name="reminders_filter_events">Events</string>
     <string name="reminders_filter_autopay">AutoPay</string>
     <string name="reminders_filter_custom">Custom</string>
     <string name="reminders_filter_completed">Completed</string>
@@ -98,12 +100,26 @@
     <string name="reminders_smart_assist_pnr_status">PNR Status</string>
     <string name="reminders_smart_assist_pay_bill">Pay Bill</string>
     <string name="reminders_smart_assist_bharat_billpay">Bharat BillPay</string>
+    <string name="reminders_smart_assist_track_package">Track package</string>
+    <string name="reminders_smart_assist_view_tickets">View Tickets</string>
     <string name="reminders_copy_pnr_action">Copy PNR %1$s</string>
     <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_copy_pnr_action label. -->
     <string name="reminders_copy_pnr_cd">Copy PNR %1$s to clipboard</string>
     <string name="reminders_copy_pnr_clipboard_label">Travel PNR</string>
     <string name="reminders_pnr_copied_snackbar">Copied PNR %1$s</string>
     <string name="reminders_pnr_copy_failed_snackbar">Could not copy PNR to clipboard.</string>
+    <string name="reminders_copy_tracking_action">Copy tracking %1$s</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_copy_tracking_action label. -->
+    <string name="reminders_copy_tracking_cd">Copy tracking %1$s to clipboard</string>
+    <string name="reminders_copy_tracking_clipboard_label">Package Tracking Code</string>
+    <string name="reminders_tracking_copied_snackbar">Copied tracking code %1$s</string>
+    <string name="reminders_tracking_copy_failed_snackbar">Could not copy tracking code to clipboard.</string>
+    <string name="reminders_copy_booking_action">Copy booking %1$s</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_copy_booking_action label. -->
+    <string name="reminders_copy_booking_cd">Copy booking %1$s to clipboard</string>
+    <string name="reminders_copy_booking_clipboard_label">Event Booking Code</string>
+    <string name="reminders_booking_copied_snackbar">Copied booking code %1$s</string>
+    <string name="reminders_booking_copy_failed_snackbar">Could not copy booking code to clipboard.</string>
     <string name="reminders_marked_done_snackbar">Marked \"%1$s\" as done</string>
     <string name="reminders_marked_paid_snackbar">Marked \"%1$s\" as paid</string>
     <string name="reminders_dismissed_snackbar">Dismissed \"%1$s\"</string>
