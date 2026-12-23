@@ -179,7 +179,6 @@ class AndroidLegacyKeyCleanup(
  * - Records completion flag in `app_metadata` so subsequent launches are fast no-ops.
  */
 @Singleton
-@Suppress("LongParameterList")
 class LegacyDatabaseImporter(
     private val context: Context,
     private val targetDatabase: PrivateSmsDatabase,
@@ -188,8 +187,9 @@ class LegacyDatabaseImporter(
     private val logger: AppLogger = PrivacySafeLogger(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val verifyAfterCommit: suspend (LegacyImportSnapshot) -> Boolean = { true },
-    private val passbookDaoProvider: () -> PassbookDao = { targetDatabase.passbookDao() },
 ) {
+    internal var passbookDaoProvider: () -> PassbookDao = { targetDatabase.passbookDao() }
+
     @Inject
     constructor(
         @ApplicationContext context: Context,

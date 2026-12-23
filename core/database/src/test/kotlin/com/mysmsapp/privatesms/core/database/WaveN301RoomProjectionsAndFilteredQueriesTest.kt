@@ -157,8 +157,9 @@ class WaveN301RoomProjectionsAndFilteredQueriesTest {
                     opener = hostSqliteOpener(),
                     keyCleanup = {},
                     clockMillis = { 1_765_000_000_000L },
-                    passbookDaoProvider = { countingDao },
-                )
+                ).apply {
+                    passbookDaoProvider = { countingDao }
+                }
 
             val result = importer.importIfNeeded()
             assertTrue(result is LegacyImportResult.Migrated)
