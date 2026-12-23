@@ -66,6 +66,7 @@
     <string name="passbook_search_clear_cd">Clear search</string>
     <string name="passbook_settled_activity_title">Settled Activity</string>
     <string name="passbook_clear_account_filter_cd">Clear filter for %1$s</string>
+    <string name="passbook_clear_account_filter_context">clear filter</string>
     <string name="passbook_empty_filters">No transactions match your current filters.</string>
     <string name="passbook_empty_account">No settled activity for %1$s.</string>
     <string name="passbook_empty_default">No settled activity yet.</string>
@@ -496,7 +497,7 @@
 
     <!-- Configurable financial month start day -->
     <string name="passbook_cycle_start_day_chip">Cycle: Day %1$d</string>
-    <string name="passbook_cycle_start_day_chip_cd">Financial month starts on day %1$d. Tap to change.</string>
+    <string name="passbook_cycle_start_day_chip_cd">financial month start day</string>
     <string name="passbook_cycle_start_day_dialog_title">Financial Month Start Day</string>
     <string name="passbook_cycle_start_day_dialog_subtitle">Choose the day (1–28) when your monthly financial cycle begins. Quarter, Year, and Custom views remain calendar-based.</string>
     <string name="passbook_cycle_start_day_preview">Current cycle: %1$s</string>

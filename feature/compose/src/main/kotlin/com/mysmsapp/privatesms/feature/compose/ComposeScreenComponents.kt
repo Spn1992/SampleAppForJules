@@ -54,6 +54,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
@@ -452,7 +453,8 @@ internal fun ComposeMultiRecipientModeRow(
     if (!showModeChips && !showSaveList) return
     val effectiveMode = uiState.effectiveMultiRecipientSendMode
     val massSmsEnabled = !uiState.hasSubject
-    val saveListCd = stringResource(R.string.compose_save_list_cd)
+    val saveListLabel = stringResource(R.string.compose_save_list_cta)
+    val saveListContext = stringResource(R.string.compose_save_list_cd)
     Column(
         modifier =
             Modifier
@@ -510,10 +512,13 @@ internal fun ComposeMultiRecipientModeRow(
                         Modifier
                             .heightIn(min = 48.dp)
                             .testTag(ComposeTestTags.SAVE_LIST_BUTTON)
-                            .semantics { contentDescription = saveListCd },
+                            .accessibleLabelWithContext(
+                                visibleLabel = saveListLabel,
+                                supplementalContext = saveListContext,
+                            ),
                 ) {
                     Text(
-                        text = stringResource(R.string.compose_save_list_cta),
+                        text = saveListLabel,
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }

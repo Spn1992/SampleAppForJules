@@ -22,10 +22,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -265,10 +267,11 @@ class ConversationDateAddressActionChipsTest {
         assertEquals(CalendarContract.Events.CONTENT_URI, startedCalendarIntent.data)
 
         waitForTag("open_in_maps_chip_m-cal-map")
+        composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
         val mapsChip = composeRule.onNodeWithTag("open_in_maps_chip_m-cal-map")
         mapsChip.assertIsDisplayed()
         mapsChip.assertHeightIsAtLeast(48.dp)
-        mapsChip.assertContentDescriptionEquals("Open 42 MG Road, Bengaluru 560001 in Maps")
+        mapsChip.assertContentDescriptionEquals("Open in Maps, 42 MG Road, Bengaluru 560001")
         mapsChip.performClick()
 
         val startedMapsIntent = Shadows.shadowOf(app).nextStartedActivity

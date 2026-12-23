@@ -2,7 +2,7 @@
     <string name="inbox_action_chip_add_to_calendar">Add to calendar</string>
     <string name="inbox_action_chip_add_to_calendar_cd">Add to calendar for %1$s</string>
     <string name="inbox_action_chip_open_in_maps">Open in Maps</string>
-    <string name="inbox_action_chip_open_in_maps_cd">Open %1$s in Maps</string>
+    <string name="inbox_action_chip_open_in_maps_cd">%1$s</string>
     <string name="inbox_calendar_event_default_title">Message event</string>
     <string name="inbox_intent_error_no_calendar">No calendar app available on this device.</string>
     <string name="inbox_intent_error_no_maps">No maps app available on this device.</string>

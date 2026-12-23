@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -30,6 +31,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -318,10 +320,22 @@ class ComposeSavedListsOverflowAndUndoTest {
         viewModel.onRecipientQueryChanged("+919820190001, +919820190002,")
         composeRule.onNodeWithTag(ComposeTestTags.GROUPS_BUTTON).performClick()
         composeRule.onNodeWithTag(ComposeRecipientGroupsTestTags.savedListOverflowButton("weekend")).performClick()
+        assertOverwriteMenuSemantics("weekend", "Weekend Crew")
+    }
+
+    private fun assertOverwriteMenuSemantics(
+        listId: String,
+        listName: String,
+    ) {
         composeRule
-            .onNodeWithTag(ComposeRecipientGroupsTestTags.savedListOverwriteButton("weekend"))
+            .onNodeWithTag(ComposeRecipientGroupsTestTags.savedListOverflowMenu(listId))
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
+        composeRule
+            .onNodeWithTag(ComposeRecipientGroupsTestTags.savedListOverwriteButton(listId))
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Update with current recipients, saved list $listName")
     }
 
     @Test

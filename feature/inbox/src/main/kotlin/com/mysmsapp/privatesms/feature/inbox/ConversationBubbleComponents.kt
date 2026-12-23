@@ -63,6 +63,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBubbleActio
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -887,7 +888,8 @@ internal fun MessageEntityActionChipsRow(
             val description = stringResource(R.string.inbox_action_chip_add_to_calendar_cd, event.matchedText)
             BubbleEntityActionChip(
                 label = label,
-                contentDescription = description,
+                supplementalContext = null,
+                contentDescriptionOverride = description,
                 icon = Icons.Outlined.Event,
                 containerColor = containerColor,
                 contentColor = contentColor,
@@ -898,10 +900,10 @@ internal fun MessageEntityActionChipsRow(
         }
         candidates.streetAddress?.let { address ->
             val label = stringResource(R.string.inbox_action_chip_open_in_maps)
-            val description = stringResource(R.string.inbox_action_chip_open_in_maps_cd, address.query)
+            val context = stringResource(R.string.inbox_action_chip_open_in_maps_cd, address.query)
             BubbleEntityActionChip(
                 label = label,
-                contentDescription = description,
+                supplementalContext = context,
                 icon = Icons.Outlined.LocationOn,
                 containerColor = containerColor,
                 contentColor = contentColor,
@@ -916,7 +918,7 @@ internal fun MessageEntityActionChipsRow(
 @Composable
 private fun BubbleEntityActionChip(
     label: String,
-    contentDescription: String,
+    supplementalContext: String?,
     icon: ImageVector,
     containerColor: Color,
     contentColor: Color,
@@ -924,7 +926,17 @@ private fun BubbleEntityActionChip(
     testTagValue: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    contentDescriptionOverride: String? = null,
 ) {
+    val labelSemanticsModifier =
+        if (contentDescriptionOverride != null) {
+            Modifier.semantics { contentDescription = contentDescriptionOverride }
+        } else {
+            Modifier.accessibleLabelWithContext(
+                visibleLabel = label,
+                supplementalContext = supplementalContext,
+            )
+        }
     Surface(
         color = containerColor,
         shape = CircleShape,
@@ -933,7 +945,7 @@ private fun BubbleEntityActionChip(
             modifier
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClick = onClick)
-                .semantics { this.contentDescription = contentDescription }
+                .then(labelSemanticsModifier)
                 .testTag(testTagValue),
     ) {
         Row(

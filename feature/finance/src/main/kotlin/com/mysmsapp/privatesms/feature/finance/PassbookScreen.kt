@@ -134,6 +134,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandl
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipGroupScope
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
@@ -2314,14 +2315,44 @@ private fun PassbookPeriodHeaderCard(
                 }
             }
 
-            FlowRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .selectableGroup()
-                        .testTag("passbook_period_scope_row"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                modifier = Modifier.testTag("passbook_period_scope_row"),
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
+                trailingAccessory =
+                    if (periodScope is PassbookPeriodScope.Month) {
+                        {
+                            val normalizedStartDay =
+                                SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
+                            val cycleChipLabel =
+                                stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay)
+                            val cycleChipContext =
+                                stringResource(R.string.passbook_cycle_start_day_chip_cd)
+                            PrivateSmsFilterChip(
+                                selected = normalizedStartDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+                                onClick = onOpenCycleStartDayPicker,
+                                role = Role.Button,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DateRange,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                label = { Text(cycleChipLabel) },
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .accessibleLabelWithContext(
+                                            visibleLabel = cycleChipLabel,
+                                            supplementalContext = cycleChipContext,
+                                        ).testTag("passbook_cycle_start_day_chip"),
+                            )
+                        }
+                    } else {
+                        null
+                    },
             ) {
                 PassbookPeriodScopeKind.entries.forEach { kind ->
                     val labelRes =
@@ -2331,40 +2362,14 @@ private fun PassbookPeriodHeaderCard(
                             PassbookPeriodScopeKind.YEAR -> R.string.passbook_period_scope_year
                             PassbookPeriodScopeKind.CUSTOM -> R.string.passbook_period_scope_custom
                         }
-                    PrivateSmsFilterChip(
+                    RadioChip(
                         selected = periodScope.kind == kind,
                         onClick = { onSelectPeriodScopeKind(kind) },
                         label = { Text(stringResource(labelRes)) },
-                        role = Role.RadioButton,
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("passbook_period_scope_${kind.name}"),
-                    )
-                }
-                if (periodScope is PassbookPeriodScope.Month) {
-                    val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
-                    val cycleChipCd =
-                        stringResource(R.string.passbook_cycle_start_day_chip_cd, normalizedStartDay)
-                    PrivateSmsFilterChip(
-                        selected = normalizedStartDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
-                        onClick = onOpenCycleStartDayPicker,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.DateRange,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        label = {
-                            Text(stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay))
-                        },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = cycleChipCd
-                                }.testTag("passbook_cycle_start_day_chip"),
                     )
                 }
             }

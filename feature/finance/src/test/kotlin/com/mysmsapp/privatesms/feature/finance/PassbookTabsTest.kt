@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -368,6 +370,7 @@ class PassbookTabsTest {
         composeRule.waitForIdle()
         assertNotNull(vm.uiState.value.selectedAccountId)
         composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).assertIsDisplayed()
+        assertAccountFilterIndicatorSemantics()
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE, useUnmergedTree = true).assertIsDisplayed()
 
         // Record analytics compute counts before switching tabs
@@ -382,6 +385,7 @@ class PassbookTabsTest {
         composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookActiveFiltersTestTags.ACCOUNT_CHIP).assertIsDisplayed()
+        assertActiveFiltersRowSemantics()
         assertEquals(PassbookPeriodScope.Quarter(2026, 4), vm.uiState.value.periodScope)
 
         // Toggle hideBalances while on Activity -> stays on Activity tab
@@ -481,5 +485,26 @@ class PassbookTabsTest {
         }
         assertFalse("Overview and Activity tabs should not overlap", tabs[0].right > tabs[1].left + 1f)
         assertFalse("Activity and Budgets & Bills tabs should not overlap", tabs[1].right > tabs[2].left + 1f)
+    }
+
+    private fun assertAccountFilterIndicatorSemantics() {
+        val indicatorNode = composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).fetchSemanticsNode()
+        indicatorNode.assertSubtreeVoiceLabelAndToggleSemantics()
+        val indicatorCd =
+            indicatorNode.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertTrue(
+            "Expected ACCOUNT_FILTER_INDICATOR contentDescription to start with 'Account: ', got '$indicatorCd'",
+            indicatorCd.startsWith("Account: ") && indicatorCd.endsWith(", clear filter"),
+        )
+    }
+
+    private fun assertActiveFiltersRowSemantics() {
+        composeRule
+            .onNodeWithTag(PassbookActiveFiltersTestTags.ACTIVE_FILTERS_ROW)
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
     }
 }

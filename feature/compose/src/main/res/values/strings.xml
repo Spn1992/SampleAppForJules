@@ -117,7 +117,7 @@
     <string name="compose_send_sim_picker_cancel">Cancel</string>
     <string name="compose_groups_button_cd">Choose contact label or saved list</string>
     <string name="compose_save_list_cta">Save list</string>
-    <string name="compose_save_list_cd">Save current recipients as a reusable list</string>
+    <string name="compose_save_list_cd">current recipients for reuse</string>
     <string name="compose_groups_sheet_title">Groups &amp; saved lists</string>
     <string name="compose_groups_sheet_subtitle">Pick an Android contact label or a saved local list to fill recipients.</string>
     <string name="compose_groups_system_labels_heading">System labels</string>
@@ -135,7 +135,7 @@
     <string name="compose_saved_list_menu_rename">Rename</string>
     <string name="compose_saved_list_menu_delete">Delete</string>
     <string name="compose_saved_list_rename_cd">Rename %1$s</string>
-    <string name="compose_saved_list_overwrite_cd">Update %1$s with current recipients</string>
+    <string name="compose_saved_list_overwrite_cd">saved list %1$s</string>
     <string name="compose_saved_list_delete_cd">Delete %1$s</string>
     <string name="compose_saved_list_overwrite_dialog_title">Update saved list?</string>
     <string name="compose_saved_list_overwrite_dialog_summary">Replace %2$s in “%1$s” with the %3$s currently selected?</string>
