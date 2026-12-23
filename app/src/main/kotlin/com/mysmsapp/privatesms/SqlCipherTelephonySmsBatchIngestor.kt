@@ -33,6 +33,7 @@ import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundar
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -68,6 +69,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val budgetAlertEvaluator: PassbookBudgetAlertEvaluator? = null,
     private val passbookDao: PassbookDao? = null,
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
+    private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
@@ -96,6 +98,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         budgetAlertEvaluator = budgetAlertEvaluator,
         passbookDao = passbookDao,
         deletionCleanupCoordinator = deletionCleanupCoordinator,
+        zoneIdProvider = ZoneId::systemDefault,
     )
 
     private val passbookDirty = AtomicBoolean(false)
@@ -267,6 +270,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                             body = record.sms.body,
                             timestampEpochMillis = record.sms.timestampEpochMs,
                             parsedHeader = header,
+                            zoneId = zoneIdProvider(),
                         ),
                     nowEpochMillis = nowMs,
                 ) ?: continue

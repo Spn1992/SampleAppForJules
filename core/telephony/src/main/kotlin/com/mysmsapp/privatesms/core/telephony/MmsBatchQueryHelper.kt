@@ -5,6 +5,12 @@ import android.database.Cursor
 import android.provider.Telephony
 import kotlin.coroutines.cancellation.CancellationException
 
+internal data class ParsedMmsAddresses(
+    val fromAddress: String?,
+    val recipientAddresses: List<String>,
+    val fallbackAddress: String?,
+)
+
 /**
  * Shared chunked `content://mms/addr` and `content://mms/part` batch query helper with
  * reconciled SQLite `IN (...)` chunk limits, defensive cursor column checks, and automatic
@@ -16,6 +22,12 @@ object MmsBatchQueryHelper {
     val MMS_BATCH_ADDR_PROJECTION: Array<String> =
         arrayOf(
             Telephony.Mms.Addr.MSG_ID,
+            Telephony.Mms.Addr.TYPE,
+            Telephony.Mms.Addr.ADDRESS,
+        )
+
+    private val MMS_SINGLE_ADDR_PROJECTION: Array<String> =
+        arrayOf(
             Telephony.Mms.Addr.TYPE,
             Telephony.Mms.Addr.ADDRESS,
         )
@@ -132,4 +144,102 @@ object MmsBatchQueryHelper {
             false
         }
     }
+
+    internal inline fun <T> tryQueryAddrBatchChunkMapped(
+        contentResolver: ContentResolver,
+        chunk: List<Long>,
+        resolved: MutableMap<Long, T>,
+        mapMessage: (mmsId: Long, parsed: ParsedMmsAddresses) -> T,
+    ): Boolean {
+        val accumulators = BatchAddrAccumulators(chunk.size)
+        val batchReturnedRows =
+            queryAddrBatchChunk(
+                contentResolver = contentResolver,
+                chunk = chunk,
+            ) { cursor, idSet ->
+                readBatchAddrRowsInto(
+                    cursor = cursor,
+                    idSet = idSet,
+                    accumulators = accumulators,
+                )
+            }
+        if (!batchReturnedRows) return false
+        for (mmsId in chunk) {
+            resolved[mmsId] =
+                mapMessage(
+                    mmsId,
+                    ParsedMmsAddresses(
+                        fromAddress = accumulators.fromById[mmsId],
+                        recipientAddresses = accumulators.recipientsById[mmsId].orEmpty(),
+                        fallbackAddress = accumulators.fallbackById[mmsId],
+                    ),
+                )
+        }
+        return true
+    }
+
+    internal fun queryAddressesForMessage(
+        contentResolver: ContentResolver,
+        mmsId: Long,
+    ): ParsedMmsAddresses =
+        try {
+            contentResolver
+                .query(
+                    MmsUris.addrUriForMessage(mmsId),
+                    MMS_SINGLE_ADDR_PROJECTION,
+                    null,
+                    null,
+                    null,
+                )?.use(::parseSingleMessageAddrCursor)
+                ?: ParsedMmsAddresses(
+                    fromAddress = null,
+                    recipientAddresses = emptyList(),
+                    fallbackAddress = null,
+                )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ParsedMmsAddresses(
+                fromAddress = null,
+                recipientAddresses = emptyList(),
+                fallbackAddress = null,
+            )
+        }
+
+    private fun parseSingleMessageAddrCursor(cursor: Cursor): ParsedMmsAddresses {
+        var fromAddress: String? = null
+        val recipientAddresses = ArrayList<String>()
+        var fallbackAddress: String? = null
+        while (cursor.moveToNext()) {
+            val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
+            if (addr.isEmpty() || addr.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) {
+                continue
+            }
+            when (cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)) {
+                MMS_ADDR_TYPE_FROM -> if (fromAddress == null) fromAddress = addr
+                MMS_ADDR_TYPE_TO,
+                MMS_ADDR_TYPE_CC,
+                MMS_ADDR_TYPE_BCC,
+                -> recipientAddresses += addr
+                else -> if (fallbackAddress == null) fallbackAddress = addr
+            }
+        }
+        return ParsedMmsAddresses(
+            fromAddress = fromAddress,
+            recipientAddresses = recipientAddresses,
+            fallbackAddress = fallbackAddress,
+        )
+    }
+
+    internal fun selectPreferredMmsAddress(
+        fromAddress: String?,
+        recipientAddress: String?,
+        fallbackAddress: String?,
+        preferRecipient: Boolean,
+    ): String =
+        if (preferRecipient) {
+            recipientAddress ?: fromAddress ?: fallbackAddress.orEmpty()
+        } else {
+            fromAddress ?: recipientAddress ?: fallbackAddress.orEmpty()
+        }
 }

@@ -165,32 +165,20 @@ internal class TelephonyThreadMmsBatcher(
         chunk: List<Long>,
         preferRecipientByMmsId: Map<Long, Boolean>,
         resolved: MutableMap<Long, QueriedMmsAddresses>,
-    ): Boolean {
-        val accumulators = BatchAddrAccumulators(chunk.size)
-        val batchReturnedRows =
-            MmsBatchQueryHelper.queryAddrBatchChunk(
-                contentResolver = context.contentResolver,
-                chunk = chunk,
-            ) { cursor, idSet ->
-                readBatchAddrRowsInto(
-                    cursor = cursor,
-                    idSet = idSet,
-                    accumulators = accumulators,
-                )
-            }
-        if (!batchReturnedRows) return false
-        for (mmsId in chunk) {
-            resolved[mmsId] =
-                buildQueriedMmsAddresses(
-                    fromAddress = accumulators.fromById[mmsId],
-                    recipientAddresses = accumulators.recipientsById[mmsId].orEmpty(),
-                    fallbackAddress = accumulators.fallbackById[mmsId],
-                    preferRecipient = preferRecipientByMmsId[mmsId] ?: false,
-                    normalizeAddress = normalizeAddress,
-                )
+    ): Boolean =
+        MmsBatchQueryHelper.tryQueryAddrBatchChunkMapped(
+            contentResolver = context.contentResolver,
+            chunk = chunk,
+            resolved = resolved,
+        ) { mmsId, parsed ->
+            buildQueriedMmsAddresses(
+                fromAddress = parsed.fromAddress,
+                recipientAddresses = parsed.recipientAddresses,
+                fallbackAddress = parsed.fallbackAddress,
+                preferRecipient = preferRecipientByMmsId[mmsId] ?: false,
+                normalizeAddress = normalizeAddress,
+            )
         }
-        return true
-    }
 
     private fun tryQueryMmsPartsBatchChunk(
         chunk: List<Long>,
@@ -240,36 +228,15 @@ internal class TelephonyThreadMmsBatcher(
         mmsId: Long,
         preferRecipient: Boolean,
     ): QueriedMmsAddresses {
-        var fromAddress: String? = null
-        val recipients = ArrayList<String>()
-        var fallbackAddress: String? = null
-        runCatching {
-            context.contentResolver
-                .query(
-                    MmsUris.addrUriForMessage(mmsId),
-                    arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS),
-                    null,
-                    null,
-                    null,
-                )?.use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-                        if (addr.isEmpty() || addr.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) continue
-                        when (cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)) {
-                            MMS_ADDR_TYPE_FROM -> if (fromAddress == null) fromAddress = addr
-                            MMS_ADDR_TYPE_TO,
-                            MMS_ADDR_TYPE_CC,
-                            MMS_ADDR_TYPE_BCC,
-                            -> recipients += addr
-                            else -> if (fallbackAddress == null) fallbackAddress = addr
-                        }
-                    }
-                }
-        }
+        val parsed =
+            MmsBatchQueryHelper.queryAddressesForMessage(
+                contentResolver = context.contentResolver,
+                mmsId = mmsId,
+            )
         return buildQueriedMmsAddresses(
-            fromAddress = fromAddress,
-            recipientAddresses = recipients,
-            fallbackAddress = fallbackAddress,
+            fromAddress = parsed.fromAddress,
+            recipientAddresses = parsed.recipientAddresses,
+            fallbackAddress = parsed.fallbackAddress,
             preferRecipient = preferRecipient,
             normalizeAddress = normalizeAddress,
         )
