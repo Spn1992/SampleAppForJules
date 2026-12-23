@@ -26,7 +26,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.util.Base64
 
 data class XmlImportProgress(
@@ -72,7 +71,7 @@ class SmsBackupRestoreXmlImporter(
     ): XmlImportReport {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(inputStream, StandardCharsets.UTF_8.name())
+        parser.setInput(inputStream, Charsets.UTF_8.name())
 
         val conflictPolicy =
             if (overwriteExisting) {
@@ -341,7 +340,7 @@ class SmsBackupRestoreXmlImporter(
                                                 )
                                         }
                                     } else {
-                                        val textBytes = text?.toByteArray(StandardCharsets.UTF_8)?.size?.toLong() ?: 0L
+                                        val textBytes = text?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
                                         parts +=
                                             MmsPartRecord(
                                                 seq = seq,

@@ -10,6 +10,7 @@ internal enum class CompiledBlockRuleKind {
     WILDCARD,
     NON_NUMERIC,
     INTERNATIONAL_PREFIX,
+    REGEX,
 }
 
 /**

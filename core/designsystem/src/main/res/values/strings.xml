@@ -224,7 +224,9 @@
         <item quantity="other">%1$d failed PIN attempts were recorded before your unlock. Review the local log below.</item>
     </plurals>
     <string name="pin_intrusion_alert_dismiss_cd">Dismiss failed PIN attempt alert</string>
+    <string name="pin_intrusion_alert_review_log_cta">Review log</string>
     <string name="pin_intrusion_history_title">Local PIN intrusion log</string>
+    <string name="pin_intrusion_history_sheet_close_cd">Close intrusion log</string>
     <plurals name="pin_intrusion_history_subtitle">
         <item quantity="one">%1$d failed attempt recorded on this device (latest 20 kept). No PIN digits are stored.</item>
         <item quantity="other">%1$d failed attempts recorded on this device (latest 20 kept). No PIN digits are stored.</item>

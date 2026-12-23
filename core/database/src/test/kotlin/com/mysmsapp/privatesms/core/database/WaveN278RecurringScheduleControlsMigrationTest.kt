@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class WaveN278RecurringScheduleControlsMigrationTest {
-    private val dbName = "wave_n278_migration_38_39_test.db"
+    private val dbName = "wave_n278_migration_39_40_test.db"
 
     @After
     fun tearDown() {
@@ -31,13 +31,13 @@ class WaveN278RecurringScheduleControlsMigrationTest {
     }
 
     @Test
-    fun `MIGRATION_38_39 adds nullable recurrence end and count columns without data loss and round-trips paused schedules`() =
+    fun `MIGRATION_39_40 adds nullable recurrence end and count columns without data loss and round-trips paused schedules`() =
         runTest {
             assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
             val context = ApplicationProvider.getApplicationContext<Context>()
             context.deleteDatabase(dbName)
 
-            seedVersion38Database(context)
+            seedVersion39Database(context)
 
             val migratedDb =
                 Room
@@ -50,7 +50,7 @@ class WaveN278RecurringScheduleControlsMigrationTest {
 
             try {
                 val dao = migratedDb.scheduledMessageLedgerDao()
-                val legacy = dao.getWithParts("sched-v38-legacy-1")?.message
+                val legacy = dao.getWithParts("sched-v39-legacy-1")?.message
                 assertNotNull(legacy)
                 assertEquals("+15551234567", legacy?.recipientAddress)
                 assertEquals("Legacy recurring SMS", legacy?.bodyText)
@@ -59,14 +59,14 @@ class WaveN278RecurringScheduleControlsMigrationTest {
                 assertNull(legacy?.recurrenceMaxOccurrences)
                 assertNull(legacy?.recurrenceCompletedCount)
 
-                // Verify idempotency: running MIGRATION_38_39 again must not fail
-                DatabaseMigrations.MIGRATION_38_39.migrate(migratedDb.openHelper.writableDatabase)
+                // Verify idempotency: running MIGRATION_39_40 again must not fail
+                DatabaseMigrations.MIGRATION_39_40.migrate(migratedDb.openHelper.writableDatabase)
 
                 val now = 1_800_000_000_000L
                 val endEpochMillis = now + 30L * 86_400_000L
                 val pausedRecurring =
                     ScheduledMessageEntity(
-                        scheduleUuid = "sched-v39-paused-1",
+                        scheduleUuid = "sched-v40-paused-1",
                         conversationId = 99L,
                         recipientAddress = "+15559876543",
                         recipientDisplayName = "Jordan",
@@ -86,7 +86,7 @@ class WaveN278RecurringScheduleControlsMigrationTest {
                     )
                 dao.upsertMessage(pausedRecurring)
 
-                val stored = dao.getWithParts("sched-v39-paused-1")?.message
+                val stored = dao.getWithParts("sched-v40-paused-1")?.message
                 assertNotNull(stored)
                 assertEquals(ScheduledMessageState.PAUSED.name, stored?.state)
                 assertEquals(endEpochMillis, stored?.recurrenceEndEpochMillis)
@@ -97,14 +97,14 @@ class WaveN278RecurringScheduleControlsMigrationTest {
             }
         }
 
-    private fun seedVersion38Database(context: Context) {
-        val pre39Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 38 }
-        val v38Config =
+    private fun seedVersion39Database(context: Context) {
+        val pre40Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 39 }
+        val v39Config =
             SupportSQLiteOpenHelper.Configuration
                 .builder(context)
                 .name(dbName)
                 .callback(
-                    object : SupportSQLiteOpenHelper.Callback(38) {
+                    object : SupportSQLiteOpenHelper.Callback(39) {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             db.execSQL(
                                 """
@@ -121,7 +121,7 @@ class WaveN278RecurringScheduleControlsMigrationTest {
                                 "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` " +
                                     "ON `app_metadata` (`updated_at_epoch_millis`)",
                             )
-                            pre39Migrations.forEach { it.migrate(db) }
+                            pre40Migrations.forEach { it.migrate(db) }
                             db.execSQL(
                                 """
                                 INSERT INTO `scheduled_messages` (
@@ -132,7 +132,7 @@ class WaveN278RecurringScheduleControlsMigrationTest {
                                     `recurrence_rule`, `is_mms`, `mms_subject`, `group_recipients_json`,
                                     `attachment_count`, `mms_transfer_id`, `provider_mms_id`
                                 ) VALUES (
-                                    'sched-v38-legacy-1', 12, '+15551234567', 'Sam',
+                                    'sched-v39-legacy-1', 12, '+15551234567', 'Sam',
                                     'Legacy recurring SMS', 1, 'SIM 1', 1800086400000,
                                     1, 'SCHEDULED', 0,
                                     NULL, 1800000000000, 1800000000000,
@@ -150,6 +150,6 @@ class WaveN278RecurringScheduleControlsMigrationTest {
                         ) = Unit
                     },
                 ).build()
-        FrameworkSQLiteOpenHelperFactory().create(v38Config).writableDatabase.close()
+        FrameworkSQLiteOpenHelperFactory().create(v39Config).writableDatabase.close()
     }
 }

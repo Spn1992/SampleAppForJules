@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 39,
-    "identityHash": "b60d22dc5c349344d59f1a4a839e53a2",
+    "identityHash": "828566d7d5e93935b24a372265512136",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -791,6 +791,28 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_mandateStatus_occurredAtEpochMillis` ON `${TABLE_NAME}` (`state`, `mandateStatus`, `occurredAtEpochMillis`)"
+          },
+          {
+            "name": "index_financial_transactions_state_accountKind_occurredAtEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "accountKind",
+              "occurredAtEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_accountKind_occurredAtEpochMillis` ON `${TABLE_NAME}` (`state`, `accountKind`, `occurredAtEpochMillis`)"
+          },
+          {
+            "name": "index_financial_transactions_state_accountKind_counterpartyLast4",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "accountKind",
+              "counterpartyLast4"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_financial_transactions_state_accountKind_counterpartyLast4` ON `${TABLE_NAME}` (`state`, `accountKind`, `counterpartyLast4`)"
           },
           {
             "name": "index_financial_transactions_last4_merchantNormalized_amountPaise",
@@ -2259,7 +2281,7 @@
       },
       {
         "tableName": "scheduled_messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `provider_message_uri` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, `recurrence_rule` TEXT, `recurrence_end_epoch_millis` INTEGER, `recurrence_max_occurrences` INTEGER, `recurrence_completed_count` INTEGER, `is_mms` INTEGER NOT NULL DEFAULT 0, `mms_subject` TEXT, `group_recipients_json` TEXT, `attachment_count` INTEGER NOT NULL DEFAULT 0, `mms_transfer_id` TEXT, `provider_mms_id` INTEGER, PRIMARY KEY(`schedule_uuid`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`schedule_uuid` TEXT NOT NULL, `conversation_id` INTEGER NOT NULL, `recipient_address` TEXT NOT NULL, `recipient_display_name` TEXT NOT NULL, `body_text` TEXT NOT NULL, `sub_id` INTEGER, `sim_label` TEXT, `scheduled_for_epoch_millis` INTEGER NOT NULL, `exact_alarm_granted` INTEGER NOT NULL, `state` TEXT NOT NULL, `attempt_count` INTEGER NOT NULL, `provider_message_uri` TEXT, `created_at_epoch_millis` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL, `recurrence_rule` TEXT, `is_mms` INTEGER NOT NULL DEFAULT 0, `mms_subject` TEXT, `group_recipients_json` TEXT, `attachment_count` INTEGER NOT NULL DEFAULT 0, `mms_transfer_id` TEXT, `provider_mms_id` INTEGER, PRIMARY KEY(`schedule_uuid`))",
         "fields": [
           {
             "fieldPath": "scheduleUuid",
@@ -2346,21 +2368,6 @@
             "fieldPath": "recurrenceRule",
             "columnName": "recurrence_rule",
             "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "recurrenceEndEpochMillis",
-            "columnName": "recurrence_end_epoch_millis",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "recurrenceMaxOccurrences",
-            "columnName": "recurrence_max_occurrences",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "recurrenceCompletedCount",
-            "columnName": "recurrence_completed_count",
-            "affinity": "INTEGER"
           },
           {
             "fieldPath": "isMms",
@@ -3919,7 +3926,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b60d22dc5c349344d59f1a4a839e53a2')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '828566d7d5e93935b24a372265512136')"
     ]
   }
 }

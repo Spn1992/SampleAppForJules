@@ -4,6 +4,8 @@ import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSet
+import com.mysmsapp.privatesms.core.database.RegexRuleValidationError
+import com.mysmsapp.privatesms.core.database.RegexRuleValidationResult
 import java.util.Locale
 
 /**
@@ -23,6 +25,7 @@ enum class BlockingRuleKind(
     WILDCARD("WILDCARD", BlockRuleType.PREFIX, isExtended = true, fallbackDisplayLabel = "Wildcard"),
     NON_NUMERIC("NON_NUMERIC", BlockRuleType.HEADER, isExtended = true, fallbackDisplayLabel = "Non-numeric"),
     INTERNATIONAL_PREFIX("INTERNATIONAL_PREFIX", BlockRuleType.PREFIX, isExtended = true, fallbackDisplayLabel = "Intl prefix"),
+    REGEX("REGEX", BlockRuleType.KEYWORD, isExtended = true, fallbackDisplayLabel = "Regex"),
     ;
 
     companion object {
@@ -103,6 +106,8 @@ internal object ExtendedBlockRuleMatcher {
 
             BlockingRuleKind.INTERNATIONAL_PREFIX ->
                 validateInternationalPrefix(rawPattern, defaultLocalCallingCode)
+
+            BlockingRuleKind.REGEX -> validateRegex(rawPattern)
 
             else ->
                 ExtendedRuleValidationResult.Invalid(
@@ -193,6 +198,49 @@ internal object ExtendedBlockRuleMatcher {
             ),
         )
     }
+
+    private fun validateRegex(rawPattern: String): ExtendedRuleValidationResult =
+        when (val validation = BlockRuleMatcher.validateRegexPattern(rawPattern)) {
+            is RegexRuleValidationResult.Valid ->
+                ExtendedRuleValidationResult.Valid(
+                    NormalizedExtendedRule(
+                        displayPattern = validation.pattern,
+                        normalizedPattern = validation.pattern,
+                    ),
+                )
+
+            is RegexRuleValidationResult.Invalid ->
+                when (validation.error) {
+                    RegexRuleValidationError.EMPTY ->
+                        ExtendedRuleValidationResult.Invalid(
+                            message = "Enter a value to block.",
+                            messageRes = BlockingTextResource.Plain(R.string.blocking_error_rule_value_empty),
+                        )
+
+                    RegexRuleValidationError.TOO_LONG ->
+                        ExtendedRuleValidationResult.Invalid(
+                            message = "Regex pattern must be 120 characters or fewer.",
+                            messageRes = BlockingTextResource.Plain(R.string.blocking_error_regex_too_long),
+                        )
+
+                    RegexRuleValidationError.UNSAFE_NESTED_QUANTIFIER,
+                    RegexRuleValidationError.UNSAFE_BACKREFERENCE,
+                    RegexRuleValidationError.UNSAFE_LOOKAROUND,
+                    ->
+                        ExtendedRuleValidationResult.Invalid(
+                            message =
+                                "Unsafe regex pattern: nested quantifiers, backreferences, " +
+                                    "and lookarounds are not allowed.",
+                            messageRes = BlockingTextResource.Plain(R.string.blocking_error_regex_unsafe),
+                        )
+
+                    RegexRuleValidationError.INVALID_SYNTAX ->
+                        ExtendedRuleValidationResult.Invalid(
+                            message = "Enter a valid regular expression.",
+                            messageRes = BlockingTextResource.Plain(R.string.blocking_error_regex_syntax),
+                        )
+                }
+        }
 
     internal fun matchesGlob(
         pattern: String,

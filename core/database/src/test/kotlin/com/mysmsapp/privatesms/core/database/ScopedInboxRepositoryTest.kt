@@ -836,6 +836,95 @@ class ScopedInboxRepositoryTest {
                 fullScanDb.close()
             }
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `rebuildPassbookDerivedLedger preserves saved credit card config while dropping excluded accounts`() =
+        runTest {
+            val march18 =
+                java.time.ZonedDateTime
+                    .of(2026, 3, 18, 12, 0, 0, 0, java.time.ZoneId.of("Asia/Kolkata"))
+                    .toInstant()
+                    .toEpochMilli()
+            val april05 =
+                java.time.ZonedDateTime
+                    .of(2026, 4, 5, 16, 0, 0, 0, java.time.ZoneId.of("Asia/Kolkata"))
+                    .toInstant()
+                    .toEpochMilli()
+            val cardSmsMarch =
+                IncomingSms(
+                    messageId = "sms:cc-rule-march",
+                    sender = "AX-HDFCBK-T",
+                    body =
+                        "INR 5,000.00 spent on HDFC Visa Credit Card XX4821 at Amazon. " +
+                            "Avl Limit: INR 1,45,000.00.",
+                    timestampEpochMs = march18,
+                )
+            val cardSmsApril =
+                IncomingSms(
+                    messageId = "sms:cc-rule-april",
+                    sender = "AX-HDFCBK-T",
+                    body =
+                        "INR 3,000.00 spent on HDFC Visa Credit Card XX4821 at Flipkart. " +
+                            "Avl Limit: INR 1,42,000.00.",
+                    timestampEpochMs = april05,
+                )
+            val secondCardSms =
+                IncomingSms(
+                    messageId = "sms:cc-rule-remove",
+                    sender = "BZ-ICICIB-T",
+                    body =
+                        "Rs.1,200.00 spent on ICICI Mastercard Credit Card XX2290 at Croma. " +
+                            "Available Credit Limit: INR 88,800.00.",
+                    timestampEpochMs = april05 - 3_600_000L,
+                )
+
+            repository.evaluateAndPersistBatch(
+                messages = listOf(cardSmsMarch, cardSmsApril, secondCardSms),
+                nowEpochMs = april05,
+                persistDerivedLedger = true,
+            )
+
+            val hdfcCard = db.passbookDao().getAccountsSnapshot().single { it.last4 == "4821" }
+            val iciciCard = db.passbookDao().getAccountsSnapshot().single { it.last4 == "2290" }
+
+            // User configures manual credit limit and billing cycle day 15 on HDFC card
+            val passbookRepo = OfflinePassbookRepository(db.passbookDao())
+            passbookRepo.updateAccountCreditCardConfig(
+                accountId = hdfcCard.accountId,
+                totalCreditLimitPaise = 20_000_000L,
+                billingCycleDay = 15,
+                nowMillis = april05 + 1_000L,
+            )
+
+            // Move the ICICI card message to PROMOTIONS so rebuildPassbookDerivedLedger runs with clearExistingDerived = true
+            repository.applyMoveDecision(
+                anchorSms = secondCardSms,
+                targetCategory = SmsCategory.PROMOTIONS,
+                scope = RuleScope.JUST_THIS_MESSAGE,
+                nowEpochMs = april05 + 2_000L,
+            )
+
+            val accountsAfterRebuild = db.passbookDao().getAccountsSnapshot()
+            assertEquals(1, accountsAfterRebuild.size)
+            assertTrue(accountsAfterRebuild.none { it.accountId == iciciCard.accountId })
+
+            val survivingHdfc = accountsAfterRebuild.single()
+            assertEquals(hdfcCard.accountId, survivingHdfc.accountId)
+            assertEquals(20_000_000L, survivingHdfc.totalCreditLimitPaise)
+            assertEquals(15, survivingHdfc.billingCycleDay)
+            // Custom cycle 15 Mar – 14 Apr includes both March (5,000) and April (3,000) = 8,000
+            assertEquals(800_000L, survivingHdfc.cycleTotalSpendPaise)
+            assertEquals(14_200_000L, survivingHdfc.availableCreditLimitPaise)
+
+            // A subsequent no-op rebuild keeps the surviving account row unchanged (idempotent updatedAt)
+            val updatedAtBeforeNoOp = survivingHdfc.updatedAt
+            repository.rematerializeEffectiveCategories(nowEpochMs = april05 + 5_000L)
+            val afterNoOp = db.passbookDao().getAccountsSnapshot().single()
+            assertEquals(updatedAtBeforeNoOp, afterNoOp.updatedAt)
+            assertEquals(20_000_000L, afterNoOp.totalCreditLimitPaise)
+            assertEquals(15, afterNoOp.billingCycleDay)
+        }
 }
 
 private suspend fun seedProviderSmsForParity(

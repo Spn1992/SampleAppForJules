@@ -33,7 +33,12 @@ class DeterministicCouponExtractor : CouponExtractorBoundary {
 
         val (merchantNormalized, merchantDisplayName) = resolveMerchant(input.sender, lower)
         val expiryEpochMillis =
-            CouponExpiryParser.parseExpiryEpochMillis(body, lower, input.timestampEpochMillis)
+            CouponExpiryParser.parseExpiryEpochMillis(
+                body = body,
+                lower = lower,
+                anchorEpochMillis = input.timestampEpochMillis,
+                zoneId = input.zoneId,
+            )
         val confidence =
             computeConfidence(
                 hasCode = couponCode != null,

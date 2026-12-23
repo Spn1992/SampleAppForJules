@@ -17,7 +17,8 @@ internal object TravelAndEventSmartCardRules {
 
     private fun extractTrain(ctx: ExtractionContext): ExtractedSmartCard? {
         if (!ctx.entityCode.contains("IRCTC") && !TRAIN_KEYWORD_REGEX.containsMatchIn(ctx.lower)) return null
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 8, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 8, 0, ctx.zoneId) ?: return null
         val pnr = PNR_10_DIGIT_REGEX.find(ctx.body)?.groupValues?.get(1)
         val trainNumber = TRAIN_NUMBER_REGEX.find(ctx.body)?.groupValues?.get(1)
         val trainName = TRAIN_NAME_REGEX.find(ctx.body)?.value?.trim()
@@ -63,7 +64,8 @@ internal object TravelAndEventSmartCardRules {
         val hasFlightCue = ctx.lower.contains("flight") || ctx.lower.contains("boarding") || flightCode != null
         if (!hasAirlineOrCode || !hasFlightCue) return null
 
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 7, 30) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 7, 30, ctx.zoneId) ?: return null
         val route =
             AIRPORT_ROUTE_REGEX.find(ctx.body)?.let {
                 "${it.groupValues[1].uppercase(Locale.ROOT)} to ${it.groupValues[2].uppercase(Locale.ROOT)}"
@@ -97,7 +99,8 @@ internal object TravelAndEventSmartCardRules {
         val provider = SmartCardParsingSupport.matchProvider(BUS_MATCHERS, ctx.lower, ctx.entityCode)
         if (provider == null && BUS_KEYWORDS.none { ctx.lower.contains(it) }) return null
 
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 8, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 8, 0, ctx.zoneId) ?: return null
         val ref =
             SmartCardParsingSupport.BOOKING_REF_REGEX
                 .find(ctx.body)
@@ -129,7 +132,8 @@ internal object TravelAndEventSmartCardRules {
 
     private fun extractHotel(ctx: ExtractionContext): ExtractedSmartCard? {
         if (HOTEL_KEYWORDS.none { ctx.lower.contains(it) }) return null
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 12, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 12, 0, ctx.zoneId) ?: return null
         val provider =
             SmartCardParsingSupport.matchProvider(HOTEL_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Hotel" }
@@ -160,7 +164,8 @@ internal object TravelAndEventSmartCardRules {
         val hasTicketSignal = hasMovieSignal || ctx.lower.contains("ticket") || ctx.lower.contains("seat")
         if ((provider == null && !hasMovieSignal) || !hasTicketSignal) return null
 
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 18, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 18, 0, ctx.zoneId) ?: return null
         val ref =
             SmartCardParsingSupport.BOOKING_REF_REGEX
                 .find(ctx.body)
@@ -192,7 +197,8 @@ internal object TravelAndEventSmartCardRules {
 
     private fun extractAppointment(ctx: ExtractionContext): ExtractedSmartCard? {
         if (APPOINTMENT_KEYWORDS.none { ctx.lower.contains(it) }) return null
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 10, 0) ?: return null
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 10, 0, ctx.zoneId) ?: return null
         val provider =
             SmartCardParsingSupport.matchProvider(APPOINTMENT_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Clinic" }
@@ -223,13 +229,15 @@ internal object TravelAndEventSmartCardRules {
         val fallbackDayStart =
             Instant
                 .ofEpochMilli(ctx.anchorMillis)
-                .atZone(SmartCardParsingSupport.IST_ZONE)
+                .atZone(ctx.zoneId)
                 .toLocalDate()
                 .atTime(10, 0)
-                .atZone(SmartCardParsingSupport.IST_ZONE)
+                .atZone(ctx.zoneId)
                 .toInstant()
                 .toEpochMilli()
-        val eventMillis = SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 10, 0) ?: fallbackDayStart
+        val eventMillis =
+            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 10, 0, ctx.zoneId)
+                ?: fallbackDayStart
         val provider =
             SmartCardParsingSupport.matchProvider(DELIVERY_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Courier" }
