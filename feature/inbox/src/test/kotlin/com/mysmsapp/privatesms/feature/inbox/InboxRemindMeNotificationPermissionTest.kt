@@ -90,7 +90,7 @@ class InboxRemindMeNotificationPermissionTest {
 
         setConversationContent(
             lifecycleRegistry = lifecycleRegistry,
-            onScheduleRemindMe = { _, preset -> scheduledPresets.add(preset) },
+            onScheduleRemindMe = { _, request -> request.preset?.let(scheduledPresets::add) },
             onRequestNotificationPermission = { callback ->
                 permissionRequests.incrementAndGet()
                 pendingPermissionCallback = callback
@@ -300,7 +300,7 @@ class InboxRemindMeNotificationPermissionTest {
 
     private fun setConversationContent(
         lifecycleRegistry: LifecycleRegistry,
-        onScheduleRemindMe: ((EvaluatedSmsMessage?, RemindMePreset) -> Unit)? = null,
+        onScheduleRemindMe: ((EvaluatedSmsMessage?, RemindMeScheduleRequest) -> Unit)? = null,
         onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     ) {
         val fakeLifecycleOwner =

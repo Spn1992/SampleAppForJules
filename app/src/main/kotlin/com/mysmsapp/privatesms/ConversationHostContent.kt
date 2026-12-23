@@ -516,7 +516,9 @@ internal fun ConversationHostContent(
             onReportNotSpam = conversationViewModel::reportNotSpam,
             onSnoozeChat = conversationViewModel::snoozeChat,
             onClearChatSnooze = conversationViewModel::clearChatSnooze,
-            onScheduleRemindMe = conversationViewModel::scheduleRemindMe,
+            onScheduleRemindMe = { message, request ->
+                conversationViewModel.scheduleRemindMe(message, request)
+            },
             onEmptySpam = onEmptySpam,
             onSetCustomScheduleEpochMillis = conversationViewModel::onSetCustomScheduleEpochMillis,
             onEditScheduledMessage = conversationViewModel::onEditScheduledMessage,

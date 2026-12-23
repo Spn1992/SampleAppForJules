@@ -352,7 +352,7 @@ class ConversationActionBridge(
     val onSelectNotificationMode: (ChatNotificationMode) -> Unit,
     val onSnoozeChat: (ChatSnoozePreset) -> Unit,
     val onClearChatSnooze: () -> Unit,
-    val onScheduleRemindMe: (EvaluatedSmsMessage?, RemindMePreset) -> Unit,
+    val onScheduleRemindMe: (EvaluatedSmsMessage?, RemindMeScheduleRequest) -> Unit,
     val onReportNotSpam: () -> Unit,
     val onEmptySpam: () -> Unit,
     val onSetCustomScheduleEpochMillis: (Long) -> Unit,
@@ -674,7 +674,7 @@ fun ConversationMoveRuleScreen(
     onReportNotSpam: (() -> Unit)? = null,
     onSnoozeChat: ((ChatSnoozePreset) -> Unit)? = null,
     onClearChatSnooze: (() -> Unit)? = null,
-    onScheduleRemindMe: ((EvaluatedSmsMessage?, RemindMePreset) -> Unit)? = null,
+    onScheduleRemindMe: ((EvaluatedSmsMessage?, RemindMeScheduleRequest) -> Unit)? = null,
     onEmptySpam: (() -> Unit)? = null,
     onSetCustomScheduleEpochMillis: ((Long) -> Unit)? = null,
     onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
@@ -1241,15 +1241,19 @@ fun ConversationMoveRuleScreen(
             reportActionFeedback(unsnoozedFeedbackText)
         }
     }
-    val handleScheduleRemindMe: (RemindMePreset) -> Unit = { preset ->
+    val handleScheduleRemindMe: (RemindMeScheduleRequest) -> Unit = { request ->
         val target = remindMeTargetMessage
         notificationPermissionGuard.requestPermission { granted ->
+            val nowMillis = System.currentTimeMillis()
+            val targetTime = resolveRemindMeTargetEpochMillis(request = request, nowMillis = nowMillis)
+            if (targetTime == null || targetTime <= nowMillis) {
+                return@requestPermission
+            }
             showRemindMeSheet = false
             remindMeTargetMessage = null
-            val targetTime = computeRemindMeEpochMillis(preset)
             val formatted = formatScheduleTargetTime(targetTime)
             if (resolvedOnScheduleRemindMe != null) {
-                resolvedOnScheduleRemindMe(target, preset)
+                resolvedOnScheduleRemindMe(target, request)
             } else {
                 val feedback =
                     if (granted) {
@@ -2221,9 +2225,30 @@ fun ConversationMoveRuleScreen(
     }
 
     if (showRemindMeSheet) {
+        val defaultSender = state.threadHeader.rawSender.trim()
+        val defaultSnippet =
+            remindMeTargetMessage
+                ?.sms
+                ?.body
+                ?.trim()
+                ?.take(80)
+                .orEmpty()
+        val defaultNotePlaceholder =
+            if (defaultSnippet.isNotEmpty()) {
+                stringResource(
+                    R.string.inbox_reminder_follow_up_with_snippet_format,
+                    defaultSender,
+                    defaultSnippet,
+                )
+            } else if (defaultSender.isNotEmpty()) {
+                stringResource(R.string.inbox_reminder_follow_up_format, defaultSender)
+            } else {
+                stringResource(R.string.inbox_remind_me_note_placeholder_fallback)
+            }
         RemindMeBottomSheet(
             previewText = remindMeTargetMessage?.sms?.body,
-            onSelectPreset = handleScheduleRemindMe,
+            defaultNotePlaceholder = defaultNotePlaceholder,
+            onSchedule = handleScheduleRemindMe,
             onDismiss = {
                 showRemindMeSheet = false
                 remindMeTargetMessage = null

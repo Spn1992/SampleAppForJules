@@ -37,6 +37,12 @@
     <string name="inbox_remind_me_preset_later_today">Later today (6:00 PM)</string>
     <string name="inbox_remind_me_preset_tomorrow">Tomorrow morning (9:00 AM)</string>
     <string name="inbox_remind_me_preset_next_week">Next week</string>
+    <string name="inbox_remind_me_note_label">Note (optional)</string>
+    <string name="inbox_remind_me_note_placeholder_fallback">Follow up on this conversation</string>
+    <string name="inbox_remind_me_pick_date_time">Pick date and time</string>
+    <string name="inbox_remind_me_custom_preview_format">Remind on %1$s</string>
+    <string name="inbox_remind_me_past_time_error">Choose a future date and time.</string>
+    <string name="inbox_remind_me_custom_confirm">Set reminder</string>
     <string name="inbox_remind_me_notification_permission_blocked">Notifications are turned off. Your follow-up reminder will still be saved, but alerts won\'t appear until you allow notifications in Settings.</string>
     <string name="inbox_feedback_reminder_set_format">Reminder set for %1$s</string>
     <string name="inbox_feedback_reminder_saved_notifications_blocked_format">Reminder saved for %1$s, but notifications are turned off. Allow notifications in Settings to receive alerts.</string>
