@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -136,6 +138,86 @@ class MmsAttachmentComponentsTest {
         composeRule.onNodeWithTag("custom_remove_0").performClick()
         composeRule.onNodeWithTag("custom_remove_1").performClick()
         assertEquals(listOf("content://test/photo.jpg", "content://test/clip.mp4"), removedUris)
+    }
+
+    @Test
+    fun stagedAttachmentStripReadOnlyModeRendersAllKindsAsNonRemovableChipsWithMergedSemantics() {
+        val items =
+            listOf(
+                StagedAttachmentItem("content://test/photo.jpg", "sunset.jpg", StagedAttachmentKind.IMAGE),
+                StagedAttachmentItem("content://test/clip.mp4", "birthday_clip.mp4", StagedAttachmentKind.VIDEO),
+                StagedAttachmentItem("content://test/note.m4a", "voice_note.m4a", StagedAttachmentKind.AUDIO),
+                StagedAttachmentItem("content://test/contact.vcf", "Priya_Sharma.vcf", StagedAttachmentKind.VCARD),
+                StagedAttachmentItem("content://test/statement.pdf", "statement.pdf", StagedAttachmentKind.FILE),
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    StagedAttachmentStrip(
+                        attachments = items,
+                        onRemoveAttachment = null,
+                        stripTestTag = "readonly_strip",
+                        itemTestTag = { index -> "readonly_item_$index" },
+                        showImageThumbnails = false,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("readonly_strip").assertIsDisplayed()
+
+        val screenshotFile = File("/tmp/mms_attachment_readonly_strip.png")
+        saveRootScreenshot(screenshotFile)
+        assertTrue("Read-only screenshot must be non-empty", screenshotFile.exists() && screenshotFile.length() > 1024)
+
+        items.forEachIndexed { index, item ->
+            val node = composeRule.onNodeWithTag("readonly_item_$index")
+            node
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(56.dp)
+                .assertTextContains(item.displayName)
+            assertTrue(
+                "Read-only chip at index $index should merge descendants for accessibility",
+                node.fetchSemanticsNode().config.isMergingSemanticsOfDescendants,
+            )
+            composeRule.onNodeWithTag("remove_attachment_$index").assertDoesNotExist()
+            composeRule.onNodeWithContentDescription("Remove ${item.displayName}").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun stagedAttachmentStripFallsBackToImageIconChipWhenImageUriIsBlank() {
+        val items =
+            listOf(
+                StagedAttachmentItem(uri = "", displayName = "scheduled_photo.jpg", kind = StagedAttachmentKind.IMAGE),
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                StagedAttachmentStrip(
+                    attachments = items,
+                    onRemoveAttachment = null,
+                    stripTestTag = "blank_uri_strip",
+                    itemTestTag = { index -> "blank_uri_item_$index" },
+                    showImageThumbnails = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("blank_uri_strip").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("blank_uri_item_0")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(56.dp)
+            .assertTextContains("scheduled_photo.jpg")
+        composeRule.onNodeWithTag("remove_attachment_0").assertDoesNotExist()
     }
 
     @Test
