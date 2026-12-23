@@ -38,6 +38,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -1967,14 +1968,14 @@ private fun PassbookHeader(
 }
 
 @Composable
-private fun FinanceLockActiveBanner(
+internal fun FinanceLockActiveBanner(
     modifier: Modifier = Modifier,
     intrusionAuditCount: Int = 0,
     onOpenIntrusionLog: (() -> Unit)? = null,
 ) {
     val hasLogTrigger = intrusionAuditCount > 0 && onOpenIntrusionLog != null
     Surface(
-        shape = CircleShape,
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         modifier =
             modifier
@@ -1990,18 +1991,18 @@ private fun FinanceLockActiveBanner(
                     intrusionAuditCount,
                     intrusionAuditCount,
                 )
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     modifier =
                         Modifier
-                            .weight(1f)
                             .semantics(mergeDescendants = true) {},
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2016,8 +2017,6 @@ private fun FinanceLockActiveBanner(
                         text = stringResource(R.string.passbook_lock_active_banner),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Box(
@@ -2025,7 +2024,7 @@ private fun FinanceLockActiveBanner(
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = triggerCd,
@@ -2035,7 +2034,7 @@ private fun FinanceLockActiveBanner(
                             }.testTag(FinanceIntrusionTestTags.LOG_TRIGGER_BUTTON),
                 ) {
                     Surface(
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                     ) {
@@ -2055,8 +2054,6 @@ private fun FinanceLockActiveBanner(
                                 style = TabularDisplayStyle.merge(MaterialTheme.typography.labelSmall),
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
                             )
                         }
                     }
