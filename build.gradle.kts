@@ -1490,6 +1490,7 @@ tasks.named("check") {
         verifyNetworkIsolation,
         verifyOfflineManifestNoInternet,
         verifyArchitectureBoundaries,
+        "verifyDetektBaseline",
         "verifyAccessibleActionSnackbars",
         tasks.named("detekt"),
         tasks.named("spotlessCheck"),

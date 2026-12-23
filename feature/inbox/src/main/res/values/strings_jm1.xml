@@ -58,7 +58,6 @@
     </plurals>
     <string name="inbox_all_messages_bulk_delete_body">Selected messages will be removed from this list.</string>
     <string name="inbox_all_messages_select_cancel_cta">Done</string>
-    <string name="inbox_custom_folder_name_input_cd">Custom folder name input</string>
     <string name="inbox_custom_folder_name_helper">Stored offline on your device</string>
     <string name="inbox_custom_folder_error_blank">Enter a folder name</string>
     <string name="inbox_custom_folder_error_too_long">Folder name must be 40 characters or fewer</string>
