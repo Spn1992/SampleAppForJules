@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.telephony.custody
 
 import android.content.Context
 import android.net.Uri
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -125,6 +126,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
+    private val inboxThreadSummaryDaoProvider: (() -> InboxThreadSummaryDao?)?,
     private val awayModeAutoReplyEvaluatorProvider: (() -> AwayModeAutoReplyEvaluator?)?,
     private val isUserUnlocked: () -> Boolean,
 ) {
@@ -145,6 +147,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
         vaultTrashDao: Lazy<VaultTrashDao>,
+        inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
         awayModeAutoReplyEvaluator: Lazy<AwayModeAutoReplyEvaluator>,
     ) : this(
         context = context,
@@ -164,6 +167,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         trustedSenderDaoProvider = { trustedSenderDao.get() },
         vaultTrashDaoProvider = { vaultTrashDao.get() },
+        inboxThreadSummaryDaoProvider = { inboxThreadSummaryDao.get() },
         awayModeAutoReplyEvaluatorProvider = { awayModeAutoReplyEvaluator.get() },
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )
@@ -186,6 +190,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         trustedSenderDao: TrustedSenderDao? = null,
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
         vaultTrashDao: VaultTrashDao? = null,
+        inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
         awayModeAutoReplyEvaluator: AwayModeAutoReplyEvaluator? = null,
         isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
     ) : this(
@@ -206,6 +211,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
         vaultTrashDaoProvider = vaultTrashDao?.let { dao -> { dao } },
+        inboxThreadSummaryDaoProvider = inboxThreadSummaryDao?.let { dao -> { dao } },
         awayModeAutoReplyEvaluatorProvider = awayModeAutoReplyEvaluator?.let { evaluator -> { evaluator } },
         isUserUnlocked = isUserUnlocked,
     )
@@ -260,6 +266,12 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         }
 
     private suspend fun quarantineUnknownSenderIfNeededSuspend(request: InboundPostPersistenceRequest): Boolean {
+        val messageMetaId =
+            resolveQuarantineSmsId(
+                prefix = request.quarantineIdPrefix,
+                uri = request.messageUri,
+                fallbackEpochMs = request.receivedAtEpochMs,
+            )
         val isQuarantined =
             shouldQuarantineUnknownSenderSuspend(
                 context = context,
@@ -268,18 +280,15 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 senderAddress = request.senderAddress,
                 trustedSenderDaoProvider = trustedSenderDaoProvider,
                 vaultTrashDaoProvider = vaultTrashDaoProvider,
+                inboxThreadSummaryDaoProvider = inboxThreadSummaryDaoProvider,
+                singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+                quarantineMessageId = messageMetaId,
                 threadId = request.threadId,
                 messageUri = request.messageUri,
                 messageBody = request.previewText,
                 isUserUnlocked = isUserUnlocked,
             )
         if (!isQuarantined) return false
-        val messageMetaId =
-            resolveQuarantineSmsId(
-                prefix = request.quarantineIdPrefix,
-                uri = request.messageUri,
-                fallbackEpochMs = request.receivedAtEpochMs,
-            )
         val evaluation =
             evaluateInboundSmsSafetySuspend(
                 scorer = smsScorer,

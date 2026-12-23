@@ -67,7 +67,6 @@
     <string name="inbox_media_save_error_file_unavailable">Unable to save this attachment. The file may no longer be available.</string>
     <string name="inbox_media_save_error_access_denied">Unable to access this attachment right now.</string>
     <string name="inbox_media_save_error_generic">Unable to save this attachment.</string>
-    <string name="inbox_schedule_group_mms_unsupported">Scheduled send isn\'t supported for Group MMS threads.</string>
     <string name="inbox_mms_empty_payload_error">Add a message or attachment before sending.</string>
     <string name="inbox_reminder_follow_up_format">Follow up with %1$s</string>
     <string name="inbox_reminder_follow_up_with_snippet_format">Follow up with %1$s: %2$s</string>
@@ -87,7 +86,6 @@
     <string name="inbox_reply_subject_clear_cd">Clear subject</string>
     <string name="inbox_reply_subject_counter_format">%1$d / %2$d</string>
     <string name="inbox_reply_mms_status">MMS</string>
-    <string name="inbox_schedule_subject_unsupported">Scheduled send isn\'t supported when an MMS subject is added.</string>
     <string name="inbox_long_sms_auto_mms_note">Long message will send as MMS.</string>
     <plurals name="inbox_long_sms_auto_mms_carrier_segment_note">
         <item quantity="one">Long message will send as MMS (carrier %1$d-message limit).</item>
@@ -152,8 +150,6 @@
     <string name="inbox_gallery_open_photo_action">Open photo</string>
     <string name="inbox_gallery_shared_photo_cd">Shared photo</string>
     <string name="inbox_gallery_video_attachment_cd">Video attachment</string>
-    <string name="inbox_gallery_photo_unavailable_cd">Photo preview unavailable</string>
-    <string name="inbox_gallery_play_video_cd">Play video</string>
     <string name="inbox_gallery_open_link_action">Open link %1$s</string>
     <string name="inbox_gallery_verify_before_opening">Verify before opening</string>
     <string name="inbox_gallery_verify_before_opening_dated">%1$s · Verify before opening</string>
@@ -223,6 +219,10 @@
     <string name="inbox_inline_scheduled_mms_meta_with_sim">Scheduled MMS · %1$s · %2$s</string>
     <string name="inbox_inline_scheduled_subject_format">Subject: %1$s</string>
     <string name="inbox_inline_scheduled_group_recipients_format">Group MMS · %1$d recipients</string>
+    <string name="inbox_inline_scheduled_recurrence_progress_count_format">Sent %1$d of %2$d</string>
+    <string name="inbox_inline_scheduled_recurrence_ends_on_format">Ends %1$s</string>
+    <string name="inbox_inline_scheduled_recurrence_progress_and_end_format">Sent %1$d of %2$d · Ends %3$s</string>
+    <string name="inbox_inline_scheduled_paused_badge">Paused</string>
     <plurals name="inbox_inline_scheduled_attachments_count">
         <item quantity="one">%1$d attachment</item>
         <item quantity="other">%1$d attachments</item>
@@ -295,9 +295,7 @@
     <string name="inbox_feedback_no_phone_number_format">No phone number available for %1$s.</string>
     <string name="inbox_feedback_copied_address_format">Copied %1$s. Direct messaging is unavailable here.</string>
     <string name="inbox_media_view_photo_action">View photo</string>
-    <string name="inbox_media_expand_photo_cd">Expand photo</string>
     <string name="inbox_media_play_video_action">Play video</string>
-    <string name="inbox_media_play_video_named_cd">Play video %1$s</string>
     <string name="inbox_media_save_video_cd">Save video</string>
     <string name="inbox_media_save_video_named_cd">Save video %1$s</string>
     <string name="inbox_media_save_audio_cd">Save audio</string>
@@ -305,7 +303,6 @@
     <string name="inbox_media_contact_card_cd">Contact card</string>
     <string name="inbox_media_save_contact_card_cd">Save contact card</string>
     <string name="inbox_media_save_contact_card_named_cd">Save contact card %1$s</string>
-    <string name="inbox_media_open_contact_card_cd">Open contact card</string>
     <string name="inbox_media_save_generic_format">Save %1$s</string>
     <string name="inbox_media_attach_file_cd">Attach file</string>
     <string name="inbox_photo_viewer_loading_cd">Loading photo</string>

@@ -373,6 +373,9 @@ data class ScheduledMmsAttachmentSummary(
         }
 }
 
+internal var composeUiStateTransliterator: (String) -> String =
+    SmsSimpleCharacterTransliterator::transliterate
+
 data class ComposeUiState(
     val recipients: String = "",
     val body: String = "",
@@ -410,6 +413,8 @@ data class ComposeUiState(
     val selectedPreset: SchedulePresetOption = SchedulePresetOption.TOMORROW_MORNING,
     val customScheduledEpochMillis: Long? = null,
     val selectedRecurrenceRule: String? = null,
+    val selectedRecurrenceEndEpochMillis: Long? = null,
+    val selectedRecurrenceMaxOccurrences: Int? = null,
     val scheduleValidationError: String? = null,
     val scheduleValidationErrorText: ComposeUiText? = null,
     val isDraftSaved: Boolean = false,
@@ -477,24 +482,25 @@ data class ComposeUiState(
                 selectedSubscriptionId = selectedSubscriptionId,
             ) != null
 
-    val rawBodyWithSignature: String
-        get() = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
+    val rawBodyWithSignature: String by lazy {
+        SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
+    }
 
-    val smsBodyWithSignature: String
-        get() =
-            if (simpleCharactersEnabled) {
-                SmsSimpleCharacterTransliterator.transliterate(rawBodyWithSignature)
-            } else {
-                rawBodyWithSignature
-            }
+    val smsBodyWithSignature: String by lazy {
+        if (simpleCharactersEnabled) {
+            composeUiStateTransliterator(rawBodyWithSignature)
+        } else {
+            rawBodyWithSignature
+        }
+    }
 
-    val effectiveBodyWithSignature: String
-        get() =
-            if (simpleCharactersEnabled && !isMmsMode) {
-                SmsSimpleCharacterTransliterator.transliterate(rawBodyWithSignature)
-            } else {
-                rawBodyWithSignature
-            }
+    val effectiveBodyWithSignature: String by lazy {
+        if (simpleCharactersEnabled && !isMmsMode) {
+            smsBodyWithSignature
+        } else {
+            rawBodyWithSignature
+        }
+    }
     val parsedRecipients: List<String>
         get() {
             val combined = ArrayList<String>(selectedRecipients.size + 2)
@@ -542,25 +548,26 @@ data class ComposeUiState(
                 !hasSubject &&
                 effectiveMultiRecipientSendMode == MultiRecipientSendMode.MASS_SMS
 
-    val longSmsConversionDecision: LongSmsToMmsDecision
-        get() = outgoingSendMode.evaluateLongSms(smsBodyWithSignature)
+    val longSmsConversionDecision: LongSmsToMmsDecision by lazy {
+        outgoingSendMode.evaluateLongSms(smsBodyWithSignature)
+    }
 
-    val isLongSmsAutoMms: Boolean
-        get() =
-            !isEditingScheduledSms &&
-                !hasMultipleRecipients &&
-                !hasAnyAttachments &&
-                !hasSubject &&
-                !forceSmsForLongDraft &&
-                longSmsConversionDecision.shouldConvertToMms
+    val isLongSmsAutoMms: Boolean by lazy {
+        !isEditingScheduledSms &&
+            !hasMultipleRecipients &&
+            !hasAnyAttachments &&
+            !hasSubject &&
+            !forceSmsForLongDraft &&
+            longSmsConversionDecision.shouldConvertToMms
+    }
 
-    val isMmsMode: Boolean
-        get() =
-            isEditingScheduledMms ||
-                hasAnyAttachments ||
-                hasSubject ||
-                (hasMultipleRecipients && !isMassSmsMode) ||
-                isLongSmsAutoMms
+    val isMmsMode: Boolean by lazy {
+        isEditingScheduledMms ||
+            hasAnyAttachments ||
+            hasSubject ||
+            (hasMultipleRecipients && !isMassSmsMode) ||
+            isLongSmsAutoMms
+    }
 
     val canSend: Boolean
         get() =
@@ -2492,7 +2499,34 @@ class ComposeViewModel(
     fun onSelectScheduleRecurrenceRule(recurrenceRule: String?) {
         val normalized = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
         _uiState.update { current ->
-            current.copy(selectedRecurrenceRule = normalized)
+            current.copy(
+                selectedRecurrenceRule = normalized,
+                selectedRecurrenceEndEpochMillis =
+                    if (normalized == null) null else current.selectedRecurrenceEndEpochMillis,
+                selectedRecurrenceMaxOccurrences =
+                    if (normalized == null) null else current.selectedRecurrenceMaxOccurrences,
+            )
+        }
+    }
+
+    fun onSelectScheduleRecurrenceEndEpochMillis(endEpochMillis: Long?) {
+        _uiState.update { current ->
+            current.copy(
+                selectedRecurrenceEndEpochMillis = endEpochMillis,
+                selectedRecurrenceMaxOccurrences =
+                    if (endEpochMillis != null) null else current.selectedRecurrenceMaxOccurrences,
+            )
+        }
+    }
+
+    fun onSelectScheduleRecurrenceMaxOccurrences(maxOccurrences: Int?) {
+        val normalized = maxOccurrences?.takeIf { it > 0 }
+        _uiState.update { current ->
+            current.copy(
+                selectedRecurrenceMaxOccurrences = normalized,
+                selectedRecurrenceEndEpochMillis =
+                    if (normalized != null) null else current.selectedRecurrenceEndEpochMillis,
+            )
         }
     }
 
@@ -2925,6 +2959,8 @@ internal data class ScheduledMessageUpdateArgs(
     val simLabel: String?,
     val nowEpochMillis: Long,
     val recurrenceRule: String?,
+    val recurrenceEndEpochMillis: Long? = null,
+    val recurrenceMaxOccurrences: Int? = null,
     val mmsSubject: String?,
     val updateMmsSubject: Boolean,
 )
@@ -2979,6 +3015,8 @@ internal object ComposeScheduledEditHelpers {
             selectedPreset = SchedulePresetOption.CUSTOM,
             customScheduledEpochMillis = loaded.message.scheduledForEpochMillis,
             selectedRecurrenceRule = loaded.message.recurrenceRule,
+            selectedRecurrenceEndEpochMillis = loaded.message.recurrenceEndEpochMillis,
+            selectedRecurrenceMaxOccurrences = loaded.message.recurrenceMaxOccurrences,
             isSignatureEnabled = false,
             statusMessage = null,
             statusText = null,
@@ -3031,6 +3069,10 @@ internal object ComposeScheduledEditHelpers {
             simLabel = simLabel,
             nowEpochMillis = nowEpochMillis,
             recurrenceRule = snapshot.selectedRecurrenceRule,
+            recurrenceEndEpochMillis =
+                if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceEndEpochMillis,
+            recurrenceMaxOccurrences =
+                if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceMaxOccurrences,
             mmsSubject = snapshot.normalizedSubject,
             updateMmsSubject = snapshot.isMmsMode,
         )
@@ -3209,6 +3251,9 @@ private object ComposeViewModelHelpers {
                 nowEpochMillis = args.nowEpochMillis,
                 recurrenceRule = args.recurrenceRule,
                 updateRecurrenceRule = true,
+                recurrenceEndEpochMillis = args.recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences = args.recurrenceMaxOccurrences,
+                updateRecurrenceEndRules = true,
                 mmsSubject = args.mmsSubject,
                 updateMmsSubject = args.updateMmsSubject,
             )
@@ -3228,6 +3273,33 @@ private object ComposeViewModelHelpers {
             )
             return
         }
+        scheduleSmsRecipientsInLedger(
+            dispatcher = dispatcher,
+            recipientList = recipientList,
+            snapshot = snapshot,
+            effectiveSubId = effectiveSubId,
+            simLabel = simLabel,
+            scheduledEpochMillis = scheduledEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+            contactsResolver = contactsResolver,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun scheduleSmsRecipientsInLedger(
+        dispatcher: ScheduledSmsRadioDispatcher,
+        recipientList: List<String>,
+        snapshot: ComposeUiState,
+        effectiveSubId: Int?,
+        simLabel: String?,
+        scheduledEpochMillis: Long,
+        nowEpochMillis: Long,
+        contactsResolver: ContactsResolver,
+    ) {
+        val recurrenceEndEpochMillis =
+            if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceEndEpochMillis
+        val recurrenceMaxOccurrences =
+            if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceMaxOccurrences
         recipientList.forEach { recipient ->
             val resolvedDisplayName = resolveRecipientDisplayName(contactsResolver, recipient)
             dispatcher.scheduleMessage(
@@ -3241,6 +3313,8 @@ private object ComposeViewModelHelpers {
                 scheduledForEpochMillis = scheduledEpochMillis,
                 nowEpochMillis = nowEpochMillis,
                 recurrenceRule = snapshot.selectedRecurrenceRule,
+                recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences = recurrenceMaxOccurrences,
             )
         }
     }
@@ -3275,6 +3349,10 @@ private object ComposeViewModelHelpers {
             scheduledForEpochMillis = scheduledEpochMillis,
             nowEpochMillis = nowEpochMillis,
             recurrenceRule = snapshot.selectedRecurrenceRule,
+            recurrenceEndEpochMillis =
+                if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceEndEpochMillis,
+            recurrenceMaxOccurrences =
+                if (snapshot.selectedRecurrenceRule == null) null else snapshot.selectedRecurrenceMaxOccurrences,
         )
     }
 
@@ -3632,6 +3710,8 @@ fun ComposeRoute(
         onAdjustCustomSchedule = viewModel::onAdjustCustomSchedule,
         onSetCustomScheduleEpochMillis = viewModel::onSetCustomScheduleEpochMillis,
         onSelectScheduleRecurrenceRule = viewModel::onSelectScheduleRecurrenceRule,
+        onSelectScheduleRecurrenceEndEpochMillis = viewModel::onSelectScheduleRecurrenceEndEpochMillis,
+        onSelectScheduleRecurrenceMaxOccurrences = viewModel::onSelectScheduleRecurrenceMaxOccurrences,
         onConfirmScheduleClick = viewModel::onConfirmScheduleClicked,
         onRequestDefaultSmsRoleClick = {
             runCatching { smsRoleLauncher.launch(viewModel.buildRequestSmsRoleIntent()) }
@@ -3819,6 +3899,8 @@ fun ComposeScreen(
     onAdjustCustomSchedule: (Long, Long) -> Unit = { _, _ -> },
     onSetCustomScheduleEpochMillis: ((Long) -> Unit)? = null,
     onSelectScheduleRecurrenceRule: (String?) -> Unit = {},
+    onSelectScheduleRecurrenceEndEpochMillis: (Long?) -> Unit = {},
+    onSelectScheduleRecurrenceMaxOccurrences: (Int?) -> Unit = {},
     onConfirmScheduleClick: () -> Unit = {},
     onRequestDefaultSmsRoleClick: () -> Unit = {},
     onRetryStatusActionClick: () -> Unit = {},
@@ -4426,6 +4508,10 @@ fun ComposeScreen(
                 onSetCustomScheduleEpochMillis = onSetCustomScheduleEpochMillis,
                 selectedRecurrenceRule = uiState.selectedRecurrenceRule,
                 onSelectRecurrenceRule = onSelectScheduleRecurrenceRule,
+                selectedRecurrenceEndEpochMillis = uiState.selectedRecurrenceEndEpochMillis,
+                onSelectRecurrenceEndEpochMillis = onSelectScheduleRecurrenceEndEpochMillis,
+                selectedRecurrenceMaxOccurrences = uiState.selectedRecurrenceMaxOccurrences,
+                onSelectRecurrenceMaxOccurrences = onSelectScheduleRecurrenceMaxOccurrences,
             )
         }
 

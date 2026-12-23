@@ -26,6 +26,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +53,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingReport
 import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingState
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,6 +70,8 @@ internal fun RestorePreviewBottomSheet(
 ) {
     val preview = pending.preview
     val selection = pending.selection
+    var showConversationPicker by remember { mutableStateOf(false) }
+    var showDateRangeDialog by remember { mutableStateOf(false) }
 
     MySmsModalBottomSheet(
         onDismissRequest = { if (!isRestoring) onDismiss() },
@@ -102,6 +109,19 @@ internal fun RestorePreviewBottomSheet(
                 isRestoring = isRestoring,
                 onSelectionChange = onSelectionChange,
             )
+
+            if (selection.includeSms &&
+                (preview.conversations.isNotEmpty() || preview.earliestTimestampEpochMs != null)
+            ) {
+                RestorePreviewMessageFiltersSection(
+                    preview = preview,
+                    selection = selection,
+                    enabled = !isRestoring,
+                    onOpenConversationPicker = { showConversationPicker = true },
+                    onOpenDateRangePicker = { showDateRangeDialog = true },
+                    onClearFilters = { onSelectionChange(selection.clearMessageFilters()) },
+                )
+            }
 
             if (preview.simRemappingReport.isRelevant && (selection.includeSms || selection.includeSettings)) {
                 RestorePreviewSimRemappingCard(
@@ -143,6 +163,16 @@ internal fun RestorePreviewBottomSheet(
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
+
+    RestorePreviewFilterOverlays(
+        preview = preview,
+        selection = selection,
+        showConversationPicker = showConversationPicker,
+        showDateRangeDialog = showDateRangeDialog,
+        onDismissConversationPicker = { showConversationPicker = false },
+        onDismissDateRangeDialog = { showDateRangeDialog = false },
+        onSelectionChange = onSelectionChange,
+    )
 }
 
 @Composable

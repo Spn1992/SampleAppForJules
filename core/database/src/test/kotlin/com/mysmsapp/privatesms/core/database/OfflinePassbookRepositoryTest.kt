@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -527,6 +529,75 @@ class OfflinePassbookRepositoryTest {
 
             assertEquals(6, result.prunedMessageCount)
             assertEquals("deleteOrphanedAccounts must run exactly once after all pages finish", 1, orphanCleanupCalls)
+        }
+
+    @Test
+    fun `pruneMissingTelephonyIds bounds pages per pass with resuming cursor and resets on end or probe failure`() =
+        runTest {
+            val now = 1_763_100_000_000L
+            val messages =
+                (1..6).map { i ->
+                    PassbookSmsRecord(
+                        smsId = "sms:0$i",
+                        senderAddress = "AD-HDFCBK-T",
+                        body = "INR 100 debited #$i",
+                        timestampEpochMillis = now + i,
+                        category = "TRANSACTIONS",
+                    )
+                }
+            repository.upsertSmsMessages(messages, nowMillis = now)
+
+            // Pass 1: maxPages = 1, pageSize = 2 -> only scans sms:01, sms:02 (prunes sms:02)
+            val probedPass1 = mutableListOf<List<String>>()
+            val pass1 =
+                repository.pruneMissingTelephonyIds(
+                    pageSize = 2,
+                    afterSmsId = "",
+                    maxPages = 1,
+                ) { chunk ->
+                    probedPass1 += chunk
+                    chunk.filterNot { it == "sms:02" }.toSet()
+                }
+            assertEquals(listOf(listOf("sms:01", "sms:02")), probedPass1)
+            assertEquals(1, pass1.prunedMessageCount)
+            assertEquals(setOf("sms:02"), pass1.prunedIds)
+            assertEquals("sms:02", pass1.nextAfterSmsId)
+            assertFalse(pass1.reachedEnd)
+
+            // Pass 2: probe fails -> resets cursor to "" without advancing
+            val pass2Failed =
+                repository.pruneMissingTelephonyIds(
+                    pageSize = 2,
+                    afterSmsId = pass1.nextAfterSmsId,
+                    maxPages = 1,
+                ) { null }
+            assertEquals(0, pass2Failed.prunedMessageCount)
+            assertEquals("", pass2Failed.nextAfterSmsId)
+            assertFalse(pass2Failed.reachedEnd)
+
+            // Pass 3: resume from pass1.nextAfterSmsId with maxPages = 2 -> scans remaining 4 rows (2 pages),
+            // then Pass 4 reaches end and resets cursor to ""
+            val pass3 =
+                repository.pruneMissingTelephonyIds(
+                    pageSize = 2,
+                    afterSmsId = pass1.nextAfterSmsId,
+                    maxPages = 2,
+                ) { chunk ->
+                    chunk.filterNot { it == "sms:06" }.toSet()
+                }
+            assertEquals(1, pass3.prunedMessageCount)
+            assertEquals(setOf("sms:06"), pass3.prunedIds)
+            assertEquals("sms:06", pass3.nextAfterSmsId)
+
+            val pass4 =
+                repository.pruneMissingTelephonyIds(
+                    pageSize = 2,
+                    afterSmsId = pass3.nextAfterSmsId,
+                    maxPages = 2,
+                ) { it.toSet() }
+            assertEquals(0, pass4.prunedMessageCount)
+            assertEquals("", pass4.nextAfterSmsId)
+            assertTrue(pass4.reachedEnd)
         }
 
     @Test

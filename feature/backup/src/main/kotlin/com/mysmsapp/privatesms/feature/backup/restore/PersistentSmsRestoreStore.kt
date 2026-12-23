@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
+import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
@@ -140,6 +141,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val addressNormalizer = SenderAddressNormalizer()
     private val mmsAndVaultHelper: PersistentMmsAndVaultRestoreHelper
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor>
+    private val passbookDaoProvider: () -> PassbookDao
 
     @Inject
     @Suppress("LongParameterList")
@@ -176,6 +178,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         attachmentCrypto: TinkStreamingAttachmentCrypto?,
         externalPreferencesContributors: Set<BackupExternalPreferencesContributor>,
         clockMillis: () -> Long = System::currentTimeMillis,
+        passbookDaoProvider: () -> PassbookDao = {
+            databaseProvider.get().passbookDao()
+        },
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -186,6 +191,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.attachmentCrypto = attachmentCrypto
         this.clockMillis = clockMillis
         this.externalPreferencesContributors = externalPreferencesContributors
+        this.passbookDaoProvider = passbookDaoProvider
         this.mmsAndVaultHelper =
             PersistentMmsAndVaultRestoreHelper(
                 databaseProvider = databaseProvider,
@@ -2219,8 +2225,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (transactions.isEmpty()) return 0
         return withRestoreIoContext {
-            val dao = databaseProvider.get().passbookDao()
-            val existingTransactionIds = dao.getTransactionsSnapshot().mapTo(HashSet()) { it.id }
+            val dao = passbookDaoProvider()
+            val existingTransactionIds = dao.getTransactionIdsSnapshot().toHashSet()
             val existingAccountsByKey =
                 dao
                     .getAccountsSnapshot()

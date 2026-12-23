@@ -143,6 +143,7 @@ class VaultTrashStateMachine(
     private val scheduledMessageCleanupHook: ScheduledMessageCleanupHook = ScheduledMessageCleanupHook.NO_OP,
     private val offerCleanupHook: OfferCleanupHook = OfferCleanupHook.NO_OP,
     private val pinnedMessageCleanupHook: PinnedMessageCleanupHook = PinnedMessageCleanupHook.NO_OP,
+    private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
 ) {
     private val transitionMutex = Mutex()
 
@@ -350,14 +351,19 @@ class VaultTrashStateMachine(
                 )
             }
 
-            val allHidden =
-                dao.getMessagesByState(MessageStorageState.VAULT_OWNED) +
-                    dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
-
             val matchingMessages =
-                allHidden.filter { meta ->
-                    HiddenThreadSelectionKey(meta.threadId, meta.storageState) in selectedHiddenKeys
-                }
+                selectedHiddenKeys
+                    .asSequence()
+                    .filter {
+                        it.storageState == MessageStorageState.VAULT_OWNED ||
+                            it.storageState == MessageStorageState.TRASH_OWNED
+                    }.groupBy(keySelector = { it.storageState }, valueTransform = { it.threadId })
+                    .flatMap { (storageState, threadIds) ->
+                        dao.getMessagesByStateAndThreadIds(
+                            state = storageState,
+                            threadIds = threadIds,
+                        )
+                    }
 
             var restoredAttachments = 0
             val restoredThreads = mutableSetOf<Long>()
@@ -484,6 +490,15 @@ class VaultTrashStateMachine(
         vaultedAddresses: Set<String> = emptySet(),
     ) {
         runCleanupHooksIndependently(
+            {
+                if (passbookIds.isNotEmpty() && deletionCleanupCoordinator != null) {
+                    deletionCleanupCoordinator.cleanupDeletedMessages(
+                        canonicalMessageIds = passbookIds,
+                        includePassbook = true,
+                        includeOffers = true,
+                    )
+                }
+            },
             {
                 if (passbookIds.isNotEmpty()) {
                     passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds.toList())
@@ -892,10 +907,19 @@ class VaultTrashStateMachine(
             )
         }
 
-        // Phase 4: Cascade-delete derived Passbook, offer, and reminder rows only after provider deletion succeeded.
+        // Phase 4: Cascade-delete derived Passbook, offer, reminder, pin, and star rows only after provider deletion succeeded.
         val passbookId = formatPassbookSmsId(meta.protocol, providerId)
         val reminderId = if (meta.protocol == MessageProtocol.SMS && providerId > 0L) providerId else null
         runCleanupHooksIndependently(
+            {
+                if (deferredPassbookIds == null && deletionCleanupCoordinator != null) {
+                    deletionCleanupCoordinator.cleanupDeletedMessages(
+                        canonicalMessageIds = listOf(passbookId),
+                        includePassbook = true,
+                        includeOffers = true,
+                    )
+                }
+            },
             {
                 if (deferredPassbookIds != null) {
                     deferredPassbookIds += passbookId
@@ -1255,6 +1279,15 @@ class VaultTrashStateMachine(
         val smsIds = extractSmsRowIds(passbookIds)
         runCleanupHooksIndependently(
             {
+                if (deferredPassbookIds == null && deletionCleanupCoordinator != null) {
+                    deletionCleanupCoordinator.cleanupDeletedMessages(
+                        canonicalMessageIds = passbookIds,
+                        includePassbook = true,
+                        includeOffers = true,
+                    )
+                }
+            },
+            {
                 if (deferredPassbookIds != null) {
                     deferredPassbookIds.addAll(passbookIds)
                 } else {
@@ -1301,6 +1334,13 @@ class VaultTrashStateMachine(
         if (passbookIds.isNotEmpty()) {
             val smsIds = extractSmsRowIds(passbookIds)
             runCleanupHooksIndependently(
+                {
+                    deletionCleanupCoordinator?.cleanupDeletedMessages(
+                        canonicalMessageIds = passbookIds,
+                        includePassbook = true,
+                        includeOffers = true,
+                    )
+                },
                 { passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
                 { offerCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
                 { pinnedMessageCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
@@ -1326,14 +1366,7 @@ class VaultTrashStateMachine(
     }
 
     private fun extractSmsRowIds(passbookIds: List<String>): List<Long> =
-        passbookIds
-            .mapNotNull { id ->
-                if (id.startsWith("sms:")) {
-                    id.substring("sms:".length).toLongOrNull()?.takeIf { it > 0L }
-                } else {
-                    null
-                }
-            }.distinct()
+        MessageDeletionCleanupCoordinator.extractNumericSmsRowIds(passbookIds)
 
     private suspend fun resolvePassbookSmsIds(metas: List<MessageMetaEntity>): List<String> {
         if (metas.isEmpty()) return emptyList()
@@ -1371,11 +1404,7 @@ class VaultTrashStateMachine(
     private fun formatPassbookSmsId(
         protocol: MessageProtocol,
         providerId: Long,
-    ): String =
-        when (protocol) {
-            MessageProtocol.SMS -> "sms:$providerId"
-            MessageProtocol.MMS -> "mms:$providerId"
-        }
+    ): String = MessageDeletionCleanupCoordinator.formatCanonicalMessageId(protocol, providerId)
 
     private suspend fun requireMeta(id: Long): MessageMetaEntity =
         dao.getMessageMetaById(id)

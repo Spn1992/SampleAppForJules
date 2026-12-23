@@ -6,11 +6,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -34,6 +43,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -670,5 +680,167 @@ class PassbookRecurringCommitmentsTest {
         // Direct PassbookRecurringBillsSummary default activeCount also excludes paid-off EMIs
         val directSummary = PassbookRecurringBillsSummary(items = result.items)
         assertEquals(2, directSummary.activeCount)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class PassbookRecurringCommitmentsSemanticsTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun recurringBillsCard_exposesHeadingOnGroupHeadersAndNoNestedClickableInCommitmentRows() {
+        val summary = sampleRecurringSummary()
+        var selectedItem: PassbookRecurringBillItem? = null
+        var managedItem: PassbookRecurringBillItem? = null
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookRecurringBillsCard(
+                        summary = summary,
+                        hideBalances = false,
+                        selectedRecurringMerchantKey =
+                            summary.groupedSections
+                                .first()
+                                .items
+                                .first()
+                                .merchantKey,
+                        onSelectRecurringBill = { selectedItem = it },
+                        onManageRecurringCommitment = { managedItem = it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        PassbookCommitmentKind.entries.forEach { kind ->
+            composeRule
+                .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringGroupHeader(kind))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(isHeading)
+        }
+
+        val firstRow = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.recurringBillRow(0))
+        firstRow
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertIsSelected()
+
+        assertNoNestedClickableNodes(composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode())
+        assertNoNestedClickableNodes(composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
+
+        firstRow.performClick()
+        composeRule.waitForIdle()
+        assertNotNull(selectedItem)
+        assertNull(managedItem)
+
+        val firstKey =
+            summary.groupedSections
+                .first()
+                .items
+                .first()
+                .merchantKey
+        composeRule
+            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringBillManageButton(firstKey))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(firstKey, managedItem?.merchantKey)
+    }
+
+    @Test
+    fun recurringBillsCard_maskedMode_preservesHeadingAndSpokenMaskOnGroupHeaders() {
+        val summary = sampleRecurringSummary()
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PassbookRecurringBillsCard(
+                        summary = summary,
+                        hideBalances = true,
+                        onSelectRecurringBill = {},
+                        onManageRecurringCommitment = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        PassbookCommitmentKind.entries.forEach { kind ->
+            composeRule
+                .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringGroupHeader(kind))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(isHeading)
+                .assertTextContains("••••", substring = true)
+                .assertContentDescriptionContains("Amount hidden", substring = true)
+        }
+    }
+
+    private fun sampleRecurringSummary(): PassbookRecurringBillsSummary {
+        val items =
+            PassbookCommitmentKind.entries.mapIndexed { idx, kind ->
+                PassbookRecurringBillItem(
+                    merchantKey = "merchant-${idx + 1}",
+                    merchantDisplayName = "Merchant ${idx + 1}",
+                    amountPaise = (idx + 1) * 50_000L,
+                    category = PassbookExpenseCategory.SUBSCRIPTIONS,
+                    status = PassbookRecurringBillStatus.PAID_THIS_MONTH,
+                    dateEpochMillis =
+                        LocalDate
+                            .of(2026, 11, idx + 1)
+                            .atStartOfDay(ZoneOffset.UTC)
+                            .toInstant()
+                            .toEpochMilli(),
+                    accountLast4 = "4321",
+                    commitmentKind = kind,
+                    cadence = PassbookRecurringCadence.MONTHLY,
+                    monthlyEquivalentPaise = (idx + 1) * 50_000L,
+                    annualizedPaise = (idx + 1) * 600_000L,
+                    occurrenceCount = 2,
+                )
+            }
+        return PassbookRecurringBillsSummary(
+            items = items,
+            totalMonthlyPaise = items.sumOf { it.monthlyEquivalentPaise },
+            totalAnnualizedPaise = items.sumOf { it.annualizedPaise },
+            paidCount = items.size,
+            upcomingCount = 0,
+            activeCount = items.size,
+            groupedSections =
+                PassbookCommitmentKind.entries.map { kind ->
+                    val groupItems = items.filter { it.commitmentKind == kind }
+                    PassbookRecurringCommitmentGroup(
+                        kind = kind,
+                        items = groupItems,
+                        activeMonthlyPaise = groupItems.sumOf { it.monthlyEquivalentPaise },
+                        activeAnnualizedPaise = groupItems.sumOf { it.annualizedPaise },
+                    )
+                },
+        )
+    }
+
+    private fun assertNoNestedClickableNodes(root: SemanticsNode) {
+        fun SemanticsNode.isInteractive(): Boolean = SemanticsActions.OnClick in config || SemanticsProperties.ToggleableState in config
+
+        fun walk(
+            node: SemanticsNode,
+            interactiveAncestor: SemanticsNode?,
+        ) {
+            val currentIsInteractive = node.isInteractive()
+            if (currentIsInteractive && interactiveAncestor != null) {
+                fail(
+                    "Nested interactive semantics node ${node.config} found inside ancestor ${interactiveAncestor.config}",
+                )
+            }
+            val nextAncestor = if (currentIsInteractive) node else interactiveAncestor
+            node.children.forEach { child -> walk(child, nextAncestor) }
+        }
+
+        walk(root, interactiveAncestor = null)
     }
 }

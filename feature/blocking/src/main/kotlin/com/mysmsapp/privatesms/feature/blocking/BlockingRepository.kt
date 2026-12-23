@@ -19,12 +19,12 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantineInput
+import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantinePolicy
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
-import com.mysmsapp.privatesms.core.telephony.custody.OfflineUrlDetector
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
@@ -396,10 +396,10 @@ class BlockingRepository internal constructor(
         messages: List<QuarantineCandidateMessageProjection>,
         outboundParticipatedSenders: List<String> = emptyList(),
     ): (String, String) -> Boolean {
-        if (!quarantineMode.isEnabled || !contactsResolver.hasReadContactsPermission()) {
+        val hasContactsPermission = contactsResolver.hasReadContactsPermission()
+        if (!quarantineMode.isEnabled || !hasContactsPermission) {
             return { _, _ -> false }
         }
-        val requireUrl = quarantineMode == UnknownSenderQuarantineMode.LINKS_ONLY
         val normalizedOutboundSenders =
             outboundParticipatedSenders
                 .asSequence()
@@ -410,13 +410,19 @@ class BlockingRepository internal constructor(
             messages
                 .asSequence()
                 .take(scanConfig.maxMessagesToScan)
-                .filter { message -> !requireUrl || OfflineUrlDetector.containsUrl(message.previewBody) }
-                .map { it.senderAddress }
-                .filter { AndroidContactsResolver.isPhoneLookupCandidate(it) }
-                .filterNot { sender ->
-                    val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
-                    normalized.isNotBlank() && normalized in normalizedOutboundSenders
-                }.distinct()
+                .filter { message ->
+                    val normalized = SenderAddressNormalizer.DEFAULT.normalize(message.senderAddress)
+                    UnknownSenderQuarantinePolicy.shouldQuarantine(
+                        UnknownSenderQuarantineInput(
+                            senderAddress = message.senderAddress,
+                            quarantineMode = quarantineMode,
+                            messageBody = message.previewBody,
+                            hasReadContactsPermission = hasContactsPermission,
+                            hasOutboundParticipation = normalized.isNotBlank() && normalized in normalizedOutboundSenders,
+                        ),
+                    )
+                }.map { it.senderAddress }
+                .distinct()
                 .toList()
         if (phoneSenders.isEmpty()) {
             return { _, _ -> false }
@@ -426,16 +432,19 @@ class BlockingRepository internal constructor(
                 .getOrNull()
                 ?: return { _, _ -> false }
         return { sender, body ->
-            if (requireUrl && !OfflineUrlDetector.containsUrl(body)) {
-                false
-            } else {
-                val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
-                val hasOutboundParticipation =
-                    normalized.isNotBlank() && normalized in normalizedOutboundSenders
-                !hasOutboundParticipation &&
-                    AndroidContactsResolver.isPhoneLookupCandidate(sender) &&
-                    savedStatusBySender[sender] == false
-            }
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
+            val hasOutboundParticipation =
+                normalized.isNotBlank() && normalized in normalizedOutboundSenders
+            UnknownSenderQuarantinePolicy.shouldQuarantine(
+                UnknownSenderQuarantineInput(
+                    senderAddress = sender,
+                    quarantineMode = quarantineMode,
+                    messageBody = body,
+                    hasReadContactsPermission = hasContactsPermission,
+                    hasOutboundParticipation = hasOutboundParticipation,
+                    isSavedContact = savedStatusBySender[sender] != false,
+                ),
+            )
         }
     }
 

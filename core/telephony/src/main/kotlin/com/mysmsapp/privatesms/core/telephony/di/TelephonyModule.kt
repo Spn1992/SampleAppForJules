@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -23,11 +24,8 @@ import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
-import com.mysmsapp.privatesms.core.telephony.OfferCleanupHook
+import com.mysmsapp.privatesms.core.telephony.MessageDeletionCleanupCoordinator
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
-import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
-import com.mysmsapp.privatesms.core.telephony.PinnedMessageCleanupHook
-import com.mysmsapp.privatesms.core.telephony.ReminderCleanupHook
 import com.mysmsapp.privatesms.core.telephony.ScheduledMessageCleanupHook
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
@@ -181,28 +179,46 @@ abstract class TelephonyModule {
         @Provides
         @Singleton
         @Suppress("LongParameterList")
+        fun provideMessageDeletionCleanupCoordinator(
+            @ApplicationContext context: Context,
+            scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
+            pinnedMessageDao: PinnedMessageDao,
+            starredMessageDao: StarredMessageDao,
+            offlinePassbookRepository: OfflinePassbookRepository,
+            extractedOfferDao: ExtractedOfferDao,
+        ): MessageDeletionCleanupCoordinator =
+            MessageDeletionCleanupCoordinator(
+                pinnedMessageDao = pinnedMessageDao,
+                starredMessageDao = starredMessageDao,
+                reminderPurger = { smsRowIds ->
+                    scheduleCoordinator.get().purgeRemindersForSourceMessageIds(smsRowIds)
+                },
+                passbookPurger = { passbookSmsIds ->
+                    offlinePassbookRepository.deleteMessagesByIds(passbookSmsIds)
+                },
+                offerPurger = { sourceSmsIds ->
+                    extractedOfferDao.deleteBySourceSmsIdsChunked(sourceSmsIds)
+                },
+                isUserUnlocked = {
+                    val userManager = context.getSystemService(android.os.UserManager::class.java)
+                    userManager?.isUserUnlocked != false
+                },
+            )
+
+        @Provides
+        @Singleton
+        @Suppress("LongParameterList")
         fun provideVaultTrashStateMachine(
             dao: VaultTrashDao,
             providerGateway: TelephonyProviderGateway,
             attachmentCrypto: TinkStreamingAttachmentCrypto,
-            offlinePassbookRepository: OfflinePassbookRepository,
-            extractedOfferDao: ExtractedOfferDao,
-            pinnedMessageDao: PinnedMessageDao,
-            scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
+            deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
             radioDispatcher: Lazy<ScheduledSmsRadioDispatcher>,
         ): VaultTrashStateMachine =
             VaultTrashStateMachine(
                 dao = dao,
                 providerGateway = providerGateway,
                 attachmentCrypto = attachmentCrypto,
-                passbookCleanupHook =
-                    PassbookCleanupHook { passbookSmsIds ->
-                        offlinePassbookRepository.deleteMessagesByIds(passbookSmsIds)
-                    },
-                reminderCleanupHook =
-                    ReminderCleanupHook { smsRowIds ->
-                        scheduleCoordinator.get().purgeRemindersForSourceMessageIds(smsRowIds)
-                    },
                 ioDispatcher = Dispatchers.IO,
                 scheduledMessageCleanupHook =
                     ScheduledMessageCleanupHook { threadIds, normalizedAddresses ->
@@ -211,14 +227,7 @@ abstract class TelephonyModule {
                             normalizedAddresses = normalizedAddresses,
                         )
                     },
-                offerCleanupHook =
-                    OfferCleanupHook { sourceSmsIds ->
-                        extractedOfferDao.deleteBySourceSmsIdsChunked(sourceSmsIds)
-                    },
-                pinnedMessageCleanupHook =
-                    PinnedMessageCleanupHook { messageIds ->
-                        pinnedMessageDao.unpinByMessageIds(messageIds)
-                    },
+                deletionCleanupCoordinator = deletionCleanupCoordinator,
             )
 
         @Provides
@@ -232,6 +241,7 @@ abstract class TelephonyModule {
             stateMachine: VaultTrashStateMachine,
             activeSimProvider: ActiveSimProvider,
             contactsResolver: ContactsResolver,
+            deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
         ): TelephonySyncReconciler =
             TelephonySyncReconciler(
                 dao = dao,
@@ -246,6 +256,7 @@ abstract class TelephonyModule {
                 },
                 runInTransaction = { block -> database.withTransaction { block() } },
                 collectionWatermarkStore = SharedPreferencesReconcilerWatermarkStore(context),
+                deletionCleanupCoordinator = deletionCleanupCoordinator,
             )
 
         @Provides
