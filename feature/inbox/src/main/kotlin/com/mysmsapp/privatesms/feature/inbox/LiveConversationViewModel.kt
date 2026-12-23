@@ -327,6 +327,18 @@ class LiveConversationViewModel(
         val wasCapped: Boolean,
     )
 
+    private sealed interface PendingJumpTarget {
+        data class PinnedMessage(
+            val targetId: String,
+        ) : PendingJumpTarget
+
+        data class Date(
+            val epochDay: Long,
+            val zoneId: ZoneId,
+            val startOfDayEpochMillis: Long,
+        ) : PendingJumpTarget
+    }
+
     private var nextThreadSearchScanCursor: ThreadMessageCursor? = null
     private var nextIndexedThreadSearchScanCursor: IndexedThreadSearchCursor? = null
     private val threadSearchMatchTimestampsById = HashMap<String, Long>()
@@ -370,6 +382,7 @@ class LiveConversationViewModel(
     private var loadedThreadRecords: List<ThreadSmsRecord> = emptyList()
     private var hasMoreOlderMessages: Boolean = false
     private var isLoadingOlderMessages: Boolean = false
+    private var pendingJumpTarget: PendingJumpTarget? = null
     private var lastThreadSignature: ThreadChangeSignature? = null
     private val evaluationMutex = Mutex()
     private val bindGeneration = AtomicLong(0L)
@@ -805,6 +818,7 @@ class LiveConversationViewModel(
         resolvedGroupContactCache.clear()
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
+        pendingJumpTarget = null
         nextThreadSearchScanCursor = null
         nextIndexedThreadSearchScanCursor = null
         threadSearchMatchTimestampsById.clear()
@@ -1334,6 +1348,7 @@ class LiveConversationViewModel(
                             isLoadingOlderMessages = false,
                         )
                     }
+                    retryPendingJumpAfterLoadOlder(hasMoreOlder = false)
                     return@launch
                 }
 
@@ -1347,7 +1362,26 @@ class LiveConversationViewModel(
                     isLoadingOlder = false,
                     expectedGeneration = expectedGeneration,
                 )
+                retryPendingJumpAfterLoadOlder(hasMoreOlder = hasMoreOlderMessages)
             }
+    }
+
+    private fun retryPendingJumpAfterLoadOlder(hasMoreOlder: Boolean) {
+        when (val target = pendingJumpTarget ?: return) {
+            is PendingJumpTarget.PinnedMessage ->
+                applyPinnedJumpLoadResult(
+                    targetId = target.targetId,
+                    updatedRecords = loadedThreadRecords,
+                    wasCapped = hasMoreOlder,
+                )
+            is PendingJumpTarget.Date ->
+                applyDateJumpResult(
+                    epochDay = target.epochDay,
+                    zoneId = target.zoneId,
+                    startOfDayEpochMillis = target.startOfDayEpochMillis,
+                    wasCapped = hasMoreOlder,
+                )
+        }
     }
 
     private data class MmsTransferBatchUpdate(
@@ -3879,6 +3913,9 @@ class LiveConversationViewModel(
     }
 
     fun unpinMessage() {
+        if (pendingJumpTarget is PendingJumpTarget.PinnedMessage) {
+            pendingJumpTarget = null
+        }
         val feedback = resolveText(R.string.inbox_feedback_message_unpinned, "Message unpinned")
         _uiState.update { current ->
             current.copy(
@@ -3904,10 +3941,12 @@ class LiveConversationViewModel(
         val pinned = _uiState.value.pinnedMessage ?: return
         val targetId = pinned.messageId
         if (hasLoadedRecordWithId(loadedThreadRecords, targetId)) {
+            pendingJumpTarget = null
             highlightJumpTarget(targetId)
             return
         }
         if (!hasMoreOlderMessages) {
+            pendingJumpTarget = null
             clearMissingPinnedMessage(targetId)
             return
         }
@@ -3924,6 +3963,7 @@ class LiveConversationViewModel(
         val expectedGeneration = bindGeneration.get()
         val targetThreadId = boundThreadId
         val targetSender = boundSenderAddress.orEmpty()
+        pendingJumpTarget = null
         searchJumpJob?.cancel()
         _uiState.update {
             it.copy(
@@ -3967,9 +4007,16 @@ class LiveConversationViewModel(
     ) {
         val targetNowLoaded = hasLoadedRecordWithId(updatedRecords, targetId)
         when {
-            targetNowLoaded -> highlightJumpTarget(targetId)
-            !wasCapped -> clearMissingPinnedMessage(targetId)
+            targetNowLoaded -> {
+                pendingJumpTarget = null
+                highlightJumpTarget(targetId)
+            }
+            !wasCapped -> {
+                pendingJumpTarget = null
+                clearMissingPinnedMessage(targetId)
+            }
             else -> {
+                pendingJumpTarget = PendingJumpTarget.PinnedMessage(targetId = targetId)
                 val cappedText =
                     resolveText(
                         R.string.inbox_pinned_jump_capped,
@@ -4096,6 +4143,7 @@ class LiveConversationViewModel(
         val expectedGeneration = bindGeneration.get()
         val targetThreadId = boundThreadId
         val targetSender = boundSenderAddress.orEmpty()
+        pendingJumpTarget = null
         searchJumpJob?.cancel()
         _uiState.update {
             it.copy(
@@ -4138,6 +4186,7 @@ class LiveConversationViewModel(
     }
 
     fun dismissDateJumpStatus() {
+        pendingJumpTarget = null
         _uiState.update { it.copy(dateJumpStatusMessage = null, isDateJumpLoadCapped = false) }
     }
 
@@ -4147,55 +4196,54 @@ class LiveConversationViewModel(
         startOfDayEpochMillis: Long,
         wasCapped: Boolean,
     ) {
-        val currentMessages = _uiState.value.messages
-        val matchedId = resolveMessageIdForDateJump(currentMessages, epochDay, zoneId)
+        val matchedId = resolveMessageIdForDateJump(_uiState.value.messages, epochDay, zoneId)
         val oldestLoadedTs = loadedThreadRecords.firstOrNull()?.timestampEpochMs
         val cappedBeforeDay =
             wasCapped && (oldestLoadedTs == null || oldestLoadedTs >= startOfDayEpochMillis)
         when {
-            cappedBeforeDay -> {
-                val cappedText =
-                    resolveText(
-                        R.string.inbox_date_jump_capped,
-                        "Selected date is older than loaded history. Load older messages to jump further back.",
-                    )
-                _uiState.update { current ->
-                    current.copy(
-                        highlightedMessageId = matchedId ?: current.highlightedMessageId,
-                        highlightJumpNonce =
-                            if (matchedId != null) {
-                                current.highlightJumpNonce + 1
-                            } else {
-                                current.highlightJumpNonce
-                            },
-                        dateJumpStatusMessage = cappedText,
-                        isDateJumpLoadCapped = true,
-                    )
-                }
-            }
+            cappedBeforeDay ->
+                applyCappedDateJumpState(
+                    target = PendingJumpTarget.Date(epochDay, zoneId, startOfDayEpochMillis),
+                    matchedId = matchedId,
+                )
             matchedId != null -> {
-                _uiState.update { current ->
-                    current.copy(
-                        highlightedMessageId = matchedId,
-                        highlightJumpNonce = current.highlightJumpNonce + 1,
-                        dateJumpStatusMessage = null,
-                        isDateJumpLoadCapped = false,
-                    )
-                }
+                pendingJumpTarget = null
+                highlightJumpTarget(matchedId)
             }
             else -> {
+                pendingJumpTarget = null
                 val emptyText =
                     resolveText(
                         R.string.inbox_date_jump_no_messages,
                         "No messages found on or after the selected date.",
                     )
-                _uiState.update { current ->
-                    current.copy(
-                        dateJumpStatusMessage = emptyText,
-                        isDateJumpLoadCapped = false,
-                    )
-                }
+                _uiState.update { it.copy(dateJumpStatusMessage = emptyText, isDateJumpLoadCapped = false) }
             }
+        }
+    }
+
+    private fun applyCappedDateJumpState(
+        target: PendingJumpTarget.Date,
+        matchedId: String?,
+    ) {
+        pendingJumpTarget = target
+        val cappedText =
+            resolveText(
+                R.string.inbox_date_jump_capped,
+                "Selected date is older than loaded history. Load older messages to jump further back.",
+            )
+        _uiState.update { current ->
+            current.copy(
+                highlightedMessageId = matchedId ?: current.highlightedMessageId,
+                highlightJumpNonce =
+                    if (matchedId != null) {
+                        current.highlightJumpNonce + 1
+                    } else {
+                        current.highlightJumpNonce
+                    },
+                dateJumpStatusMessage = cappedText,
+                isDateJumpLoadCapped = true,
+            )
         }
     }
 
@@ -6976,6 +7024,10 @@ class LiveConversationViewModel(
             }
         if (spamMessages.isEmpty()) return
         val spamIds = spamMessages.mapTo(HashSet(spamMessages.size)) { it.sms.messageId }
+        val deletedPinnedId =
+            snapshot.pinnedMessage
+                ?.messageId
+                ?.takeIf { it in spamIds }
         val count = spamMessages.size
         val summary =
             resolveQuantityText(
@@ -6985,10 +7037,14 @@ class LiveConversationViewModel(
                 count,
             )
         val clearedFeedback = resolveText(R.string.inbox_feedback_spam_cleared, "Spam cleared")
+        if (deletedPinnedId != null && (pendingJumpTarget as? PendingJumpTarget.PinnedMessage)?.targetId == deletedPinnedId) {
+            pendingJumpTarget = null
+        }
         _uiState.update { current ->
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in spamIds },
                 selectedMessageIds = current.selectedMessageIds - spamIds,
+                pinnedMessage = if (deletedPinnedId != null) null else current.pinnedMessage,
                 pendingUndoAction =
                     ConversationUndoAction.BatchDelete(
                         deletedMessages = spamMessages,
@@ -6996,6 +7052,9 @@ class LiveConversationViewModel(
                     ),
                 actionFeedbackMessage = clearedFeedback,
             )
+        }
+        if (deletedPinnedId != null) {
+            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = deletedPinnedId)
         }
         onPersistDelete?.invoke(spamMessages)
     }
