@@ -146,7 +146,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
-import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
@@ -274,7 +273,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -2330,36 +2328,10 @@ class MainActivity : FragmentActivity() {
                                             ?.takeIf { it.isNotBlank() }
                                     val conversationViewModel: LiveConversationViewModel = hiltViewModel()
                                     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
-                                    var hasLocalChatFontPinch by remember { mutableStateOf(false) }
-                                    var lastSeenSettingsFontSizeUpdatedAt by remember { mutableStateOf<Long?>(null) }
-                                    val fontMetadataPair by
-                                        produceState<Pair<AppMetadataEntity?, AppMetadataEntity?>>(
-                                            initialValue = null to null,
-                                        ) {
-                                            val dao = withContext(Dispatchers.IO) { privateSmsDatabase.get().appMetadataDao() }
-                                            combine(
-                                                dao.observeByKey(SettingsExperiencePreferencesStore.KEY_CHAT_FONT_SIZE),
-                                                dao.observeByKey(METADATA_KEY_CHAT_FONT_SCALE),
-                                            ) { fontSizeMeta, fontScaleMeta ->
-                                                fontSizeMeta to fontScaleMeta
-                                            }.collect { pair ->
-                                                val updatedAt = pair.first?.updatedAtEpochMillis
-                                                if (updatedAt != null &&
-                                                    lastSeenSettingsFontSizeUpdatedAt != null &&
-                                                    updatedAt != lastSeenSettingsFontSizeUpdatedAt
-                                                ) {
-                                                    hasLocalChatFontPinch = false
-                                                }
-                                                lastSeenSettingsFontSizeUpdatedAt = updatedAt
-                                                value = pair
-                                            }
-                                        }
-                                    val effectiveChatFontScale =
-                                        resolveEffectiveChatFontScale(
-                                            fontSizeMeta = fontMetadataPair.first,
-                                            fontScaleMeta = fontMetadataPair.second,
+                                    val effectiveChatFontScaleState =
+                                        rememberEffectiveChatFontScaleState(
+                                            privateSmsDatabase = privateSmsDatabase,
                                             liveFontScale = conversationState.chatFontScale,
-                                            hasLocalPinch = hasLocalChatFontPinch,
                                         )
 
                                     ConsumeComposeExitConfirmationEffect(
@@ -2494,9 +2466,9 @@ class MainActivity : FragmentActivity() {
                                         highlightedMessageId = highlightSmsId,
                                         hostIsSmsRoleHeld = isRoleHeld,
                                         onRoleStateRefreshed = { currentlyHeld -> isRoleHeld = currentlyHeld },
-                                        chatFontScale = effectiveChatFontScale,
+                                        chatFontScale = effectiveChatFontScaleState.fontScale,
                                         onChatFontScaleChanged = { scale ->
-                                            hasLocalChatFontPinch = true
+                                            effectiveChatFontScaleState.markLocalPinch()
                                             conversationViewModel.onChatFontScaleChanged(scale)
                                         },
                                         conversationViewModel = conversationViewModel,

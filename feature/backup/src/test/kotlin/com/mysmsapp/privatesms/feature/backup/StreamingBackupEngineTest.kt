@@ -23,6 +23,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
@@ -838,6 +839,186 @@ class StreamingBackupEngineTest {
                     }.close()
             }
         }
+    }
+
+    @Test
+    fun `createAndVerifyBackupSuspend enforces transport policy and zeroizes passphrase`() {
+        val offlineEngine = StreamingBackupEngine(allowCloudBackup = false)
+        val driveStore = TestCloudBackupStore()
+        val passphrase = "suspend-transport-policy-passphrase".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+        val writeCalled = AtomicBoolean(false)
+
+        assertThrows(CloudBackupDisabledException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                offlineEngine.createAndVerifyBackupSuspend(
+                    destinationStore = driveStore,
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = testArgon2Config,
+                ) { out ->
+                    writeCalled.set(true)
+                    out.write("blocked".encodeToByteArray())
+                }
+            }
+        }
+
+        assertFalse(writeCalled.get(), "writePlaintext must not run when transport policy rejects destination")
+        assertTrue(passphrase.all { it == '\u0000' }, "Passphrase must be zeroized when transport policy throws")
+    }
+
+    @Test
+    fun `createAndVerifyBackupSuspend skips sealing on writePlaintext failure and zeroizes passphrase`(
+        @TempDir tempDir: File,
+    ) {
+        val engine = StreamingBackupEngine(allowCloudBackup = false)
+        val backupFile = File(tempDir, "unsealed-suspend.psmsbak")
+        val inputOpens = AtomicInteger(0)
+        val store =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream(): OutputStream = FileOutputStream(backupFile, false)
+
+                override fun openInputStream(): InputStream {
+                    inputOpens.incrementAndGet()
+                    return FileInputStream(backupFile)
+                }
+            }
+        val rawPassphrase = "suspend-unsealed-failure-passphrase"
+        val passphrase = rawPassphrase.toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+
+        val thrown =
+            assertThrows(IOException::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    engine.createAndVerifyBackupSuspend(
+                        destinationStore = store,
+                        passphrase = passphrase,
+                        recoveryKey = recoveryKey,
+                        argon2Config = testArgon2Config,
+                    ) { out ->
+                        out.write("partial-plaintext-before-error".encodeToByteArray())
+                        kotlinx.coroutines.yield()
+                        throw IOException("Simulated source read failure mid-stream")
+                    }
+                }
+            }
+
+        assertEquals("Simulated source read failure mid-stream", thrown.message)
+        assertTrue(passphrase.all { it == '\u0000' }, "Passphrase must be zeroized on writePlaintext failure")
+        assertEquals(0, inputOpens.get(), "Post-backup verification must not run after writePlaintext fails")
+        assertTrue(backupFile.length() > 0L, "Partial unsealed bytes should exist before verification rejection")
+
+        // Unsealed archive lacks Tink's final AEAD EOF tag and must fail decryption/verification.
+        assertThrows(Exception::class.java) {
+            FileInputStream(backupFile).use { cipherStream ->
+                engine.verifyArchiveStream(
+                    encryptedInputStream = cipherStream,
+                    credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `createAndVerifyBackupSuspend verifies SHA-256, tracks progress, and zeroizes passphrase`(
+        @TempDir tempDir: File,
+    ) {
+        val engine = StreamingBackupEngine(allowCloudBackup = false)
+        val backupFile = File(tempDir, "verified-suspend.psmsbak")
+        val rawPassphrase = "suspend-sha256-verify-passphrase"
+        val passphrase = rawPassphrase.toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+        val chunk1 = "first-suspending-chunk-".encodeToByteArray()
+        val chunk2 = "second-suspending-chunk".encodeToByteArray()
+        val fullPayload = chunk1 + chunk2
+        val expectedSha256Hex =
+            with(StreamingBackupEngine) {
+                MessageDigest.getInstance("SHA-256").digest(fullPayload).toHexLower()
+            }
+        val progressCallbacks = mutableListOf<Long>()
+        val inputOpens = AtomicInteger(0)
+        val store =
+            object : BackupArtifactStore {
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream(): OutputStream = FileOutputStream(backupFile, false)
+
+                override fun openInputStream(): InputStream {
+                    inputOpens.incrementAndGet()
+                    return FileInputStream(backupFile)
+                }
+            }
+
+        val summary =
+            kotlinx.coroutines.runBlocking {
+                engine.createAndVerifyBackupSuspend(
+                    destinationStore = store,
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = testArgon2Config,
+                    onPlaintextBytesEncrypted = { progressCallbacks.add(it) },
+                ) { out ->
+                    out.write(chunk1)
+                    kotlinx.coroutines.yield()
+                    out.write(chunk2)
+                }
+            }
+
+        assertTrue(passphrase.all { it == '\u0000' }, "Passphrase must be zeroized after successful suspend backup")
+        assertEquals(fullPayload.size.toLong(), summary.plaintextByteCount)
+        assertEquals(expectedSha256Hex, summary.plaintextSha256Hex)
+        assertEquals(1, inputOpens.get(), "Post-backup SHA-256 verification must read back archive once")
+        assertEquals(listOf(chunk1.size.toLong(), fullPayload.size.toLong()), progressCallbacks)
+
+        val restored =
+            engine.restoreBackup(
+                sourceStore = store,
+                credential = BackupUnlockCredential.Passphrase(rawPassphrase.toCharArray()),
+                stagingDirectory = File(tempDir, "staging"),
+                expectedPlaintextSha256Hex = expectedSha256Hex,
+            ) { stream, _ -> stream.readBytes() }
+        assertArrayEquals(fullPayload, restored)
+    }
+
+    @Test
+    fun `createAndVerifyBackupSuspend rejects tampered read-back during verification and zeroizes passphrase`() {
+        val engine = StreamingBackupEngine(allowCloudBackup = false)
+        val passphrase = "suspend-tamper-verify-passphrase".toCharArray()
+        val recoveryKey = RecoveryKey.generate()
+        val payload = "payload-for-tampered-readback".encodeToByteArray()
+        val tamperedStore =
+            object : BackupArtifactStore {
+                private val buffer = ByteArrayOutputStream()
+
+                override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                override fun openOutputStream(): OutputStream {
+                    buffer.reset()
+                    return buffer
+                }
+
+                override fun openInputStream(): InputStream {
+                    val corrupted = buffer.toByteArray()
+                    corrupted[corrupted.lastIndex] = (corrupted[corrupted.lastIndex].toInt() xor 0xFF).toByte()
+                    return ByteArrayInputStream(corrupted)
+                }
+            }
+
+        assertThrows(Exception::class.java) {
+            kotlinx.coroutines.runBlocking {
+                engine.createAndVerifyBackupSuspend(
+                    destinationStore = tamperedStore,
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = testArgon2Config,
+                ) { out ->
+                    out.write(payload)
+                }
+            }
+        }
+        assertTrue(passphrase.all { it == '\u0000' }, "Passphrase must be zeroized on verification failure")
     }
 
     private class TestLocalFileBackupStore(

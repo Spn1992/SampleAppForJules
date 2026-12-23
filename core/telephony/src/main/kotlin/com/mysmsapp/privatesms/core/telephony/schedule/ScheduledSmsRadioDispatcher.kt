@@ -1004,11 +1004,10 @@ class ScheduledSmsRadioDispatcher(
         }
         val effectiveSubId = subIdResolution.subscriptionId
         if (shouldConvertScheduledSmsToMms(current = current, effectiveSubId = effectiveSubId)) {
-            return dispatchDueMmsLocked(
+            return dispatchConvertedSmsAsMmsLocked(
                 dao = dao,
                 canonicalUuid = canonicalUuid,
-                current = current,
-                queuedParts = queuedParts,
+                effectiveSubId = effectiveSubId,
                 nowEpochMillis = nowEpochMillis,
             )
         }
@@ -1510,10 +1509,8 @@ class ScheduledSmsRadioDispatcher(
                     } else {
                         failureReason?.trim()?.takeIf { it.isNotEmpty() } ?: FAILURE_REASON_MMS_SEND
                     }
-                val partIndex = current.orderedParts.firstOrNull()?.partIndex ?: 0
-                dao.updatePartRadioOutcome(
+                dao.updateAllPartsRadioOutcome(
                     scheduleUuid = canonicalUuid,
-                    partIndex = partIndex,
                     state = partState.name,
                     completedAtEpochMillis = nowEpochMillis,
                     radioResultCode = if (succeeded) Activity.RESULT_OK else SmsManager.RESULT_ERROR_GENERIC_FAILURE,
@@ -1549,6 +1546,35 @@ class ScheduledSmsRadioDispatcher(
                 targetState
             }
         }
+
+    private suspend fun dispatchConvertedSmsAsMmsLocked(
+        dao: ScheduledMessageLedgerDao,
+        canonicalUuid: String,
+        effectiveSubId: Int?,
+        nowEpochMillis: Long,
+    ): Boolean {
+        val promoted =
+            dao.promoteScheduledSmsToMmsBeforeSend(
+                scheduleUuid = canonicalUuid,
+                requestCode = PendingIntentRequestCodes.forSmsSegment(canonicalUuid, 0),
+                dispatchedAtEpochMillis = nowEpochMillis,
+            ) ?: return false
+        val remainingCount =
+            directBootIndexStore.removeEntry(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+        coordinatorProvider.get().updateArmedDirectBootCount(remainingCount)
+        return submitClaimedMmsLocked(
+            dao = dao,
+            canonicalUuid = canonicalUuid,
+            current = promoted,
+            claimedParts = promoted.orderedParts,
+            effectiveSubId = effectiveSubId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
 
     @Suppress("LongMethod")
     private suspend fun dispatchDueMmsLocked(
@@ -1935,18 +1961,11 @@ class ScheduledSmsRadioDispatcher(
                     )
                 }.getOrNull() ?: return
             }
-        val nextPart =
-            ScheduledMessagePartEntity(
-                scheduleUuid = nextUuid,
-                partIndex = 0,
-                totalParts = 1,
-                charStartOffset = 0,
-                charEndOffset = completedMessage.bodyText.length,
-                state = ScheduledMessagePartState.QUEUED.name,
-                requestCode = PendingIntentRequestCodes.forSmsSegment(nextUuid, 0),
-                attemptCount = 0,
-                createdAtEpochMillis = nowEpochMillis,
-                updatedAtEpochMillis = nowEpochMillis,
+        val nextParts =
+            buildRecurringOccurrenceParts(
+                nextUuid = nextUuid,
+                completedMessage = completedMessage,
+                nowEpochMillis = nowEpochMillis,
             )
         val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
         val nextMessage =
@@ -1964,9 +1983,38 @@ class ScheduledSmsRadioDispatcher(
                 mmsTransferId = null,
                 providerMmsId = null,
             )
-        dao.insertScheduledMessageWithPartsAndAttachments(nextMessage, listOf(nextPart), nextAttachments)
-        syncDirectBootTrigger(nextUuid, nextEpochMillis, true, nowEpochMillis)
+        dao.insertScheduledMessageWithPartsAndAttachments(nextMessage, nextParts, nextAttachments)
+        syncDirectBootTrigger(nextUuid, nextEpochMillis, nextParts.isNotEmpty(), nowEpochMillis)
     }
+
+    private fun buildRecurringOccurrenceParts(
+        nextUuid: String,
+        completedMessage: ScheduledMessageEntity,
+        nowEpochMillis: Long,
+    ): List<ScheduledMessagePartEntity> =
+        if (completedMessage.isMms) {
+            listOf(
+                ScheduledMessagePartEntity(
+                    scheduleUuid = nextUuid,
+                    partIndex = 0,
+                    totalParts = 1,
+                    charStartOffset = 0,
+                    charEndOffset = completedMessage.bodyText.length,
+                    state = ScheduledMessagePartState.QUEUED.name,
+                    requestCode = PendingIntentRequestCodes.forSmsSegment(nextUuid, 0),
+                    attemptCount = 0,
+                    createdAtEpochMillis = nowEpochMillis,
+                    updatedAtEpochMillis = nowEpochMillis,
+                ),
+            )
+        } else {
+            buildScheduledParts(
+                canonicalUuid = nextUuid,
+                bodyText = completedMessage.bodyText,
+                existingSentPartsByIndex = emptyMap(),
+                nowEpochMillis = nowEpochMillis,
+            )
+        }
 
     private suspend fun recomputeAggregateMessageStateLocked(
         canonicalUuid: String,

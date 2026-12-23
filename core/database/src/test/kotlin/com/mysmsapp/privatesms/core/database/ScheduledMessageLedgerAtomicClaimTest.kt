@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -194,6 +196,118 @@ class ScheduledMessageLedgerAtomicClaimTest {
             val after = dao.getWithParts(uuid)!!
             assertEquals(0, after.message.attemptCount)
             assertEquals(ScheduledMessagePartState.SENT.name, after.orderedParts.single().state)
+        }
+
+    @Test
+    fun promoteScheduledSmsToMmsBeforeSend_atomicallyPromotesMultiPartSmsAndRejectsSecondClaim() =
+        runTest {
+            val uuid = "55555555-5555-4555-8555-555555555555"
+            seedScheduledMessage(
+                scheduleUuid = uuid,
+                messageState = ScheduledMessageState.SCHEDULED,
+                partStates =
+                    listOf(
+                        ScheduledMessagePartState.QUEUED,
+                        ScheduledMessagePartState.QUEUED,
+                        ScheduledMessagePartState.QUEUED,
+                    ),
+            )
+
+            val promoted =
+                dao.promoteScheduledSmsToMmsBeforeSend(
+                    scheduleUuid = uuid,
+                    requestCode = 4242,
+                    dispatchedAtEpochMillis = 6_000L,
+                )
+            assertNotNull("First atomic promotion must succeed", promoted)
+            val secondPromotion =
+                dao.promoteScheduledSmsToMmsBeforeSend(
+                    scheduleUuid = uuid,
+                    requestCode = 4242,
+                    dispatchedAtEpochMillis = 6_500L,
+                )
+            assertNull("Second promotion on already-SENDING message must be rejected", secondPromotion)
+
+            val persisted = dao.getWithParts(uuid)!!
+            assertTrue(persisted.message.isMms)
+            assertEquals(ScheduledMessageState.SENDING.name, persisted.message.state)
+            assertEquals(1, persisted.message.attemptCount)
+            assertEquals(6_000L, persisted.message.updatedAtEpochMillis)
+            assertEquals(1, persisted.orderedParts.size)
+            val part = persisted.orderedParts.single()
+            assertEquals(0, part.partIndex)
+            assertEquals(1, part.totalParts)
+            assertEquals(0, part.charStartOffset)
+            assertEquals(persisted.message.bodyText.length, part.charEndOffset)
+            assertEquals(ScheduledMessagePartState.DISPATCHED_TO_RADIO.name, part.state)
+            assertEquals(4242, part.requestCode)
+            assertEquals(1, part.attemptCount)
+            assertEquals(6_000L, part.dispatchedAtEpochMillis)
+        }
+
+    @Test
+    fun promoteScheduledSmsToMmsBeforeSend_rejectsWhenAnyPartIsNotQueued() =
+        runTest {
+            val uuid = "66666666-6666-4666-8666-666666666666"
+            seedScheduledMessage(
+                scheduleUuid = uuid,
+                messageState = ScheduledMessageState.SCHEDULED,
+                partStates = listOf(ScheduledMessagePartState.QUEUED, ScheduledMessagePartState.SENT),
+            )
+
+            val promoted =
+                dao.promoteScheduledSmsToMmsBeforeSend(
+                    scheduleUuid = uuid,
+                    requestCode = 4343,
+                    dispatchedAtEpochMillis = 7_000L,
+                )
+            assertNull(promoted)
+
+            val persisted = dao.getWithParts(uuid)!!
+            assertFalse(persisted.message.isMms)
+            assertEquals(ScheduledMessageState.SCHEDULED.name, persisted.message.state)
+            assertEquals(2, persisted.orderedParts.size)
+        }
+
+    @Test
+    fun updateAllPartsRadioOutcome_updatesEveryPartOfTargetScheduleOnly() =
+        runTest {
+            val targetUuid = "77777777-7777-4777-8777-777777777777"
+            val otherUuid = "88888888-8888-4888-8888-888888888888"
+            seedScheduledMessage(
+                scheduleUuid = targetUuid,
+                messageState = ScheduledMessageState.SENDING,
+                partStates =
+                    listOf(
+                        ScheduledMessagePartState.DISPATCHED_TO_RADIO,
+                        ScheduledMessagePartState.DISPATCHED_TO_RADIO,
+                        ScheduledMessagePartState.DISPATCHED_TO_RADIO,
+                    ),
+            )
+            seedScheduledMessage(
+                scheduleUuid = otherUuid,
+                messageState = ScheduledMessageState.SENDING,
+                partStates = listOf(ScheduledMessagePartState.DISPATCHED_TO_RADIO),
+            )
+
+            val updatedCount =
+                dao.updateAllPartsRadioOutcome(
+                    scheduleUuid = targetUuid,
+                    state = ScheduledMessagePartState.FAILED.name,
+                    completedAtEpochMillis = 8_000L,
+                    radioResultCode = 1,
+                    failureReason = "Carrier failure",
+                )
+            assertEquals(3, updatedCount)
+
+            val targetAfter = dao.getWithParts(targetUuid)!!
+            assertTrue(targetAfter.orderedParts.all { it.state == ScheduledMessagePartState.FAILED.name })
+            assertTrue(targetAfter.orderedParts.all { it.failureReason == "Carrier failure" })
+            val otherAfter = dao.getWithParts(otherUuid)!!
+            assertEquals(
+                ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
+                otherAfter.orderedParts.single().state,
+            )
         }
 
     private suspend fun seedScheduledMessage(
