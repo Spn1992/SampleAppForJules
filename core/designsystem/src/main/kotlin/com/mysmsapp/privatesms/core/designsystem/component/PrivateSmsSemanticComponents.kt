@@ -17,9 +17,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ChipColors
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -287,6 +290,48 @@ fun PrivateSmsFilterChip(
         modifier = chipModifier,
         enabled = enabled,
         leadingIcon = resolvedLeadingIcon,
+        trailingIcon = trailingIcon,
+        shape = shape,
+        colors = colors,
+        border = border,
+    )
+}
+
+/**
+ * Shared accessible Material 3 [AssistChip] for immediate one-tap actions that do not toggle
+ * selection state (WCAG 2.2 SC 4.1.2 / SC 1.4.11):
+ * - Exposes [Role.Button] semantics without `ToggleableState` or `Selected`.
+ * - Enforces `minimumInteractiveComponentSize()` and `heightIn(min = 48.dp)`.
+ * - Maintains >= 3.0:1 border contrast across Light, Dark, AMOLED, and Dynamic Color themes
+ *   via `LocalPrivateSmsExtendedColors.current.controlBorder`.
+ */
+@Composable
+@Suppress("LongParameterList")
+fun PrivateSmsActionChip(
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    shape: Shape = AssistChipDefaults.shape,
+    colors: ChipColors = AssistChipDefaults.assistChipColors(),
+    border: BorderStroke? =
+        AssistChipDefaults.assistChipBorder(
+            enabled = enabled,
+            borderColor = LocalPrivateSmsExtendedColors.current.controlBorder,
+            borderWidth = 1.dp,
+        ),
+) {
+    AssistChip(
+        onClick = onClick,
+        label = label,
+        modifier =
+            modifier
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 48.dp),
+        enabled = enabled,
+        leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         shape = shape,
         colors = colors,

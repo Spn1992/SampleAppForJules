@@ -272,7 +272,10 @@ private fun RecurrenceEndDateButton(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .testTag(testTag)
-                .semantics { contentDescription = "$cd, $formattedDate" },
+                .accessibleLabelWithContext(
+                    visibleLabel = label,
+                    supplementalContext = cd,
+                ),
         shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
     ) {

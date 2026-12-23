@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -107,7 +108,21 @@ class PassbookBulkSelectionComposeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.CATEGORY_SHEET).assertIsDisplayed()
 
+        // Bulk category chips must expose Role.Button with no ToggleableState (WCAG 2.2 SC 4.1.2)
         val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+        listOf(
+            PassbookBulkSelectionTestTags.CATEGORY_AUTO_OPTION,
+            PassbookBulkSelectionTestTags.categoryOptionTag(travelKey),
+        ).forEach { chipTag ->
+            composeRule
+                .onNodeWithTag(chipTag)
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+        }
+
         composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.categoryOptionTag(travelKey))
             .performScrollTo()
@@ -222,6 +237,44 @@ class PassbookBulkSelectionComposeTest {
                 .fetchSemanticsNode()
         val snackbarText = snackbarNode.config[SemanticsProperties.Text].joinToString(" ") { it.text }
         assertFalse("Expected no rupee symbol in bulk snackbar, got: $snackbarText", snackbarText.contains("₹"))
+    }
+
+    @Test
+    fun bulkSelectionHeaderAndSheets_exposeAccessibleLabelInNameAndChipRoleSemantics() {
+        val viewModel = createSeededViewModel()
+        val firstTxn = viewModel.uiState.value.visibleActivityTransactions[0]
+        viewModel.setTransactionAnnotation(
+            transactionId = firstTxn.id,
+            note = "",
+            tags = listOf("existing"),
+            excludedFromSpend = false,
+            personalSharePaise = null,
+        )
+        mountPassbookScreen(viewModel)
+
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("Select")
+            .assertContentDescriptionEquals("Select, enter multi-select mode")
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON)
+            .assertTextContains("Done")
+            .assertContentDescriptionEquals("Done, exit multi-select mode")
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_ALL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.ADD_TAG_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // Quick-pick tag chips toggle selection state, so they retain FilterChip Checkbox/Selected semantics
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.quickTagChipTag("existing"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
     }
 
     private fun createSeededViewModel(): PassbookViewModel =

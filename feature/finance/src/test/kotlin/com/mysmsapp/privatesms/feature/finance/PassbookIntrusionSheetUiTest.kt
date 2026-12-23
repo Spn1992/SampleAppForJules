@@ -8,7 +8,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -54,6 +59,8 @@ class PassbookIntrusionSheetUiTest {
             .onNodeWithTag(FinanceIntrusionTestTags.LOG_TRIGGER_BUTTON)
             .assertIsDisplayed()
             .assertTextContains("Log (3)")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals("Log (3), open local PIN intrusion log, 3 failed attempts recorded")
         composeRule.onNodeWithTag(PassbookTabTestTags.TAB_BAR).assertIsDisplayed()
         maybeCaptureCompositeScreenshot("/tmp/passbook_intrusion_alert_and_trigger.png")
 

@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
@@ -106,6 +108,25 @@ fun Modifier.accessibleLabelWithContext(
         )
     return semantics(mergeDescendants = mergeDescendants) {
         contentDescription = resolvedDescription
+    }
+}
+
+/**
+ * Exposes localized disclosure state (`Expanded` / `Collapsed`) via `stateDescription`
+ * to satisfy WCAG 2.2 SC 4.1.2 (Technique G135) on expandable/collapsible controls.
+ */
+@Composable
+fun Modifier.disclosureState(expanded: Boolean): Modifier {
+    val description =
+        stringResource(
+            if (expanded) {
+                R.string.unlock_state_expanded
+            } else {
+                R.string.unlock_state_collapsed
+            },
+        )
+    return semantics {
+        stateDescription = description
     }
 }
 
