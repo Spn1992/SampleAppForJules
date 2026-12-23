@@ -11,11 +11,15 @@ import android.os.Build
 import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -199,6 +203,213 @@ class MmsBatchQueryHelperTest {
             assertTrue(fallbackThreads.any { it.snippet.contains("Caption 250") })
         }
 
+    @Test
+    fun `selectPreferredMmsAddress prefers sender when preferRecipient is false`() {
+        assertEquals(
+            "+15550001",
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = "+15550001",
+                recipientAddress = "+15550002",
+                fallbackAddress = "+15550003",
+                preferRecipient = false,
+            ),
+        )
+        assertEquals(
+            "+15550002",
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = null,
+                recipientAddress = "+15550002",
+                fallbackAddress = "+15550003",
+                preferRecipient = false,
+            ),
+        )
+        assertEquals(
+            "+15550003",
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = null,
+                recipientAddress = null,
+                fallbackAddress = "+15550003",
+                preferRecipient = false,
+            ),
+        )
+        assertEquals(
+            "",
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = null,
+                recipientAddress = null,
+                fallbackAddress = null,
+                preferRecipient = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `selectPreferredMmsAddress prefers recipient when preferRecipient is true`() {
+        assertEquals(
+            "+15550002",
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = "+15550001",
+                recipientAddress = "+15550002",
+                fallbackAddress = "+15550003",
+                preferRecipient = true,
+            ),
+        )
+        assertEquals(
+            "+15550001",
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = "+15550001",
+                recipientAddress = null,
+                fallbackAddress = "+15550003",
+                preferRecipient = true,
+            ),
+        )
+        assertEquals(
+            "+15550003",
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = null,
+                recipientAddress = null,
+                fallbackAddress = "+15550003",
+                preferRecipient = true,
+            ),
+        )
+        assertEquals(
+            "",
+            MmsBatchQueryHelper.selectPreferredMmsAddress(
+                fromAddress = null,
+                recipientAddress = null,
+                fallbackAddress = null,
+                preferRecipient = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `queryAddressesForMessage filters insert tokens and blanks and classifies rows`() {
+        mmsProvider.addrRowsById[42L] =
+            listOf(
+                MMS_ADDR_TYPE_FROM to "   ",
+                MMS_ADDR_TYPE_FROM to "INSERT-ADDRESS-TOKEN",
+                MMS_ADDR_TYPE_FROM to " +15551110001 ",
+                MMS_ADDR_TYPE_FROM to "+15551110002",
+                MMS_ADDR_TYPE_TO to "insert-address-token",
+                MMS_ADDR_TYPE_TO to "+15552220001",
+                MMS_ADDR_TYPE_CC to "+15552220002",
+                MMS_ADDR_TYPE_BCC to "+15552220003",
+                0 to "+15553330001",
+                99 to "+15553330002",
+            )
+
+        val parsed =
+            MmsBatchQueryHelper.queryAddressesForMessage(
+                contentResolver = context.contentResolver,
+                mmsId = 42L,
+            )
+
+        assertEquals("+15551110001", parsed.fromAddress)
+        assertEquals(listOf("+15552220001", "+15552220002", "+15552220003"), parsed.recipientAddresses)
+        assertEquals("+15553330001", parsed.fallbackAddress)
+    }
+
+    @Test
+    fun `queryAddressesForMessage swallows non-fatal exceptions and rethrows CancellationException`() {
+        mmsProvider.perMessageAddrFailure = IllegalStateException("Provider unavailable")
+        val failedParsed =
+            MmsBatchQueryHelper.queryAddressesForMessage(
+                contentResolver = context.contentResolver,
+                mmsId = 7L,
+            )
+        assertNull(failedParsed.fromAddress)
+        assertTrue(failedParsed.recipientAddresses.isEmpty())
+        assertNull(failedParsed.fallbackAddress)
+
+        mmsProvider.perMessageAddrFailure = CancellationException("cancelled")
+        assertThrows(CancellationException::class.java) {
+            MmsBatchQueryHelper.queryAddressesForMessage(
+                contentResolver = context.contentResolver,
+                mmsId = 7L,
+            )
+        }
+    }
+
+    @Test
+    fun `tryQueryAddrBatchChunkMapped maps parsed rows for each chunk id`() {
+        mmsProvider.addrRowsById[10L] =
+            listOf(
+                MMS_ADDR_TYPE_FROM to "INSERT-ADDRESS-TOKEN",
+                MMS_ADDR_TYPE_FROM to "+15550000010",
+                MMS_ADDR_TYPE_TO to "+15550000011",
+                MMS_ADDR_TYPE_CC to "+15550000012",
+                0 to "+15550000019",
+            )
+        mmsProvider.addrRowsById[20L] =
+            listOf(
+                MMS_ADDR_TYPE_BCC to "+15550000021",
+            )
+
+        val resolved = LinkedHashMap<Long, ParsedMmsAddresses>()
+        val succeeded =
+            MmsBatchQueryHelper.tryQueryAddrBatchChunkMapped(
+                contentResolver = context.contentResolver,
+                chunk = listOf(10L, 20L, 30L),
+                resolved = resolved,
+            ) { _, parsed -> parsed }
+
+        assertTrue(succeeded)
+        assertEquals(3, resolved.size)
+        assertEquals(
+            ParsedMmsAddresses(
+                fromAddress = "+15550000010",
+                recipientAddresses = listOf("+15550000011", "+15550000012"),
+                fallbackAddress = "+15550000019",
+            ),
+            resolved[10L],
+        )
+        assertEquals(
+            ParsedMmsAddresses(
+                fromAddress = null,
+                recipientAddresses = listOf("+15550000021"),
+                fallbackAddress = null,
+            ),
+            resolved[20L],
+        )
+        assertEquals(
+            ParsedMmsAddresses(
+                fromAddress = null,
+                recipientAddresses = emptyList(),
+                fallbackAddress = null,
+            ),
+            resolved[30L],
+        )
+    }
+
+    @Test
+    fun `tryQueryAddrBatchChunkMapped returns false for empty or missing-column chunks`() {
+        mmsProvider.addrRowsById[10L] = listOf(MMS_ADDR_TYPE_FROM to "+15550000010")
+
+        mmsProvider.returnEmptyBatchAddr = true
+        val emptyResolved = LinkedHashMap<Long, ParsedMmsAddresses>()
+        val emptySucceeded =
+            MmsBatchQueryHelper.tryQueryAddrBatchChunkMapped(
+                contentResolver = context.contentResolver,
+                chunk = listOf(10L),
+                resolved = emptyResolved,
+            ) { _, parsed -> parsed }
+        assertFalse(emptySucceeded)
+        assertTrue(emptyResolved.isEmpty())
+
+        mmsProvider.returnEmptyBatchAddr = false
+        mmsProvider.omitAddrAddressColumn = true
+        val missingColumnResolved = LinkedHashMap<Long, ParsedMmsAddresses>()
+        val missingColumnSucceeded =
+            MmsBatchQueryHelper.tryQueryAddrBatchChunkMapped(
+                contentResolver = context.contentResolver,
+                chunk = listOf(10L),
+                resolved = missingColumnResolved,
+            ) { _, parsed -> parsed }
+        assertFalse(missingColumnSucceeded)
+        assertTrue(missingColumnResolved.isEmpty())
+    }
+
     private fun buildInboxThreadLoader(): ContentResolverTelephonyInboxThreadLoader {
         val onboardingStore =
             object : OnboardingStateStore {
@@ -270,6 +481,7 @@ class EmptySmsStubProvider : ContentProvider() {
 class ConfigurableMmsBatchProvider : ContentProvider() {
     val pduIds = ArrayList<Long>()
     val addrById = LinkedHashMap<Long, String>()
+    val addrRowsById = LinkedHashMap<Long, List<Pair<Int, String>>>()
     val partCaptionById = LinkedHashMap<Long, String>()
 
     val batchAddrQueryCount = AtomicInteger(0)
@@ -284,16 +496,19 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
     var returnEmptyBatchAddr: Boolean = false
     var returnEmptyBatchPart: Boolean = false
     var throwOnBatchPart: Boolean = false
+    var perMessageAddrFailure: Throwable? = null
 
     fun reset() {
         pduIds.clear()
         addrById.clear()
+        addrRowsById.clear()
         partCaptionById.clear()
         omitAddrAddressColumn = false
         omitPartContentTypeColumn = false
         returnEmptyBatchAddr = false
         returnEmptyBatchPart = false
         throwOnBatchPart = false
+        perMessageAddrFailure = null
         resetCounters()
     }
 
@@ -340,11 +555,14 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
             )
         if (!returnEmptyBatchAddr) {
             ids.forEach { id ->
-                addrById[id]?.let { addr -> cursor.addRow(arrayOf(id, MMS_ADDR_TYPE_FROM, addr)) }
+                resolveAddrRowsFor(id).forEach { (type, addr) -> cursor.addRow(arrayOf(id, type, addr)) }
             }
         }
         return cursor
     }
+
+    private fun resolveAddrRowsFor(mmsId: Long): List<Pair<Int, String>> =
+        addrRowsById[mmsId] ?: addrById[mmsId]?.let { listOf(MMS_ADDR_TYPE_FROM to it) }.orEmpty()
 
     private fun queryBatchPart(selectionArgs: Array<out String>?): Cursor {
         batchPartQueryCount.incrementAndGet()
@@ -381,8 +599,9 @@ class ConfigurableMmsBatchProvider : ContentProvider() {
 
     private fun queryPerMessageAddr(mmsId: Long): Cursor {
         perMessageAddrQueryCount.incrementAndGet()
+        perMessageAddrFailure?.let { throw it }
         val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS))
-        addrById[mmsId]?.let { addr -> cursor.addRow(arrayOf(MMS_ADDR_TYPE_FROM, addr)) }
+        resolveAddrRowsFor(mmsId).forEach { (type, addr) -> cursor.addRow(arrayOf(type, addr)) }
         return cursor
     }
 

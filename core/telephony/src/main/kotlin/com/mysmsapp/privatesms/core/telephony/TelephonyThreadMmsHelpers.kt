@@ -198,15 +198,12 @@ internal fun buildQueriedMmsAddresses(
 ): QueriedMmsAddresses {
     val dedupedRecipients = deduplicateAddresses(recipientAddresses, normalizeAddress)
     val primary =
-        if (preferRecipient) {
-            dedupedRecipients.firstOrNull()
-                ?: fromAddress
-                ?: fallbackAddress.orEmpty()
-        } else {
-            fromAddress
-                ?: dedupedRecipients.firstOrNull()
-                ?: fallbackAddress.orEmpty()
-        }
+        MmsBatchQueryHelper.selectPreferredMmsAddress(
+            fromAddress = fromAddress,
+            recipientAddress = dedupedRecipients.firstOrNull(),
+            fallbackAddress = fallbackAddress,
+            preferRecipient = preferRecipient,
+        )
     val allCandidates = ArrayList<String>(dedupedRecipients.size + 2)
     if (!fromAddress.isNullOrBlank()) allCandidates += fromAddress
     allCandidates += dedupedRecipients

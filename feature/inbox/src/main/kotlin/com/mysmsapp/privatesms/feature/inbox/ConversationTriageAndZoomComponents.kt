@@ -24,7 +24,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,13 +52,6 @@ import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/**
- * Accessibility-friendly duration for destructive Trash undo snackbars.
- * Uses [SnackbarDuration.Long] so Material 3 honors AccessibilityManager recommended timeouts
- * and gives users ample time to tap Undo.
- */
-internal val TRASH_UNDO_SNACKBAR_DURATION: SnackbarDuration = SnackbarDuration.Long
 
 internal const val CHAT_FONT_SCALE_STEP = 0.15f
 

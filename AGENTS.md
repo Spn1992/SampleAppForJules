@@ -84,7 +84,7 @@ All changes in this repository must follow these rules:
   # Re-record golden baselines after an intentional Compose UI change (pass -ProborazziOnly=true or ROBORAZZI_ONLY=true to scope to screenshot test classes)
   ./gradlew --dependency-verification=strict -ProborazziOnly=true :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
   ```
-- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, GitHub Actions commit-SHA pin verification, shell/hook/YAML syntax verification, and JUnit XML step summary publisher):
+- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, GitHub Actions commit-SHA pin verification, shell/hook/YAML syntax verification, JUnit XML step summary publisher, and CI cache pruning):
   ```bash
   ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
@@ -93,12 +93,13 @@ All changes in this repository must follow these rules:
   ./scripts/ci/verify_ci_syntax.sh
   ./scripts/ci/verify_ci_syntax.sh --self-test
   ./scripts/ci/publish_junit_summary.sh --self-test
+  ./scripts/ci/prune_stale_caches.sh --self-test
   ```
 - Refresh `gradle/verification-metadata.xml` SHA-256 checksums after updating dependencies in `gradle/libs.versions.toml` (or trigger `.github/workflows/refresh-gradle-verification.yml` via `workflow_dispatch` with the Dependabot `pr_number`):
   ```bash
   ./scripts/ci/refresh_verification_metadata.sh --max-workers=2
   ```
-  - Runs resolution-only, configuration-cache-safe Gradle tasks (`:build-logic:convention:resolveVerificationDependencies`, root/subproject `resolveVerificationDependencies` across all 25 active modules, `nativeAlignmentAudit`, `androidLintVerificationAudit`, `spotlessKtlintVerificationAudit`, Detekt, `:spotlessInternalRegisterDependencies`, and `:app:licensee`) with `--refresh-dependencies --write-verification-metadata sha256`, without executing JUnit/Robolectric tests, Roborazzi golden diffs, R8 release minification, or Lint/Detekt/Spotless failure gates.
+  - Runs resolution-only, configuration-cache-safe Gradle tasks (`:build-logic:convention:resolveVerificationDependencies`, root/subproject `resolveVerificationDependencies` across all 25 active modules, `nativeAlignmentAudit`, `androidLintVerificationAudit`, `spotlessKtlintVerificationAudit`, `androidAapt2VerificationAudit`, `kspVerificationAudit`, Detekt, `:spotlessInternalRegisterDependencies`, and `:app:licensee`) with `--refresh-dependencies --write-verification-metadata sha256`, without executing JUnit/Robolectric tests, Roborazzi golden diffs, R8 release minification, or Lint/Detekt/Spotless failure gates.
   - Supports `--stage build|release-build|test|roborazzi|static|all` (default: `all`) and forwards extra Gradle flags (such as `--max-workers=2` or `--dry-run`). Every stage concludes with a trailing `--dependency-verification=strict` resolution check so missing checksums fail immediately before commit.
   - After committing updated checksums, run `./scripts/ci/verify_gradle_gates.sh` locally (or let `.github/workflows/ci.yml` run its parallel build, sharded unit-test, Roborazzi, and static gates under `--dependency-verification=strict`) to evaluate any code, test, or lint regressions.
 - Run restricted-settings sideload onboarding instrumentation locally against an Android 13–15 emulator or device (`--flavor offline` targets `com.mysmsapp.privatesms.offline.debug`, `--flavor standard` targets `com.mysmsapp.privatesms.debug`; omitting `--flavor` defaults to `offline` and auto-falls back to `standard` when only `standardDebug` APKs exist):

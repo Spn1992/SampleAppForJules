@@ -111,6 +111,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -1839,19 +1840,22 @@ fun ConversationMoveRuleScreen(
                 onDeleteMessage(messageToDelete)
                 coroutineScope.launch {
                     snackbarHostState.currentSnackbarData?.dismiss()
-                    val result =
+                    if (onUndoDeleteMessage != null) {
+                        val result =
+                            showAccessibleActionSnackbar(
+                                snackbarHostState = snackbarHostState,
+                                accessibilityManager = accessibilityManager,
+                                message = trashMovedSnackbarText,
+                                actionLabel = resources.getString(R.string.inbox_action_undo),
+                            )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            onUndoDeleteMessage.invoke(messageToDelete)
+                        }
+                    } else {
                         snackbarHostState.showSnackbar(
                             message = trashMovedSnackbarText,
-                            actionLabel =
-                                if (onUndoDeleteMessage != null) {
-                                    resources.getString(R.string.inbox_action_undo)
-                                } else {
-                                    null
-                                },
-                            duration = TRASH_UNDO_SNACKBAR_DURATION,
+                            duration = SnackbarDuration.Short,
                         )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        onUndoDeleteMessage?.invoke(messageToDelete)
                     }
                 }
             },
