@@ -566,7 +566,6 @@ private fun assembleVaultObservedData(
         isTrashEntitiesLoading = isTrashEntitiesLoading,
         totalTrashCount = totalTrashCount,
         nonVaultTrashCount = nonVaultTrashCount,
-        lockedVaultTrashCount = 0,
     )
 }
 
@@ -1054,7 +1053,6 @@ private fun VaultDestinationContent(
                 onUserInteraction = { authSessionManager.onVaultUserInteraction() },
                 onEmptyBinClick = { onEmptyRecycleBinRequest(VaultSettingsDestination.RECYCLE_BIN) },
                 isVaultUnlocked = authUi.isVaultUnlocked,
-                lockedVaultTrashCount = observedData.lockedVaultTrashCount,
                 isPinConfigured = authUi.isPinConfigured,
                 isBiometricAvailable = authUi.isBiometricAvailable,
                 showPinSheet = authUi.showPinSheet,
@@ -1063,7 +1061,6 @@ private fun VaultDestinationContent(
                 isVerifyingPin = authUi.isVerifyingPin,
                 onRequestBiometricUnlock = onLaunchBiometric,
                 onRequestDeviceLockRecovery = onLaunchBiometric,
-                onOpenPinSheet = onOpenPinSheet,
                 onClosePinSheet = onClosePinSheet,
                 onSubmitPinForUnlock = onSubmitPinForUnlock,
                 onConfigureNewPin = onConfigureNewPin,

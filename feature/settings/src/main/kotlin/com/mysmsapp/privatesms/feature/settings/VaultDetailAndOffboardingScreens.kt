@@ -970,7 +970,7 @@ private fun shouldShowLockedVaultPinSheet(
  * trashed messages completely while Vault is locked to preserve plausible deniability, and
  * allowing restoration of visible items.
  */
-@Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList", "UNUSED_PARAMETER")
+@Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
 @Composable
 fun RecycleBinReviewScreen(
     trashedMessages: List<MessageMetaRecord>,
@@ -980,7 +980,6 @@ fun RecycleBinReviewScreen(
     onRestoreToVault: (Long) -> Unit,
     onEmptyBinClick: () -> Unit,
     isVaultUnlocked: Boolean = true,
-    lockedVaultTrashCount: Int = 0,
     isPinConfigured: Boolean = false,
     isBiometricAvailable: Boolean = true,
     showPinSheet: Boolean = false,
@@ -989,7 +988,6 @@ fun RecycleBinReviewScreen(
     isVerifyingPin: Boolean = false,
     onRequestBiometricUnlock: () -> Unit = {},
     onRequestDeviceLockRecovery: () -> Unit = onRequestBiometricUnlock,
-    onOpenPinSheet: () -> Unit = {},
     onClosePinSheet: () -> Unit = {},
     onSubmitPinForUnlock: (CharArray) -> Unit = {},
     onConfigureNewPin: (CharArray) -> Unit = {},

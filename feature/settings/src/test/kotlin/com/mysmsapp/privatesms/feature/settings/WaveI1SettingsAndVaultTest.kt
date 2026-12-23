@@ -170,7 +170,6 @@ class WaveI1SettingsAndVaultTest {
                     onRestoreToVault = {},
                     onEmptyBinClick = {},
                     isVaultUnlocked = false,
-                    lockedVaultTrashCount = 2,
                     isPinConfigured = true,
                     showPinSheet = true,
                 )

@@ -277,7 +277,6 @@ internal data class VaultObservedData(
     val isTrashEntitiesLoading: Boolean,
     val totalTrashCount: Int,
     val nonVaultTrashCount: Int,
-    val lockedVaultTrashCount: Int,
 )
 
 @Suppress("LongParameterList", "TooManyFunctions")
@@ -792,11 +791,9 @@ private tailrec fun Context.findHostActivity(): Activity? =
         else -> null
     }
 
-@Suppress("UNUSED_PARAMETER")
 internal fun formatLockedPurgeResultMessage(
     context: Context,
     purged: Int,
-    preservedVaultCount: Int = 0,
 ): String =
     context.resources.getQuantityString(
         R.plurals.bin_status_purged_items,
