@@ -92,6 +92,72 @@ class SmsDateParserTest {
     }
 
     @Test
+    fun `sequence matchers yield all valid matches in order with exact ranges`() {
+        val isoText = "Booked 2026-12-28 and return 2027-01-04"
+        val isoMatches = SmsDateParser.findIsoDateMatches(isoText).toList()
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 28), LocalDate.of(2027, 1, 4)),
+            isoMatches.map { it.date },
+        )
+        assertEquals(listOf("2026-12-28", "2027-01-04"), isoMatches.map { isoText.substring(it.range) })
+
+        val dmyNumericText = "Windows 25/12/2026 or 05-01-27"
+        val dmyNumericMatches = SmsDateParser.findNumericDmyMatches(dmyNumericText).toList()
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 25), LocalDate.of(2027, 1, 5)),
+            dmyNumericMatches.map { it.date },
+        )
+        assertEquals(listOf("25/12/2026", "05-01-27"), dmyNumericMatches.map { dmyNumericText.substring(it.range) })
+
+        val alphaDmyText = "Options: 24 Dec or 5 Jan"
+        val alphaDmyMatches = SmsDateParser.findAlphaDmyMatches(alphaDmyText, anchorDate).toList()
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 24), LocalDate.of(2027, 1, 5)),
+            alphaDmyMatches.map { it.date },
+        )
+        assertEquals(listOf("24 Dec", "5 Jan"), alphaDmyMatches.map { alphaDmyText.substring(it.range) })
+
+        val alphaMdyText = "Options: Dec 24 or Jan 5th"
+        val alphaMdyMatches = SmsDateParser.findAlphaMdyMatches(alphaMdyText, anchorDate).toList()
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 24), LocalDate.of(2027, 1, 5)),
+            alphaMdyMatches.map { it.date },
+        )
+        assertEquals(listOf("Dec 24", "Jan 5th"), alphaMdyMatches.map { alphaMdyText.substring(it.range) })
+    }
+
+    @Test
+    fun `sequence matchers skip invalid calendar dates while single-match methods return null`() {
+        val isoInput = "Invalid 2026-02-30 rescheduled to 2026-12-28"
+        assertNull(SmsDateParser.parseIsoDateMatch(isoInput))
+        val isoMatches = SmsDateParser.findIsoDateMatches(isoInput).toList()
+        assertEquals(1, isoMatches.size)
+        assertEquals(LocalDate.of(2026, 12, 28), isoMatches.single().date)
+        assertEquals("2026-12-28", isoInput.substring(isoMatches.single().range))
+
+        val numericInput = "Invalid 31/02/2026 rescheduled to 28/12/2026"
+        assertNull(SmsDateParser.parseNumericDmyMatch(numericInput))
+        val numericMatches = SmsDateParser.findNumericDmyMatches(numericInput).toList()
+        assertEquals(1, numericMatches.size)
+        assertEquals(LocalDate.of(2026, 12, 28), numericMatches.single().date)
+        assertEquals("28/12/2026", numericInput.substring(numericMatches.single().range))
+
+        val alphaDmyInput = "Invalid 31 Feb 2026 rescheduled to 5 Jan"
+        assertNull(SmsDateParser.parseAlphaDmyMatch(alphaDmyInput, anchorDate))
+        val alphaDmyMatches = SmsDateParser.findAlphaDmyMatches(alphaDmyInput, anchorDate).toList()
+        assertEquals(1, alphaDmyMatches.size)
+        assertEquals(LocalDate.of(2027, 1, 5), alphaDmyMatches.single().date)
+        assertEquals("5 Jan", alphaDmyInput.substring(alphaDmyMatches.single().range))
+
+        val alphaMdyInput = "Invalid Feb 31, 2026 rescheduled to Jan 5"
+        assertNull(SmsDateParser.parseAlphaMdyMatch(alphaMdyInput, anchorDate))
+        val alphaMdyMatches = SmsDateParser.findAlphaMdyMatches(alphaMdyInput, anchorDate).toList()
+        assertEquals(1, alphaMdyMatches.size)
+        assertEquals(LocalDate.of(2027, 1, 5), alphaMdyMatches.single().date)
+        assertEquals("Jan 5", alphaMdyInput.substring(alphaMdyMatches.single().range))
+    }
+
+    @Test
     fun `CouponExpiryParser and SmartCardParsingSupport share aligned rollover and format parsing`() {
         val zones =
             listOf(

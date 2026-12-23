@@ -147,6 +147,60 @@ class ConversationDateAddressActionChipsTest {
     }
 
     @Test
+    fun `skips dates overlapping links and extracts later valid dates with preserved matchedText`() {
+        val expectedJan18Start =
+            LocalDateTime
+                .of(2026, 1, 18, 15, 30)
+                .toInstant(ZoneOffset.UTC)
+                .toEpochMilli()
+
+        val isoAfterLink =
+            extractUtc(
+                "Agenda https://example.com/2026-01-14/event moved to 2026-01-18 15:30",
+            )
+        assertNotNull(isoAfterLink.calendarEvent)
+        assertEquals(expectedJan18Start, isoAfterLink.calendarEvent?.startEpochMillis)
+        assertEquals("2026-01-18 15:30", isoAfterLink.calendarEvent?.matchedText)
+
+        val dmyAfterLink =
+            extractUtc(
+                "Details https://example.com/14-01-2026/agenda confirmed for 18/01/2026 at 3:30 PM",
+            )
+        assertNotNull(dmyAfterLink.calendarEvent)
+        assertEquals(expectedJan18Start, dmyAfterLink.calendarEvent?.startEpochMillis)
+        assertEquals("18/01/2026 3:30 PM", dmyAfterLink.calendarEvent?.matchedText)
+    }
+
+    @Test
+    fun `recovers past invalid calendar dates to match later valid dates across formats`() {
+        val expectedJan14Start =
+            LocalDateTime
+                .of(2026, 1, 14, 15, 30)
+                .toInstant(ZoneOffset.UTC)
+                .toEpochMilli()
+
+        val isoRecovery = extractUtc("Invalid 2026-02-30 rescheduled to 2026-01-14 15:30")
+        assertNotNull(isoRecovery.calendarEvent)
+        assertEquals(expectedJan14Start, isoRecovery.calendarEvent?.startEpochMillis)
+        assertEquals("2026-01-14 15:30", isoRecovery.calendarEvent?.matchedText)
+
+        val dmyNumericRecovery = extractUtc("Invalid 31/02/2026 rescheduled to 14/01/2026 at 3:30 PM")
+        assertNotNull(dmyNumericRecovery.calendarEvent)
+        assertEquals(expectedJan14Start, dmyNumericRecovery.calendarEvent?.startEpochMillis)
+        assertEquals("14/01/2026 3:30 PM", dmyNumericRecovery.calendarEvent?.matchedText)
+
+        val alphaDmyRecovery = extractUtc("Invalid 31 Feb 2026 rescheduled to 14 Jan at 3:30 PM")
+        assertNotNull(alphaDmyRecovery.calendarEvent)
+        assertEquals(expectedJan14Start, alphaDmyRecovery.calendarEvent?.startEpochMillis)
+        assertEquals("14 Jan 3:30 PM", alphaDmyRecovery.calendarEvent?.matchedText)
+
+        val alphaMdyRecovery = extractUtc("Invalid Feb 31, 2026 rescheduled to Jan 14 at 3:30 PM")
+        assertNotNull(alphaMdyRecovery.calendarEvent)
+        assertEquals(expectedJan14Start, alphaMdyRecovery.calendarEvent?.startEpochMillis)
+        assertEquals("Jan 14 3:30 PM", alphaMdyRecovery.calendarEvent?.matchedText)
+    }
+
+    @Test
     fun `Calendar and Maps intent launchers populate expected extras and handle missing apps safely`() {
         val appContext = ApplicationProvider.getApplicationContext<Context>()
         val event =

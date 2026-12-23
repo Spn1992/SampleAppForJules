@@ -2,12 +2,13 @@ package com.mysmsapp.privatesms.feature.inbox
 
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
+import com.mysmsapp.privatesms.intelligence.extractors.ParsedDateMatch
+import com.mysmsapp.privatesms.intelligence.extractors.SmsDateParser
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.Month
 import java.time.ZoneId
 import java.util.Locale
 
@@ -327,46 +328,11 @@ internal object ConversationDateAddressExtractor {
 }
 
 private object DateCandidateParser {
-    private const val DEFAULT_YEAR_ROLLOVER_GRACE_DAYS = 14L
-    private const val MONTH_ABBREVIATION_LENGTH = 3
-
-    private val ISO_DATE_REGEX = Regex("""\b(20\d{2})-(\d{2})-(\d{2})\b""")
-    private val DMY_NUMERIC_REGEX =
-        Regex("""\b(0?[1-9]|[12]\d|3[01])[/\-](0?[1-9]|1[0-2])[/\-](20\d{2}|\d{2})\b""")
-    private val DMY_ALPHA_REGEX =
-        Regex(
-            """(?i)\b(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-]+""" +
-                """(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|""" +
-                """aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)""" +
-                """(?:[\s,\-]+(20\d{2}|\d{2}))?\b""",
-        )
-    private val MDY_ALPHA_REGEX =
-        Regex(
-            """(?i)\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|""" +
-                """aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[\s\-]+""" +
-                """(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?:[\s,\-]+(20\d{2}|\d{2}))?\b""",
-        )
     private val RELATIVE_DAY_REGEX = Regex("""(?i)\b(today|tomorrow|tonight)\b""")
     private val WEEKDAY_REGEX =
         Regex(
             """(?i)\b(?:(next|this)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|""" +
                 """mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b""",
-        )
-
-    private val MONTHS: Map<String, Month> =
-        mapOf(
-            "jan" to Month.JANUARY,
-            "feb" to Month.FEBRUARY,
-            "mar" to Month.MARCH,
-            "apr" to Month.APRIL,
-            "may" to Month.MAY,
-            "jun" to Month.JUNE,
-            "jul" to Month.JULY,
-            "aug" to Month.AUGUST,
-            "sep" to Month.SEPTEMBER,
-            "oct" to Month.OCTOBER,
-            "nov" to Month.NOVEMBER,
-            "dec" to Month.DECEMBER,
         )
 
     private val WEEKDAYS: Map<String, DayOfWeek> =
@@ -395,10 +361,10 @@ private object DateCandidateParser {
         excludedSpans: List<DetectedLinkSpan>,
         anchorDate: LocalDate,
     ): ParsedDateCandidate? =
-        findIsoDate(text, excludedSpans)
-            ?: findNumericDmy(text, excludedSpans)
-            ?: findAlphaDmy(text, excludedSpans, anchorDate)
-            ?: findAlphaMdy(text, excludedSpans, anchorDate)
+        firstNonExcluded(SmsDateParser.findIsoDateMatches(text), text, excludedSpans)
+            ?: firstNonExcluded(SmsDateParser.findNumericDmyMatches(text), text, excludedSpans)
+            ?: firstNonExcluded(SmsDateParser.findAlphaDmyMatches(text, anchorDate), text, excludedSpans)
+            ?: firstNonExcluded(SmsDateParser.findAlphaMdyMatches(text, anchorDate), text, excludedSpans)
 
     fun findRelativeDate(
         text: String,
@@ -408,67 +374,20 @@ private object DateCandidateParser {
         findRelativeKeywordDate(text, excludedSpans, anchorDate)
             ?: findWeekdayDate(text, excludedSpans, anchorDate)
 
-    private fun findIsoDate(
+    private fun firstNonExcluded(
+        matches: Sequence<ParsedDateMatch>,
         text: String,
         excludedSpans: List<DetectedLinkSpan>,
-    ): ParsedDateCandidate? {
-        for (match in ISO_DATE_REGEX.findAll(text)) {
-            if (overlapsExcluded(excludedSpans, match.range)) continue
-            val year = match.groupValues[1].toIntOrNull() ?: continue
-            val month = match.groupValues[2].toIntOrNull() ?: continue
-            val day = match.groupValues[3].toIntOrNull() ?: continue
-            val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: continue
-            return ParsedDateCandidate(date = date, range = match.range, rawText = match.value)
-        }
-        return null
-    }
-
-    private fun findNumericDmy(
-        text: String,
-        excludedSpans: List<DetectedLinkSpan>,
-    ): ParsedDateCandidate? {
-        for (match in DMY_NUMERIC_REGEX.findAll(text)) {
-            if (overlapsExcluded(excludedSpans, match.range)) continue
-            val day = match.groupValues[1].toIntOrNull() ?: continue
-            val month = match.groupValues[2].toIntOrNull() ?: continue
-            val rawYear = match.groupValues[3].toIntOrNull() ?: continue
-            val date = runCatching { LocalDate.of(expandYear(rawYear), month, day) }.getOrNull() ?: continue
-            return ParsedDateCandidate(date = date, range = match.range, rawText = match.value)
-        }
-        return null
-    }
-
-    private fun findAlphaDmy(
-        text: String,
-        excludedSpans: List<DetectedLinkSpan>,
-        anchorDate: LocalDate,
-    ): ParsedDateCandidate? {
-        for (match in DMY_ALPHA_REGEX.findAll(text)) {
-            if (overlapsExcluded(excludedSpans, match.range)) continue
-            val day = match.groupValues[1].toIntOrNull() ?: continue
-            val month = resolveMonth(match.groupValues[2]) ?: continue
-            val year = resolveYear(match.groupValues[3].toIntOrNull(), month, day, anchorDate)
-            val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: continue
-            return ParsedDateCandidate(date = date, range = match.range, rawText = match.value)
-        }
-        return null
-    }
-
-    private fun findAlphaMdy(
-        text: String,
-        excludedSpans: List<DetectedLinkSpan>,
-        anchorDate: LocalDate,
-    ): ParsedDateCandidate? {
-        for (match in MDY_ALPHA_REGEX.findAll(text)) {
-            if (overlapsExcluded(excludedSpans, match.range)) continue
-            val month = resolveMonth(match.groupValues[1]) ?: continue
-            val day = match.groupValues[2].toIntOrNull() ?: continue
-            val year = resolveYear(match.groupValues[3].toIntOrNull(), month, day, anchorDate)
-            val date = runCatching { LocalDate.of(year, month, day) }.getOrNull() ?: continue
-            return ParsedDateCandidate(date = date, range = match.range, rawText = match.value)
-        }
-        return null
-    }
+    ): ParsedDateCandidate? =
+        matches
+            .firstOrNull { match -> !overlapsExcluded(excludedSpans, match.range) }
+            ?.let { match ->
+                ParsedDateCandidate(
+                    date = match.date,
+                    range = match.range,
+                    rawText = text.substring(match.range),
+                )
+            }
 
     private fun findRelativeKeywordDate(
         text: String,
@@ -513,26 +432,7 @@ private object DateCandidateParser {
         }
         return null
     }
-
-    private fun resolveYear(
-        rawYear: Int?,
-        month: Month,
-        day: Int,
-        anchorDate: LocalDate,
-    ): Int {
-        if (rawYear != null) return expandYear(rawYear)
-        val candidate = runCatching { LocalDate.of(anchorDate.year, month, day) }.getOrNull()
-        return if (candidate != null && candidate.isBefore(anchorDate.minusDays(DEFAULT_YEAR_ROLLOVER_GRACE_DAYS))) {
-            anchorDate.year + 1
-        } else {
-            anchorDate.year
-        }
-    }
-
-    private fun resolveMonth(token: String): Month? = MONTHS[token.lowercase(Locale.ROOT).take(MONTH_ABBREVIATION_LENGTH)]
 }
-
-private fun expandYear(rawYear: Int): Int = if (rawYear < 100) 2000 + rawYear else rawYear
 
 private object TimeCandidateParser {
     private val TIME_12H_REGEX =
