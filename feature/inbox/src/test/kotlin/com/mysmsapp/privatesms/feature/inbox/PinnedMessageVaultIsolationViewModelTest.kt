@@ -102,6 +102,7 @@ class PinnedMessageVaultIsolationViewModelTest {
                 ),
             )
             val meta = insertMeta(threadId, providerId, MessageProtocol.SMS, now)
+            assertEquals("sms:$providerId", db.pinnedMessageDao().getPinnedMessage(threadId)?.messageId)
             val emptyRepo = FakeMultiPagePinRepo(threadId = threadId, newerPage = emptyList(), olderPage = emptyList())
             val vm = createViewModel(emptyRepo)
             vm.bindConversation(senderAddress = "+15550100030", threadId = threadId)
@@ -109,11 +110,9 @@ class PinnedMessageVaultIsolationViewModelTest {
                 vm.uiState.value.messages
                     .isEmpty(),
             )
-            assertEquals(
-                "sms:$providerId",
-                vm.uiState.value.pinnedMessage
-                    ?.messageId,
-            )
+            // Wave N277 fail-closed semantics clear orphaned pins immediately when loaded records are empty.
+            assertNull(vm.uiState.value.pinnedMessage)
+            assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
 
             db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
                 updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
