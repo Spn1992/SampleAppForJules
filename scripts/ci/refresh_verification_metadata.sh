@@ -3,8 +3,9 @@ set -euo pipefail
 
 # Deterministically refreshes SHA-256 checksums in gradle/verification-metadata.xml
 # using resolution-only Gradle tasks across the root project, all 25 active modules,
-# the build-logic included build, nativeAlignmentAudit, Roborazzi, Detekt, Spotless
-# ktlint, Android Lint, and :app:licensee, followed by a strict verification pass.
+# the build-logic included build, nativeAlignmentAudit, androidAapt2VerificationAudit,
+# kspVerificationAudit, Roborazzi, Detekt, Spotless ktlint, Android Lint, and
+# :app:licensee, followed by a strict verification pass.
 #
 # Usage:
 #   ./scripts/ci/refresh_verification_metadata.sh [--stage build|release-build|test|roborazzi|static|all] [GRADLE_ARGS...]
