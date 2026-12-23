@@ -47,6 +47,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -416,7 +417,10 @@ internal fun BackupConversationPickerSheet(
                         AccessibleProgressIndicator(
                             contentDescription = loadingDescription,
                             variant = AccessibleProgressIndicatorVariant.Circular,
-                            modifier = Modifier.size(20.dp),
+                            modifier =
+                                Modifier
+                                    .size(20.dp)
+                                    .clearAndSetSemantics {},
                             strokeWidth = 2.dp,
                         )
                         Text(
