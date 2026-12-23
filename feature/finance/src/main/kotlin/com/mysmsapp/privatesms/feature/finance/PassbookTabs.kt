@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
@@ -37,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 
@@ -213,36 +213,29 @@ internal fun PassbookAccountFilterIndicator(
         horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onClearAccountFilter)
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        contentDescription = clearCd
-                    }.testTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+        PrivateSmsFilterChip(
+            selected = true,
+            onClick = onClearAccountFilter,
+            label = {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
+            },
+            trailingIcon = {
                 Icon(
                     imageVector = Icons.Outlined.Close,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.size(14.dp),
                 )
-            }
-        }
+            },
+            role = Role.Button,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = clearCd
+                    }.testTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR),
+        )
     }
 }

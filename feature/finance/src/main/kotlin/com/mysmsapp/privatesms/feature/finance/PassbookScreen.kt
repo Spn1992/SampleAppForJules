@@ -114,7 +114,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
@@ -3500,19 +3502,15 @@ private fun TransactionDetailMoreDetailsSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Surface(
+        PrivateSmsInteractiveRowSurface(
+            onClick = onToggleExpanded,
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.large)
-                    .heightIn(min = 48.dp)
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = toggleActionLabel,
-                        onClick = onToggleExpanded,
-                    ).semantics {
+                    .semantics {
+                        role = Role.Button
+                        onClick(label = toggleActionLabel, action = null)
                         stateDescription = toggleStateDesc
                     }.testTag("detail_more_details_toggle"),
         ) {
@@ -3749,12 +3747,9 @@ private fun TransactionDetailSourceSmsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FilledTonalButton(
+                PrivateSmsOutlinedButton(
                     onClick = { onSetSheetRevealed(true) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("detail_sms_reveal_button"),
+                    modifier = Modifier.testTag("detail_sms_reveal_button"),
                 ) {
                     Text(stringResource(R.string.passbook_detail_sms_show_preview))
                 }
