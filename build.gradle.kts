@@ -1282,6 +1282,7 @@ val verifyArchitectureBoundaries =
         schemaDirectory.set(layout.projectDirectory.dir("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase"))
         rootDirectory.set(layout.projectDirectory)
         reportFile.set(layout.buildDirectory.file("reports/guardrails/architecture-boundaries-report.txt"))
+        dependsOn("verifyAccessibleActionSnackbars")
     }
 
 abstract class InstallGitHooksTask : DefaultTask() {
@@ -1406,6 +1407,7 @@ tasks.named("check") {
         verifyNetworkIsolation,
         verifyOfflineManifestNoInternet,
         verifyArchitectureBoundaries,
+        "verifyAccessibleActionSnackbars",
         tasks.named("detekt"),
         tasks.named("spotlessCheck"),
         ":app:licensee",

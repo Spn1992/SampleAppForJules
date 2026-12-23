@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -29,6 +28,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -41,6 +41,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -62,6 +63,7 @@ internal fun OffersEventEffect(
     val restoredActiveSnackbarMessage = stringResource(R.string.offers_restored_active_snackbar)
     val bookmarkRemovedSnackbarMessage = stringResource(R.string.offers_bookmark_removed_snackbar)
     val undoLabel = stringResource(R.string.offers_dismissed_undo)
+    val accessibilityManager = LocalAccessibilityManager.current
     val latestUndoStatusChange by rememberUpdatedState(onUndoStatusChange)
     val latestUndoBookmarkRemoval by rememberUpdatedState(onUndoBookmarkRemoval)
     val latestReplaceJob by rememberUpdatedState(onReplaceSnackbarJob)
@@ -80,10 +82,11 @@ internal fun OffersEventEffect(
                     val job =
                         scope.launch {
                             val result =
-                                snackbarHostState.showSnackbar(
+                                showAccessibleActionSnackbar(
+                                    snackbarHostState = snackbarHostState,
+                                    accessibilityManager = accessibilityManager,
                                     message = message,
                                     actionLabel = undoLabel,
-                                    duration = SnackbarDuration.Long,
                                 )
                             if (result == SnackbarResult.ActionPerformed) {
                                 latestUndoStatusChange(event.offerId, event.previousStatus)
@@ -97,10 +100,11 @@ internal fun OffersEventEffect(
                     val job =
                         scope.launch {
                             val result =
-                                snackbarHostState.showSnackbar(
+                                showAccessibleActionSnackbar(
+                                    snackbarHostState = snackbarHostState,
+                                    accessibilityManager = accessibilityManager,
                                     message = bookmarkRemovedSnackbarMessage,
                                     actionLabel = undoLabel,
-                                    duration = SnackbarDuration.Long,
                                 )
                             if (result == SnackbarResult.ActionPerformed) {
                                 latestUndoBookmarkRemoval(event.offerId)
