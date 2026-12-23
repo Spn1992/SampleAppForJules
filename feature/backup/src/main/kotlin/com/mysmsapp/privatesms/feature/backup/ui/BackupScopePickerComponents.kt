@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
@@ -29,7 +28,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +60,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -391,11 +390,10 @@ internal fun BackupConversationPickerSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedTextField(
+            PrivateSmsSearchField(
                 value = searchQuery,
                 onValueChange = onUpdateSearchQuery,
-                singleLine = true,
-                label = { Text(stringResource(R.string.backup_scope_conversation_search_label)) },
+                label = stringResource(R.string.backup_scope_conversation_search_label),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -403,6 +401,7 @@ internal fun BackupConversationPickerSheet(
             )
             when {
                 isLoading -> {
+                    val loadingDescription = stringResource(R.string.backup_scope_conversation_loading)
                     Row(
                         modifier =
                             Modifier
@@ -414,9 +413,14 @@ internal fun BackupConversationPickerSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        AccessibleProgressIndicator(
+                            contentDescription = loadingDescription,
+                            variant = AccessibleProgressIndicatorVariant.Circular,
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
                         Text(
-                            text = stringResource(R.string.backup_scope_conversation_loading),
+                            text = loadingDescription,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

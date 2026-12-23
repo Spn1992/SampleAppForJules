@@ -60,6 +60,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -420,6 +421,15 @@ fun PrivateVaultManagementScreen(
     val canShowSelectAction =
         isRealUnlocked && !showPinSheet && !showDecoyPinSheet && !isLoading && visibleVaultMessages.isNotEmpty() && !isSelectionMode
 
+    SearchFilterBackHandler(
+        hasActiveQuery = isRealUnlocked && effectiveSearchQuery.isNotBlank(),
+        hasActiveFilters = false,
+        onClearQuery = {
+            onUserInteraction()
+            updateSearchQuery("")
+        },
+        onClearFilters = {},
+    )
     BackHandler(enabled = isSelectionMode) {
         onUserInteraction()
         isSelectionMode = false
@@ -1056,6 +1066,18 @@ fun RecycleBinReviewScreen(
         }
     val visibleById = remember(visibleMessages) { visibleMessages.associateBy { it.messageMetaId } }
 
+    SearchFilterBackHandler(
+        hasActiveQuery = searchQuery.isNotBlank(),
+        hasActiveFilters = selectedFilter != RecycleBinFilter.ALL,
+        onClearQuery = {
+            onUserInteraction()
+            searchQuery = ""
+        },
+        onClearFilters = {
+            onUserInteraction()
+            selectedFilter = RecycleBinFilter.ALL
+        },
+    )
     BackHandler(enabled = isSelectionMode) {
         onUserInteraction()
         isSelectionMode = false

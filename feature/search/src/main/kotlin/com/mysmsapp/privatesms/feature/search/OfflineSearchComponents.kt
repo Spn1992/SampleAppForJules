@@ -25,7 +25,6 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,7 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -489,28 +488,26 @@ internal fun OfflineSearchContactFilterField(
     onContactFilterChange: (String) -> Unit,
     onClose: (() -> Unit)? = null,
 ) {
-    val showTrailingAction = contactFilter.isNotEmpty() || onClose != null
-    OutlinedTextField(
+    val clearCd = stringResource(R.string.offline_search_contact_filter_clear_cd)
+    PrivateSmsSearchField(
         value = contactFilter,
         onValueChange = onContactFilterChange,
-        singleLine = true,
-        shape = MaterialTheme.shapes.large,
-        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
-        label = { Text(stringResource(R.string.offline_search_contact_filter_label)) },
-        placeholder = { Text(stringResource(R.string.offline_search_contact_filter_placeholder)) },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Outlined.Person,
-                contentDescription = null,
-            )
+        label = stringResource(R.string.offline_search_contact_filter_label),
+        placeholder = stringResource(R.string.offline_search_contact_filter_placeholder),
+        leadingIcon = Icons.Outlined.Person,
+        clearButtonContentDescription = clearCd,
+        clearButtonTestTag = "search_contact_filter_clear",
+        onClear = {
+            onContactFilterChange("")
+            onClose?.invoke()
         },
-        trailingIcon =
-            if (showTrailingAction) {
+        trailingContent =
+            if (contactFilter.isEmpty() && onClose != null) {
                 {
                     IconButton(
                         onClick = {
                             onContactFilterChange("")
-                            onClose?.invoke()
+                            onClose()
                         },
                         modifier =
                             Modifier
@@ -519,13 +516,14 @@ internal fun OfflineSearchContactFilterField(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.offline_search_contact_filter_clear_cd),
+                            contentDescription = clearCd,
                         )
                     }
                 }
             } else {
                 null
             },
+        shape = MaterialTheme.shapes.large,
         modifier =
             Modifier
                 .fillMaxWidth()
