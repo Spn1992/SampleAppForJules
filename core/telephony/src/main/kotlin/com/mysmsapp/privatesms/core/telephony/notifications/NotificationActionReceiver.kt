@@ -11,13 +11,22 @@ import androidx.core.app.RemoteInput
 import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.common.ClipboardClearScheduler
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -88,6 +97,12 @@ interface NotificationActionEntryPoint {
     fun awayModePreferencesStore(): AwayModePreferencesStore
 
     fun awayModeStatusNotifier(): AwayModeStatusNotifier
+
+    fun appMetadataDao(): AppMetadataDao
+
+    fun threadTriageStateDao(): ThreadTriageStateDao
+
+    fun conversationNotificationPreferenceDao(): ConversationNotificationPreferenceDao
 }
 
 private data class ResolvedNotificationActionDependencies(
@@ -107,6 +122,9 @@ private data class ResolvedNotificationActionDependencies(
     val activeSimProvider: ActiveSimProvider? = null,
     val awayModePreferencesStore: AwayModePreferencesStore? = null,
     val awayModeStatusNotifier: AwayModeStatusNotifier? = null,
+    val appMetadataDao: AppMetadataDao? = null,
+    val threadTriageStateDao: ThreadTriageStateDao? = null,
+    val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
 )
 
 private object NotificationActionDependencyResolver {
@@ -168,6 +186,9 @@ private object NotificationActionDependencyResolver {
                 activeSimProvider = ep.activeSimProvider(),
                 awayModePreferencesStore = ep.awayModePreferencesStore(),
                 awayModeStatusNotifier = ep.awayModeStatusNotifier(),
+                appMetadataDao = ep.appMetadataDao(),
+                threadTriageStateDao = ep.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = ep.conversationNotificationPreferenceDao(),
             )
         }
         val fallback = TelephonyReceiverFallbackFactory.create(appContext)
@@ -225,6 +246,10 @@ class NotificationActionReceiver(
     private val activeSimProviderOverride: ActiveSimProvider? = null,
     private val awayModePreferencesStoreOverride: AwayModePreferencesStore? = null,
     private val awayModeStatusNotifierOverride: AwayModeStatusNotifier? = null,
+    private val appMetadataDaoOverride: AppMetadataDao? = null,
+    private val threadTriageStateDaoOverride: ThreadTriageStateDao? = null,
+    private val conversationNotificationPreferenceDaoOverride: ConversationNotificationPreferenceDao? = null,
+    private val clockMillisOverride: (() -> Long)? = null,
 ) : BroadcastReceiver() {
     constructor() : this(
         outboundSmsHandlerOverride = null,
@@ -245,6 +270,16 @@ class NotificationActionReceiver(
         intent: Intent?,
     ) {
         val action = intent?.action ?: return
+        if (!dispatchConversationAction(action, context, intent)) {
+            dispatchReminderOrSystemAction(action, context, intent)
+        }
+    }
+
+    private fun dispatchConversationAction(
+        action: String,
+        context: Context,
+        intent: Intent,
+    ): Boolean {
         when (action) {
             NotificationActionContract.ACTION_REPLY -> handleReply(context, intent)
             NotificationActionContract.ACTION_MARK_AS_READ -> handleMarkAsRead(context, intent)
@@ -252,6 +287,19 @@ class NotificationActionReceiver(
             NotificationActionContract.ACTION_COPY_AND_DELETE_OTP -> handleCopyAndDeleteOtp(context, intent)
             ACTION_DELETE_MESSAGE -> handleDeleteMessage(context, intent)
             NotificationActionContract.ACTION_BLOCK_SENDER -> handleBlockSender(context, intent)
+            NotificationActionContract.ACTION_MUTE_CONVERSATION -> handleMuteConversation(context, intent)
+            NotificationActionContract.ACTION_ARCHIVE_CONVERSATION -> handleArchiveConversation(context, intent)
+            else -> return false
+        }
+        return true
+    }
+
+    private fun dispatchReminderOrSystemAction(
+        action: String,
+        context: Context,
+        intent: Intent,
+    ) {
+        when (action) {
             NotificationActionContract.ACTION_SNOOZE_REMINDER -> handleSnoozeReminder(context, intent)
             NotificationActionContract.ACTION_MARK_REMINDER_DONE,
             NotificationActionContract.ACTION_MARK_BILL_PAID,
@@ -654,6 +702,197 @@ class NotificationActionReceiver(
                         updatedAtEpochMillis = now,
                     ),
                 )
+            }
+            if (notificationId > 0) {
+                dispatcher.cancelThreadNotification(notificationId)
+            }
+            inboxSorter?.requestDebouncedRefreshIfAuthorized()
+        }
+    }
+
+    private fun handleMuteConversation(
+        context: Context,
+        intent: Intent,
+    ) {
+        val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
+        val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
+        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
+        val requestedDurationMillis = intent.getLongExtra(NotificationActionContract.EXTRA_MUTE_DURATION_MILLIS, -1L)
+
+        launchUnlockedAsync(context) {
+            val hasAllMuteOverrides =
+                listOf<Any?>(
+                    appMetadataDaoOverride,
+                    threadTriageStateDaoOverride,
+                    conversationNotificationPreferenceDaoOverride,
+                    notificationDispatcherOverride,
+                ).all { it != null }
+            val resolved =
+                if (hasAllMuteOverrides) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(context)
+                }
+            val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+            val metadataDao = appMetadataDaoOverride ?: resolved?.appMetadataDao
+            val triageDao = threadTriageStateDaoOverride ?: resolved?.threadTriageStateDao
+            val prefDao =
+                conversationNotificationPreferenceDaoOverride ?: resolved?.conversationNotificationPreferenceDao
+            val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
+
+            val threadIdOpt = threadId.takeIf { it > 0L }
+            val canonicalKey =
+                PerThreadNotificationChannelManager.canonicalThreadKey(
+                    threadId = threadIdOpt,
+                    sender = sender,
+                )
+            if (canonicalKey != null) {
+                val now = clockMillisOverride?.invoke() ?: System.currentTimeMillis()
+                val durationMillis =
+                    resolveEffectiveShadeMuteDurationMillis(
+                        requestedDurationMillis = requestedDurationMillis,
+                        metadataDao = metadataDao,
+                    )
+                val untilMillis = now + durationMillis
+                persistTimedConversationMute(
+                    threadIdOpt = threadIdOpt,
+                    sender = sender,
+                    canonicalKey = canonicalKey,
+                    untilMillis = untilMillis,
+                    nowMillis = now,
+                    metadataDao = metadataDao,
+                    triageDao = triageDao,
+                    prefDao = prefDao,
+                )
+            }
+            if (notificationId > 0) {
+                dispatcher.cancelThreadNotification(notificationId)
+            }
+            inboxSorter?.requestDebouncedRefreshIfAuthorized()
+        }
+    }
+
+    private suspend fun resolveEffectiveShadeMuteDurationMillis(
+        requestedDurationMillis: Long,
+        metadataDao: AppMetadataDao?,
+    ): Long {
+        if (requestedDurationMillis > 0L) {
+            return NotificationActionContract.resolveShadeMuteDurationMillis(requestedDurationMillis)
+        }
+        val persistedRaw =
+            metadataDao?.let { dao ->
+                runCatching {
+                    dao
+                        .getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION)
+                        ?.metadataValue
+                }.onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            }
+        return NotificationShadeMuteDuration.fromStorageValue(persistedRaw).durationMillis
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun persistTimedConversationMute(
+        threadIdOpt: Long?,
+        sender: String,
+        canonicalKey: String,
+        untilMillis: Long,
+        nowMillis: Long,
+        metadataDao: AppMetadataDao?,
+        triageDao: ThreadTriageStateDao?,
+        prefDao: ConversationNotificationPreferenceDao?,
+    ) {
+        val snoozeMetadataKey = buildConversationSnoozeMetadataKey(threadIdOpt = threadIdOpt, sender = sender)
+        if (snoozeMetadataKey != null && metadataDao != null) {
+            runCatching {
+                metadataDao.upsertValue(
+                    key = snoozeMetadataKey,
+                    value = untilMillis.toString(),
+                    nowMillis = nowMillis,
+                )
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+        if (triageDao != null) {
+            runCatching {
+                val existing = triageDao.getByThreadKey(canonicalKey)
+                triageDao.upsert(
+                    (existing ?: ThreadTriageStateEntity(threadKey = canonicalKey)).copy(
+                        isMuted = true,
+                        updatedAtMillis = nowMillis,
+                    ),
+                )
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+        if (prefDao != null) {
+            runCatching {
+                val existing =
+                    PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                        dao = prefDao,
+                        threadId = threadIdOpt,
+                        sender = sender,
+                    )
+                prefDao.upsert(
+                    (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalKey)).copy(
+                        alertLevel = ConversationAlertLevel.MUTED.name,
+                        isMuted = true,
+                        mutedUntilEpochMillis = untilMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                )
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+    }
+
+    private fun buildConversationSnoozeMetadataKey(
+        threadIdOpt: Long?,
+        sender: String,
+    ): String? {
+        if (threadIdOpt != null && threadIdOpt > 0L) {
+            return "${PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX}thread_$threadIdOpt"
+        }
+        val trimmed = sender.trim()
+        if (trimmed.isEmpty()) return null
+        val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
+        val suffix = normalized.ifEmpty { trimmed.lowercase(Locale.ROOT) }
+        return "${PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX}$suffix"
+    }
+
+    private fun handleArchiveConversation(
+        context: Context,
+        intent: Intent,
+    ) {
+        val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
+        val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
+        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
+
+        launchUnlockedAsync(context) {
+            val resolved =
+                if (threadTriageStateDaoOverride != null && notificationDispatcherOverride != null) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(context)
+                }
+            val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+            val triageDao = threadTriageStateDaoOverride ?: resolved?.threadTriageStateDao
+            val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
+
+            val threadIdOpt = threadId.takeIf { it > 0L }
+            val canonicalKey =
+                PerThreadNotificationChannelManager.canonicalThreadKey(
+                    threadId = threadIdOpt,
+                    sender = sender,
+                )
+            if (canonicalKey != null && triageDao != null) {
+                val now = clockMillisOverride?.invoke() ?: System.currentTimeMillis()
+                runCatching {
+                    val existing = triageDao.getByThreadKey(canonicalKey)
+                    triageDao.upsert(
+                        (existing ?: ThreadTriageStateEntity(threadKey = canonicalKey)).copy(
+                            isArchived = true,
+                            updatedAtMillis = now,
+                        ),
+                    )
+                }.onFailure { if (it is CancellationException) throw it }
             }
             if (notificationId > 0) {
                 dispatcher.cancelThreadNotification(notificationId)
