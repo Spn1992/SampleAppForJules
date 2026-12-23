@@ -251,6 +251,7 @@ fun PassbookScreen(
     onBulkSetExcludedFromSpend: ((Set<String>, Boolean) -> Unit)? = null,
     onUndoBulkAction: ((PassbookBulkUndoAction) -> Unit)? = null,
     onDismissBulkActionFeedback: ((Long) -> Unit)? = null,
+    onApplyOverrideWithAmount: ((String, FinancialTransactionState, String?, Long?) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -1727,6 +1728,23 @@ fun PassbookScreen(
                     onApplyOverride(selectedTxn.id, newState, newMerchant)
                     onSelectTransaction(null)
                 },
+                onSaveOverrideWithAmount =
+                    if (onApplyOverrideWithAmount != null) {
+                        { newState, newMerchant, newAmountPaise ->
+                            onApplyOverrideWithAmount(selectedTxn.id, newState, newMerchant, newAmountPaise)
+                            onSelectTransaction(null)
+                        }
+                    } else {
+                        null
+                    },
+                onRevertAmountOverride =
+                    if (onApplyOverrideWithAmount != null) {
+                        { newState, newMerchant ->
+                            onApplyOverrideWithAmount(selectedTxn.id, newState, newMerchant, null)
+                        }
+                    } else {
+                        null
+                    },
                 onOpenSourceSms = { smsId ->
                     onOpenSourceSms(smsId)
                 },
@@ -3350,6 +3368,8 @@ private fun TransactionDetailOverlay(
     onDeleteManualCash: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
+    onSaveOverrideWithAmount: ((FinancialTransactionState, String?, Long?) -> Unit)? = null,
+    onRevertAmountOverride: ((FinancialTransactionState, String?) -> Unit)? = null,
     onOpenSourceSms: (String) -> Unit,
 ) {
     var selectedState by remember(transaction.id) { mutableStateOf(transaction.state) }
@@ -3384,8 +3404,18 @@ private fun TransactionDetailOverlay(
             hideBalances = hideBalances,
             transaction.id,
         )
-    LaunchedEffect(personalShareState, isSheetRevealed) {
+    val isSmsTransaction = manualCashExpense == null
+    val amountOverrideState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = transaction.amountPaise,
+            hideBalances = hideBalances,
+            transaction.id,
+            transaction.amountPaise,
+            transaction.parsedAmountPaise,
+        )
+    LaunchedEffect(personalShareState, amountOverrideState, isSheetRevealed) {
         personalShareState.syncRevealState(isSheetRevealed)
+        amountOverrideState.syncRevealState(isSheetRevealed)
     }
 
     val effectiveMerchantRuleKey =
@@ -3400,6 +3430,25 @@ private fun TransactionDetailOverlay(
         merchantInput.trim().ifBlank { transaction.merchantDisplayName.ifBlank { transaction.merchantNormalized } }
 
     val parsedTags = remember(tagsInput) { parseTransactionTags(tagsInput) }
+    val effectiveParsedPaise = transaction.effectiveParsedAmountPaise
+    val existingAmountOverridePaise: Long? =
+        if (isSmsTransaction && transaction.hasAmountOverride) transaction.amountPaise else null
+    val resolvedAmountOverridePaise: Long? =
+        if (isSmsTransaction) amountOverrideState.resolveRequiredPaise() else transaction.amountPaise
+    val amountOverrideError: String? =
+        if (isSmsTransaction && amountOverrideState.isDirty && resolvedAmountOverridePaise == null) {
+            stringResource(R.string.passbook_detail_amount_error)
+        } else {
+            null
+        }
+    val nextOverriddenAmountPaise: Long? =
+        when {
+            !isSmsTransaction -> null
+            !amountOverrideState.isDirty -> existingAmountOverridePaise
+            resolvedAmountOverridePaise == null || resolvedAmountOverridePaise == effectiveParsedPaise -> null
+            else -> resolvedAmountOverridePaise
+        }
+    val effectiveTransactionAmountPaise = resolvedAmountOverridePaise ?: transaction.amountPaise
     val personalShareResolution =
         if (!isDebitTransaction || excludedFromSpendInput) {
             PassbookOptionalAmountResolution.Valid(null)
@@ -3410,7 +3459,7 @@ private fun TransactionDetailOverlay(
         (personalShareResolution as? PassbookOptionalAmountResolution.Valid)?.paise
     val transactionAmountDisplay =
         passbookMaskedAmountDisplay(
-            paise = transaction.amountPaise,
+            paise = effectiveTransactionAmountPaise,
             hideBalances = isEffectivelyMasked,
             currencyCode = transaction.currencyCode,
         )
@@ -3423,7 +3472,7 @@ private fun TransactionDetailOverlay(
                 )
             is PassbookOptionalAmountResolution.Valid -> {
                 val resolvedPaise = personalShareResolution.paise
-                if (resolvedPaise != null && resolvedPaise > transaction.amountPaise) {
+                if (resolvedPaise != null && resolvedPaise > effectiveTransactionAmountPaise) {
                     stringResource(
                         R.string.passbook_detail_personal_share_error_exceeds,
                         transactionAmountDisplay.visualText,
@@ -3438,7 +3487,7 @@ private fun TransactionDetailOverlay(
             PassbookOptionalAmountResolution.Invalid -> personalShareError
             is PassbookOptionalAmountResolution.Valid -> {
                 val resolvedPaise = personalShareResolution.paise
-                if (resolvedPaise != null && resolvedPaise > transaction.amountPaise) {
+                if (resolvedPaise != null && resolvedPaise > effectiveTransactionAmountPaise) {
                     stringResource(
                         R.string.passbook_detail_personal_share_error_exceeds,
                         transactionAmountDisplay.spokenText,
@@ -3458,13 +3507,18 @@ private fun TransactionDetailOverlay(
             parsedTags != initialTags ||
             excludedFromSpendInput != initialExcluded ||
             parsedPersonalSharePaise != initialPersonalShare
+    val amountOverrideChanged =
+        isSmsTransaction &&
+            amountOverrideState.isDirty &&
+            nextOverriddenAmountPaise != existingAmountOverridePaise
     val overrideChanged =
         selectedState != transaction.state ||
-            merchantInput.trim() != transaction.merchantDisplayName.trim()
+            merchantInput.trim() != transaction.merchantDisplayName.trim() ||
+            amountOverrideChanged
     val hasUnsavedChanges = categoryChanged || merchantRuleChanged || annotationChanged || overrideChanged
 
     val commitBufferedChanges: (dismissAfter: Boolean) -> Unit = { dismissAfter ->
-        if (personalShareError == null) {
+        if (personalShareError == null && amountOverrideError == null) {
             if (categoryChanged) {
                 onSelectCategoryKeyOverride(selectedCategoryKeyOverride)
             }
@@ -3479,7 +3533,11 @@ private fun TransactionDetailOverlay(
                 }
             }
             if (overrideChanged) {
-                onSaveOverride(selectedState, merchantInput)
+                if (onSaveOverrideWithAmount != null) {
+                    onSaveOverrideWithAmount(selectedState, merchantInput, nextOverriddenAmountPaise)
+                } else {
+                    onSaveOverride(selectedState, merchantInput)
+                }
             } else if (dismissAfter) {
                 onDismiss()
             }
@@ -3525,11 +3583,14 @@ private fun TransactionDetailOverlay(
     val hasPairedTransferRoute =
         transaction.state == FinancialTransactionState.INTERNAL_TRANSFER &&
             transaction.counterpartyLast4 != null
+    val shouldAutoExpandMoreDetails =
+        hasActiveRefundLink || hasPairedTransferRoute || transaction.hasAmountOverride
+    val hasMoreDetailsError = personalShareError != null || amountOverrideError != null
     var isMoreDetailsExpanded by remember(transaction.id) {
-        mutableStateOf(hasActiveRefundLink || hasPairedTransferRoute)
+        mutableStateOf(shouldAutoExpandMoreDetails)
     }
-    LaunchedEffect(hasActiveRefundLink, hasPairedTransferRoute, personalShareError) {
-        if (hasActiveRefundLink || hasPairedTransferRoute || personalShareError != null) {
+    LaunchedEffect(shouldAutoExpandMoreDetails, hasMoreDetailsError) {
+        if (shouldAutoExpandMoreDetails || hasMoreDetailsError) {
             isMoreDetailsExpanded = true
         }
     }
@@ -3578,6 +3639,7 @@ private fun TransactionDetailOverlay(
             ) {
                 if (manualCashExpense != null) {
                     TransactionDetailManualCashCard(
+                        direction = manualCashExpense.direction,
                         requestEditManualCash = requestEditManualCash,
                         onDeleteManualCash = onDeleteManualCash,
                     )
@@ -3649,6 +3711,26 @@ private fun TransactionDetailOverlay(
                     tagsInput = tagsInput,
                     onTagsInputChange = { tagsInput = it },
                     isDebitTransaction = isDebitTransaction,
+                    effectiveTransactionAmountPaise = effectiveTransactionAmountPaise,
+                    isSmsTransaction = isSmsTransaction,
+                    amountOverrideState = amountOverrideState,
+                    amountOverrideError = amountOverrideError,
+                    onRevertToParsed =
+                        if (isSmsTransaction && transaction.hasAmountOverride) {
+                            {
+                                if (onRevertAmountOverride != null) {
+                                    onRevertAmountOverride(selectedState, merchantInput)
+                                } else if (onSaveOverrideWithAmount != null) {
+                                    onSaveOverrideWithAmount(selectedState, merchantInput, null)
+                                } else {
+                                    amountOverrideState.onValueChange(
+                                        PassbookBudgetCalculator.formatPaiseForInput(effectiveParsedPaise),
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
                     hideBalances = hideBalances,
                     isSheetRevealed = isSheetRevealed,
                     isEffectivelyMasked = isEffectivelyMasked,
@@ -3674,7 +3756,7 @@ private fun TransactionDetailOverlay(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             TransactionDetailStickyFooter(
-                enabled = personalShareError == null,
+                enabled = personalShareError == null && amountOverrideError == null,
                 onSave = { commitBufferedChanges(true) },
             )
         }
@@ -3889,7 +3971,70 @@ private fun TransactionDetailStickyHeader(
 }
 
 @Composable
+private fun TransactionDetailSmsAmountEditor(
+    transaction: FinancialTransaction,
+    amountState: PassbookPrivacyAmountState,
+    errorMessage: String?,
+    isEffectivelyMasked: Boolean,
+    onRevertToParsed: (() -> Unit)?,
+) {
+    val currencySymbol = InrCurrencyFormatter.currencySymbolOrPrefix(transaction.currencyCode)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PassbookPrivacyAmountField(
+            state = amountState,
+            label = stringResource(R.string.passbook_detail_amount_label, currencySymbol),
+            placeholder = stringResource(R.string.passbook_detail_amount_placeholder),
+            privacyHint = stringResource(R.string.passbook_detail_amount_privacy_preserved_hint),
+            revealContentDescription = stringResource(R.string.passbook_detail_amount_privacy_reveal_cd),
+            hideContentDescription = stringResource(R.string.passbook_detail_amount_privacy_hide_cd),
+            errorMessage = errorMessage,
+            inputTestTag = "detail_amount_override_input",
+            errorTestTag = "detail_amount_override_error",
+            revealButtonTestTag = "detail_amount_override_reveal_button",
+            hintTestTag = "detail_amount_override_privacy_hint",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (transaction.hasAmountOverride && onRevertToParsed != null) {
+            val parsedDisplay =
+                passbookMaskedAmountDisplay(
+                    paise = transaction.effectiveParsedAmountPaise,
+                    hideBalances = isEffectivelyMasked,
+                    currencyCode = transaction.currencyCode,
+                )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                PassbookMaskedText(
+                    visualText = stringResource(R.string.passbook_detail_amount_parsed_label, parsedDisplay.visualText),
+                    spokenText = stringResource(R.string.passbook_detail_amount_parsed_label, parsedDisplay.spokenText),
+                    isMasked = isEffectivelyMasked,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("detail_amount_parsed_label"),
+                )
+                TextButton(
+                    onClick = onRevertToParsed,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("detail_amount_revert_button"),
+                ) {
+                    Text(stringResource(R.string.passbook_detail_amount_revert_button))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TransactionDetailManualCashCard(
+    direction: TransactionDirection,
     requestEditManualCash: (() -> Unit)?,
     onDeleteManualCash: (() -> Unit)?,
 ) {
@@ -3908,7 +4053,14 @@ private fun TransactionDetailManualCashCard(
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = stringResource(R.string.passbook_detail_cash_entry_header),
+                text =
+                    stringResource(
+                        if (direction == TransactionDirection.CREDIT) {
+                            R.string.passbook_detail_cash_income_entry_header
+                        } else {
+                            R.string.passbook_detail_cash_entry_header
+                        },
+                    ),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(end = 8.dp),
@@ -3963,6 +4115,11 @@ private fun TransactionDetailMoreDetailsSection(
     tagsInput: String,
     onTagsInputChange: (String) -> Unit,
     isDebitTransaction: Boolean,
+    effectiveTransactionAmountPaise: Long,
+    isSmsTransaction: Boolean,
+    amountOverrideState: PassbookPrivacyAmountState,
+    amountOverrideError: String?,
+    onRevertToParsed: (() -> Unit)?,
     hideBalances: Boolean,
     isSheetRevealed: Boolean,
     isEffectivelyMasked: Boolean,
@@ -4117,7 +4274,7 @@ private fun TransactionDetailMoreDetailsSection(
 
                 if (isDebitTransaction) {
                     DebitSpendAdjustmentControls(
-                        transactionAmountPaise = transaction.amountPaise,
+                        transactionAmountPaise = effectiveTransactionAmountPaise,
                         currencyCode = transaction.currencyCode,
                         isEffectivelyMasked = isEffectivelyMasked,
                         excludedFromSpend = excludedFromSpend,
@@ -4125,6 +4282,16 @@ private fun TransactionDetailMoreDetailsSection(
                         personalShareError = personalShareError,
                         personalShareSpokenError = personalShareSpokenError,
                         onExcludedFromSpendChange = onExcludedFromSpendChange,
+                    )
+                }
+
+                if (isSmsTransaction) {
+                    TransactionDetailSmsAmountEditor(
+                        transaction = transaction,
+                        amountState = amountOverrideState,
+                        errorMessage = amountOverrideError,
+                        isEffectivelyMasked = isEffectivelyMasked,
+                        onRevertToParsed = onRevertToParsed,
                     )
                 }
 

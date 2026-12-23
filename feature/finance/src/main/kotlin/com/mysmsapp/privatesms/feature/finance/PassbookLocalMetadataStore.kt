@@ -53,6 +53,7 @@ data class ManualCashExpense(
     val tags: List<String> = emptyList(),
     val updatedAtEpochMillis: Long = occurredAtEpochMillis,
     val state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
+    val direction: TransactionDirection = TransactionDirection.DEBIT,
 ) {
     fun toFinancialTransaction(): FinancialTransaction {
         val trimmedMerchant = merchantName.trim()
@@ -70,7 +71,7 @@ data class ManualCashExpense(
             amountPaise = amountPaise,
             occurredAtEpochMillis = occurredAtEpochMillis,
             paymentRail = PaymentRail.WALLET,
-            direction = TransactionDirection.DEBIT,
+            direction = direction,
             userOverridden = state != FinancialTransactionState.POSTED_EXPENSE,
         )
     }

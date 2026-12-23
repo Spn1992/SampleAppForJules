@@ -4054,12 +4054,27 @@ class PassbookViewModel(
         newState: FinancialTransactionState,
         newMerchantName: String?,
     ) {
+        val existingAmountOverride = _uiState.value.userOverrides[transactionId]?.overriddenAmountPaise
+        applyTransactionOverride(
+            transactionId = transactionId,
+            newState = newState,
+            newMerchantName = newMerchantName,
+            overriddenAmountPaise = existingAmountOverride,
+        )
+    }
+
+    fun applyTransactionOverride(
+        transactionId: String,
+        newState: FinancialTransactionState,
+        newMerchantName: String?,
+        overriddenAmountPaise: Long?,
+    ) {
         if (isManualCashTransactionId(transactionId)) {
             applyManualCashOverride(transactionId, newState, newMerchantName)
             return
         }
         viewModelScope.launch(defaultDispatcher) {
-            applySmsTransactionOverride(transactionId, newState, newMerchantName)
+            applySmsTransactionOverride(transactionId, newState, newMerchantName, overriddenAmountPaise)
         }
     }
 
@@ -4084,15 +4099,18 @@ class PassbookViewModel(
         transactionId: String,
         newState: FinancialTransactionState,
         newMerchantName: String?,
+        overriddenAmountPaise: Long?,
     ) {
         val current = _uiState.value
         val now = current.referenceTimeMillis
+        val normalizedAmountOverride = overriddenAmountPaise?.takeIf { it > 0L }
         val override =
             UserTransactionOverride(
                 transactionId = transactionId,
                 overriddenState = newState,
                 overriddenMerchantName = newMerchantName?.trim()?.takeIf { it.isNotEmpty() },
                 updatedAtEpochMillis = now,
+                overriddenAmountPaise = normalizedAmountOverride,
             )
         val nextOverrides = current.userOverrides + (transactionId to override)
         val repo = repository
@@ -4125,21 +4143,38 @@ class PassbookViewModel(
             monthLabelOverride = timeConfigFlow.value.monthLabelOverride,
             overrides = nextOverrides,
         )
-        persistSmsOverrideIfNeeded(repo, transactionId, newState, newMerchantName, now, overrideResult, nextBaseSummary)
+        persistSmsOverrideIfNeeded(
+            repo = repo,
+            transactionId = transactionId,
+            newState = newState,
+            newMerchantName = newMerchantName,
+            overriddenAmountPaise = normalizedAmountOverride,
+            now = now,
+            overrideResult = overrideResult,
+            nextBaseSummary = nextBaseSummary,
+        )
     }
 
+    @Suppress("LongParameterList")
     private suspend fun persistSmsOverrideIfNeeded(
         repo: OfflinePassbookRepository?,
         transactionId: String,
         newState: FinancialTransactionState,
         newMerchantName: String?,
+        overriddenAmountPaise: Long?,
         now: Long,
         overrideResult: OverriddenSummaryResult,
         nextBaseSummary: MonthlyPassbookSummary,
     ) {
         if (repo == null) return
         withContext(ioDispatcher) {
-            repo.saveUserOverride(transactionId, newState, newMerchantName, now)
+            repo.saveUserOverride(
+                transactionId = transactionId,
+                newState = newState,
+                newMerchantName = newMerchantName,
+                nowMillis = now,
+                overriddenAmountPaise = overriddenAmountPaise,
+            )
             if (nextBaseSummary.allTransactions.isNotEmpty()) {
                 persistOverrideDelta(
                     repo = repo,
@@ -4706,6 +4741,8 @@ internal fun mergeManualCashIntoSummary(
 
     var inMonthManualSpendPaise = 0L
     var inMonthManualCount = 0
+    var inMonthManualIncomePaise = 0L
+    var inMonthManualIncomeCount = 0
     var inMonthManualTransferPaise = 0L
     var inMonthManualMandateCapPaise = 0L
     for (txn in manualTxns) {
@@ -4715,6 +4752,10 @@ internal fun mergeManualCashIntoSummary(
             txn.countsTowardMonthlySpend -> {
                 inMonthManualSpendPaise += txn.amountPaise
                 inMonthManualCount += 1
+            }
+            txn.countsTowardMonthlyIncome -> {
+                inMonthManualIncomePaise += txn.amountPaise
+                inMonthManualIncomeCount += 1
             }
             txn.state == FinancialTransactionState.INTERNAL_TRANSFER -> {
                 inMonthManualTransferPaise += txn.amountPaise
@@ -4726,6 +4767,9 @@ internal fun mergeManualCashIntoSummary(
     }
     val nextNetSpendPaise = baseSummary.netSpendPaise + inMonthManualSpendPaise
     val nextSettledExpenseCount = baseSummary.settledExpenseCount + inMonthManualCount
+    val nextTotalIncomePaise = baseSummary.totalIncomePaise + inMonthManualIncomePaise
+    val nextSettledIncomeCount = baseSummary.settledIncomeCount + inMonthManualIncomeCount
+    val nextNetCashflowPaise = nextTotalIncomePaise - nextNetSpendPaise
     val sortedManualTxns = ensureDescendingByTimestamp(manualTxns)
     val mergedAll = mergeDescendingByTimestamp(baseSummary.allTransactions, sortedManualTxns)
     val mergedSettled = mergeDescendingByTimestamp(baseSummary.settledActivity, sortedManualTxns)
@@ -4744,6 +4788,9 @@ internal fun mergeManualCashIntoSummary(
         settledActivity = mergedSettled,
         allTransactions = mergedAll,
         spendChartBuckets = updatedBuckets,
+        totalIncomePaise = nextTotalIncomePaise,
+        settledIncomeCount = nextSettledIncomeCount,
+        netCashflowPaise = nextNetCashflowPaise,
     )
 }
 

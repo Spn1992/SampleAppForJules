@@ -652,6 +652,7 @@ internal class StreamingDeviceBackupDataSource(
                         overriddenState = entity.overriddenState?.name,
                         overriddenMerchantName = entity.overriddenMerchantName,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        overriddenAmountPaise = entity.overriddenAmountPaise,
                     ),
                 )
             }
@@ -724,6 +725,7 @@ internal class StreamingDeviceBackupDataSource(
                         tags = wire.tags,
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
                         state = wire.state,
+                        direction = wire.direction,
                     ),
                 )
             }

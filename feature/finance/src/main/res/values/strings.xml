@@ -588,4 +588,16 @@
         <item quantity="one">Included %1$d transaction in spend</item>
         <item quantity="other">Included %1$d transactions in spend</item>
     </plurals>
+    <string name="passbook_cash_direction_label">Entry type</string>
+    <string name="passbook_cash_direction_expense">Expense</string>
+    <string name="passbook_cash_direction_income">Income</string>
+    <string name="passbook_detail_cash_income_entry_header">Manual Cash Income</string>
+    <string name="passbook_detail_amount_label">Amount (%1$s)</string>
+    <string name="passbook_detail_amount_placeholder">e.g. 250</string>
+    <string name="passbook_detail_amount_error">Enter a valid positive amount.</string>
+    <string name="passbook_detail_amount_privacy_reveal_cd">Reveal transaction amount</string>
+    <string name="passbook_detail_amount_privacy_hide_cd">Hide transaction amount</string>
+    <string name="passbook_detail_amount_privacy_preserved_hint">Amount hidden. Leave blank to keep current amount.</string>
+    <string name="passbook_detail_amount_parsed_label">Parsed from SMS: %1$s</string>
+    <string name="passbook_detail_amount_revert_button">Revert to parsed</string>
 </resources>

@@ -215,6 +215,7 @@ internal object PassbookLocalMetadataCodec {
                     tags = item.tags,
                     updatedAtEpochMillis = item.updatedAtEpochMillis,
                     state = item.state.name,
+                    direction = item.direction.name,
                 )
             },
         )
@@ -231,6 +232,7 @@ internal object PassbookLocalMetadataCodec {
                 tags = wire.tags,
                 updatedAtEpochMillis = wire.updatedAtEpochMillis,
                 state = PassbookLocalMetadataJsonCodec.normalizeTransactionState(wire.state),
+                direction = PassbookLocalMetadataJsonCodec.normalizeManualCashDirection(wire.direction),
             )
         }
 

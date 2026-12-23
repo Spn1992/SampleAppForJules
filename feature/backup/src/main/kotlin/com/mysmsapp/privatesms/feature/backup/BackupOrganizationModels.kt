@@ -201,6 +201,7 @@ data class PassbookTransactionOverrideBackupRecord(
     val updatedAtEpochMillis: Long,
     val sourceMessageFingerprint: String? = null,
     val protocol: String? = null,
+    val overriddenAmountPaise: Long? = null,
 )
 
 @Serializable
@@ -242,6 +243,7 @@ data class PassbookManualCashExpenseBackupRecord(
     val tags: List<String> = emptyList(),
     val updatedAtEpochMillis: Long = occurredAtEpochMillis,
     val state: String = "POSTED_EXPENSE",
+    val direction: String = "DEBIT",
 )
 
 @Serializable

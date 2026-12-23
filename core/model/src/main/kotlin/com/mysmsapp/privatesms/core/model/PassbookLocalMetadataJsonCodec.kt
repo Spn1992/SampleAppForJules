@@ -27,6 +27,7 @@ data class PassbookManualCashExpenseWireRecord(
     val tags: List<String> = emptyList(),
     val updatedAtEpochMillis: Long = occurredAtEpochMillis,
     val state: String = FinancialTransactionState.POSTED_EXPENSE.name,
+    val direction: String = TransactionDirection.DEBIT.name,
 )
 
 @Serializable
@@ -100,6 +101,10 @@ object PassbookLocalMetadataJsonCodec {
                             )
                             put("updatedAtEpochMillis", item.updatedAtEpochMillis)
                             put("state", normalizeTransactionState(item.state).name)
+                            val normalizedDirection = normalizeManualCashDirection(item.direction)
+                            if (normalizedDirection != TransactionDirection.DEBIT) {
+                                put("direction", normalizedDirection.name)
+                            }
                         },
                     )
                 }
@@ -307,6 +312,15 @@ object PassbookLocalMetadataJsonCodec {
         } ?: FinancialTransactionState.POSTED_EXPENSE
     }
 
+    fun normalizeManualCashDirection(rawDirection: String?): TransactionDirection {
+        val trimmed = rawDirection?.trim().orEmpty()
+        return if (trimmed.equals(TransactionDirection.CREDIT.name, ignoreCase = true)) {
+            TransactionDirection.CREDIT
+        } else {
+            TransactionDirection.DEBIT
+        }
+    }
+
     private fun parseJsonArrayOrNull(rawJson: String?): JsonArray? {
         val raw = rawJson?.trim().orEmpty()
         if (raw.isEmpty()) return null
@@ -343,6 +357,7 @@ object PassbookLocalMetadataJsonCodec {
         val tags = decodeTagArray(obj["tags"])
         val updatedAt = obj.optLong("updatedAtEpochMillis", occurredAt)
         val state = normalizeTransactionState(obj.optTrimmedString("state")).name
+        val direction = normalizeManualCashDirection(obj.optTrimmedString("direction")).name
         return PassbookManualCashExpenseWireRecord(
             id = id,
             merchantName = merchant,
@@ -353,6 +368,7 @@ object PassbookLocalMetadataJsonCodec {
             tags = tags,
             updatedAtEpochMillis = updatedAt,
             state = state,
+            direction = direction,
         )
     }
 

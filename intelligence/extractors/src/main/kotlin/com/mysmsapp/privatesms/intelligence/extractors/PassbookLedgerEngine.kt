@@ -785,11 +785,11 @@ open class PassbookLedgerEngine(
     }
 
     @Suppress("CyclomaticComplexMethod")
-    private fun applyUserOverrides(
+    internal fun applyUserOverrides(
         rows: List<FinancialTransaction>,
         userOverrides: Map<String, UserTransactionOverride>,
     ): List<FinancialTransaction> {
-        if (userOverrides.isEmpty()) return rows
+        if (userOverrides.isEmpty() && rows.none { it.parsedAmountPaise != null }) return rows
         val unlinkedPairedSourceSmsIds = HashSet<String>()
         for (row in rows) {
             val override = userOverrides[row.id] ?: continue
@@ -802,7 +802,14 @@ open class PassbookLedgerEngine(
         return rows.map { row ->
             val override = userOverrides[row.id]
             if (override == null) {
-                return@map BankSelfTransferRules.restoreUnlinkedCounterpartIfNeeded(row, unlinkedPairedSourceSmsIds)
+                val priorParsed = row.parsedAmountPaise
+                val restored =
+                    if (priorParsed != null) {
+                        row.copy(amountPaise = priorParsed, parsedAmountPaise = null)
+                    } else {
+                        row
+                    }
+                return@map BankSelfTransferRules.restoreUnlinkedCounterpartIfNeeded(restored, unlinkedPairedSourceSmsIds)
             }
             val newMerchantRaw = override.overriddenMerchantName?.takeIf { it.isNotBlank() }
             val newState = override.overriddenState ?: row.state
@@ -825,6 +832,15 @@ open class PassbookLedgerEngine(
                     newState != FinancialTransactionState.UPCOMING_MANDATE -> MandateLifecycleStatus.NONE
                     else -> row.mandateStatus
                 }
+            val baseParsedAmount = row.parsedAmountPaise ?: row.amountPaise
+            val validAmountOverride = override.overriddenAmountPaise?.takeIf { it > 0L }
+            val updatedAmountPaise = validAmountOverride ?: baseParsedAmount
+            val updatedParsedAmountPaise =
+                if (validAmountOverride != null && validAmountOverride != baseParsedAmount) {
+                    baseParsedAmount
+                } else {
+                    null
+                }
             row.copy(
                 state = newState,
                 direction = updatedDirection,
@@ -840,6 +856,8 @@ open class PassbookLedgerEngine(
                     } else {
                         row.merchantNormalized
                     },
+                amountPaise = updatedAmountPaise,
+                parsedAmountPaise = updatedParsedAmountPaise,
                 userOverridden = true,
             )
         }

@@ -2303,6 +2303,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         overriddenState = parsedState,
                         overriddenMerchantName = record.overriddenMerchantName,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
+                        overriddenAmountPaise = record.overriddenAmountPaise?.takeIf { it > 0L },
                     )
                 }
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
@@ -2651,6 +2652,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             updatedAtEpochMillis =
                 record.updatedAtEpochMillis.takeIf { it > 0L } ?: record.occurredAtEpochMillis,
             state = PassbookLocalMetadataJsonCodec.normalizeTransactionState(record.state).name,
+            direction = PassbookLocalMetadataJsonCodec.normalizeManualCashDirection(record.direction).name,
         )
     }
 
