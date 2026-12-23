@@ -430,20 +430,20 @@ internal fun SettingsNotificationsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            SettingsNotificationActionSlotsSection(
-                config = notificationActionSlots,
-                onSelectSlotAction = onSelectNotificationActionSlot,
-                onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
-                onResetToDefaults = onResetNotificationActionSlots,
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
             SettingsRepeatUnreadAlertsSection(
                 selectedIntervalMinutes = repeatUnreadIntervalMinutes,
                 selectedMaxCount = repeatUnreadMaxCount,
                 onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
                 onSelectMaxCount = onSelectRepeatUnreadMaxCount,
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsNotificationActionSlotsSection(
+                config = notificationActionSlots,
+                onSelectSlotAction = onSelectNotificationActionSlot,
+                onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
+                onResetToDefaults = onResetNotificationActionSlots,
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
