@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -391,6 +392,7 @@ class RetentionCleanupWorkerTest {
             keywordSortingRuleDao = db.keywordSortingRuleDao(),
             telephonyProviderGateway = provider,
             pinnedMessageDao = db.pinnedMessageDao(),
+            threadAutoDeleteDao = db.threadAutoDeleteDao(),
             clockMillis = { nowMillis },
         )
 
@@ -1071,6 +1073,193 @@ class RetentionCleanupWorkerTest {
             assertEquals(1, secondReport.movedToTrashCount)
             assertEquals(0, secondReport.skippedUnreadCount)
             assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(promoMetaId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `per-thread auto-delete runs when all global buckets are Off and spares starred, pinned, vaulted, zero-ts, and unread`() =
+        runTest {
+            // All global retention buckets remain OFF (default). Enable keepUnread to verify unread protection.
+            retentionStore.setKeepUnread(true)
+
+            // Active 7-day auto-delete timer for thread 910 (by canonical thread key) and sender +919876500111
+            db.threadAutoDeleteDao().upsert(
+                ThreadAutoDeleteEntity(
+                    threadKey = "thread:910",
+                    retentionDays = 7,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+            db.threadAutoDeleteDao().upsert(
+                ThreadAutoDeleteEntity(
+                    threadKey = "sender:+919876500111",
+                    retentionDays = 7,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+
+            // 1. Expired read message in timed thread:910 -> TRASH_OWNED
+            val expiredTimedId =
+                seedSms(
+                    providerId = 910L,
+                    address = "+919800001001",
+                    body = "Old timed chat message",
+                    ageDays = 10,
+                    category = SmsCategory.PERSONAL,
+                    isRead = true,
+                )
+            // 2. Fresh read message in timed sender thread -> PROVIDER_BACKED
+            val freshTimedId =
+                seedSms(
+                    providerId = 911L,
+                    address = "+919876500111",
+                    body = "Recent timed chat message",
+                    ageDays = 3,
+                    category = SmsCategory.PERSONAL,
+                    isRead = true,
+                )
+            // 3. Starred expired message in timed sender thread -> spared
+            val starredTimedId =
+                seedSms(
+                    providerId = 912L,
+                    address = "+919876500111",
+                    body = "Starred timed message",
+                    ageDays = 14,
+                    category = SmsCategory.PERSONAL,
+                    isRead = true,
+                )
+            db.starredMessageDao().star(StarredMessageEntity("sms:912", nowMillis))
+            // 4. Pinned expired message in timed sender thread -> spared
+            val pinnedTimedId =
+                seedSms(
+                    providerId = 913L,
+                    address = "+919876500111",
+                    body = "Pinned timed message",
+                    ageDays = 14,
+                    category = SmsCategory.PERSONAL,
+                    isRead = true,
+                )
+            db.pinnedMessageDao().pinMessages(
+                listOf(PinnedMessageEntity(913L, "sms:913", "Pinned timed message", nowMillis, nowMillis)),
+            )
+            // 5. Unread expired message in timed sender thread (keepUnread=true) -> spared
+            val unreadTimedId =
+                seedSms(
+                    providerId = 914L,
+                    address = "+919876500111",
+                    body = "Unread timed message",
+                    ageDays = 14,
+                    category = SmsCategory.PERSONAL,
+                    isRead = false,
+                )
+            // 6. Zero-timestamp message in timed sender thread -> spared
+            val zeroTsTimedId =
+                seedSms(
+                    providerId = 915L,
+                    address = "+919876500111",
+                    body = "Zero timestamp timed message",
+                    ageDays = null,
+                    category = SmsCategory.PERSONAL,
+                    isRead = true,
+                )
+            // 7. VAULT_OWNED message in timed sender thread -> untouched
+            val vaultedTimedId =
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 916L,
+                        address = "+919876500111",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 916L,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        timestampMillis = nowMillis - 20L * RetentionPolicy.MILLIS_PER_DAY,
+                        isRead = true,
+                        displayTitle = "+919876500111",
+                        previewSummary = "Vaulted timed message",
+                        createdAtMillis = nowMillis,
+                        updatedAtMillis = nowMillis,
+                    ),
+                )
+            // 8. Expired message in an untimed thread -> untouched
+            val untimedId =
+                seedSms(
+                    providerId = 917L,
+                    address = "+919800009999",
+                    body = "Old untimed message",
+                    ageDays = 40,
+                    category = SmsCategory.PERSONAL,
+                    isRead = true,
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertFalse(report.skippedAllDisabled)
+            assertEquals(1, report.movedToTrashCount)
+            assertEquals(1, report.skippedStarredCount)
+            assertEquals(1, report.skippedPinnedCount)
+            assertEquals(1, report.skippedUnreadCount)
+
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(expiredTimedId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(freshTimedId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(starredTimedId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(pinnedTimedId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(unreadTimedId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(zeroTsTimedId)!!.storageState)
+            assertEquals(MessageStorageState.VAULT_OWNED, db.vaultTrashDao().getMessageMetaById(vaultedTimedId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(untimedId)!!.storageState)
+
+            // Once all per-thread timers are removed and global buckets are Off, cleanup skips cleanly
+            db.threadAutoDeleteDao().deleteByThreadKeys(listOf("thread:910", "sender:+919876500111"))
+            val afterDisableReport = buildCoordinator(roleHeld = { true }).runCleanup()
+            assertTrue(afterDisableReport.skippedAllDisabled)
+        }
+
+    @Test
+    fun `shortest active window wins between global category retention and per-thread auto-delete timer`() =
+        runTest {
+            // Global: Promotions = 30d, OTP = 1d
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_30)
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+
+            // Per-thread timer = 7d on both threads
+            db.threadAutoDeleteDao().upsert(
+                ThreadAutoDeleteEntity(
+                    threadKey = "thread:920",
+                    retentionDays = 7,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+            db.threadAutoDeleteDao().upsert(
+                ThreadAutoDeleteEntity(
+                    threadKey = "thread:921",
+                    retentionDays = 7,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+
+            // Case A: Promo message is 10d old -> thread 7d < global 30d, so thread 7d wins -> TRASH_OWNED
+            val promoThreadShorterId =
+                seedSms(
+                    providerId = 920L,
+                    address = "VM-DEAL-P",
+                    body = "Special promo offer",
+                    ageDays = 10,
+                    category = SmsCategory.PROMOTIONS,
+                )
+            // Case B: OTP message is 3d old -> global 1d < thread 7d, so global 1d wins -> TRASH_OWNED
+            val otpGlobalShorterId =
+                seedSms(
+                    providerId = 921L,
+                    address = "AD-BANK-T",
+                    body = "884422 is your login OTP",
+                    ageDays = 3,
+                    labelsCsv = MessageLabel.OTP.name,
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(promoThreadShorterId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(otpGlobalShorterId)!!.storageState)
         }
 
     private class FakeProviderGateway : TelephonyProviderGateway {

@@ -341,6 +341,14 @@ data class ThreadCustomizationBackupRecord(
 )
 
 @Serializable
+data class ThreadAutoDeleteTimerBackupRecord(
+    val threadKey: String,
+    val retentionDays: Int,
+    val updatedAtEpochMillis: Long = 0L,
+    val normalizedAddressKey: String? = null,
+)
+
+@Serializable
 data class PendingScheduledSmsPartBackupRecord(
     val partIndex: Int,
     val totalParts: Int,

@@ -2555,6 +2555,30 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration adding `thread_auto_delete_timers` for opt-in per-conversation
+     * auto-delete timer settings keyed by canonical `thread_key`.
+     */
+    val MIGRATION_41_42: Migration =
+        object : Migration(41, 42) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `thread_auto_delete_timers` (
+                        `thread_key` TEXT NOT NULL,
+                        `retention_days` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`thread_key`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_thread_auto_delete_timers_updated_at_epoch_millis` " +
+                        "ON `thread_auto_delete_timers` (`updated_at_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2597,6 +2621,7 @@ object DatabaseMigrations {
             MIGRATION_38_39,
             MIGRATION_39_40,
             MIGRATION_40_41,
+            MIGRATION_41_42,
         )
 }
 
@@ -2639,8 +2664,9 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
         PinnedMessageEntity::class,
+        ThreadAutoDeleteEntity::class,
     ],
-    version = 41,
+    version = 42,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -2705,6 +2731,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun conversationNotificationPreferenceDao(): ConversationNotificationPreferenceDao
 
     abstract fun pinnedMessageDao(): PinnedMessageDao
+
+    abstract fun threadAutoDeleteDao(): ThreadAutoDeleteDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -2961,6 +2989,9 @@ object DatabaseModule {
 
     @Provides
     fun providePinnedMessageDao(database: PrivateSmsDatabase): PinnedMessageDao = database.pinnedMessageDao()
+
+    @Provides
+    fun provideThreadAutoDeleteDao(database: PrivateSmsDatabase): ThreadAutoDeleteDao = database.threadAutoDeleteDao()
 
     @Provides
     @Singleton

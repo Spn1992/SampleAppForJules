@@ -96,6 +96,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -212,6 +213,7 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -368,6 +370,7 @@ class ConversationActionBridge(
     val onSendScheduledMessageNow: (String) -> Unit,
     val onCancelScheduledMessage: (String) -> Unit,
     val onSelectChatThemeColor: (ChatThemeColor) -> Unit,
+    val onSelectThreadAutoDeleteWindow: ((ThreadAutoDeleteWindow) -> Unit)? = null,
     val onOpenSystemNotificationSettings: (() -> Unit)? = null,
     val onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)? = null,
     val onDismissUnansweredNudge: (() -> Unit)? = null,
@@ -484,6 +487,7 @@ data class ConversationMoveUiState(
     val unreadMessageCount: Int = 0,
     val threadId: Long = -1L,
     val chatThemeColor: ChatThemeColor = ChatThemeColor.DEFAULT,
+    val threadAutoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
     val showIphoneReactionsAsEmoji: Boolean = true,
     val activeUnansweredNudge: UnansweredNudgeResult? = null,
     val customGroupName: String? = null,
@@ -732,6 +736,10 @@ fun ConversationMoveRuleScreen(
     var showNotificationSettingsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showChatThemePickerSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localChatThemeColor by remember(state.threadHeader.rawSender) { mutableStateOf<ChatThemeColor?>(null) }
+    var showAutoDeleteTimerSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var localAutoDeleteWindow by remember(state.threadHeader.rawSender) {
+        mutableStateOf<ThreadAutoDeleteWindow?>(null)
+    }
     var localChatMuted by remember(state.threadHeader.rawSender) { mutableStateOf<Boolean?>(null) }
     var localChatNotificationMode by remember(state.threadHeader.rawSender) {
         mutableStateOf<ChatNotificationMode?>(null)
@@ -1176,6 +1184,13 @@ fun ConversationMoveRuleScreen(
         } else {
             localChatThemeColor ?: state.chatThemeColor
         }
+    val resolvedOnSelectThreadAutoDeleteWindow = state.actionBridge?.onSelectThreadAutoDeleteWindow
+    val effectiveAutoDeleteWindow =
+        if (resolvedOnSelectThreadAutoDeleteWindow != null) {
+            state.threadAutoDeleteWindow
+        } else {
+            localAutoDeleteWindow ?: state.threadAutoDeleteWindow
+        }
     val chatBubblePalette = resolveChatBubblePalette(effectiveChatThemeColor)
     val handleToggleMuteChat: (Boolean) -> Unit = { muted ->
         if (!muted) {
@@ -1219,6 +1234,38 @@ fun ConversationMoveRuleScreen(
         } else {
             localChatThemeColor = themeColor
             reportActionFeedback(chatThemeUpdatedFeedbackText)
+        }
+    }
+    val handleSelectAutoDeleteWindow: (ThreadAutoDeleteWindow) -> Unit = { window ->
+        if (resolvedOnSelectThreadAutoDeleteWindow != null) {
+            resolvedOnSelectThreadAutoDeleteWindow(window)
+        } else {
+            localAutoDeleteWindow = window
+            val feedback =
+                when (window) {
+                    ThreadAutoDeleteWindow.OFF -> resources.getString(R.string.inbox_feedback_auto_delete_off)
+                    ThreadAutoDeleteWindow.DAYS_1 ->
+                        resources.getString(
+                            R.string.inbox_feedback_auto_delete_set_format,
+                            resources.getString(R.string.inbox_auto_delete_option_1_day),
+                        )
+                    ThreadAutoDeleteWindow.DAYS_7 ->
+                        resources.getString(
+                            R.string.inbox_feedback_auto_delete_set_format,
+                            resources.getString(R.string.inbox_auto_delete_option_7_days),
+                        )
+                    ThreadAutoDeleteWindow.DAYS_30 ->
+                        resources.getString(
+                            R.string.inbox_feedback_auto_delete_set_format,
+                            resources.getString(R.string.inbox_auto_delete_option_30_days),
+                        )
+                    ThreadAutoDeleteWindow.DAYS_90 ->
+                        resources.getString(
+                            R.string.inbox_feedback_auto_delete_set_format,
+                            resources.getString(R.string.inbox_auto_delete_option_90_days),
+                        )
+                }
+            reportActionFeedback(feedback)
         }
     }
     val handleReportNotSpam: () -> Unit = {
@@ -2222,6 +2269,14 @@ fun ConversationMoveRuleScreen(
         )
     }
 
+    if (showAutoDeleteTimerSheet) {
+        ConversationAutoDeleteTimerSheet(
+            selectedWindow = effectiveAutoDeleteWindow,
+            onSelectWindow = handleSelectAutoDeleteWindow,
+            onDismiss = { showAutoDeleteTimerSheet = false },
+        )
+    }
+
     editingScheduledMessage?.let { targetScheduled ->
         ConversationEditScheduledMessageOverlay(
             scheduled = targetScheduled,
@@ -2435,6 +2490,13 @@ fun ConversationMoveRuleScreen(
                                     state.isSubjectFieldVisible || state.replySubject.isNotBlank(),
                                 onToggleSubjectField = state.actionBridge?.onToggleSubjectField,
                                 onOpenJumpToDate = { showJumpToDatePicker = true },
+                                autoDeleteWindow = effectiveAutoDeleteWindow,
+                                onOpenAutoDeleteTimerSheet =
+                                    if (!state.isVaultOwnedThread) {
+                                        { showAutoDeleteTimerSheet = true }
+                                    } else {
+                                        null
+                                    },
                             ),
                     )
                 }
@@ -4391,6 +4453,8 @@ internal data class ConversationTopBarTriageActions(
     val isSubjectFieldVisible: Boolean = false,
     val onToggleSubjectField: (() -> Unit)? = null,
     val onOpenJumpToDate: (() -> Unit)? = null,
+    val autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
+    val onOpenAutoDeleteTimerSheet: (() -> Unit)? = null,
 )
 
 @Composable
@@ -4476,6 +4540,13 @@ private fun ConversationTopBar(
             onOpenOrAddContact = onOpenOrAddContact,
         )
 
+    val activeAutoDeleteBadge = formatThreadAutoDeleteShortBadge(triageActions.autoDeleteWindow)
+    val activeAutoDeleteLabel =
+        if (triageActions.autoDeleteWindow.isEnabled) {
+            formatThreadAutoDeleteWindowLabel(triageActions.autoDeleteWindow)
+        } else {
+            null
+        }
     Surface(
         color = colors.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
@@ -4490,30 +4561,15 @@ private fun ConversationTopBar(
                 titleTestTag = "conversation_top_bar_title",
                 onTitleClick = titleClickAction,
                 titleClickLabel = titleClickLabel,
-                subtitle = if (isGroupMmsThread) null else displaySubtitle,
+                subtitle = if (isGroupMmsThread || activeAutoDeleteBadge != null) null else displaySubtitle,
                 subtitleContent =
-                    if (isGroupMmsThread) {
-                        {
-                            Text(
-                                text = displaySubtitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier =
-                                    Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(MaterialTheme.shapes.extraSmall)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = stringResource(R.string.inbox_view_group_participants_action),
-                                            onClick = onOpenGroupParticipants,
-                                        ).testTag("conversation_top_bar_subtitle"),
-                            )
-                        }
-                    } else {
-                        null
-                    },
+                    buildConversationTopBarSubtitleContent(
+                        displaySubtitle = displaySubtitle,
+                        isGroupMmsThread = isGroupMmsThread,
+                        activeAutoDeleteBadge = activeAutoDeleteBadge,
+                        activeAutoDeleteLabel = activeAutoDeleteLabel,
+                        onOpenGroupParticipants = onOpenGroupParticipants,
+                    ),
                 subtitleStyle = MaterialTheme.typography.labelMedium,
                 subtitleColor = colors.onSurfaceVariant,
                 subtitleMaxLines = 1,
@@ -4642,6 +4698,116 @@ private fun ConversationTopBar(
             HorizontalDivider(
                 thickness = 1.dp,
                 color = LocalPrivateSmsExtendedColors.current.cardBorder,
+            )
+        }
+    }
+}
+
+private fun buildConversationTopBarSubtitleContent(
+    displaySubtitle: String,
+    isGroupMmsThread: Boolean,
+    activeAutoDeleteBadge: String?,
+    activeAutoDeleteLabel: String?,
+    onOpenGroupParticipants: () -> Unit,
+): (@Composable () -> Unit)? =
+    when {
+        activeAutoDeleteBadge != null && activeAutoDeleteLabel != null -> {
+            {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isGroupMmsThread) {
+                        ConversationTopBarGroupSubtitleText(
+                            displaySubtitle = displaySubtitle,
+                            onOpenGroupParticipants = onOpenGroupParticipants,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    } else if (displaySubtitle.isNotBlank()) {
+                        Text(
+                            text = displaySubtitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false).testTag("conversation_top_bar_subtitle"),
+                        )
+                    }
+                    ConversationHeaderAutoDeleteBadge(
+                        shortLabel = activeAutoDeleteBadge,
+                        fullDurationLabel = activeAutoDeleteLabel,
+                    )
+                }
+            }
+        }
+        isGroupMmsThread -> {
+            {
+                ConversationTopBarGroupSubtitleText(
+                    displaySubtitle = displaySubtitle,
+                    onOpenGroupParticipants = onOpenGroupParticipants,
+                )
+            }
+        }
+        else -> null
+    }
+
+@Composable
+private fun ConversationTopBarGroupSubtitleText(
+    displaySubtitle: String,
+    onOpenGroupParticipants: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = displaySubtitle,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier =
+            modifier
+                .minimumInteractiveComponentSize()
+                .clip(MaterialTheme.shapes.extraSmall)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = stringResource(R.string.inbox_view_group_participants_action),
+                    onClick = onOpenGroupParticipants,
+                ).testTag("conversation_top_bar_subtitle"),
+    )
+}
+
+@Composable
+private fun ConversationHeaderAutoDeleteBadge(
+    shortLabel: String,
+    fullDurationLabel: String,
+) {
+    val colors = MaterialTheme.colorScheme
+    val accessibilityDescription = stringResource(R.string.inbox_header_auto_delete_active_cd, fullDurationLabel)
+    Surface(
+        color = colors.primaryContainer.copy(alpha = 0.65f),
+        contentColor = colors.onPrimaryContainer,
+        shape = MaterialTheme.shapes.extraSmall,
+        modifier =
+            Modifier
+                .semantics(mergeDescendants = true) {
+                    contentDescription = accessibilityDescription
+                }.testTag("conversation_header_auto_delete_indicator"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Timer,
+                contentDescription = null,
+                tint = colors.onPrimaryContainer,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = shortLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.onPrimaryContainer,
+                maxLines = 1,
             )
         }
     }
