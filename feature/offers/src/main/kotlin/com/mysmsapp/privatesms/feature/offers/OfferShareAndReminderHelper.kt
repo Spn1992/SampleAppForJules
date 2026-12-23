@@ -18,6 +18,7 @@ data class OfferExpiryReminderRequest(
     val eventEpochMillis: Long,
     val triggerEpochMillis: Long,
     val referenceCode: String?,
+    val sourceMessageId: Long? = null,
 )
 
 /**
@@ -170,7 +171,19 @@ object OfferShareAndReminderHelper {
             eventEpochMillis = expiryMillis,
             triggerEpochMillis = triggerMillis,
             referenceCode = offer.couponCode?.trim()?.takeIf { it.isNotEmpty() },
+            sourceMessageId = parseSourceSmsMessageId(offer.sourceSmsId),
         )
+    }
+
+    internal fun parseSourceSmsMessageId(rawSourceSmsId: String?): Long? {
+        val trimmed = rawSourceSmsId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val numericPart =
+            if (trimmed.startsWith("sms:", ignoreCase = true)) {
+                trimmed.substring(4).trim()
+            } else {
+                trimmed
+            }
+        return numericPart.toLongOrNull()?.takeIf { it > 0L }
     }
 
     fun buildAutoBookmarkExpiryReminderRequest(

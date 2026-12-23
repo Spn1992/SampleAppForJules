@@ -6946,9 +6946,14 @@ class LiveConversationViewModel(
                 _uiState.value.threadHeader.rawSender
                     .trim()
             }
+        val canonicalSource = resolveRemindMeCanonicalSource(message?.sms?.messageId)
         val title =
             sanitizeRemindMeNote(request.customNote)
-                ?: buildDefaultRemindMeTitle(sender = sender, message = message)
+                ?: buildDefaultRemindMeTitle(
+                    sender = sender,
+                    message = message,
+                    allowBodySnippet = canonicalSource?.first == MessageProtocol.SMS,
+                )
         val canPostNotifications =
             appContext?.let(NotificationPermissionGuard::canPostNotifications) ?: true
         _uiState.update {
@@ -6970,7 +6975,7 @@ class LiveConversationViewModel(
             )
         }
         persistRemindMeEntry(
-            sourceMessageId = message?.sms?.messageId?.toLongOrNull(),
+            canonicalSource = canonicalSource,
             title = title,
             sender = sender,
             targetEpochMillis = targetEpochMillis,
@@ -6978,17 +6983,39 @@ class LiveConversationViewModel(
         )
     }
 
+    private fun resolveRemindMeCanonicalSource(rawMessageId: String?): Pair<MessageProtocol, Long>? {
+        val trimmed = rawMessageId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val canonical = parseCanonicalPinnedMessageId(trimmed.lowercase(Locale.ROOT))
+        if (canonical != null) return canonical
+        return trimmed.toLongOrNull()?.takeIf { it > 0L }?.let { MessageProtocol.SMS to it }
+    }
+
+    private suspend fun isRemindMeSourceSuppressed(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): Boolean {
+        val trashDao = vaultTrashDao ?: return false
+        if (trashDao.findTombstoneByProviderId(protocol, providerId) != null) return true
+        val meta = trashDao.findByProviderMessage(protocol, providerId)
+        return meta != null && meta.storageState != MessageStorageState.PROVIDER_BACKED
+    }
+
     private fun buildDefaultRemindMeTitle(
         sender: String,
         message: EvaluatedSmsMessage?,
+        allowBodySnippet: Boolean = true,
     ): String {
         val snippet =
-            message
-                ?.sms
-                ?.body
-                ?.trim()
-                ?.take(80)
-                .orEmpty()
+            if (allowBodySnippet) {
+                message
+                    ?.sms
+                    ?.body
+                    ?.trim()
+                    ?.take(80)
+                    .orEmpty()
+            } else {
+                ""
+            }
         return if (snippet.isNotEmpty()) {
             resolveText(
                 R.string.inbox_reminder_follow_up_with_snippet_format,
@@ -7006,7 +7033,7 @@ class LiveConversationViewModel(
     }
 
     private fun persistRemindMeEntry(
-        sourceMessageId: Long?,
+        canonicalSource: Pair<MessageProtocol, Long>?,
         title: String,
         sender: String,
         targetEpochMillis: Long,
@@ -7015,6 +7042,7 @@ class LiveConversationViewModel(
         val coordinator = directBootScheduleCoordinator
         val dao = reminderDao
         if (coordinator == null && dao == null) return
+        val sourceMessageId = canonicalSource?.second?.takeIf { canonicalSource.first == MessageProtocol.SMS }
         val reminderId = UUID.randomUUID().toString()
         val scheduleId = UUID.randomUUID().toString()
         val fallbackReminder =
@@ -7030,6 +7058,11 @@ class LiveConversationViewModel(
                 updatedAtEpochMillis = nowMillis,
             )
         viewModelScope.launch(ioDispatcher) {
+            if (canonicalSource != null &&
+                isRemindMeSourceSuppressed(canonicalSource.first, canonicalSource.second)
+            ) {
+                return@launch
+            }
             if (coordinator != null) {
                 runCatching {
                     coordinator.scheduleReminder(
@@ -7041,6 +7074,7 @@ class LiveConversationViewModel(
                         eventEpochMillis = targetEpochMillis,
                         triggerEpochMillis = targetEpochMillis,
                         nowEpochMillis = nowMillis,
+                        sourceMessageId = sourceMessageId,
                     )
                 }.onFailure { dao?.upsert(fallbackReminder) }
             } else {
