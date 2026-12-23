@@ -139,4 +139,51 @@ class BlockingQuarantineBackHandlerTest {
         assertEquals(0, clearSelectionCount.get())
         assertEquals(1, parentBackCount.get())
     }
+
+    @Test
+    fun systemBackOnQuarantineTabWithEmptySelectionMode_exitsSelectionModeBeforeExitingScreen() {
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                contentState = BlockingContentState.Empty,
+                selectedTab = BlockingTab.QUARANTINED,
+                quarantinedState = QuarantinedContentState.Populated(sampleQuarantined),
+                selectedQuarantinedIds = emptySet(),
+                isQuarantineSelectionMode = true,
+                totalQuarantinedCount = sampleQuarantined.size,
+            ),
+        )
+        val clearSelectionCount = AtomicInteger(0)
+        val parentBackCount = AtomicInteger(0)
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackHandler { parentBackCount.incrementAndGet() }
+                BlockingScreen(
+                    state = uiState,
+                    onClearQuarantinedSelection = {
+                        clearSelectionCount.incrementAndGet()
+                        uiState =
+                            uiState.copy(
+                                selectedQuarantinedIds = emptySet(),
+                                isQuarantineSelectionMode = false,
+                            )
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blocking_quarantine_selection_bar").assertIsDisplayed()
+
+        // First system Back exits empty selection mode and hides QuarantineSelectionBar
+        triggerSystemBack()
+        assertEquals(1, clearSelectionCount.get())
+        assertTrue(!uiState.isQuarantineSelectionMode)
+        assertEquals(0, parentBackCount.get())
+        composeRule.onNodeWithTag("blocking_quarantine_selection_bar").assertDoesNotExist()
+
+        // Second system Back delegates to parent back handler
+        triggerSystemBack()
+        assertEquals(1, clearSelectionCount.get())
+        assertEquals(1, parentBackCount.get())
+    }
 }

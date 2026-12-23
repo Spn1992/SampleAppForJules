@@ -50,6 +50,9 @@ internal fun QuarantineSearchAndFilterBar(
     isFilteredScope: Boolean,
     onEmptyQuarantineClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isSelectionMode: Boolean = false,
+    showSelectAction: Boolean = false,
+    onToggleSelectionMode: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -85,6 +88,26 @@ internal fun QuarantineSearchAndFilterBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (showSelectAction) {
+                TextButton(
+                    onClick = onToggleSelectionMode,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("blocking_quarantine_select_btn"),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (isSelectionMode) {
+                                    R.string.blocking_cancel
+                                } else {
+                                    R.string.blocking_quarantine_select_cta
+                                },
+                            ),
+                    )
+                }
+            }
             Row(
                 modifier =
                     Modifier
