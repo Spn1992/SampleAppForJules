@@ -7501,6 +7501,7 @@ internal object ThreadGalleryImageCacheErasureHook {
         if (registered.compareAndSet(false, true)) {
             DatabaseDataErasureNotifier.registerListener {
                 clearSampledLocalImageCache()
+                ConversationMediaPreviewCache.evictAll()
             }
         }
     }
