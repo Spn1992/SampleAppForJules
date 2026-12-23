@@ -62,7 +62,6 @@
     <string name="blocking_report_1909_queuing">Queuing…</string>
     <string name="blocking_report_1909_send_cta">Send SMS to 1909</string>
     <string name="blocking_quarantine_unknown_title">Quarantine unknown senders</string>
-    <string name="blocking_quarantine_unknown_subtitle">Hold messages from numbers not saved in your contacts for review in the Quarantined tab.</string>
     <string name="blocking_quarantine_unknown_subtitle_off">Allow messages from numbers not saved in your contacts in your inbox.</string>
     <string name="blocking_quarantine_unknown_subtitle_links_only">Hold messages from unknown numbers only when they contain a web link (detected 100% offline).</string>
     <string name="blocking_quarantine_unknown_subtitle_all">Hold all messages from numbers not saved in your contacts for review in the Quarantined tab.</string>

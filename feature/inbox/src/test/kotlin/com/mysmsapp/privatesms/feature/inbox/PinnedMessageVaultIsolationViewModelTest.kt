@@ -109,10 +109,17 @@ class PinnedMessageVaultIsolationViewModelTest {
                 vm.uiState.value.messages
                     .isEmpty(),
             )
-            assertEquals(
-                "sms:$providerId",
-                vm.uiState.value.pinnedMessage
-                    ?.messageId,
+            assertNull(vm.uiState.value.pinnedMessage)
+
+            // Re-seed pin to verify full-thread vault also clears DAO + observer when no records are loaded
+            db.pinnedMessageDao().pinMessage(
+                PinnedMessageEntity(
+                    threadId = threadId,
+                    messageId = "sms:$providerId",
+                    previewText = "VAULT_SECRET_CANARY_98765",
+                    messageTimestampEpochMillis = now,
+                    pinnedAtEpochMillis = now,
+                ),
             )
 
             db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
