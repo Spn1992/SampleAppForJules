@@ -867,10 +867,10 @@ class CiVerificationAndSbomGuardrailsTest {
         val globalMaxModulesPerShard = 9
         val perShardMaxModules =
             mapOf(
-                "app-and-core" to 8,
-                "backup-standard" to 5,
+                "app-and-core" to 5,
+                "backup-standard" to 2,
                 "backup-offline-and-security" to 9,
-                "settings-and-features" to 3,
+                "settings-and-features" to 5,
                 "telephony-and-messaging" to 6,
             )
 
