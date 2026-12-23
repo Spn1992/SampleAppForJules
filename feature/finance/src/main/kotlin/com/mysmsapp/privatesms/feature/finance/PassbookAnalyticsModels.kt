@@ -36,6 +36,18 @@ data class PassbookTopMerchantSpendItem(
 )
 
 /**
+ * Aggregated net spend for a single user-defined transaction tag within the active Passbook period.
+ */
+data class PassbookTagSpendBreakdownItem(
+    val tagKey: String,
+    val tagLabel: String,
+    val amountPaise: Long,
+    val shareFraction: Float,
+    val sharePercent: Int,
+    val transactionCount: Int,
+)
+
+/**
  * Monthly spend total for a single calendar month in the multi-period spend trend chart.
  */
 data class PassbookMonthlySpendTrendPoint(
@@ -319,6 +331,64 @@ object PassbookAnalyticsCalculator {
                     .thenBy { it.merchantDisplayName },
             ).take(maxMerchants.coerceAtLeast(1))
             .toList()
+    }
+
+    @Suppress("LongParameterList")
+    fun computeTagBreakdown(
+        settledActivity: List<FinancialTransaction>,
+        periodBounds: Pair<Long, Long>?,
+        selectedAccountId: String?,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+    ): List<PassbookTagSpendBreakdownItem> {
+        val amountsByKey = LinkedHashMap<String, Long>()
+        val countsByKey = LinkedHashMap<String, Int>()
+        val labelByKey = LinkedHashMap<String, String>()
+        var totalTagSpendPaise = 0L
+
+        settledActivity.forEach { txn ->
+            val effectiveSpend =
+                resolveEffectivePeriodSpend(
+                    txn = txn,
+                    periodBounds = periodBounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                )
+            if (effectiveSpend <= 0L) return@forEach
+            val tags = annotations[txn.id]?.tags.orEmpty()
+            if (tags.isEmpty()) return@forEach
+            val seenInTxn = HashSet<String>(tags.size)
+            tags.forEach { rawTag ->
+                val trimmed = rawTag.trim()
+                if (trimmed.isEmpty()) return@forEach
+                val key = trimmed.lowercase(Locale.ROOT)
+                if (!seenInTxn.add(key)) return@forEach
+                amountsByKey[key] = (amountsByKey[key] ?: 0L) + effectiveSpend
+                countsByKey[key] = (countsByKey[key] ?: 0) + 1
+                labelByKey.putIfAbsent(key, trimmed)
+                totalTagSpendPaise += effectiveSpend
+            }
+        }
+
+        if (totalTagSpendPaise <= 0L) return emptyList()
+        return amountsByKey.entries
+            .asSequence()
+            .filter { it.value > 0L }
+            .map { (key, amount) ->
+                val fraction = (amount.toDouble() / totalTagSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+                PassbookTagSpendBreakdownItem(
+                    tagKey = key,
+                    tagLabel = labelByKey[key].orEmpty(),
+                    amountPaise = amount,
+                    shareFraction = fraction,
+                    sharePercent = (fraction * 100f).roundToInt(),
+                    transactionCount = countsByKey[key] ?: 0,
+                )
+            }.sortedWith(
+                compareByDescending<PassbookTagSpendBreakdownItem> { it.amountPaise }
+                    .thenBy { it.tagLabel.lowercase(Locale.ROOT) },
+            ).toList()
     }
 
     @Suppress("LongParameterList")

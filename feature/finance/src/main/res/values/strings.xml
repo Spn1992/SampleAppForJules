@@ -197,6 +197,9 @@
     <string name="passbook_insights_merchants_title">Top Merchants</string>
     <string name="passbook_insights_merchants_empty">No merchant expenses recorded in this period.</string>
     <string name="passbook_insights_merchant_row_cd">%1$s: %2$s, %3$d percent of spend, %4$d transactions</string>
+    <string name="passbook_insights_tags_title">Spend by Tag</string>
+    <string name="passbook_insights_tags_empty">Tag transactions in their details sheet to track trip budgets or reimbursements.</string>
+    <string name="passbook_insights_tag_row_cd">Tag %1$s: %2$s, %3$d percent of tagged spend, %4$d transactions</string>
     <plurals name="passbook_insights_txn_count">
         <item quantity="one">%1$d txn</item>
         <item quantity="other">%1$d txns</item>
@@ -404,8 +407,10 @@
     <string name="passbook_active_filter_recurring">Recurring: %1$s</string>
     <string name="passbook_active_filter_search">Search: %1$s</string>
     <string name="passbook_active_filter_currency">Currency: %1$s</string>
+    <string name="passbook_active_filter_tag">Tag: #%1$s</string>
     <string name="passbook_active_filter_remove_cd">Remove filter: %1$s</string>
     <string name="passbook_currency_filter_chip_cd">Filter transactions by %1$s</string>
+    <string name="passbook_tag_filter_chip_cd">Filter transactions by tag %1$s</string>
     <string name="passbook_foreign_spend_strip_title">Foreign currency spend</string>
     <string name="passbook_foreign_spend_pill_cd">%1$s spend %2$s. Tap to filter.</string>
     <string name="passbook_insights_row_selected_state">Selected</string>

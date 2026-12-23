@@ -204,6 +204,76 @@ class PassbookCsvExporterTest {
         }
     }
 
+    @Test
+    fun `csv export appends pipe-delimited tags and note columns at the end of CSV_HEADER`() {
+        val txnWithAnnotation = sampleDebitTxn("txn-tagged", "indigo", "IndiGo")
+        val txnWithoutAnnotation = sampleDebitTxn("txn-plain", "swiggy", "Swiggy")
+        val annotations =
+            mapOf(
+                txnWithAnnotation.id to
+                    TransactionAnnotation(
+                        transactionId = txnWithAnnotation.id,
+                        note = "Flight to Goa, \"window\" seat",
+                        tags = listOf("GoaTrip", "Reimbursement"),
+                    ),
+            )
+
+        val out = ByteArrayOutputStream()
+        val count =
+            PassbookCsvExporter.writeTransactionsToStream(
+                transactions = listOf(txnWithAnnotation, txnWithoutAnnotation),
+                outputStream = out,
+                annotations = annotations,
+            )
+        assertEquals(2, count)
+
+        val lines = out.toString(StandardCharsets.UTF_8.name()).trim().split("\r\n")
+        assertEquals(3, lines.size)
+        assertTrue(
+            "Existing columns must stay in order with tags,note appended at end",
+            lines[0].endsWith(",payment_rail,state,rrn,tags,note"),
+        )
+        assertTrue(
+            "Expected pipe-delimited tags and RFC 4180 escaped note",
+            lines[1].endsWith(",GoaTrip|Reimbursement,\"Flight to Goa, \"\"window\"\" seat\""),
+        )
+        assertTrue(
+            "Expected empty trailing tags and note columns for unannotated transaction",
+            lines[2].endsWith(",412345678903,,"),
+        )
+    }
+
+    @Test
+    fun `csv export redacts account digit runs and neutralizes spreadsheet formulas in tags and note`() {
+        val txn = sampleDebitTxn("txn-sec", "hotel", "Beach Hotel")
+        val annotations =
+            mapOf(
+                txn.id to
+                    TransactionAnnotation(
+                        transactionId = txn.id,
+                        note = "=HYPERLINK(\"http://evil\") acct 4111222233334444",
+                        tags = listOf("+Reimburse", "Card987654321098"),
+                    ),
+            )
+
+        val out = ByteArrayOutputStream()
+        PassbookCsvExporter.writeTransactionsToStream(
+            transactions = listOf(txn),
+            outputStream = out,
+            annotations = annotations,
+        )
+        val csv = out.toString(StandardCharsets.UTF_8.name())
+        val row = csv.trim().split("\r\n")[1]
+
+        assertFalse("Full 16-digit card number in note must be redacted", csv.contains("4111222233334444"))
+        assertFalse("Long digit run in tag must be redacted", csv.contains("987654321098"))
+        assertTrue("Expected formula trigger in tags neutralized", row.contains("'+Reimburse|Card··1098"))
+        assertTrue(
+            "Expected formula trigger in note neutralized and account redacted",
+            row.contains("\"'=HYPERLINK(\"\"http://evil\"\") acct ··4444\""),
+        )
+    }
+
     private fun sampleDebitTxn(
         id: String,
         merchantNormalized: String,

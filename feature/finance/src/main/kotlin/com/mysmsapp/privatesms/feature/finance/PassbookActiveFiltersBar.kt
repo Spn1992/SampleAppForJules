@@ -40,6 +40,7 @@ object PassbookActiveFiltersTestTags {
     const val SEARCH_CHIP = "active_filter_chip_search"
     const val DIRECTION_CHIP = "active_filter_chip_direction"
     const val CURRENCY_CHIP = "active_filter_chip_currency"
+    const val TAG_CHIP = "active_filter_chip_tag"
     const val AMOUNT_CHIP = "active_filter_chip_amount"
     const val DATE_RANGE_CHIP = "active_filter_chip_date_range"
     const val CLEAR_ALL_BUTTON = "passbook_active_clear_filters_button"
@@ -59,6 +60,7 @@ internal fun ActiveFiltersSummaryRow(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
     selectedCurrencyCode: String? = null,
+    selectedTag: String? = null,
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
     periodScope: PassbookPeriodScope,
@@ -71,6 +73,7 @@ internal fun ActiveFiltersSummaryRow(
     onClearSearchQuery: () -> Unit,
     onClearDirectionFilter: () -> Unit,
     onClearCurrencyFilter: () -> Unit = {},
+    onClearTagFilter: () -> Unit = {},
     onClearAmountFilter: () -> Unit,
     onClearDateRangeFilter: () -> Unit,
     onClearAllFilters: () -> Unit,
@@ -163,6 +166,15 @@ internal fun ActiveFiltersSummaryRow(
                 contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, chipLabel),
                 testTag = PassbookActiveFiltersTestTags.CURRENCY_CHIP,
                 onClick = onClearCurrencyFilter,
+            )
+        }
+        if (selectedTag != null) {
+            val chipLabel = stringResource(R.string.passbook_active_filter_tag, selectedTag)
+            ActiveFilterDismissChip(
+                label = chipLabel,
+                contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, chipLabel),
+                testTag = PassbookActiveFiltersTestTags.TAG_CHIP,
+                onClick = onClearTagFilter,
             )
         }
         if (minAmountPaise != null || maxAmountPaise != null) {
