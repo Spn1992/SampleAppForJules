@@ -102,6 +102,10 @@ class PinnedMessageVaultIsolationViewModelTest {
                 ),
             )
             val meta = insertMeta(threadId, providerId, MessageProtocol.SMS, now)
+            assertEquals(
+                "sms:$providerId",
+                db.pinnedMessageDao().getPinnedMessage(threadId)?.messageId,
+            )
             val emptyRepo = FakeMultiPagePinRepo(threadId = threadId, newerPage = emptyList(), olderPage = emptyList())
             val vm = createViewModel(emptyRepo)
             vm.bindConversation(senderAddress = "+15550100030", threadId = threadId)
@@ -109,12 +113,19 @@ class PinnedMessageVaultIsolationViewModelTest {
                 vm.uiState.value.messages
                     .isEmpty(),
             )
-            assertEquals(
-                "sms:$providerId",
-                vm.uiState.value.pinnedMessage
-                    ?.messageId,
-            )
+            // Empty loaded thread fails closed and clears stale pin banner/DAO row
+            assertNull(vm.uiState.value.pinnedMessage)
 
+            // Re-seed pin to verify full-thread vaulting also suppresses and clears pinned banner & DAO
+            db.pinnedMessageDao().pinMessage(
+                PinnedMessageEntity(
+                    threadId = threadId,
+                    messageId = "sms:$providerId",
+                    previewText = "VAULT_SECRET_CANARY_98765",
+                    messageTimestampEpochMillis = now,
+                    pinnedAtEpochMillis = now,
+                ),
+            )
             db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
                 updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
                 smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId, providerId, now),
