@@ -862,6 +862,13 @@ class TelephonySyncReconciler(
         return maxSeen to suppressed
     }
 
+    private data class DeletionVerifyPlan(
+        val idsToVerify: List<Long>,
+        val expectedMissingCount: Int?,
+        val totalTrackedCount: Int,
+        val startOffset: Int,
+    )
+
     @Suppress("LongParameterList")
     private suspend fun verifyTrackedProtocolForDeletions(
         protocol: MessageProtocol,
@@ -873,10 +880,12 @@ class TelephonySyncReconciler(
         diffState: CollectionDiffState,
         allowRotatingSlice: Boolean,
     ) {
-        val idsToVerify = selectIdsToVerify(protocol, trackedMap, delta, allowRotatingSlice)
-        if (idsToVerify.isEmpty()) return
+        val plan = selectIdsToVerify(protocol, trackedMap, delta, allowRotatingSlice)
+        if (plan.idsToVerify.isEmpty()) return
 
-        for (chunk in idsToVerify.chunked(DELETION_VERIFY_SLICE_SIZE)) {
+        var verifiedCount = 0
+        var protocolMissingCount = 0
+        for (chunk in plan.idsToVerify.chunked(DELETION_VERIFY_SLICE_SIZE)) {
             val presentById =
                 when (protocol) {
                     MessageProtocol.SMS -> providerGateway.listSmsMetadataByIds(chunk)
@@ -887,19 +896,34 @@ class TelephonySyncReconciler(
 
             for (pid in chunk) {
                 val metaId = trackedMap[pid] ?: continue
-                reconcileVerifiedTrackedRow(
-                    pid = pid,
-                    metaId = metaId,
-                    existingMeta = existingMetaById[metaId],
-                    providerMeta = presentById[pid],
-                    trackedMap = trackedMap,
-                    suppressedIds = suppressedIds,
-                    now = now,
-                    slotBySubId = slotBySubId,
-                    diffState = diffState,
-                )
+                val wasMissingInProvider =
+                    reconcileVerifiedTrackedRow(
+                        pid = pid,
+                        metaId = metaId,
+                        existingMeta = existingMetaById[metaId],
+                        providerMeta = presentById[pid],
+                        trackedMap = trackedMap,
+                        suppressedIds = suppressedIds,
+                        now = now,
+                        slotBySubId = slotBySubId,
+                        diffState = diffState,
+                    )
+                if (wasMissingInProvider) {
+                    protocolMissingCount += 1
+                }
+            }
+            verifiedCount += chunk.size
+            val expectedMissing = plan.expectedMissingCount
+            if (expectedMissing != null && protocolMissingCount >= expectedMissing) {
+                break
             }
         }
+        advanceDeletionVerifyOffset(
+            protocol = protocol,
+            startOffset = plan.startOffset,
+            verifiedCount = verifiedCount,
+            totalTrackedCount = plan.totalTrackedCount,
+        )
     }
 
     private fun selectIdsToVerify(
@@ -907,18 +931,33 @@ class TelephonySyncReconciler(
         trackedMap: Map<Long, Long>,
         delta: PulledProtocolDelta,
         allowRotatingSlice: Boolean,
-    ): List<Long> {
-        if (trackedMap.isEmpty()) return emptyList()
+    ): DeletionVerifyPlan {
+        if (trackedMap.isEmpty()) {
+            return DeletionVerifyPlan(emptyList(), expectedMissingCount = null, totalTrackedCount = 0, startOffset = 0)
+        }
         val totalCount = delta.totalProviderRowCount
         if (totalCount != null) {
-            return if (totalCount >= trackedMap.size + delta.untrackedNewRowCount) {
-                emptyList()
-            } else {
-                trackedMap.keys.toList()
+            val expectedMissing = (trackedMap.size + delta.untrackedNewRowCount) - totalCount
+            if (expectedMissing <= 0) {
+                return DeletionVerifyPlan(emptyList(), expectedMissingCount = 0, totalTrackedCount = trackedMap.size, startOffset = 0)
             }
+            val maxIdsPerPass = MAX_DELETION_VERIFY_CHUNKS_PER_PASS * DELETION_VERIFY_SLICE_SIZE
+            return selectBoundedVerificationSlice(
+                protocol = protocol,
+                allTrackedIds = trackedMap.keys.sorted(),
+                maxIds = maxIdsPerPass,
+                expectedMissingCount = expectedMissing,
+            )
         }
-        if (!allowRotatingSlice) return emptyList()
-        return selectRotatingVerificationSlice(protocol, trackedMap.keys.toList())
+        if (!allowRotatingSlice) {
+            return DeletionVerifyPlan(emptyList(), expectedMissingCount = null, totalTrackedCount = trackedMap.size, startOffset = 0)
+        }
+        return selectBoundedVerificationSlice(
+            protocol = protocol,
+            allTrackedIds = trackedMap.keys.sorted(),
+            maxIds = DELETION_VERIFY_SLICE_SIZE,
+            expectedMissingCount = null,
+        )
     }
 
     @Suppress("LongParameterList")
@@ -932,10 +971,10 @@ class TelephonySyncReconciler(
         now: Long,
         slotBySubId: Map<Int, Int>,
         diffState: CollectionDiffState,
-    ) {
+    ): Boolean {
         if (existingMeta == null || existingMeta.storageState != MessageStorageState.PROVIDER_BACKED) {
             trackedMap.remove(pid)
-            return
+            return providerMeta == null
         }
         if (providerMeta == null) {
             if (pid in suppressedIds) {
@@ -947,7 +986,7 @@ class TelephonySyncReconciler(
                 diffState.prunedCount += 1
                 trackedMap.remove(pid)
             }
-            return
+            return true
         }
         val (nextSubId, nextSimSlot) =
             simMetadataHelper.mergeSimMetadata(existingMeta, providerMeta.subId, slotBySubId)
@@ -961,26 +1000,67 @@ class TelephonySyncReconciler(
         if (updated != existingMeta) {
             diffState.pendingUpdates += updated.copy(updatedAtMillis = now)
         }
+        return false
     }
 
-    private fun selectRotatingVerificationSlice(
+    private fun selectBoundedVerificationSlice(
         protocol: MessageProtocol,
         allTrackedIds: List<Long>,
-    ): List<Long> {
-        if (allTrackedIds.size <= DELETION_VERIFY_SLICE_SIZE) return allTrackedIds
-        val offset =
+        maxIds: Int,
+        expectedMissingCount: Int?,
+    ): DeletionVerifyPlan {
+        if (allTrackedIds.isEmpty()) {
+            return DeletionVerifyPlan(emptyList(), expectedMissingCount, totalTrackedCount = 0, startOffset = 0)
+        }
+        val currentOffset =
             when (protocol) {
                 MessageProtocol.SMS -> smsDeletionVerifyOffset
                 MessageProtocol.MMS -> mmsDeletionVerifyOffset
             } % allTrackedIds.size
-        val end = (offset + DELETION_VERIFY_SLICE_SIZE).coerceAtMost(allTrackedIds.size)
-        val slice = allTrackedIds.subList(offset, end)
-        val nextOffset = if (end >= allTrackedIds.size) 0 else end
+        if (allTrackedIds.size <= maxIds) {
+            val ordered =
+                if (currentOffset == 0) {
+                    allTrackedIds
+                } else {
+                    ArrayList<Long>(allTrackedIds.size).apply {
+                        addAll(allTrackedIds.subList(currentOffset, allTrackedIds.size))
+                        addAll(allTrackedIds.subList(0, currentOffset))
+                    }
+                }
+            return DeletionVerifyPlan(
+                idsToVerify = ordered,
+                expectedMissingCount = expectedMissingCount,
+                totalTrackedCount = allTrackedIds.size,
+                startOffset = currentOffset,
+            )
+        }
+        val end = (currentOffset + maxIds).coerceAtMost(allTrackedIds.size)
+        val slice = allTrackedIds.subList(currentOffset, end)
+        return DeletionVerifyPlan(
+            idsToVerify = slice,
+            expectedMissingCount = expectedMissingCount,
+            totalTrackedCount = allTrackedIds.size,
+            startOffset = currentOffset,
+        )
+    }
+
+    private fun advanceDeletionVerifyOffset(
+        protocol: MessageProtocol,
+        startOffset: Int,
+        verifiedCount: Int,
+        totalTrackedCount: Int,
+    ) {
+        if (totalTrackedCount <= 0 || verifiedCount <= 0) return
+        val nextOffset =
+            if (startOffset + verifiedCount >= totalTrackedCount) {
+                0
+            } else {
+                startOffset + verifiedCount
+            }
         when (protocol) {
             MessageProtocol.SMS -> smsDeletionVerifyOffset = nextOffset
             MessageProtocol.MMS -> mmsDeletionVerifyOffset = nextOffset
         }
-        return slice
     }
 
     private suspend fun flushPendingReconciliationWrites(diffState: CollectionDiffState) {
@@ -1611,6 +1691,7 @@ class TelephonySyncReconciler(
         internal const val WRITE_BATCH_CHUNK_SIZE = 100
         internal const val BATCH_DELETE_CHUNK_SIZE = 500
         internal const val DELETION_VERIFY_SLICE_SIZE = 200
+        internal const val MAX_DELETION_VERIFY_CHUNKS_PER_PASS = 10
         internal const val DELETION_VERIFY_MIN_INTERVAL_MS = 60_000L
 
         private val SINGLE_ROW_BOX_SEGMENTS =

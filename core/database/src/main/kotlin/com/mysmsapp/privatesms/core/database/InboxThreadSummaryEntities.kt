@@ -251,6 +251,21 @@ interface InboxThreadSummaryDao {
     @Query("DELETE FROM inbox_thread_summaries")
     suspend fun clearAll()
 
+    suspend fun deleteByThreadKeys(threadKeys: List<String>) {
+        if (threadKeys.isEmpty()) return
+        val keySet = threadKeys.toHashSet()
+        val remaining = getAll().filterNot { it.threadKey in keySet }
+        replaceAll(remaining)
+    }
+
+    @Transaction
+    suspend fun deleteByThreadKeysInChunks(threadKeys: List<String>) {
+        if (threadKeys.isEmpty()) return
+        for (chunk in threadKeys.chunked(BATCH_CHUNK_SIZE)) {
+            deleteByThreadKeys(chunk)
+        }
+    }
+
     @Transaction
     suspend fun upsertInChunks(summaries: List<InboxThreadSummaryEntity>) {
         if (summaries.isEmpty()) return
@@ -337,6 +352,9 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
         """,
     )
     abstract override fun observeOutboundParticipatedSenderAddresses(): Flow<List<String>>
+
+    @Query("DELETE FROM inbox_thread_summaries WHERE thread_key IN (:threadKeys)")
+    abstract override suspend fun deleteByThreadKeys(threadKeys: List<String>)
 
     @Query(
         """
