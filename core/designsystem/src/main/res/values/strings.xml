@@ -7,6 +7,8 @@
 
     <!-- AttachmentPickerMenu -->
     <string name="attachment_picker_menu_media">Photos &amp; videos</string>
+    <string name="attachment_picker_menu_contact_text">Contact as text (SMS)</string>
+    <string name="attachment_picker_menu_contact_card">Contact card (MMS)</string>
     <string name="attachment_picker_menu_contact">Contact</string>
     <string name="attachment_picker_menu_files">Audio &amp; files</string>
     <string name="attachment_picker_menu_files_fallback">Audio &amp; contact card</string>

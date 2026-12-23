@@ -67,6 +67,7 @@ internal val ComposeAttachPickerMenuTestTags =
         media = ComposeTestTags.ATTACH_MENU_MEDIA,
         contact = ComposeTestTags.ATTACH_MENU_CONTACT,
         files = ComposeTestTags.ATTACH_MENU_FILES,
+        contactText = ComposeTestTags.ATTACH_MENU_CONTACT_TEXT,
     )
 
 @Composable
@@ -78,6 +79,7 @@ internal fun ComposeControlsAndCounterRow(
     onAttachVisualMediaClick: (() -> Unit)?,
     onAttachDocumentClick: (() -> Unit)?,
     onAttachContactClick: (() -> Unit)? = null,
+    onInsertContactTextClick: (() -> Unit)? = null,
     showQuickReplyTemplates: Boolean = false,
     onToggleQuickReplyTemplates: (() -> Unit)? = null,
     onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
@@ -138,6 +140,7 @@ internal fun ComposeControlsAndCounterRow(
                 onAttachClick = onAttachClick,
                 onAttachVisualMediaClick = onAttachVisualMediaClick,
                 onAttachContactClick = onAttachContactClick,
+                onInsertContactTextClick = onInsertContactTextClick,
                 onAttachDocumentClick = onAttachDocumentClick,
             )
 
