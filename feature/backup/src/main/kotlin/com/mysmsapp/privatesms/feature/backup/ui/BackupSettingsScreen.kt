@@ -124,7 +124,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextB
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -1743,74 +1742,30 @@ internal fun BackupScheduleDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-                Row(
+                PrivateSmsToggleRow(
+                    title = stringResource(R.string.backup_schedule_charging_only_title),
+                    subtitle = stringResource(R.string.backup_schedule_charging_only_subtitle),
+                    checked = draftChargingOnly,
+                    onCheckedChange = { draftChargingOnly = it },
                     modifier =
                         Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
                             .clip(MaterialTheme.shapes.small)
-                            .toggleable(
-                                value = draftChargingOnly,
-                                role = Role.Switch,
-                                onValueChange = { draftChargingOnly = it },
-                            ).padding(top = 4.dp)
                             .testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = stringResource(R.string.backup_schedule_charging_only_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.backup_schedule_charging_only_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    PrivateSmsSwitch(
-                        checked = draftChargingOnly,
-                        onCheckedChange = null,
-                    )
-                }
+                )
 
                 if (isDriveSupportedInFlavor) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-                    Row(
+                    PrivateSmsToggleRow(
+                        title = stringResource(R.string.backup_schedule_wifi_only_title),
+                        subtitle = stringResource(R.string.backup_schedule_wifi_only_subtitle),
+                        checked = draftWifiOnly,
+                        onCheckedChange = { draftWifiOnly = it },
                         modifier =
                             Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .clip(MaterialTheme.shapes.small)
-                                .toggleable(
-                                    value = draftWifiOnly,
-                                    role = Role.Switch,
-                                    onValueChange = { draftWifiOnly = it },
-                                ).padding(top = 4.dp)
                                 .testTag("schedule_wifi_only_switch"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = stringResource(R.string.backup_schedule_wifi_only_title),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.backup_schedule_wifi_only_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        PrivateSmsSwitch(
-                            checked = draftWifiOnly,
-                            onCheckedChange = null,
-                        )
-                    }
+                    )
                 }
             }
         },

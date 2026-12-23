@@ -68,7 +68,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
@@ -119,6 +118,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
@@ -4674,45 +4674,18 @@ private fun DebitSpendAdjustmentControls(
         Surface(
             shape = MaterialTheme.shapes.small,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .toggleable(
-                        value = excludedFromSpend,
-                        role = Role.Switch,
-                        onValueChange = onExcludedFromSpendChange,
-                    ).testTag("detail_exclude_from_spend_row"),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
+            PrivateSmsToggleRow(
+                title = stringResource(R.string.passbook_detail_exclude_from_spend_label),
+                subtitle = stringResource(R.string.passbook_detail_exclude_from_spend_desc),
+                checked = excludedFromSpend,
+                onCheckedChange = onExcludedFromSpendChange,
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f).padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.passbook_detail_exclude_from_spend_label),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.passbook_detail_exclude_from_spend_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = excludedFromSpend,
-                    onCheckedChange = null,
-                    modifier = Modifier.testTag("detail_exclude_from_spend_switch"),
-                )
-            }
+                        .testTag("detail_exclude_from_spend_row")
+                        .padding(horizontal = 12.dp),
+            )
         }
 
         val currencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(currencyCode).trim()
