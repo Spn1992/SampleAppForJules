@@ -604,7 +604,6 @@ fun PrivateSmsNavigationCard(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     contentDescription: String? = null,
 ) {
-    val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         modifier =
             modifier
@@ -621,8 +620,8 @@ fun PrivateSmsNavigationCard(
                     onClick = onClick,
                 ),
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, extended.cardBorder),
+        color = PrivateSmsInteractiveSurfaceDefaults.containerColor(),
+        border = PrivateSmsInteractiveSurfaceDefaults.border(),
     ) {
         Row(
             modifier =

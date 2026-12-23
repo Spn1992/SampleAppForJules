@@ -55,6 +55,8 @@ fun PrivateSmsLabeledTextField(
     errorMessage: String? = null,
     textStyle: TextStyle = LocalTextStyle.current,
     errorTestTag: String? = null,
+    supportingTextModifier: Modifier = Modifier,
+    supportingTextStyle: TextStyle? = null,
 ) {
     require(label.isNotBlank()) {
         "PrivateSmsLabeledTextField requires a non-blank label."
@@ -90,7 +92,13 @@ fun PrivateSmsLabeledTextField(
                 }
             }
             !supportingText.isNullOrBlank() -> {
-                { Text(text = supportingText) }
+                {
+                    Text(
+                        text = supportingText,
+                        modifier = supportingTextModifier,
+                        style = supportingTextStyle ?: LocalTextStyle.current,
+                    )
+                }
             }
             else -> null
         }
@@ -103,7 +111,15 @@ fun PrivateSmsLabeledTextField(
         readOnly = readOnly,
         textStyle = textStyle,
         label = { Text(text = label) },
-        placeholder = placeholder?.let { hint -> { Text(text = hint) } },
+        placeholder =
+            placeholder?.let { hint ->
+                {
+                    Text(
+                        text = hint,
+                        fontFamily = textStyle.fontFamily,
+                    )
+                }
+            },
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         supportingText = resolvedSupportingText,
