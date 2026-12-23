@@ -2707,10 +2707,6 @@ class PassbookViewModel(
         }
     }
 
-    fun clearMerchantCategoryRule(merchantNormalized: String) {
-        setMerchantCategoryRule(merchantNormalized, null)
-    }
-
     fun setRecurringCommitmentLifecycleState(
         merchantKey: String,
         lifecycleState: PassbookCommitmentLifecycleState,
