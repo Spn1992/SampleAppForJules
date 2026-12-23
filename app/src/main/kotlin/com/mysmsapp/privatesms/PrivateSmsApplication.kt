@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -25,8 +26,13 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executor
@@ -202,16 +208,15 @@ class PrivateSmsApplication :
         if (!appLockObserverStarted.compareAndSet(false, true)) return
         applicationScope.launch {
             runCatching {
-                vaultAuthSessionManager
-                    .get()
-                    .isAppLockEnabled
-                    .drop(1)
-                    .collect { appLockEnabled ->
-                        if (appLockEnabled) {
-                            ConversationShortcutManager.clearAllShortcuts(this@PrivateSmsApplication)
-                        }
+                collectAppLockWidgetRefreshes(
+                    isAppLockEnabledFlow = vaultAuthSessionManager.get().isAppLockEnabled,
+                    onClearShortcuts = {
+                        ConversationShortcutManager.clearAllShortcuts(this@PrivateSmsApplication)
+                    },
+                    onRefreshWidget = {
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
-                    }
+                    },
+                )
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
                 appLockObserverStarted.set(false)
@@ -224,13 +229,13 @@ class PrivateSmsApplication :
         if (!inboxThreadsObserverStarted.compareAndSet(false, true)) return
         applicationScope.launch {
             runCatching {
-                backgroundInboxSorter
-                    .get()
-                    .threads
-                    .drop(1)
-                    .collect {
+                collectInboxUnreadWidgetRefreshes(
+                    threadsFlow = backgroundInboxSorter.get().threads,
+                    debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                    onRefresh = {
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
-                    }
+                    },
+                )
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
                 inboxThreadsObserverStarted.set(false)
@@ -279,4 +284,57 @@ class PrivateSmsApplication :
             fileName.endsWith(TMP_SUFFIX) &&
                 (fileName.startsWith(LEGACY_RESTORE_PREFIX) || fileName.startsWith(CIPHERTEXT_CACHE_PREFIX))
     }
+}
+
+internal const val WIDGET_THREADS_DEBOUNCE_MS = 300L
+
+internal data class WidgetUnreadThreadSignature(
+    val threadKey: String,
+    val unreadCount: Int,
+    val snippet: String,
+    val timestampEpochMs: Long,
+)
+
+internal fun projectWidgetUnreadSignature(threads: List<InboxThreadSummary>): List<WidgetUnreadThreadSignature> =
+    threads
+        .asSequence()
+        .filter { it.unreadCount > 0 }
+        .map { thread ->
+            WidgetUnreadThreadSignature(
+                threadKey = thread.threadKey,
+                unreadCount = thread.unreadCount,
+                snippet = thread.snippet,
+                timestampEpochMs = thread.timestampEpochMs,
+            )
+        }.toList()
+
+internal suspend fun collectAppLockWidgetRefreshes(
+    isAppLockEnabledFlow: Flow<Boolean>,
+    onClearShortcuts: () -> Unit,
+    onRefreshWidget: () -> Unit,
+) {
+    isAppLockEnabledFlow
+        .drop(1)
+        .collect { appLockEnabled ->
+            if (appLockEnabled) {
+                onClearShortcuts()
+            }
+            onRefreshWidget()
+        }
+}
+
+@OptIn(FlowPreview::class)
+internal suspend fun collectInboxUnreadWidgetRefreshes(
+    threadsFlow: Flow<List<InboxThreadSummary>>,
+    debounceMs: Long = WIDGET_THREADS_DEBOUNCE_MS,
+    onRefresh: () -> Unit,
+) {
+    threadsFlow
+        .map(::projectWidgetUnreadSignature)
+        .distinctUntilChanged()
+        .drop(1)
+        .debounce(debounceMs)
+        .collect {
+            onRefresh()
+        }
 }

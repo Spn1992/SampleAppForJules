@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,7 +52,10 @@ data class PinIntrusionAuditDisplayItem(
 data class PinIntrusionAuditTestTags(
     val alertBanner: String = DEFAULT_ALERT_BANNER,
     val alertDismissButton: String = DEFAULT_ALERT_DISMISS_BUTTON,
+    val alertReviewLogButton: String = DEFAULT_ALERT_REVIEW_LOG_BUTTON,
     val historyCard: String = DEFAULT_HISTORY_CARD,
+    val historySheet: String = DEFAULT_HISTORY_SHEET,
+    val historySheetCloseButton: String = DEFAULT_HISTORY_SHEET_CLOSE_BUTTON,
     val historyItemPrefix: String = DEFAULT_HISTORY_ITEM_PREFIX,
     val historyClearButton: String = DEFAULT_HISTORY_CLEAR_BUTTON,
     val historyClearDialog: String = DEFAULT_HISTORY_CLEAR_DIALOG,
@@ -59,7 +65,10 @@ data class PinIntrusionAuditTestTags(
     companion object {
         const val DEFAULT_ALERT_BANNER = "vault_intrusion_alert_banner"
         const val DEFAULT_ALERT_DISMISS_BUTTON = "vault_intrusion_alert_dismiss"
+        const val DEFAULT_ALERT_REVIEW_LOG_BUTTON = "vault_intrusion_alert_review_log"
         const val DEFAULT_HISTORY_CARD = "vault_intrusion_history_card"
+        const val DEFAULT_HISTORY_SHEET = "vault_intrusion_history_sheet"
+        const val DEFAULT_HISTORY_SHEET_CLOSE_BUTTON = "vault_intrusion_history_sheet_close"
         const val DEFAULT_HISTORY_ITEM_PREFIX = "vault_intrusion_history_item_"
         const val DEFAULT_HISTORY_CLEAR_BUTTON = "vault_intrusion_history_clear_button"
         const val DEFAULT_HISTORY_CLEAR_DIALOG = "vault_intrusion_history_clear_dialog"
@@ -74,6 +83,7 @@ fun PinIntrusionAlertBannerSection(
     unacknowledgedCount: Int,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onReviewLog: (() -> Unit)? = null,
     testTags: PinIntrusionAuditTestTags = PinIntrusionAuditTestTags(),
 ) {
     if (isAuthenticated && unacknowledgedCount > 0) {
@@ -81,6 +91,7 @@ fun PinIntrusionAlertBannerSection(
             unacknowledgedCount = unacknowledgedCount,
             onDismiss = onDismiss,
             modifier = modifier,
+            onReviewLog = onReviewLog,
             testTags = testTags,
         )
     }
@@ -111,6 +122,7 @@ fun PinIntrusionAlertBanner(
     unacknowledgedCount: Int,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onReviewLog: (() -> Unit)? = null,
     testTags: PinIntrusionAuditTestTags = PinIntrusionAuditTestTags(),
 ) {
     val dismissCd = stringResource(R.string.pin_intrusion_alert_dismiss_cd)
@@ -138,10 +150,32 @@ fun PinIntrusionAlertBanner(
                 )
             }
         },
+        actionsContent =
+            onReviewLog?.let { reviewAction ->
+                {
+                    PrivateSmsOutlinedButton(
+                        onClick = reviewAction,
+                        isError = true,
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.testTag(testTags.alertReviewLogButton),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.pin_intrusion_alert_review_log_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            },
         modifier = modifier.testTag(testTags.alertBanner),
     )
 }
 
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 fun PinIntrusionHistoryCard(
     entries: List<PinIntrusionAuditDisplayItem>,
@@ -149,64 +183,98 @@ fun PinIntrusionHistoryCard(
     formatTimestamp: ((Long) -> String)? = null,
     modifier: Modifier = Modifier,
     testTags: PinIntrusionAuditTestTags = PinIntrusionAuditTestTags(),
+    showCardChrome: Boolean = true,
+    onClose: (() -> Unit)? = null,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     val context = LocalContext.current
     var showClearConfirmDialog by remember { mutableStateOf(false) }
     val newestFirstEntries = remember(entries) { entries.asReversed() }
 
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = extended.surfaceLowest,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(testTags.historyCard),
-    ) {
+    val cardContent: @Composable (Modifier) -> Unit = { contentModifier ->
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = contentModifier,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
-                    modifier = Modifier.size(40.dp),
+            if (showCardChrome) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.History,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(22.dp),
+                    IntrusionHistoryIconBadge()
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        SectionHeader(
+                            title = stringResource(R.string.pin_intrusion_history_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text =
+                                pluralStringResource(
+                                    R.plurals.pin_intrusion_history_subtitle,
+                                    entries.size,
+                                    entries.size,
+                                ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IntrusionHistoryIconBadge()
                     SectionHeader(
                         title = stringResource(R.string.pin_intrusion_history_title),
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text =
-                            pluralStringResource(
-                                R.plurals.pin_intrusion_history_subtitle,
-                                entries.size,
-                                entries.size,
-                            ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (onClose != null) {
+                        val closeCd = stringResource(R.string.pin_intrusion_history_sheet_close_cd)
+                        IconButton(
+                            onClick = onClose,
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(testTags.historySheetCloseButton),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = closeCd,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+                Text(
+                    text =
+                        pluralStringResource(
+                            R.plurals.pin_intrusion_history_subtitle,
+                            entries.size,
+                            entries.size,
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!showCardChrome) {
+                    HorizontalDivider(color = extended.cardBorder)
+                }
                 newestFirstEntries.forEachIndexed { index, entry ->
                     if (index > 0) {
                         HorizontalDivider(color = extended.cardBorder)
@@ -247,14 +315,20 @@ fun PinIntrusionHistoryCard(
                         verticalSpacing = 4.dp,
                     )
                 }
+                if (!showCardChrome) {
+                    HorizontalDivider(color = extended.cardBorder)
+                }
             }
 
             PrivateSmsOutlinedButton(
                 onClick = { showClearConfirmDialog = true },
                 isError = true,
-                shape = MaterialTheme.shapes.medium,
+                shape = if (showCardChrome) MaterialTheme.shapes.medium else CircleShape,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                modifier = Modifier.testTag(testTags.historyClearButton),
+                modifier =
+                    Modifier
+                        .let { base -> if (showCardChrome) base else base.fillMaxWidth() }
+                        .testTag(testTags.historyClearButton),
             ) {
                 Text(
                     text = stringResource(R.string.pin_intrusion_history_clear_cta),
@@ -263,6 +337,27 @@ fun PinIntrusionHistoryCard(
                 )
             }
         }
+    }
+
+    if (showCardChrome) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = extended.surfaceLowest,
+            border = BorderStroke(1.dp, extended.cardBorder),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .testTag(testTags.historyCard),
+        ) {
+            cardContent(Modifier.padding(16.dp))
+        }
+    } else {
+        cardContent(
+            modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
+                .testTag(testTags.historyCard),
+        )
     }
 
     if (showClearConfirmDialog) {
@@ -285,6 +380,25 @@ fun PinIntrusionHistoryCard(
             confirmTestTag = testTags.historyClearConfirmButton,
             dismissTestTag = testTags.historyClearCancelButton,
         )
+    }
+}
+
+@Composable
+private fun IntrusionHistoryIconBadge() {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+        modifier = Modifier.size(40.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Outlined.History,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
 }
 

@@ -433,6 +433,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private suspend fun runFullPassbookRebuild(nowMs: Long): List<FinancialTransaction> {
         val financialMessages = offlinePassbookRepository.getFinancialEligibleMessagesSnapshot()
         val overrides = offlinePassbookRepository.getUserOverridesSnapshot()
+        val persistedAccounts = offlinePassbookRepository.getAccountsSnapshot()
         val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
         val summary =
             ledgerEngine.processCorpus(
@@ -440,6 +441,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                 userOverrides = overrides,
                 referenceTimeEpochMillis = referenceTime,
                 alreadyGated = true,
+                persistedAccounts = persistedAccounts,
             )
         offlinePassbookRepository.persistDerivedLedgerOnly(
             summary = summary,

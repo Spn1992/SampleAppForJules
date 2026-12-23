@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -27,6 +29,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -332,5 +335,84 @@ class PrivateSmsInputFieldsTest {
         val clearedSemantics = composeRule.onNodeWithTag("fallback_input").fetchSemanticsNode().config
         assertNull(clearedSemantics.getOrElseNullable(SemanticsProperties.Error) { null })
         composeRule.onNodeWithTag("fallback_error_text", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `PrivateSmsLabeledTextField applies supportingTextModifier and supportingTextStyle when valid`() {
+        var error by mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsLabeledTextField(
+                    value = "StrongPass!2026",
+                    onValueChange = {},
+                    label = "New passphrase",
+                    supportingText = "Strength: Strong",
+                    supportingTextModifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("strength_helper_label"),
+                    supportingTextStyle = MaterialTheme.typography.labelSmall,
+                    errorMessage = error,
+                    errorTestTag = "passphrase_err_label",
+                    modifier = Modifier.fillMaxWidth().testTag("passphrase_field"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialSemantics = composeRule.onNodeWithTag("passphrase_field").fetchSemanticsNode().config
+        assertNull(initialSemantics.getOrElseNullable(SemanticsProperties.Error) { null })
+        composeRule
+            .onNodeWithTag("strength_helper_label", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        error = "Passphrase must be at least 8 characters"
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("passphrase_field")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.Error,
+                    "Passphrase must be at least 8 characters",
+                ),
+            )
+        composeRule.onNodeWithTag("strength_helper_label", useUnmergedTree = true).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("passphrase_err_label", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun `PrivateSmsLabeledTextField renders monospace textStyle for value and placeholder`() {
+        var value by mutableStateOf("")
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsLabeledTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    label = "Recovery key",
+                    placeholder = "XXXX-XXXX-XXXX",
+                    textStyle =
+                        MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                        ),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("recovery_key_input"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Recovery key").assertIsDisplayed()
+        composeRule.onNodeWithTag("recovery_key_input").performTextInput("K7M9-P4Q2")
+        composeRule.waitForIdle()
+
+        assertEquals("K7M9-P4Q2", value)
+        composeRule.onNodeWithText("K7M9-P4Q2").assertIsDisplayed()
     }
 }

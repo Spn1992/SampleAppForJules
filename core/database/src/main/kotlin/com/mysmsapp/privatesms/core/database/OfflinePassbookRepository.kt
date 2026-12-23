@@ -350,6 +350,8 @@ class OfflinePassbookRepository
                 list.associate { entity -> entity.transactionId to entity.toDomain() }
             }
 
+        suspend fun getAccountsSnapshot(): List<FinancialAccountRef> = dao.getAccountsSnapshot().map { it.toDomain() }
+
         suspend fun getTransactionsSnapshot(): List<FinancialTransaction> = dao.getTransactionsSnapshot().map { it.toDomain() }
 
         suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String) {

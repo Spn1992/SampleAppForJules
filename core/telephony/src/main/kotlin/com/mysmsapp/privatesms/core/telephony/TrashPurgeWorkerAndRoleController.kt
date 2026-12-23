@@ -156,6 +156,10 @@ class TrashPurgeWorkerFactory
                         OfferCleanupHook { sourceSmsIds ->
                             db.extractedOfferDao().deleteBySourceSmsIdsChunked(sourceSmsIds)
                         },
+                    pinnedMessageCleanupHook =
+                        PinnedMessageCleanupHook { messageIds ->
+                            db.pinnedMessageDao().unpinByMessageIds(messageIds)
+                        },
                     reminderCleanupHook =
                         ReminderCleanupHook { smsRowIds ->
                             if (smsRowIds.isNotEmpty()) {
@@ -235,16 +239,9 @@ data class DefaultSmsRoleSnapshot(
  */
 class DefaultSmsRoleController(
     private val context: Context,
-) : SmsRoleStatusContract {
+) {
     private val _roleState = MutableStateFlow(queryRoleState())
     val roleState: StateFlow<DefaultSmsRoleSnapshot> = _roleState.asStateFlow()
-
-    override fun currentRoleState(): DefaultSmsRoleState =
-        if (refreshRoleState().isDefaultSmsApp) {
-            DefaultSmsRoleState.HELD
-        } else {
-            DefaultSmsRoleState.NOT_REQUESTED
-        }
 
     fun refreshRoleState(): DefaultSmsRoleSnapshot = queryRoleState().also { _roleState.value = it }
 

@@ -8,21 +8,36 @@ import android.os.Build
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.TrashedThreadAddressProjection
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.ConversationBubbleSupport
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -263,6 +278,119 @@ class ConversationShortcutManagerTest {
         assertTrue(
             "Non-conversation pinned shortcut should remain active",
             shortcutManager.requestPinShortcut(otherPinned.toShortcutInfo(), null),
+        )
+    }
+
+    @Test
+    fun syncLauncherShortcutsReusesCachedBlockRuleMatcherUsesTrashProjectionAndSkipsUnchangedIpc() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                seedShortcutSyncDb(db, now)
+                val realDao = db.vaultTrashDao()
+                val projectionCalls = AtomicInteger(0)
+                val guardedDao =
+                    object : VaultTrashDao by realDao {
+                        override suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity> =
+                            throw AssertionError("syncLauncherShortcuts must not call getMessagesByState($state)")
+
+                        override suspend fun getDistinctTrashedThreadAddresses(): List<TrashedThreadAddressProjection> {
+                            projectionCalls.incrementAndGet()
+                            return realDao.getDistinctTrashedThreadAddresses()
+                        }
+                    }
+
+                val sharedMatcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao())
+                val firstCompiled = sharedMatcher.loadCompiledRules()
+                val lastSignature = AtomicReference<LauncherShortcutSyncSignature?>(null)
+                val syncIpcCalls = AtomicInteger(0)
+                val clearCalls = AtomicInteger(0)
+                val threads =
+                    listOf(
+                        sampleThread(threadId = 10L, sender = "+15550010", title = "Alice", ts = now + 1000L),
+                        sampleThread(threadId = 20L, sender = "+15550020", title = "Vaulted", ts = now + 2000L),
+                        sampleThread(threadId = 30L, sender = "+15550030", title = "Trashed", ts = now + 3000L),
+                        sampleThread(threadId = 40L, sender = "SPAM-BLOCKED", title = "Spam", ts = now + 4000L),
+                    )
+
+                suspend fun runSync(isLocked: Boolean) {
+                    syncLauncherShortcuts(
+                        context = context,
+                        threads = threads,
+                        isAppLockEnabled = isLocked,
+                        isAuthStateHydrated = true,
+                        vaultTrashDaoProvider = { guardedDao },
+                        blockRuleMatcherProvider = { sharedMatcher },
+                        lastSyncedSignature = lastSignature,
+                        onClearAllShortcuts = { ctx ->
+                            clearCalls.incrementAndGet()
+                            ConversationShortcutManager.clearAllShortcuts(ctx)
+                        },
+                        onSyncDynamicShortcuts = { ctx, candidates, appLockEnabled, authHydrated, revokedIds, revokedSenders ->
+                            syncIpcCalls.incrementAndGet()
+                            ConversationShortcutManager.syncDynamicShortcuts(
+                                context = ctx,
+                                candidates = candidates,
+                                isAppLockEnabled = appLockEnabled,
+                                isAuthStateHydrated = authHydrated,
+                                revokedThreadIds = revokedIds,
+                                revokedSenderAddresses = revokedSenders,
+                            )
+                        },
+                    )
+                }
+
+                repeat(10) { runSync(isLocked = false) }
+                assertEquals("Lightweight TRASH_OWNED projection must be queried on each sync", 10, projectionCalls.get())
+                assertEquals("Unchanged shortcut signature must invoke setDynamicShortcuts IPC only once", 1, syncIpcCalls.get())
+                assertEquals(0, clearCalls.get())
+                assertSame("Shared BlockRuleMatcher must reuse cached rules", firstCompiled, sharedMatcher.loadCompiledRules())
+                assertEquals(1, ShortcutManagerCompat.getDynamicShortcuts(context).size)
+
+                runSync(isLocked = true)
+                assertEquals(1, clearCalls.get())
+                assertTrue(ShortcutManagerCompat.getDynamicShortcuts(context).isEmpty())
+
+                runSync(isLocked = false)
+                assertEquals(2, syncIpcCalls.get())
+                assertEquals(1, ShortcutManagerCompat.getDynamicShortcuts(context).size)
+            } finally {
+                db.close()
+            }
+        }
+
+    private suspend fun seedShortcutSyncDb(
+        db: PrivateSmsDatabase,
+        now: Long,
+    ) {
+        db.vaultTrashDao().upsertVaultedThread(
+            VaultedThreadEntity(threadId = 20L, normalizedAddressKey = "+15550020", lockedAtMillis = now),
+        )
+        db.vaultTrashDao().insertMessageMeta(
+            MessageMetaEntity(
+                protocol = MessageProtocol.SMS,
+                providerMessageId = 300L,
+                threadId = 30L,
+                address = "+15550030",
+                displayTitle = "+15550030",
+                previewSummary = "Trashed",
+                isRead = false,
+                timestampMillis = now,
+                storageState = MessageStorageState.TRASH_OWNED,
+                createdAtMillis = now,
+                updatedAtMillis = now,
+            ),
+        )
+        db.blockRuleDao().upsertRule(
+            BlockRuleEntity(
+                ruleId = "block-1",
+                ruleType = BlockRuleType.SENDER.name,
+                pattern = "SPAM-BLOCKED",
+                normalizedPattern = "spam-blocked",
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
         )
     }
 
