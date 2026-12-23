@@ -155,6 +155,7 @@ internal sealed interface PendingRestoreStepResult {
     fun applyTo(
         current: BackupSettingsUiState,
         resources: Resources? = null,
+        appName: String? = null,
     ): BackupSettingsUiState
 
     data class Outcome(
@@ -164,6 +165,7 @@ internal sealed interface PendingRestoreStepResult {
         override fun applyTo(
             current: BackupSettingsUiState,
             resources: Resources?,
+            appName: String?,
         ): BackupSettingsUiState =
             applyRestoreOutcomeState(
                 current = current,
@@ -173,6 +175,7 @@ internal sealed interface PendingRestoreStepResult {
                 clearUnlockPrompt = false,
                 blobTreeUri = pending.blobTreeUri,
                 resources = resources,
+                appName = appName,
             ).first
     }
 
@@ -183,6 +186,7 @@ internal sealed interface PendingRestoreStepResult {
         override fun applyTo(
             current: BackupSettingsUiState,
             resources: Resources?,
+            appName: String?,
         ): BackupSettingsUiState =
             current.copy(
                 isRestoring = false,
@@ -324,6 +328,7 @@ internal fun applyRestoreOutcomeState(
     blobTreeUri: String? = null,
     resources: Resources? = null,
     displayName: String? = null,
+    appName: String? = null,
 ): Pair<BackupSettingsUiState, Boolean> =
     when (outcome) {
         is RestoreOutcome.Completed ->
@@ -374,8 +379,14 @@ internal fun applyRestoreOutcomeState(
                 pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
                 pendingRestoreConfirmation = null,
                 pendingRestorePreview = null,
-                statusMessage = outcome.reason,
+                statusMessage =
+                    resolveRoleRequiredMessage(
+                        resId = R.string.backup_restore_role_required,
+                        fallback = RestoreOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+                        resources = resources,
+                        appName = appName,
+                    ),
                 statusKind = BackupStatusKind.ERROR,
-                failedOperation = restoreRetryOperationFor(archiveSource, blobTreeUri),
+                failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
             ) to false
     }

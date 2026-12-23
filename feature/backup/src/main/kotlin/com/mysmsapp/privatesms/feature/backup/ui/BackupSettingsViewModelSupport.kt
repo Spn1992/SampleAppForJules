@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.Context
 import android.content.res.Resources
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
@@ -20,9 +22,37 @@ data class BackupSettingsViewModelOptions(
     val ioDispatcher: CoroutineDispatcher? = null,
     val requireRestorePreview: Boolean = false,
     val estimateDebounceMs: Long = DEFAULT_ESTIMATE_DEBOUNCE_MS,
+    val appName: String? = null,
 ) {
     companion object {
         const val DEFAULT_ESTIMATE_DEBOUNCE_MS: Long = 250L
+    }
+}
+
+internal fun resolveConfiguredAppName(context: Context): String? =
+    runCatching {
+        context.applicationInfo.loadLabel(context.packageManager).toString()
+    }.getOrNull()
+        ?.trim()
+        ?.takeIf { it.isNotBlank() && it != context.packageName }
+
+internal fun resolveRoleRequiredMessage(
+    @StringRes resId: Int,
+    fallback: String,
+    resources: Resources?,
+    appName: String?,
+): String {
+    val cleanedAppName = appName?.trim()?.takeIf { it.isNotBlank() }
+    if (resources != null) {
+        val effectiveAppName =
+            cleanedAppName
+                ?: resources.getString(R.string.backup_default_app_fallback_name)
+        return resources.getString(resId, effectiveAppName)
+    }
+    return if (cleanedAppName != null) {
+        fallback.replace("this app", cleanedAppName)
+    } else {
+        fallback
     }
 }
 

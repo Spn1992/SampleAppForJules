@@ -703,8 +703,7 @@ sealed interface RestoreOutcome {
 
     companion object {
         const val DEFAULT_ROLE_REQUIRED_MESSAGE: String =
-            "Default SMS app role (ROLE_SMS) is required to restore messages. " +
-                "Set MySMSApp as your default SMS app and retry."
+            "To restore messages, set this app as your default messaging app first."
     }
 }
 
@@ -719,8 +718,7 @@ sealed interface XmlImportOutcome {
 
     companion object {
         const val DEFAULT_ROLE_REQUIRED_MESSAGE: String =
-            "Default SMS app role (ROLE_SMS) is required to import messages. " +
-                "Set MySMSApp as your default SMS app and retry."
+            "To import messages, set this app as your default messaging app first."
     }
 }
 

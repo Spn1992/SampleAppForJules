@@ -97,6 +97,27 @@ class BackupVerifyRetryProgressAndStaleCtaTest {
                 activeState.copy(failedOperation = BackupRetryOperation.XmlImport),
             ),
         )
+        assertTrue(
+            canRetryFailedBackupOperation(
+                activeState.copy(failedOperation = BackupRetryOperation.RequestDefaultSmsRole),
+            ),
+        )
+        assertFalse(
+            canRetryFailedBackupOperation(
+                activeState.copy(
+                    failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
+                    isImportingXml = true,
+                ),
+            ),
+        )
+        assertFalse(
+            canRetryFailedBackupOperation(
+                activeState.copy(
+                    failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
+                    isRestoring = true,
+                ),
+            ),
+        )
     }
 
     @Test

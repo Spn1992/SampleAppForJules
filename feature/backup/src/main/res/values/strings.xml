@@ -4,7 +4,9 @@
     <string name="backup_top_bar_back_cd">Back</string>
     <string name="backup_top_bar_encrypted_subtitle">End-to-end encrypted</string>
     <string name="backup_status_retry">Retry</string>
+    <string name="backup_status_set_default_sms">Set as default</string>
     <string name="backup_status_dismiss">Dismiss</string>
+    <string name="backup_default_app_fallback_name">this app</string>
     <string name="backup_primary_folder_title">Primary backup folder</string>
     <string name="backup_saf_active_badge">Active · No Google sign-in needed</string>
     <string name="backup_saf_not_configured_badge">Not set up · No Google sign-in needed</string>
@@ -273,7 +275,8 @@
     <string name="backup_xml_import_complete_with_attachments">XML import complete: %1$d SMS, %2$d MMS, and %3$s imported, %4$s skipped.</string>
     <string name="backup_xml_import_complete_with_warnings">XML import complete with warnings: %1$d SMS and %2$d MMS imported; %3$s; %4$s skipped.</string>
     <string name="backup_xml_import_complete_with_attachments_and_warnings">XML import complete with warnings: %1$d SMS, %2$d MMS, and %3$s imported; %4$s; %5$s skipped.</string>
-    <string name="backup_xml_import_role_required">Default SMS app role (ROLE_SMS) is required to import messages. Set MySMSApp as your default SMS app and retry.</string>
+    <string name="backup_xml_import_role_required">To import messages, set %1$s as your default messaging app first.</string>
+    <string name="backup_restore_role_required">To restore messages, set %1$s as your default messaging app first.</string>
     <string name="backup_xml_import_progress">Processed %1$d · Imported %2$d SMS, %3$d MMS · Skipped %4$s</string>
     <plurals name="backup_plaintext_export_progress">
         <item quantity="one">Exported %1$d message to %2$s…</item>
