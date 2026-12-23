@@ -119,14 +119,16 @@ sealed interface PassbookPeriodScope {
  * depends solely on its visible state properties.
  */
 data class PassbookAnalyticsSnapshot(
-    val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem> = emptyList(),
-    val topMerchantSpends: List<PassbookTopMerchantSpendItem> = emptyList(),
-    val spendTrendComparison: PassbookSpendTrendComparison = PassbookSpendTrendComparison(),
-    val recurringBillsSummary: PassbookRecurringBillsSummary = PassbookRecurringBillsSummary(),
-    val cashflowTrendSummary: PassbookCashflowTrendSummary = PassbookCashflowTrendSummary(),
+    val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem>? = null,
+    val topMerchantSpends: List<PassbookTopMerchantSpendItem>? = null,
+    val spendTrendComparison: PassbookSpendTrendComparison? = null,
+    val recurringBillsSummary: PassbookRecurringBillsSummary? = null,
+    val cashflowTrendSummary: PassbookCashflowTrendSummary? = null,
 )
 
 internal data class PassbookAnalyticsInputKey(
+    val isFinanceLocked: Boolean,
+    val selectedTab: PassbookTab,
     val summary: MonthlyPassbookSummary,
     val periodScope: PassbookPeriodScope,
     val selectedAccountId: String?,
@@ -327,6 +329,8 @@ class PassbookDerivedCache {
 
     internal val monthMetadataComputeCount = AtomicInteger(0)
     internal val categoryCacheRebuildCount = AtomicInteger(0)
+    internal val filteredResultComputeCount = AtomicInteger(0)
+    internal val budgetSummaryComputeCount = AtomicInteger(0)
     internal val categoryTotalsComputeCount = AtomicInteger(0)
     internal val topMerchantSpendsComputeCount = AtomicInteger(0)
     internal val spendTrendComparisonComputeCount = AtomicInteger(0)
@@ -759,6 +763,7 @@ class PassbookDerivedCache {
                 financialMonthStartDay = normalizedStartDay,
             )
         cachedFilteredResult?.takeIf { it.key == key }?.let { return it }
+        filteredResultComputeCount.incrementAndGet()
         val trendStartDay =
             if (state.periodScope is PassbookPeriodScope.Month) {
                 normalizedStartDay
@@ -922,6 +927,7 @@ class PassbookDerivedCache {
                 financialMonthStartDay = normalizedStartDay,
             )
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
+        budgetSummaryComputeCount.incrementAndGet()
         val computed =
             PassbookBudgetCalculator.computeSummaryByCategoryKey(
                 activeYearMonth =
@@ -1058,27 +1064,87 @@ class PassbookDerivedCache {
         return computed
     }
 
+    private fun cachedCategoryBreakdownIfValid(state: PassbookUiState): List<PassbookCategorySpendBreakdownItem>? {
+        val cached = cachedCategoryTotals ?: return null
+        val key = buildCategoryTotalsKey(state, activePeriodBounds(state))
+        return cached.takeIf { it.key == key }?.breakdown
+    }
+
+    private fun cachedRecurringBillsSummaryIfValid(state: PassbookUiState): PassbookRecurringBillsSummary? {
+        val cached = cachedRecurringBillsSummary ?: return null
+        val categoryKey = buildCategoryTotalsKey(state, activePeriodBounds(state))
+        val key =
+            RecurringBillsKey(
+                categoryKey = categoryKey,
+                recurringCommitmentOverrides = state.recurringCommitmentOverrides,
+                recurringCadenceHistory = state.recurringCadenceHistory,
+            )
+        return cached.takeIf { it.key == key }?.summary
+    }
+
+    private fun cachedCashflowTrendSummaryIfValid(
+        state: PassbookUiState,
+        spendKey: SpendAnalyticsKey,
+    ): PassbookCashflowTrendSummary? {
+        val cached = cachedCashflowTrendSummary ?: return null
+        val key = CashflowTrendKey(spendKey = spendKey, excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages))
+        return cached.takeIf { it.key == key }?.summary
+    }
+
+    private fun retainValidOverviewSlices(
+        state: PassbookUiState,
+        recurringBills: PassbookRecurringBillsSummary?,
+    ): PassbookAnalyticsSnapshot {
+        val needsSpendKey =
+            cachedTopMerchantSpends != null ||
+                cachedSpendTrendComparison != null ||
+                cachedCashflowTrendSummary != null
+        val spendKey = if (needsSpendKey) buildSpendAnalyticsKey(state) else null
+        return PassbookAnalyticsSnapshot(
+            categorySpendBreakdown = cachedCategoryBreakdownIfValid(state),
+            topMerchantSpends = spendKey?.let { key -> cachedTopMerchantSpends?.takeIf { it.key == key }?.items },
+            spendTrendComparison = spendKey?.let { key -> cachedSpendTrendComparison?.takeIf { it.key == key }?.comparison },
+            recurringBillsSummary = recurringBills,
+            cashflowTrendSummary = spendKey?.let { key -> cachedCashflowTrendSummaryIfValid(state, key) },
+        )
+    }
+
     internal fun precomputeAnalytics(
         state: PassbookUiState,
         onBeforeSlice: () -> Unit = {},
     ): PassbookAnalyticsSnapshot {
-        onBeforeSlice()
-        val categoryBreakdown = categorySpendBreakdown(state)
-        onBeforeSlice()
-        val topMerchants = topMerchantSpends(state)
-        onBeforeSlice()
-        val spendTrend = spendTrendComparison(state)
-        onBeforeSlice()
-        val recurringBills = recurringBillsSummary(state)
-        onBeforeSlice()
-        val cashflowTrend = cashflowTrendSummary(state)
-        return PassbookAnalyticsSnapshot(
-            categorySpendBreakdown = categoryBreakdown,
-            topMerchantSpends = topMerchants,
-            spendTrendComparison = spendTrend,
-            recurringBillsSummary = recurringBills,
-            cashflowTrendSummary = cashflowTrend,
-        )
+        if (state.isFinanceLocked) {
+            return PassbookAnalyticsSnapshot()
+        }
+        return when (state.selectedTab) {
+            PassbookTab.OVERVIEW -> {
+                onBeforeSlice()
+                val categoryBreakdown = categorySpendBreakdown(state)
+                onBeforeSlice()
+                val topMerchants = topMerchantSpends(state)
+                onBeforeSlice()
+                val spendTrend = spendTrendComparison(state)
+                onBeforeSlice()
+                val cashflowTrend = cashflowTrendSummary(state)
+                PassbookAnalyticsSnapshot(
+                    categorySpendBreakdown = categoryBreakdown,
+                    topMerchantSpends = topMerchants,
+                    spendTrendComparison = spendTrend,
+                    recurringBillsSummary = cachedRecurringBillsSummaryIfValid(state),
+                    cashflowTrendSummary = cashflowTrend,
+                )
+            }
+            PassbookTab.BUDGETS_AND_BILLS -> {
+                onBeforeSlice()
+                val recurringBills = recurringBillsSummary(state)
+                retainValidOverviewSlices(state = state, recurringBills = recurringBills)
+            }
+            PassbookTab.ACTIVITY ->
+                retainValidOverviewSlices(
+                    state = state,
+                    recurringBills = cachedRecurringBillsSummaryIfValid(state),
+                )
+        }
     }
 
     @Suppress("LongParameterList", "ReturnCount")
@@ -1305,6 +1371,7 @@ data class PassbookUiState(
     val hideBalances: Boolean = false,
     val isFinanceLockEnabled: Boolean = false,
     val isFinanceLocked: Boolean = false,
+    val selectedTab: PassbookTab = PassbookTab.OVERVIEW,
     val selectedAccountId: String? = null,
     val selectedTransactionId: String? = null,
     val highlightedSmsId: String? = null,
@@ -1517,6 +1584,8 @@ data class PassbookUiState(
 
     internal fun toAnalyticsInputKey(): PassbookAnalyticsInputKey =
         PassbookAnalyticsInputKey(
+            isFinanceLocked = isFinanceLocked,
+            selectedTab = selectedTab,
             summary = summary,
             periodScope = periodScope,
             selectedAccountId = selectedAccountId,
@@ -1528,7 +1597,7 @@ data class PassbookUiState(
             refundLinks = refundLinks,
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay),
             persistedAvailableYearMonths = persistedAvailableYearMonths,
-            excludedIncomeSmsIds = derivedCache.excludedIncomeSmsIds(messages),
+            excludedIncomeSmsIds = if (isFinanceLocked) emptySet() else derivedCache.excludedIncomeSmsIds(messages),
             recurringCommitmentOverrides = recurringCommitmentOverrides,
             recurringCadenceHistory = recurringCadenceHistory,
         )
@@ -1727,26 +1796,31 @@ class PassbookViewModel(
                         referenceTimeMillis = initialEffectiveRefTime,
                         isFinanceLockEnabled = initialLockEnabled,
                         isFinanceLocked = initialLocked,
-                        isLoading = repository != null,
+                        isLoading = repository != null && !initialLocked,
                     )
                 val initialManualExpenses = localMetadataStore.manualCashExpenses.value
                 val initialHiddenAccountIds = localMetadataStore.hiddenAccountIds.value
                 val initialFinancialMonthStartDay = localMetadataStore.financialMonthStartDay.value
                 val (mergedSummary, hiddenAccounts) =
-                    localAdjustmentRunner(
-                        baseEmpty.summary,
-                        initialManualExpenses,
-                        initialHiddenAccountIds,
-                        initialEffectiveRefTime,
-                        null,
-                    )
-                lastAppliedAdjustmentKey =
-                    0L to
-                    LocalSummaryAdjustments(
-                        manualExpenses = initialManualExpenses,
-                        hiddenAccountIds = initialHiddenAccountIds,
-                        financialMonthStartDay = initialFinancialMonthStartDay,
-                    )
+                    if (initialLocked) {
+                        baseEmpty.summary to emptyList()
+                    } else {
+                        localAdjustmentRunner(
+                            baseEmpty.summary,
+                            initialManualExpenses,
+                            initialHiddenAccountIds,
+                            initialEffectiveRefTime,
+                            null,
+                        ).also {
+                            lastAppliedAdjustmentKey =
+                                0L to
+                                LocalSummaryAdjustments(
+                                    manualExpenses = initialManualExpenses,
+                                    hiddenAccountIds = initialHiddenAccountIds,
+                                    financialMonthStartDay = initialFinancialMonthStartDay,
+                                )
+                        }
+                    }
                 baseEmpty.copy(
                     summary = mergedSummary,
                     categoryOverrides = categoryOverrideStore.overrides.value,
@@ -1763,7 +1837,7 @@ class PassbookViewModel(
                     hiddenAccounts = hiddenAccounts,
                     accountNicknames = localMetadataStore.accountNicknames.value,
                     financialMonthStartDay = initialFinancialMonthStartDay,
-                    precomputedAnalytics = PassbookAnalyticsSnapshot(),
+                    precomputedAnalytics = if (initialLocked) null else PassbookAnalyticsSnapshot(),
                 )
             },
         )
@@ -1776,7 +1850,7 @@ class PassbookViewModel(
         observeLocalSummaryAdjustments()
         observeCardBillReminders()
         observeAnalyticsPrecomputation()
-        if (repository != null) {
+        if (repository != null && !_uiState.value.isFinanceLocked) {
             startObservingLedger()
         }
     }
@@ -1786,6 +1860,9 @@ class PassbookViewModel(
             _uiState
                 .distinctUntilChangedBy { it.toAnalyticsInputKey() }
                 .collectLatest { state ->
+                    if (state.isFinanceLocked) {
+                        return@collectLatest
+                    }
                     val inputKey = state.toAnalyticsInputKey()
                     val coroutineContext = currentCoroutineContext()
                     val snapshot =
@@ -1795,7 +1872,11 @@ class PassbookViewModel(
                         )
                     coroutineContext.ensureActive()
                     _uiState.update { current ->
-                        if (current.toAnalyticsInputKey() != inputKey || current.precomputedAnalytics == snapshot) {
+                        if (
+                            current.isFinanceLocked ||
+                            current.toAnalyticsInputKey() != inputKey ||
+                            current.precomputedAnalytics == snapshot
+                        ) {
                             current
                         } else {
                             current.copy(precomputedAnalytics = snapshot)
@@ -1860,23 +1941,53 @@ class PassbookViewModel(
             ) { hydrated, lockEnabled, unlocked, hasReadError ->
                 val effectiveLockEnabled = lockEnabled || hasReadError
                 effectiveLockEnabled to (!hydrated || (effectiveLockEnabled && !unlocked))
-            }.collect { (lockEnabled, locked) ->
-                if (locked) {
-                    allMessagesLoadJob?.cancel()
-                    sourceSmsLookupJob?.cancel()
-                }
-                _uiState.update { current ->
-                    current.copy(
-                        isFinanceLockEnabled = lockEnabled,
-                        isFinanceLocked = locked,
-                        selectedTransactionId = if (locked) null else current.selectedTransactionId,
-                        loadedSelectedTransaction = if (locked) null else current.loadedSelectedTransaction,
-                        loadedSelectedSourceSms = if (locked) null else current.loadedSelectedSourceSms,
-                        highlightedSmsId = if (locked) null else current.highlightedSmsId,
-                        messages = if (locked) emptyList() else current.messages,
-                    )
-                }
+            }.distinctUntilChanged().collect { (lockEnabled, locked) ->
+                applyAuthStateUpdate(lockEnabled = lockEnabled, locked = locked)
             }
+        }
+    }
+
+    private fun applyAuthStateUpdate(
+        lockEnabled: Boolean,
+        locked: Boolean,
+    ) {
+        if (locked) {
+            ledgerLoadJob?.cancel()
+            ledgerLoadJob = null
+            allMessagesLoadJob?.cancel()
+            sourceSmsLookupJob?.cancel()
+        }
+        val shouldStartLedger = !locked && repository != null && ledgerLoadJob?.isActive != true
+        val shouldShowLoadingOnUnlock = shouldStartLedger && !baseSummaryFlow.value.isHydrated
+        _uiState.update { current ->
+            val nextIsLoading =
+                when {
+                    shouldShowLoadingOnUnlock -> true
+                    locked -> false
+                    else -> current.isLoading
+                }
+            if (locked) {
+                current.copy(
+                    isFinanceLockEnabled = lockEnabled,
+                    isFinanceLocked = true,
+                    isLoading = nextIsLoading,
+                    selectedTransactionId = null,
+                    loadedSelectedTransaction = null,
+                    loadedSelectedSourceSms = null,
+                    highlightedSmsId = null,
+                    messages = emptyList(),
+                    precomputedAnalytics = null,
+                )
+            } else {
+                current.copy(
+                    isFinanceLockEnabled = lockEnabled,
+                    isFinanceLocked = false,
+                    isLoading = nextIsLoading,
+                )
+            }
+        }
+        if (shouldStartLedger) {
+            startObservingLedger(showLoading = shouldShowLoadingOnUnlock)
         }
     }
 
@@ -2006,9 +2117,13 @@ class PassbookViewModel(
                     )
                 }.distinctUntilChanged()
 
-            combine(baseSummaryFlow, localAdjustmentsFlow) { base, local ->
-                base to local
-            }.collectLatest { (base, local) ->
+            val isLockedFlow = _uiState.map { it.isFinanceLocked }.distinctUntilChanged()
+            combine(baseSummaryFlow, localAdjustmentsFlow, isLockedFlow) { base, local, isLocked ->
+                Triple(base, local, isLocked)
+            }.collectLatest { (base, local, isLocked) ->
+                if (isLocked) {
+                    return@collectLatest
+                }
                 val applied = lastAppliedAdjustmentKey
                 val key = base.generation to local
                 if (applied != null && (base.generation < applied.first || applied == key)) {
@@ -2035,19 +2150,31 @@ class PassbookViewModel(
     }
 
     private fun applyAdjustedLedgerProjection(projection: AdjustedLedgerProjection) {
+        val candidateBase = _uiState.value
+        if (candidateBase.isFinanceLocked) {
+            return
+        }
         val applied = lastAppliedAdjustmentKey
         val nextKey = projection.base.generation to projection.local
         if (applied != null && (projection.base.generation < applied.first || applied == nextKey)) {
             return
         }
         lastAppliedAdjustmentKey = nextKey
-        val candidateBase = _uiState.value
         val candidateNext = buildAdjustedLedgerState(candidateBase, projection)
-        val precomputedSnapshot = candidateNext.derivedCache.precomputeAnalytics(candidateNext)
         val precomputedInputKey = candidateNext.toAnalyticsInputKey()
+        val precomputedSnapshot =
+            if (candidateNext.isFinanceLocked) {
+                null
+            } else {
+                candidateNext.derivedCache.precomputeAnalytics(candidateNext)
+            }
         _uiState.update { current ->
             val updated = buildAdjustedLedgerState(current, projection)
-            if (updated.toAnalyticsInputKey() == precomputedInputKey) {
+            if (
+                !updated.isFinanceLocked &&
+                precomputedSnapshot != null &&
+                updated.toAnalyticsInputKey() == precomputedInputKey
+            ) {
                 updated.copy(precomputedAnalytics = precomputedSnapshot)
             } else {
                 updated
@@ -2118,6 +2245,11 @@ class PassbookViewModel(
     @OptIn(FlowPreview::class)
     private fun startObservingLedger(showLoading: Boolean = true) {
         val repo = repository ?: return
+        if (_uiState.value.isFinanceLocked) {
+            ledgerLoadJob?.cancel()
+            ledgerLoadJob = null
+            return
+        }
         ledgerLoadJob?.cancel()
         if (showLoading) {
             _uiState.update { it.copy(isLoading = true, loadErrorMessage = null, loadErrorMessageRes = null) }
@@ -2409,6 +2541,12 @@ class PassbookViewModel(
                         it.smsId.contains(trimmed, ignoreCase = true)
                 }
             }
+        }
+    }
+
+    fun selectTab(tab: PassbookTab) {
+        _uiState.update { current ->
+            if (current.selectedTab == tab) current else current.copy(selectedTab = tab)
         }
     }
 
