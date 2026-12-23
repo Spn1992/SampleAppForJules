@@ -39,6 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -69,6 +74,8 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.intelligence.extractors.ReferenceCodeKind
+import kotlinx.coroutines.delay
 
 @Composable
 private fun resolveMmsErrorTitle(error: MmsUiErrorState): String =
@@ -862,6 +869,8 @@ internal fun outboundBubbleWidthModifier(
         else -> Modifier.width(IntrinsicSize.Max)
     }
 
+private const val REFERENCE_CODE_COPIED_FEEDBACK_MS = 2_500L
+
 @Composable
 internal fun MessageEntityActionChipsRow(
     messageId: String,
@@ -870,6 +879,7 @@ internal fun MessageEntityActionChipsRow(
     onAddToCalendarClick: (ExtractedCalendarEvent) -> Unit,
     onOpenInMapsClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onCopyReferenceCodeClick: (ExtractedReferenceCode) -> Unit = {},
 ) {
     if (candidates.isEmpty) return
     val chipColors = PrivateSmsBubbleActionChipDefaults.colors(isOutbound = isOutbound)
@@ -883,6 +893,30 @@ internal fun MessageEntityActionChipsRow(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
+        candidates.referenceCode?.let { ref ->
+            var copied by remember(messageId, ref.code) { mutableStateOf(false) }
+            LaunchedEffect(copied, ref.code) {
+                if (copied) {
+                    delay(REFERENCE_CODE_COPIED_FEEDBACK_MS)
+                    copied = false
+                }
+            }
+            val label = referenceCodeChipLabel(kind = ref.kind, copied = copied)
+            BubbleEntityActionChip(
+                label = label,
+                supplementalContext = ref.code,
+                icon = if (copied) Icons.Outlined.Done else Icons.Outlined.ContentCopy,
+                containerColor = containerColor,
+                contentColor = contentColor,
+                border = borderStroke,
+                testTagValue = "copy_reference_code_chip_$messageId",
+                onClick = {
+                    copied = true
+                    onCopyReferenceCodeClick(ref)
+                },
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         candidates.calendarEvent?.let { event ->
             val label = stringResource(R.string.inbox_action_chip_add_to_calendar)
             val description = stringResource(R.string.inbox_action_chip_add_to_calendar_cd, event.matchedText)
@@ -914,6 +948,26 @@ internal fun MessageEntityActionChipsRow(
         }
     }
 }
+
+@Composable
+private fun referenceCodeChipLabel(
+    kind: ReferenceCodeKind,
+    copied: Boolean,
+): String =
+    when (kind) {
+        ReferenceCodeKind.PNR ->
+            stringResource(
+                if (copied) R.string.inbox_action_chip_copied_pnr else R.string.inbox_action_chip_copy_pnr,
+            )
+        ReferenceCodeKind.TRACKING ->
+            stringResource(
+                if (copied) R.string.inbox_action_chip_copied_tracking else R.string.inbox_action_chip_copy_tracking,
+            )
+        ReferenceCodeKind.UPI_RRN ->
+            stringResource(
+                if (copied) R.string.inbox_action_chip_copied_upi_ref else R.string.inbox_action_chip_copy_upi_ref,
+            )
+    }
 
 @Composable
 private fun BubbleEntityActionChip(
