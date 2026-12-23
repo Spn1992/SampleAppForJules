@@ -654,7 +654,6 @@ fun BackupSettingsRoute(
                     minute = minute,
                 )
             },
-            onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
             onToggleChargingOnly = viewModel::onToggleChargingOnly,
             onUpdateContentSelection = viewModel::onUpdateContentSelection,
             onSelectDateRangePreset = viewModel::onSelectDateRangePreset,
@@ -953,8 +952,6 @@ fun BackupSettingsScreen(
     onDismissScheduleDialog: () -> Unit = {},
     onUpdateSchedule: (ScheduleFrequency, Boolean) -> Unit = { _, _ -> },
     onSaveScheduleConfig: ((ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit)? = null,
-    @Suppress("UnusedParameter")
-    onToggleWifiOnlyForDriveMirror: (Boolean) -> Unit = {},
     onToggleChargingOnly: (Boolean) -> Unit = {},
     onUpdateContentSelection: (BackupContentSelection) -> Unit = {},
     onSelectDateRangePreset: (BackupDateRangePreset) -> Unit = {},

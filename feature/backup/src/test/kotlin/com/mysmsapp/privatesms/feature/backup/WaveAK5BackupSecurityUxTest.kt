@@ -422,7 +422,6 @@ class WaveAK5BackupSecurityUxTest {
                     onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
                     onUpdateSchedule = viewModel::onUpdateSchedule,
                     onToggleChargingOnly = viewModel::onToggleChargingOnly,
-                    onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
                 )
             }
         }
