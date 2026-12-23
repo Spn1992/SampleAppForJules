@@ -398,6 +398,12 @@ class LiveConversationViewModel(
             onSetQuotedReply = { target -> onSetQuotedReply(target) },
             onClearQuotedReply = { onClearQuotedReply() },
             onSelectScheduleRecurrenceRule = { recurrenceRule -> onSelectScheduleRecurrenceRule(recurrenceRule) },
+            onSelectScheduleRecurrenceEndEpochMillis = { endEpochMillis ->
+                onSelectScheduleRecurrenceEndEpochMillis(endEpochMillis)
+            },
+            onSelectScheduleRecurrenceMaxOccurrences = { maxOccurrences ->
+                onSelectScheduleRecurrenceMaxOccurrences(maxOccurrences)
+            },
             onEditScheduledMessageWithRecurrence = { uuid, body, epochMillis, recurrenceRule, updateRecurrenceRule ->
                 onEditScheduledMessage(
                     scheduleUuid = uuid,
@@ -405,6 +411,27 @@ class LiveConversationViewModel(
                     updatedEpochMillis = epochMillis,
                     recurrenceRule = recurrenceRule,
                     updateRecurrenceRule = updateRecurrenceRule,
+                )
+            },
+            onEditScheduledMessageWithRecurrenceEndRules = {
+                uuid,
+                body,
+                epochMillis,
+                recurrenceRule,
+                updateRecurrenceRule,
+                recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences,
+                updateRecurrenceEndRules,
+                ->
+                onEditScheduledMessage(
+                    scheduleUuid = uuid,
+                    updatedBody = body,
+                    updatedEpochMillis = epochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
                 )
             },
             onTogglePinMessage = { message -> togglePinMessage(message) },
@@ -1134,6 +1161,10 @@ class LiveConversationViewModel(
                                     simLabel = msg.simLabel,
                                     exactAlarmGranted = msg.exactAlarmGranted,
                                     recurrenceRule = msg.recurrenceRule,
+                                    recurrenceEndEpochMillis = msg.recurrenceEndEpochMillis,
+                                    recurrenceMaxOccurrences = msg.recurrenceMaxOccurrences,
+                                    recurrenceCompletedCount = msg.recurrenceCompletedCount ?: 0,
+                                    isPaused = msg.state == ScheduledMessageState.PAUSED.name,
                                     isMms = msg.isMms,
                                     mmsSubject = msg.mmsSubject,
                                     attachmentCount = msg.attachmentCount,
@@ -2662,18 +2693,66 @@ class LiveConversationViewModel(
     private val _selectedScheduleRecurrenceRule = MutableStateFlow<String?>(null)
     val selectedScheduleRecurrenceRule: StateFlow<String?> = _selectedScheduleRecurrenceRule.asStateFlow()
 
+    private val selectedScheduleRecurrenceEndEpochMillisState = MutableStateFlow<Long?>(null)
+    private val selectedScheduleRecurrenceMaxOccurrencesState = MutableStateFlow<Int?>(null)
+
     fun onSelectScheduleRecurrenceRule(recurrenceRule: String?) {
         val normalized = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
         _selectedScheduleRecurrenceRule.value = normalized
-        _uiState.update { it.copy(selectedScheduleRecurrenceRule = normalized) }
+        if (normalized == null) {
+            selectedScheduleRecurrenceEndEpochMillisState.value = null
+            selectedScheduleRecurrenceMaxOccurrencesState.value = null
+        }
+        _uiState.update { current ->
+            current.copy(
+                selectedScheduleRecurrenceRule = normalized,
+                selectedScheduleRecurrenceEndEpochMillis =
+                    if (normalized == null) null else current.selectedScheduleRecurrenceEndEpochMillis,
+                selectedScheduleRecurrenceMaxOccurrences =
+                    if (normalized == null) null else current.selectedScheduleRecurrenceMaxOccurrences,
+            )
+        }
+    }
+
+    fun onSelectScheduleRecurrenceEndEpochMillis(endEpochMillis: Long?) {
+        selectedScheduleRecurrenceEndEpochMillisState.value = endEpochMillis
+        if (endEpochMillis != null) {
+            selectedScheduleRecurrenceMaxOccurrencesState.value = null
+        }
+        _uiState.update { current ->
+            current.copy(
+                selectedScheduleRecurrenceEndEpochMillis = endEpochMillis,
+                selectedScheduleRecurrenceMaxOccurrences =
+                    if (endEpochMillis != null) null else current.selectedScheduleRecurrenceMaxOccurrences,
+            )
+        }
+    }
+
+    fun onSelectScheduleRecurrenceMaxOccurrences(maxOccurrences: Int?) {
+        val normalized = maxOccurrences?.takeIf { it > 0 }
+        selectedScheduleRecurrenceMaxOccurrencesState.value = normalized
+        if (normalized != null) {
+            selectedScheduleRecurrenceEndEpochMillisState.value = null
+        }
+        _uiState.update { current ->
+            current.copy(
+                selectedScheduleRecurrenceMaxOccurrences = normalized,
+                selectedScheduleRecurrenceEndEpochMillis =
+                    if (normalized != null) null else current.selectedScheduleRecurrenceEndEpochMillis,
+            )
+        }
     }
 
     fun onDismissScheduleSheet() {
         _selectedScheduleRecurrenceRule.value = null
+        selectedScheduleRecurrenceEndEpochMillisState.value = null
+        selectedScheduleRecurrenceMaxOccurrencesState.value = null
         _uiState.update {
             it.copy(
                 showScheduleSheet = false,
                 selectedScheduleRecurrenceRule = null,
+                selectedScheduleRecurrenceEndEpochMillis = null,
+                selectedScheduleRecurrenceMaxOccurrences = null,
                 scheduleValidationError = null,
             )
         }
@@ -2752,6 +2831,7 @@ class LiveConversationViewModel(
             (matchingScheduled.attachmentCount > 0 || !matchingScheduled.mmsSubject.isNullOrBlank())
     }
 
+    @Suppress("LongParameterList")
     fun onEditScheduledMessage(
         scheduleUuid: String,
         updatedBody: String,
@@ -2759,6 +2839,9 @@ class LiveConversationViewModel(
         nowEpochMillis: Long = System.currentTimeMillis(),
         recurrenceRule: String? = null,
         updateRecurrenceRule: Boolean = false,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
+        updateRecurrenceEndRules: Boolean = false,
     ) {
         val trimmedBody = updatedBody.trim()
         if (trimmedBody.isEmpty() && !canSaveEmptyScheduledBody(scheduleUuid)) {
@@ -2793,6 +2876,9 @@ class LiveConversationViewModel(
                             nowEpochMillis = nowEpochMillis,
                             recurrenceRule = recurrenceRule,
                             updateRecurrenceRule = updateRecurrenceRule,
+                            recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                            recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                            updateRecurrenceEndRules = updateRecurrenceEndRules,
                         )
                     }
                 }
@@ -2823,6 +2909,9 @@ class LiveConversationViewModel(
         nowEpochMillis: Long,
         recurrenceRule: String?,
         updateRecurrenceRule: Boolean,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
+        updateRecurrenceEndRules: Boolean = false,
     ): ScheduledMessageWithParts? =
         when {
             updateScheduledMessageWithRecurrenceAction != null ->
@@ -2849,6 +2938,9 @@ class LiveConversationViewModel(
                     nowEpochMillis = nowEpochMillis,
                     recurrenceRule = recurrenceRule,
                     updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
                 )
         }
 
@@ -2974,10 +3066,14 @@ class LiveConversationViewModel(
         val dispatcher = scheduledSmsRadioDispatcher
         if (dispatcher == null) {
             _selectedScheduleRecurrenceRule.value = null
+            selectedScheduleRecurrenceEndEpochMillisState.value = null
+            selectedScheduleRecurrenceMaxOccurrencesState.value = null
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
                     selectedScheduleRecurrenceRule = null,
+                    selectedScheduleRecurrenceEndEpochMillis = null,
+                    selectedScheduleRecurrenceMaxOccurrences = null,
                     mmsStatusMessage =
                         resolveText(
                             R.string.inbox_schedule_unavailable,
@@ -3037,6 +3133,10 @@ class LiveConversationViewModel(
                 resolvedRecipients.first()
             }
         val selectedRecurrenceRule = _selectedScheduleRecurrenceRule.value
+        val selectedRecurrenceEndEpochMillis =
+            if (selectedRecurrenceRule == null) null else selectedScheduleRecurrenceEndEpochMillisState.value
+        val selectedRecurrenceMaxOccurrences =
+            if (selectedRecurrenceRule == null) null else selectedScheduleRecurrenceMaxOccurrencesState.value
         val attachmentsToStage = snapshot.pendingAttachments
         viewModelScope.launch {
             val outcome =
@@ -3056,6 +3156,8 @@ class LiveConversationViewModel(
                                 scheduledForEpochMillis = targetEpochMillis,
                                 nowEpochMillis = nowEpochMillis,
                                 recurrenceRule = selectedRecurrenceRule,
+                                recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                                recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
                             )
                         } else {
                             dispatcher.scheduleMessage(
@@ -3068,6 +3170,8 @@ class LiveConversationViewModel(
                                 scheduledForEpochMillis = targetEpochMillis,
                                 nowEpochMillis = nowEpochMillis,
                                 recurrenceRule = selectedRecurrenceRule,
+                                recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                                recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
                             )
                         }
                     }
@@ -3075,6 +3179,8 @@ class LiveConversationViewModel(
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             if (outcome.isSuccess) {
                 _selectedScheduleRecurrenceRule.value = null
+                selectedScheduleRecurrenceEndEpochMillisState.value = null
+                selectedScheduleRecurrenceMaxOccurrencesState.value = null
                 val formatted = ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
                 _replyDraftState.value = ConversationReplyDraftState()
                 _uiState.update {
@@ -3086,6 +3192,8 @@ class LiveConversationViewModel(
                         isSubjectFieldVisible = false,
                         isDraftSaved = false,
                         selectedScheduleRecurrenceRule = null,
+                        selectedScheduleRecurrenceEndEpochMillis = null,
+                        selectedScheduleRecurrenceMaxOccurrences = null,
                         scheduleConfirmationMessage =
                             if (isMmsSchedule) {
                                 resolveText(
