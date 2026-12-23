@@ -240,6 +240,48 @@ class WaveAp2DatabaseTest {
         }
 
     @Test
+    fun `PassbookCategoryOverrideDao and PassbookMonthlyBudgetDao support SQL WHERE bulk deletes`() =
+        runBlocking {
+            val overrideDao = db.passbookCategoryOverrideDao()
+            val petsKey = "CUSTOM:pets_1"
+            val fitnessKey = "CUSTOM:fitness_1"
+            overrideDao.upsertAll(
+                listOf(
+                    PassbookCategoryOverrideEntity("txn-p1", petsKey, 1_000L),
+                    PassbookCategoryOverrideEntity("txn-p2", petsKey, 2_000L),
+                    PassbookCategoryOverrideEntity("txn-f1", fitnessKey, 3_000L),
+                    PassbookCategoryOverrideEntity("txn-g1", "GROCERIES", 4_000L),
+                ),
+            )
+            overrideDao.deleteByCategoryName(petsKey)
+            assertEquals(
+                setOf("txn-f1", "txn-g1"),
+                overrideDao.getAllSnapshot().map { it.transactionId }.toSet(),
+            )
+
+            val budgetDao = db.passbookMonthlyBudgetDao()
+            val petsScope = PassbookMonthlyBudgetEntity.categoryScopeKey(petsKey)
+            val fitnessScope = PassbookMonthlyBudgetEntity.categoryScopeKey(fitnessKey)
+            budgetDao.upsertAll(
+                listOf(
+                    PassbookMonthlyBudgetEntity(petsScope, "", 100_000L, null, 1_000L),
+                    PassbookMonthlyBudgetEntity(petsScope, "2026-11", 120_000L, null, 2_000L),
+                    PassbookMonthlyBudgetEntity(petsScope, "2026-12", 150_000L, "WARNING_80", 3_000L),
+                    PassbookMonthlyBudgetEntity(fitnessScope, "2026-11", 200_000L, null, 4_000L),
+                    PassbookMonthlyBudgetEntity(PassbookMonthlyBudgetEntity.SCOPE_OVERALL, "", 500_000L, null, 5_000L),
+                ),
+            )
+            budgetDao.deleteBudgetsForScope(petsScope)
+            val remaining = budgetDao.getAllSnapshot()
+            assertEquals(2, remaining.size)
+            assertTrue(remaining.none { it.scopeKey == petsScope })
+            assertEquals(
+                setOf(fitnessScope, PassbookMonthlyBudgetEntity.SCOPE_OVERALL),
+                remaining.map { it.scopeKey }.toSet(),
+            )
+        }
+
+    @Test
     @Suppress("LongMethod")
     fun `ScopedInboxRepository applies enabled keyword rules, updates revision token, and cascades custom folders`() =
         runBlocking {
