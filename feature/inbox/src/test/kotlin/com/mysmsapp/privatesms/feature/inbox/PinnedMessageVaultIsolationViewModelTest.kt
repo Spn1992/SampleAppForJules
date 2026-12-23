@@ -109,10 +109,18 @@ class PinnedMessageVaultIsolationViewModelTest {
                 vm.uiState.value.messages
                     .isEmpty(),
             )
-            assertEquals(
-                "sms:$providerId",
-                vm.uiState.value.pinnedMessage
-                    ?.messageId,
+            // Fail-closed behavior clears pinned banner when the thread has no loaded provider records.
+            assertNull(vm.uiState.value.pinnedMessage)
+
+            // Re-seed the pin row so commitSmsSnapshotAndSuppressBeforeProviderDelete exercises vaultThreadRule cleanup.
+            db.pinnedMessageDao().pinMessage(
+                PinnedMessageEntity(
+                    threadId = threadId,
+                    messageId = "sms:$providerId",
+                    previewText = "VAULT_SECRET_CANARY_98765",
+                    messageTimestampEpochMillis = now,
+                    pinnedAtEpochMillis = now,
+                ),
             )
 
             db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
