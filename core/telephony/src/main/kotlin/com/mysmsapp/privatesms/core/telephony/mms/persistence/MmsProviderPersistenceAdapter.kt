@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.provider.BaseColumns
 import android.provider.Telephony
+import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
@@ -303,10 +304,7 @@ class AndroidMmsProviderPersistenceAdapter
                 } else {
                     TelephonyCustodyContract.MMS_STATUS_PERMANENT_FAILURE
                 }
-            val updates =
-                ContentValues().apply {
-                    put(Telephony.Mms.STATUS, status)
-                }
+            val updates = contentValuesOf(Telephony.Mms.STATUS to status)
             return resolver.update(rowUri, updates, null, null) > 0
         }
 
@@ -437,10 +435,7 @@ class AndroidMmsProviderPersistenceAdapter
          */
         override fun applyDeliveryReport(pdu: DeliveryIndPdu): Int {
             requireInboundCustodyAuthorized()
-            val updates =
-                ContentValues().apply {
-                    put(Telephony.Mms.STATUS, pdu.status.wireOctet)
-                }
+            val updates = contentValuesOf(Telephony.Mms.STATUS to pdu.status.wireOctet)
             return resolver.update(
                 Telephony.Mms.CONTENT_URI,
                 updates,

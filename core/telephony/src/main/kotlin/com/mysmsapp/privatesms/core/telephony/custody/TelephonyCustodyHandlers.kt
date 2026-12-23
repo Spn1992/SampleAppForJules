@@ -16,6 +16,7 @@ import android.telephony.SmsManager
 import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
+import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -583,12 +584,12 @@ class InboundMmsPersistenceHandler
 
             if (mmsId > 0L && !parsed.fromAddress.isNullOrBlank()) {
                 val addrValues =
-                    ContentValues().apply {
-                        put(Telephony.Mms.Addr.MSG_ID, mmsId)
-                        put(Telephony.Mms.Addr.ADDRESS, parsed.fromAddress)
-                        put(Telephony.Mms.Addr.TYPE, TelephonyCustodyContract.MMS_ADDR_TYPE_FROM)
-                        put(Telephony.Mms.Addr.CHARSET, TelephonyCustodyContract.MMS_CHARSET_UTF8)
-                    }
+                    contentValuesOf(
+                        Telephony.Mms.Addr.MSG_ID to mmsId,
+                        Telephony.Mms.Addr.ADDRESS to parsed.fromAddress,
+                        Telephony.Mms.Addr.TYPE to TelephonyCustodyContract.MMS_ADDR_TYPE_FROM,
+                        Telephony.Mms.Addr.CHARSET to TelephonyCustodyContract.MMS_CHARSET_UTF8,
+                    )
                 runCatching {
                     context.contentResolver.insert(MmsUris.addrUriForMessage(mmsId), addrValues)
                 }
@@ -662,9 +663,9 @@ class InboundMmsPersistenceHandler
             if (mmsId <= 0L) return
             val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
             val update =
-                ContentValues().apply {
-                    put(Telephony.Mms.STATUS, TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE)
-                }
+                contentValuesOf(
+                    Telephony.Mms.STATUS to TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE,
+                )
             runCatching { context.contentResolver.update(rowUri, update, null, null) }
         }
 

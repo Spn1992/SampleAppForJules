@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.net.Uri
 import android.provider.Telephony
+import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
@@ -30,12 +31,12 @@ internal object MmsProviderPersistenceHelper {
         addrType: Int,
     ): Uri {
         val values =
-            ContentValues().apply {
-                put(Telephony.Mms.Addr.MSG_ID, mmsId)
-                put(Telephony.Mms.Addr.ADDRESS, address.address)
-                put(Telephony.Mms.Addr.TYPE, addrType)
-                put(Telephony.Mms.Addr.CHARSET, address.charsetMibEnum)
-            }
+            contentValuesOf(
+                Telephony.Mms.Addr.MSG_ID to mmsId,
+                Telephony.Mms.Addr.ADDRESS to address.address,
+                Telephony.Mms.Addr.TYPE to addrType,
+                Telephony.Mms.Addr.CHARSET to address.charsetMibEnum,
+            )
         return resolver.insert(MmsUris.addrUriForMessage(mmsId), values)
             ?: throw IOException("Failed to insert MMS address row into Telephony.Mms.Addr")
     }
