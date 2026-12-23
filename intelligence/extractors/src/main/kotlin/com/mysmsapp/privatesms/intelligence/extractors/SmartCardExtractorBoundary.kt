@@ -24,9 +24,9 @@ enum class SmartCardCategory(
     FLIGHT(ReminderType.TRAVEL),
     BUS(ReminderType.TRAVEL),
     HOTEL(ReminderType.TRAVEL),
-    MOVIE(ReminderType.APPOINTMENT),
+    MOVIE(ReminderType.EVENT),
     APPOINTMENT(ReminderType.APPOINTMENT),
-    PACKAGE_DELIVERY(ReminderType.CUSTOM),
+    PACKAGE_DELIVERY(ReminderType.DELIVERY),
 }
 
 enum class ExtractionConfidence {

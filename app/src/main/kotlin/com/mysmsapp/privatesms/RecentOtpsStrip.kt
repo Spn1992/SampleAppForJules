@@ -174,7 +174,6 @@ private fun formatOtpAgeLabel(
 @Composable
 internal fun RecentOtpsSection(
     threads: List<InboxThreadSummary>,
-    enabled: Boolean,
     onCopyOtp: (RecentOtpItem) -> Unit,
     onMarkOtpRead: ((RecentOtpItem) -> Unit)? = null,
     onDeleteOtp: ((RecentOtpItem) -> Unit)? = null,
@@ -185,8 +184,6 @@ internal fun RecentOtpsSection(
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     modifier: Modifier = Modifier,
 ) {
-    if (!enabled) return
-
     val normalizedExpiryMinutes = remember(expiryMinutes) { normalizeOtpExpiryMinutes(expiryMinutes) }
     val expiryWindowMillis = normalizedExpiryMinutes.toLong() * 60_000L
     var nowEpochMs by remember(threads, nowEpochMsProvider) { mutableStateOf(nowEpochMsProvider()) }

@@ -212,7 +212,7 @@ private suspend fun tryExtractWithCredential(
                         credential = credential,
                     ) { decryptedStream, _ ->
                         BackupArchiveNdjsonCodec.extractManifestBlobs(decryptedStream)
-                    }.referencedBlobShas
+                    }.referencedBlobStorageIds
             } else {
                 null
             }

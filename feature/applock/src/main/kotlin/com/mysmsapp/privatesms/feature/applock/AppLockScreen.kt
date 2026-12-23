@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -74,7 +73,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveTopBarWithBad
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinModalSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
@@ -835,54 +834,25 @@ fun AppLockScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .toggleable(
-                                    value = isAppLockEnabled,
-                                    role = Role.Switch,
-                                    onValueChange = onToggleAppLock,
-                                ).testTag(AppLockTestTags.SWITCH),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.applock_require_unlock_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                    val appLockStatusText =
+                        if (isAppLockEnabled) {
+                            stringResource(
+                                R.string.applock_status_active_format,
+                                stringResource(
+                                    R.string.applock_timeout_minutes_format,
+                                    (inactivityTimeoutMillis / 60_000L).coerceAtLeast(1L),
+                                ),
                             )
-                            Text(
-                                text =
-                                    if (isAppLockEnabled) {
-                                        stringResource(
-                                            R.string.applock_status_active_format,
-                                            stringResource(
-                                                R.string.applock_timeout_minutes_format,
-                                                (inactivityTimeoutMillis / 60_000L).coerceAtLeast(1L),
-                                            ),
-                                        )
-                                    } else {
-                                        stringResource(R.string.applock_status_off)
-                                    },
-                                style = MaterialTheme.typography.bodySmall,
-                                color =
-                                    if (isAppLockEnabled) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                modifier = Modifier.testTag(AppLockTestTags.STATUS_TEXT),
-                            )
+                        } else {
+                            stringResource(R.string.applock_status_off)
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        PrivateSmsSwitch(
-                            checked = isAppLockEnabled,
-                            onCheckedChange = null,
-                        )
-                    }
+                    PrivateSmsToggleRow(
+                        title = stringResource(R.string.applock_require_unlock_title),
+                        subtitle = appLockStatusText,
+                        checked = isAppLockEnabled,
+                        onCheckedChange = onToggleAppLock,
+                        modifier = Modifier.testTag(AppLockTestTags.SWITCH),
+                    )
 
                     Text(
                         text = stringResource(R.string.applock_description),

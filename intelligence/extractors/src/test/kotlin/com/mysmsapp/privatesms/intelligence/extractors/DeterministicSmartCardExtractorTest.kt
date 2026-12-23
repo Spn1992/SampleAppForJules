@@ -195,6 +195,7 @@ class DeterministicSmartCardExtractorTest {
                 ),
             )
         assertEquals(SmartCardCategory.MOVIE, movie?.category)
+        assertEquals(ReminderType.EVENT, movie?.reminderType)
 
         val appointment =
             extractor.extract(
@@ -206,6 +207,7 @@ class DeterministicSmartCardExtractorTest {
                 ),
             )
         assertEquals(SmartCardCategory.APPOINTMENT, appointment?.category)
+        assertEquals(ReminderType.APPOINTMENT, appointment?.reminderType)
 
         val delivery =
             extractor.extract(
@@ -217,6 +219,7 @@ class DeterministicSmartCardExtractorTest {
                 ),
             )
         assertEquals(SmartCardCategory.PACKAGE_DELIVERY, delivery?.category)
+        assertEquals(ReminderType.DELIVERY, delivery?.reminderType)
     }
 
     @Test

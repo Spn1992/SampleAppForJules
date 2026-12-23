@@ -68,7 +68,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
@@ -119,6 +118,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
@@ -216,6 +216,7 @@ fun PassbookScreen(
     onLinkRefund: ((String, String, Long) -> Unit)? = null,
     onUnlinkRefund: ((String, String) -> Unit)? = null,
     onToggleCurrencyFilter: ((String) -> Unit)? = null,
+    onToggleTagFilter: ((String) -> Unit)? = null,
     onSetBudgetAlertNotificationsEnabled: ((Boolean) -> Unit)? = null,
     onSetFinancialMonthStartDay: ((Int) -> Unit)? = null,
     onSetRecurringCommitmentLifecycleState: ((String, PassbookCommitmentLifecycleState) -> Unit)? = null,
@@ -571,6 +572,12 @@ fun PassbookScreen(
         val normalized = code.trim().uppercase()
         if (normalized.isNotEmpty()) {
             onToggleCurrencyFilter?.invoke(normalized)
+        }
+    }
+    val effectiveOnToggleTagFilter: (String) -> Unit = { tag ->
+        val trimmed = tag.trim()
+        if (trimmed.isNotEmpty()) {
+            onToggleTagFilter?.invoke(trimmed)
         }
     }
     val effectiveOnToggleMerchantFilter: (String, String?) -> Unit = { merchantKey, merchantLabel ->
@@ -1094,6 +1101,22 @@ fun PassbookScreen(
                             )
                         }
 
+                        item(key = "tag_spend_breakdown") {
+                            PassbookTagSpendBreakdownCard(
+                                items = activePrecomputedAnalytics?.tagSpendBreakdown ?: effectiveState.tagSpendBreakdown,
+                                hideBalances = hideBalances,
+                                selectedTag = effectiveState.selectedTag,
+                                onSelectTag = { item ->
+                                    effectiveOnToggleTagFilter(item.tagLabel)
+                                    navigateToActivityTab()
+                                },
+                                modifier =
+                                    Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .padding(top = 12.dp),
+                            )
+                        }
+
                         item(key = "spend_trends_card") {
                             PassbookSpendTrendsCard(
                                 trend = activePrecomputedAnalytics?.spendTrendComparison ?: effectiveState.spendTrendComparison,
@@ -1141,6 +1164,8 @@ fun PassbookScreen(
                             directionFilter = state.directionFilter,
                             availableCurrencyCodes = effectiveState.availableCurrencyCodes,
                             selectedCurrencyCode = effectiveState.selectedCurrencyCode,
+                            availableTags = effectiveState.availableTags,
+                            selectedTag = effectiveState.selectedTag,
                             selectedCategory = state.selectedCategory,
                             selectedCategoryKey = state.effectiveSelectedCategoryKey,
                             selectedMerchantKey = effectiveState.selectedMerchantKey,
@@ -1163,6 +1188,10 @@ fun PassbookScreen(
                             onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,
                             onClearCurrencyFilter = {
                                 effectiveState.selectedCurrencyCode?.let(effectiveOnToggleCurrencyFilter)
+                            },
+                            onToggleTagFilter = effectiveOnToggleTagFilter,
+                            onClearTagFilter = {
+                                effectiveState.selectedTag?.let(effectiveOnToggleTagFilter)
                             },
                             onToggleCategoryFilter = onToggleCategoryFilter,
                             onToggleCategoryKeyFilter = effectiveOnToggleCategoryKeyFilter,
@@ -4645,45 +4674,18 @@ private fun DebitSpendAdjustmentControls(
         Surface(
             shape = MaterialTheme.shapes.small,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .toggleable(
-                        value = excludedFromSpend,
-                        role = Role.Switch,
-                        onValueChange = onExcludedFromSpendChange,
-                    ).testTag("detail_exclude_from_spend_row"),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
+            PrivateSmsToggleRow(
+                title = stringResource(R.string.passbook_detail_exclude_from_spend_label),
+                subtitle = stringResource(R.string.passbook_detail_exclude_from_spend_desc),
+                checked = excludedFromSpend,
+                onCheckedChange = onExcludedFromSpendChange,
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f).padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.passbook_detail_exclude_from_spend_label),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.passbook_detail_exclude_from_spend_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = excludedFromSpend,
-                    onCheckedChange = null,
-                    modifier = Modifier.testTag("detail_exclude_from_spend_switch"),
-                )
-            }
+                        .testTag("detail_exclude_from_spend_row")
+                        .padding(horizontal = 12.dp),
+            )
         }
 
         val currencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(currencyCode).trim()

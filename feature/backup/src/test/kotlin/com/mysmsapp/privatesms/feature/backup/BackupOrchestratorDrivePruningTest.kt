@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -88,19 +89,23 @@ class BackupOrchestratorDrivePruningTest {
             mmsByRun += sampleMmsSource(id = "mms-1", ts = 1_765_000_000_000L, payload = blob1)
             val report1 = orchestrator.runBackupNow(1_765_000_000_000L)
             assertTrue(report1.driveMirrored)
-            assertTrue("Expected blob1 uploaded to Drive", fakeDrive.blobs.containsKey(sha1))
+            val blob1StorageId = fakeDrive.blobs.keys.singleOrNull { it.startsWith("$sha1-") }
+            assertNotNull("Expected blob1 uploaded to Drive under key-bound storage ID", blob1StorageId)
 
             // Backup 2: contains ONLY blob2. SAF rotates out archive 1 (keepLastN=1),
             // but Drive retains BOTH archive 1 and archive 2 (rotateRemoteArchives=false).
-            // Seed an unreferenced orphan blob before Run 2: sha1 MUST remain on Drive while orphanSha IS pruned.
+            // Seed an unreferenced orphan blob before Run 2: blob1 MUST remain on Drive while orphanSha IS pruned.
             fakeDrive.blobs[orphanSha] = "orphan-bytes".toByteArray()
             mmsByRun.clear()
             mmsByRun += sampleMmsSource(id = "mms-2", ts = 1_765_000_060_000L, payload = blob2)
             val report2 = orchestrator.runBackupNow(1_765_000_060_000L)
             assertTrue(report2.driveMirrored)
             assertEquals("Expected only orphanSha to be pruned on Drive", 1, report2.driveBlobsPruned)
-            assertTrue("blob1 referenced by retained remote archive 1 MUST NOT be pruned", fakeDrive.blobs.containsKey(sha1))
-            assertTrue("blob2 referenced by archive 2 MUST be present", fakeDrive.blobs.containsKey(sha2))
+            assertTrue("blob1 referenced by retained remote archive 1 MUST NOT be pruned", fakeDrive.blobs.containsKey(blob1StorageId!!))
+            assertTrue(
+                "blob2 referenced by archive 2 MUST be present under key-bound storage ID",
+                fakeDrive.blobs.keys.any { it.startsWith("$sha2-") },
+            )
             assertFalse("Unreferenced orphanSha MUST be pruned", fakeDrive.blobs.containsKey(orphanSha))
         }
 
@@ -192,15 +197,17 @@ class BackupOrchestratorDrivePruningTest {
             // Run 1: backup with blob1.
             mmsByRun += sampleMmsSource(id = "mms-1", ts = 1_765_000_000_000L, payload = blob1)
             assertTrue(orchestrator.runBackupNow(1_765_000_000_000L).driveMirrored)
+            val blob1StorageId = fakeDrive.blobs.keys.singleOrNull { it.startsWith("$sha1-") }
+            assertNotNull("Expected blob1 uploaded to Drive under key-bound storage ID", blob1StorageId)
 
             // Run 2: SMS-only backup (no MMS/blobs in current run -> referencedBlobTable is empty).
-            // Drive still retains archive 1, so sha1 must be retained while orphanSha is pruned.
+            // Drive still retains archive 1, so blob1 must be retained while orphanSha is pruned.
             fakeDrive.blobs[orphanSha] = "orphan-blob".toByteArray()
             mmsByRun.clear()
             val report2 = orchestrator.runBackupNow(1_765_000_120_000L)
             assertTrue(report2.driveMirrored)
             assertEquals(1, report2.driveBlobsPruned)
-            assertTrue("sha1 referenced by retained archive 1 must be preserved", fakeDrive.blobs.containsKey(sha1))
+            assertTrue("blob1 referenced by retained archive 1 must be preserved", fakeDrive.blobs.containsKey(blob1StorageId!!))
             assertFalse("orphanSha must be pruned even on an empty-blob backup run", fakeDrive.blobs.containsKey(orphanSha))
         }
 

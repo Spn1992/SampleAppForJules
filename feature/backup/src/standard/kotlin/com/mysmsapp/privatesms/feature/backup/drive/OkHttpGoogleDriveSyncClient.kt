@@ -507,12 +507,12 @@ class OkHttpGoogleDriveSyncClient(
     ): InputStream =
         withContext(Dispatchers.IO) {
             validateAllowedScope(scopeMode)
-            val normalizedSha = sha256Hex.trim().lowercase()
-            val fileName = SidecarBlobCipher.blobFileName(normalizedSha)
+            val normalizedBlobId = SidecarBlobCipher.validateBlobStorageId(sha256Hex)
+            val fileName = SidecarBlobCipher.blobFileName(normalizedBlobId)
             val cacheKey = FolderCacheKey(scopeMode, tokenFingerprint(accessToken))
 
-            openCachedBlobInputStream(accessToken, scopeMode, cacheKey, normalizedSha, fileName)
-                ?: openFallbackBlobInputStream(accessToken, scopeMode, cacheKey, normalizedSha, fileName)
+            openCachedBlobInputStream(accessToken, scopeMode, cacheKey, normalizedBlobId, fileName)
+                ?: openFallbackBlobInputStream(accessToken, scopeMode, cacheKey, normalizedBlobId, fileName)
         }
 
     private fun openCachedBlobInputStream(

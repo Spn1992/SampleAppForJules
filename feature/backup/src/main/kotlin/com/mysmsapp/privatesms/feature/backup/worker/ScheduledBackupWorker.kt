@@ -107,7 +107,7 @@ class ScheduledBackupWorker(
         ): Boolean {
             if (!canPostBackupAlertNotification(context)) return false
             val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                context.getSystemService(NotificationManager::class.java)
                     ?: return false
 
             val channel =

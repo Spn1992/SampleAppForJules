@@ -957,7 +957,7 @@ private fun mapReminderCard(
     stagedSnoozePreviewMillis: Long? = null,
 ): ReminderCardUiModel {
     val reminder = bundle.reminder
-    val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
+    val type = ReminderCategoryAssistSupport.resolveEffectiveReminderType(reminder)
     val primarySchedule = resolvePrimarySchedule(bundle)
     val hydrated = stagedSnoozePreviewMillis == null && bundle.schedules.any { it.firedInDirectBoot }
     val triggerTime =
@@ -1027,7 +1027,7 @@ private fun resolveReminderModeRes(
 
 private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCardUiModel {
     val reminder = bundle.reminder
-    val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
+    val type = ReminderCategoryAssistSupport.resolveEffectiveReminderType(reminder)
     val isPaidViaPassbook = type == ReminderType.BILL && !reminder.matchedTransactionId.isNullOrBlank()
     val completedRes =
         when {

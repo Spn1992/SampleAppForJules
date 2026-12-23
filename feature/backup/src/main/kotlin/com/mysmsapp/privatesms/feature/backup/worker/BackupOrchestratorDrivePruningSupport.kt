@@ -3,11 +3,13 @@ package com.mysmsapp.privatesms.feature.backup.worker
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.feature.backup.buildReferencedBlobStorageIds
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.collectVerifiedRemoteArchiveBlobShas
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.storageId
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -129,7 +131,7 @@ internal suspend fun mirrorBackupToDrive(
                     token = token,
                     scopeMode = activeDriveStatus.scopeMode,
                     uploadedArchiveFileId = upload.fileId,
-                    currentArchiveBlobShas = referencedBlobTable.keys,
+                    currentArchiveBlobShas = buildReferencedBlobStorageIds(referencedBlobTable),
                     knownRemoteBlobs = knownRemoteBlobs,
                     passphrase = passphrase,
                     recoveryKey = recoveryKey,
@@ -307,30 +309,27 @@ internal suspend fun uploadMissingDriveBlobs(
     remoteBlobs: MutableSet<String>,
     blobIndex: com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex,
 ): BlobUploadBatchResult {
-    val (alreadyRemote, pendingUploads) =
-        referencedBlobTable.entries.partition { (sha256, _) -> sha256.lowercase() in remoteBlobs }
-    val skippedCount = alreadyRemote.size
+    val entriesWithStorageIds = referencedBlobTable.entries.map { (sha256, ref) -> Triple(sha256, ref, ref.storageId()) }
+    val (alreadyRemote, pendingUploads) = entriesWithStorageIds.partition { (_, _, storageId) -> storageId in remoteBlobs }
     if (pendingUploads.isEmpty()) {
-        return BlobUploadBatchResult(uploadedCount = 0, skippedCount = skippedCount, failure = null)
+        return BlobUploadBatchResult(uploadedCount = 0, skippedCount = alreadyRemote.size, failure = null)
     }
 
     val semaphore = Semaphore(maxConcurrentDriveBlobUploads)
     val uploadedCount =
         java.util.concurrent.atomic
             .AtomicInteger(0)
-    val uploadedShas =
+    val uploadedBlobIds =
         java.util.concurrent.ConcurrentHashMap
             .newKeySet<String>()
     val firstFailure =
         java.util.concurrent.atomic
-            .AtomicReference<com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Failure?>(
-                null,
-            )
+            .AtomicReference<com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Failure?>(null)
 
     val failure =
         try {
             coroutineScope {
-                for ((sha256, ref) in pendingUploads) {
+                for ((sha256, ref, storageId) in pendingUploads) {
                     launch {
                         semaphore.withPermit {
                             ensureActive()
@@ -338,14 +337,14 @@ internal suspend fun uploadMissingDriveBlobs(
                                 driveSyncClient.uploadEncryptedBlobStream(
                                     accessToken = token,
                                     scopeMode = scopeMode,
-                                    sha256Hex = sha256,
+                                    sha256Hex = storageId,
                                     encryptedSizeBytes = ref.encryptedSizeBytes.takeIf { it > 0L } ?: -1L,
-                                    openBlobStream = { blobIndex.openInputStream(sha256) },
+                                    openBlobStream = { openLocalBlobForDriveUpload(blobIndex, storageId, sha256) },
                                 )
                             when (outcome) {
                                 is com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Success -> {
                                     uploadedCount.incrementAndGet()
-                                    uploadedShas.add(sha256.lowercase())
+                                    uploadedBlobIds.add(storageId)
                                 }
                                 is com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Failure -> {
                                     firstFailure.compareAndSet(null, outcome)
@@ -361,13 +360,20 @@ internal suspend fun uploadMissingDriveBlobs(
             firstFailure.get() ?: abort.failure
         }
 
-    remoteBlobs.addAll(uploadedShas)
-    return BlobUploadBatchResult(
-        uploadedCount = uploadedCount.get(),
-        skippedCount = skippedCount,
-        failure = failure,
-    )
+    remoteBlobs.addAll(uploadedBlobIds)
+    return BlobUploadBatchResult(uploadedCount = uploadedCount.get(), skippedCount = alreadyRemote.size, failure = failure)
 }
+
+private fun openLocalBlobForDriveUpload(
+    blobIndex: com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex,
+    storageId: String,
+    legacySha256: String,
+): java.io.InputStream =
+    if (blobIndex.contains(storageId)) {
+        blobIndex.openInputStream(storageId)
+    } else {
+        blobIndex.openInputStream(legacySha256)
+    }
 
 internal data class BlobUploadBatchResult(
     val uploadedCount: Int,

@@ -27,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +56,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -859,58 +859,33 @@ internal fun PassbookBudgetEditorDialog(
                         R.string.passbook_budget_alerts_toggle_off_cd
                     },
                 )
-            Row(
+            PrivateSmsToggleRow(
+                title = stringResource(R.string.passbook_budget_alerts_toggle_title),
+                subtitle = stringResource(R.string.passbook_budget_alerts_toggle_subtitle),
+                checked = alertsEnabled,
+                onCheckedChange = { nextEnabled ->
+                    if (!nextEnabled) {
+                        permissionDeniedInSession = false
+                        alertsEnabled = false
+                        onSetBudgetAlertNotificationsEnabled?.invoke(false)
+                    } else {
+                        notificationPermissionGuard.requestPermission { granted ->
+                            if (granted) {
+                                permissionDeniedInSession = false
+                                alertsEnabled = true
+                                onSetBudgetAlertNotificationsEnabled?.invoke(true)
+                            } else {
+                                permissionDeniedInSession = true
+                                alertsEnabled = false
+                            }
+                        }
+                    }
+                },
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .toggleable(
-                            value = alertsEnabled,
-                            onValueChange = { nextEnabled ->
-                                if (!nextEnabled) {
-                                    permissionDeniedInSession = false
-                                    alertsEnabled = false
-                                    onSetBudgetAlertNotificationsEnabled?.invoke(false)
-                                } else {
-                                    notificationPermissionGuard.requestPermission { granted ->
-                                        if (granted) {
-                                            permissionDeniedInSession = false
-                                            alertsEnabled = true
-                                            onSetBudgetAlertNotificationsEnabled?.invoke(true)
-                                        } else {
-                                            permissionDeniedInSession = true
-                                            alertsEnabled = false
-                                        }
-                                    }
-                                }
-                            },
-                            role = Role.Switch,
-                        ).semantics(mergeDescendants = true) {
-                            contentDescription = alertsToggleCd
-                        }.testTag(PassbookBudgetTestTags.BUDGET_ALERT_NOTIFICATIONS_TOGGLE),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.passbook_budget_alerts_toggle_title),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.passbook_budget_alerts_toggle_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = alertsEnabled,
-                    onCheckedChange = null,
-                )
-            }
+                        .semantics { contentDescription = alertsToggleCd }
+                        .testTag(PassbookBudgetTestTags.BUDGET_ALERT_NOTIFICATIONS_TOGGLE),
+            )
 
             if (showPermissionBlockedBanner) {
                 NotificationPermissionBlockedBanner(

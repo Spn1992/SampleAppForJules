@@ -155,7 +155,7 @@ object BackupDataErasureCleanup {
     }
 
     private fun isUserUnlocked(context: Context): Boolean {
-        val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager ?: return true
+        val userManager = context.getSystemService(UserManager::class.java) ?: return true
         return runCatching { userManager.isUserUnlocked }.getOrDefault(true)
     }
 }

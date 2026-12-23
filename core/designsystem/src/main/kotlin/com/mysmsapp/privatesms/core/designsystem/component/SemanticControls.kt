@@ -603,6 +603,7 @@ fun PrivateSmsNavigationCard(
     minHeight: Dp = 60.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     contentDescription: String? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     Surface(
         modifier =
@@ -655,6 +656,9 @@ fun PrivateSmsNavigationCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (trailingContent != null) {
+                trailingContent()
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

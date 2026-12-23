@@ -26,7 +26,7 @@ enum class PassbookCsvExportScope(
  */
 object PassbookCsvExporter {
     const val CSV_HEADER =
-        "occurred_at_utc,merchant,category,direction,currency,amount,linked_refund,net_spend,institution,account_kind,account_last4,payment_rail,state,rrn"
+        "occurred_at_utc,merchant,category,direction,currency,amount,linked_refund,net_spend,institution,account_kind,account_last4,payment_rail,state,rrn,tags,note"
 
     @Suppress("LongParameterList")
     fun writeTransactionsToStream(
@@ -109,6 +109,9 @@ object PassbookCsvExporter {
         val paymentRail = txn.paymentRail.name
         val state = txn.state.name
         val rrn = txn.rrn.orEmpty()
+        val annotation = annotations[txn.id]
+        val tags = formatTagsForCsv(annotation)
+        val note = AccountMaskValidator.redactAccountRuns(annotation?.note.orEmpty())
 
         return CsvSanitizer.escapeCsvRow(
             occurredAtUtc,
@@ -125,6 +128,16 @@ object PassbookCsvExporter {
             paymentRail,
             state,
             rrn,
+            tags,
+            note,
         )
     }
+
+    private fun formatTagsForCsv(annotation: TransactionAnnotation?): String =
+        annotation
+            ?.tags
+            .orEmpty()
+            .map { AccountMaskValidator.redactAccountRuns(it.trim()) }
+            .filter { it.isNotEmpty() }
+            .joinToString("|")
 }

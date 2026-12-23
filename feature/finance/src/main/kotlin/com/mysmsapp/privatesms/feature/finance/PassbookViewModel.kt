@@ -121,6 +121,7 @@ sealed interface PassbookPeriodScope {
 data class PassbookAnalyticsSnapshot(
     val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem>? = null,
     val topMerchantSpends: List<PassbookTopMerchantSpendItem>? = null,
+    val tagSpendBreakdown: List<PassbookTagSpendBreakdownItem>? = null,
     val spendTrendComparison: PassbookSpendTrendComparison? = null,
     val recurringBillsSummary: PassbookRecurringBillsSummary? = null,
     val cashflowTrendSummary: PassbookCashflowTrendSummary? = null,
@@ -196,6 +197,7 @@ class PassbookDerivedCache {
         val searchQuery: String,
         val directionFilter: PassbookDirectionFilter,
         val selectedCurrencyCode: String?,
+        val selectedTag: String?,
         val selectedCategoryKey: PassbookCategoryKey?,
         val selectedMerchantKey: String?,
         val selectedTrendYearMonth: YearMonth?,
@@ -283,6 +285,11 @@ class PassbookDerivedCache {
         val items: List<PassbookTopMerchantSpendItem>,
     )
 
+    private data class TagSpendBreakdownResult(
+        val key: SpendAnalyticsKey,
+        val items: List<PassbookTagSpendBreakdownItem>,
+    )
+
     private data class SpendTrendResult(
         val key: SpendAnalyticsKey,
         val comparison: PassbookSpendTrendComparison,
@@ -316,6 +323,11 @@ class PassbookDerivedCache {
         val currencyCodes: List<String>,
     )
 
+    private class AvailableTagsEntry(
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
+        val tags: List<String>,
+    )
+
     private class ManualCashCategoriesEntry(
         val manualCashExpenses: List<ManualCashExpense>,
         val categories: Map<String, PassbookExpenseCategory>,
@@ -333,12 +345,14 @@ class PassbookDerivedCache {
     internal val budgetSummaryComputeCount = AtomicInteger(0)
     internal val categoryTotalsComputeCount = AtomicInteger(0)
     internal val topMerchantSpendsComputeCount = AtomicInteger(0)
+    internal val tagSpendBreakdownComputeCount = AtomicInteger(0)
     internal val spendTrendComparisonComputeCount = AtomicInteger(0)
     internal val cashflowTrendSummaryComputeCount = AtomicInteger(0)
     internal val recurringBillsSummaryComputeCount = AtomicInteger(0)
     internal val excludedIncomeSmsIdsComputeCount = AtomicInteger(0)
     internal val refundDisplayInfoComputeCount = AtomicInteger(0)
     internal val availableCurrencyCodesComputeCount = AtomicInteger(0)
+    internal val availableTagsComputeCount = AtomicInteger(0)
     internal val manualCashCategoriesComputeCount = AtomicInteger(0)
     internal val effectiveCategoryKeyOverridesComputeCount = AtomicInteger(0)
 
@@ -373,6 +387,9 @@ class PassbookDerivedCache {
     private var cachedTopMerchantSpends: TopMerchantSpendsResult? = null
 
     @Volatile
+    private var cachedTagSpendBreakdown: TagSpendBreakdownResult? = null
+
+    @Volatile
     private var cachedSpendTrendComparison: SpendTrendResult? = null
 
     @Volatile
@@ -389,6 +406,9 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedAvailableCurrencyCodes: AvailableCurrencyCodesEntry? = null
+
+    @Volatile
+    private var cachedAvailableTags: AvailableTagsEntry? = null
 
     @Volatile
     private var cachedManualCashCategories: ManualCashCategoriesEntry? = null
@@ -456,6 +476,39 @@ class PassbookDerivedCache {
                 if (hasInr) listOf(FinancialTransaction.DEFAULT_CURRENCY_CODE) + others else others
             }
         cachedAvailableCurrencyCodes = AvailableCurrencyCodesEntry(summary = summary, currencyCodes = computed)
+        return computed
+    }
+
+    internal fun availableTags(transactionAnnotations: Map<String, TransactionAnnotation>): List<String> {
+        if (transactionAnnotations.isEmpty()) return emptyList()
+        cachedAvailableTags
+            ?.takeIf { it.transactionAnnotations === transactionAnnotations }
+            ?.let { return it.tags }
+        availableTagsComputeCount.incrementAndGet()
+        val countsByKey = LinkedHashMap<String, Int>()
+        val labelByKey = LinkedHashMap<String, String>()
+        transactionAnnotations.values.forEach { annotation ->
+            val seenInAnnotation = HashSet<String>(annotation.tags.size)
+            annotation.tags.forEach { rawTag ->
+                val trimmed = rawTag.trim()
+                if (trimmed.isEmpty()) return@forEach
+                val key = trimmed.lowercase(Locale.ROOT)
+                if (!seenInAnnotation.add(key)) return@forEach
+                countsByKey[key] = (countsByKey[key] ?: 0) + 1
+                labelByKey.putIfAbsent(key, trimmed)
+            }
+        }
+        val computed =
+            countsByKey.entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, Int>> { it.value }
+                        .thenBy { labelByKey[it.key].orEmpty().lowercase(Locale.ROOT) },
+                ).mapNotNull { labelByKey[it.key] }
+        cachedAvailableTags =
+            AvailableTagsEntry(
+                transactionAnnotations = transactionAnnotations,
+                tags = computed,
+            )
         return computed
     }
 
@@ -749,6 +802,7 @@ class PassbookDerivedCache {
                 searchQuery = state.searchQuery,
                 directionFilter = state.directionFilter,
                 selectedCurrencyCode = state.selectedCurrencyCode,
+                selectedTag = state.selectedTag,
                 selectedCategoryKey = effectiveCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedTrendYearMonth = state.selectedTrendYearMonth,
@@ -783,6 +837,7 @@ class PassbookDerivedCache {
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
                 selectedCurrencyCode = state.selectedCurrencyCode,
+                selectedTag = state.selectedTag,
                 selectedCategoryKey = effectiveCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
@@ -803,6 +858,7 @@ class PassbookDerivedCache {
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
                 selectedCurrencyCode = state.selectedCurrencyCode,
+                selectedTag = state.selectedTag,
                 selectedCategoryKey = effectiveCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
@@ -962,6 +1018,23 @@ class PassbookDerivedCache {
         return computed
     }
 
+    internal fun tagSpendBreakdown(state: PassbookUiState): List<PassbookTagSpendBreakdownItem> {
+        val key = buildSpendAnalyticsKey(state)
+        cachedTagSpendBreakdown?.takeIf { it.key == key }?.let { return it.items }
+        tagSpendBreakdownComputeCount.incrementAndGet()
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val computed =
+            PassbookAnalyticsCalculator.computeTagBreakdown(
+                settledActivity = state.summary.settledActivity,
+                periodBounds = key.periodBounds,
+                selectedAccountId = state.selectedAccountId,
+                annotations = state.transactionAnnotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+            )
+        cachedTagSpendBreakdown = TagSpendBreakdownResult(key = key, items = computed)
+        return computed
+    }
+
     internal fun spendTrendComparison(state: PassbookUiState): PassbookSpendTrendComparison {
         val key = buildSpendAnalyticsKey(state)
         cachedSpendTrendComparison?.takeIf { it.key == key }?.let { return it.comparison }
@@ -1097,12 +1170,14 @@ class PassbookDerivedCache {
     ): PassbookAnalyticsSnapshot {
         val needsSpendKey =
             cachedTopMerchantSpends != null ||
+                cachedTagSpendBreakdown != null ||
                 cachedSpendTrendComparison != null ||
                 cachedCashflowTrendSummary != null
         val spendKey = if (needsSpendKey) buildSpendAnalyticsKey(state) else null
         return PassbookAnalyticsSnapshot(
             categorySpendBreakdown = cachedCategoryBreakdownIfValid(state),
             topMerchantSpends = spendKey?.let { key -> cachedTopMerchantSpends?.takeIf { it.key == key }?.items },
+            tagSpendBreakdown = spendKey?.let { key -> cachedTagSpendBreakdown?.takeIf { it.key == key }?.items },
             spendTrendComparison = spendKey?.let { key -> cachedSpendTrendComparison?.takeIf { it.key == key }?.comparison },
             recurringBillsSummary = recurringBills,
             cashflowTrendSummary = spendKey?.let { key -> cachedCashflowTrendSummaryIfValid(state, key) },
@@ -1123,12 +1198,15 @@ class PassbookDerivedCache {
                 onBeforeSlice()
                 val topMerchants = topMerchantSpends(state)
                 onBeforeSlice()
+                val tagBreakdown = tagSpendBreakdown(state)
+                onBeforeSlice()
                 val spendTrend = spendTrendComparison(state)
                 onBeforeSlice()
                 val cashflowTrend = cashflowTrendSummary(state)
                 PassbookAnalyticsSnapshot(
                     categorySpendBreakdown = categoryBreakdown,
                     topMerchantSpends = topMerchants,
+                    tagSpendBreakdown = tagBreakdown,
                     spendTrendComparison = spendTrend,
                     recurringBillsSummary = cachedRecurringBillsSummaryIfValid(state),
                     cashflowTrendSummary = cashflowTrend,
@@ -1155,6 +1233,7 @@ class PassbookDerivedCache {
         selectedAccountId: String?,
         directionFilter: PassbookDirectionFilter,
         selectedCurrencyCode: String?,
+        selectedTag: String?,
         selectedCategoryKey: PassbookCategoryKey?,
         selectedMerchantKey: String?,
         selectedRecurringMerchantKey: String?,
@@ -1182,6 +1261,13 @@ class PassbookDerivedCache {
                 )
             ) {
                 return@filter false
+            }
+            if (selectedTag != null) {
+                val hasExactTag =
+                    transactionAnnotations[txn.id]?.tags?.any { tag ->
+                        tag.trim().equals(selectedTag, ignoreCase = true)
+                    } == true
+                if (!hasExactTag) return@filter false
             }
             if (selectedCategoryKey == null && trimmedQuery.isEmpty()) {
                 return@filter true
@@ -1394,6 +1480,7 @@ data class PassbookUiState(
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     val selectedCurrencyCode: String? = null,
+    val selectedTag: String? = null,
     val selectedCategory: PassbookExpenseCategory? = null,
     val selectedCategoryKey: PassbookCategoryKey? = null,
     val selectedMerchantKey: String? = null,
@@ -1508,6 +1595,9 @@ data class PassbookUiState(
     val availableCurrencyCodes: List<String>
         get() = derivedCache.availableCurrencyCodes(summary)
 
+    val availableTags: List<String>
+        get() = derivedCache.availableTags(transactionAnnotations)
+
     val refundDisplayInfoByTxnId: Map<String, TransactionRefundDisplayInfo>
         get() = derivedCache.refundDisplayInfoByTxnId(this)
 
@@ -1550,6 +1640,7 @@ data class PassbookUiState(
                 (if (searchQuery.isNotBlank()) 1 else 0) +
                 (if (directionFilter != PassbookDirectionFilter.ALL) 1 else 0) +
                 (if (selectedCurrencyCode != null) 1 else 0) +
+                (if (selectedTag != null) 1 else 0) +
                 (if (effectiveSelectedCategoryKey != null) 1 else 0) +
                 (if (selectedMerchantKey != null) 1 else 0) +
                 (if (selectedTrendYearMonth != null) 1 else 0) +
@@ -1580,6 +1671,9 @@ data class PassbookUiState(
 
     val topMerchantSpends: List<PassbookTopMerchantSpendItem>
         get() = derivedCache.topMerchantSpends(this)
+
+    val tagSpendBreakdown: List<PassbookTagSpendBreakdownItem>
+        get() = derivedCache.tagSpendBreakdown(this)
 
     val spendTrendComparison: PassbookSpendTrendComparison
         get() = derivedCache.spendTrendComparison(this)
@@ -2601,6 +2695,15 @@ class PassbookViewModel(
         }
     }
 
+    fun toggleTagFilter(tag: String) {
+        val trimmed = tag.trim()
+        if (trimmed.isEmpty()) return
+        _uiState.update { current ->
+            val next = if (current.selectedTag.equals(trimmed, ignoreCase = true)) null else trimmed
+            current.copy(selectedTag = next)
+        }
+    }
+
     fun toggleMerchantFilter(
         merchantKey: String,
         merchantLabel: String? = null,
@@ -3064,6 +3167,7 @@ class PassbookViewModel(
                 searchQuery = "",
                 directionFilter = PassbookDirectionFilter.ALL,
                 selectedCurrencyCode = null,
+                selectedTag = null,
                 selectedCategory = null,
                 selectedCategoryKey = null,
                 selectedMerchantKey = null,
