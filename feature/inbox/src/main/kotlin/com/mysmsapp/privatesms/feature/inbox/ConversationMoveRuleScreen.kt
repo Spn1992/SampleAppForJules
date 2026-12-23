@@ -2210,53 +2210,11 @@ fun ConversationMoveRuleScreen(
     }
 
     editingScheduledMessage?.let { targetScheduled ->
-        EditScheduledMessageDialog(
+        ConversationEditScheduledMessageOverlay(
             scheduled = targetScheduled,
-            onConfirmEdit = { updatedBody, updatedEpochMillis ->
-                editingScheduledMessage = null
-                resolvedOnEditScheduledMessage?.invoke(
-                    targetScheduled.scheduleUuid,
-                    updatedBody,
-                    updatedEpochMillis,
-                )
-            },
-            onConfirmEditWithRecurrence =
-                resolvedOnEditScheduledMessageWithRecurrence?.let { editWithRecurrence ->
-                    { updatedBody, updatedEpochMillis, recurrenceRule, updateRecurrenceRule ->
-                        editingScheduledMessage = null
-                        editWithRecurrence(
-                            targetScheduled.scheduleUuid,
-                            updatedBody,
-                            updatedEpochMillis,
-                            recurrenceRule,
-                            updateRecurrenceRule,
-                        )
-                    }
-                },
-            onConfirmEditWithRecurrenceEndRules =
-                resolvedOnEditScheduledMessageWithRecurrenceEndRules?.let { editWithEndRules ->
-                    {
-                        updatedBody,
-                        updatedEpochMillis,
-                        recurrenceRule,
-                        updateRecurrenceRule,
-                        recurrenceEndEpochMillis,
-                        recurrenceMaxOccurrences,
-                        updateRecurrenceEndRules,
-                        ->
-                        editingScheduledMessage = null
-                        editWithEndRules(
-                            targetScheduled.scheduleUuid,
-                            updatedBody,
-                            updatedEpochMillis,
-                            recurrenceRule,
-                            updateRecurrenceRule,
-                            recurrenceEndEpochMillis,
-                            recurrenceMaxOccurrences,
-                            updateRecurrenceEndRules,
-                        )
-                    }
-                },
+            onEditScheduledMessage = resolvedOnEditScheduledMessage,
+            onEditScheduledMessageWithRecurrence = resolvedOnEditScheduledMessageWithRecurrence,
+            onEditScheduledMessageWithRecurrenceEndRules = resolvedOnEditScheduledMessageWithRecurrenceEndRules,
             onDismiss = { editingScheduledMessage = null },
         )
     }
@@ -3106,66 +3064,18 @@ fun ConversationMoveRuleScreen(
         }
 
         if (state.showScheduleSheet) {
-            val activeScheduleDraft =
-                replyDraftStateFlow
-                    ?.collectAsStateWithLifecycle()
-                    ?.value
-                    ?.draft
-                    ?.ifEmpty { state.replyDraft }
-                    ?: state.replyDraft
-            val isMmsSchedule =
-                state.isGroupMmsThread ||
-                    state.pendingAttachments.isNotEmpty() ||
-                    state.replySubject.trim().isNotEmpty()
-            val effectiveScheduleDraft =
-                remember(
-                    activeScheduleDraft,
-                    effectiveQuotedReply,
-                    state.activeSignature,
-                    state.simpleCharactersEnabled,
-                    isMmsSchedule,
-                ) {
-                    SmsInlineQuoteSupport.composeOutboundReplyBody(
-                        draft = activeScheduleDraft,
-                        quotedReplyTarget = effectiveQuotedReply,
-                        activeSignature = state.activeSignature,
-                        simpleCharactersEnabled = state.simpleCharactersEnabled,
-                        isMms = isMmsSchedule,
-                    )
-                }
-            val segmentMetrics =
-                remember(effectiveScheduleDraft) {
-                    SmsSegmentCounter.calculate(effectiveScheduleDraft)
-                }
-            InboxScheduleSendModalSheet(
-                selectedPreset = state.selectedSchedulePreset,
-                customScheduledEpochMillis = state.customScheduledEpochMillis,
-                simAndPartSummary =
-                    "${state.selectedSimChipLabel} · ${segmentMetrics.formatUserSummary(includeRemaining = true)}",
-                canScheduleExactAlarms = state.canScheduleExactAlarms,
-                validationError = state.scheduleValidationError,
-                onSelectPreset = onSelectSchedulePreset,
+            ConversationScheduleSheetOverlay(
+                state = state,
+                replyDraftStateFlow = replyDraftStateFlow,
+                effectiveQuotedReply = effectiveQuotedReply,
+                onSelectSchedulePreset = onSelectSchedulePreset,
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
-                onSetCustomScheduleEpochMillis = { epochMillis ->
-                    if (resolvedOnSetCustomScheduleEpochMillis != null) {
-                        resolvedOnSetCustomScheduleEpochMillis(epochMillis)
-                    } else {
-                        val baseline =
-                            state.customScheduledEpochMillis
-                                ?: ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM)
-                        val minuteDelta = ((epochMillis - baseline) / 60_000L)
-                        onAdjustCustomSchedule(0L, minuteDelta)
-                    }
-                },
-                onConfirmClick = onConfirmScheduleReply,
-                onCancelClick = onDismissScheduleSheet,
-                modalTestTag = "conversation_schedule_scrim",
-                selectedRecurrenceRule = state.selectedScheduleRecurrenceRule,
-                onSelectRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule ?: {},
-                selectedRecurrenceEndEpochMillis = state.selectedScheduleRecurrenceEndEpochMillis,
-                onSelectRecurrenceEndEpochMillis = resolvedOnSelectScheduleRecurrenceEndEpochMillis ?: {},
-                selectedRecurrenceMaxOccurrences = state.selectedScheduleRecurrenceMaxOccurrences,
-                onSelectRecurrenceMaxOccurrences = resolvedOnSelectScheduleRecurrenceMaxOccurrences ?: {},
+                onSetCustomScheduleEpochMillis = resolvedOnSetCustomScheduleEpochMillis,
+                onConfirmScheduleReply = onConfirmScheduleReply,
+                onDismissScheduleSheet = onDismissScheduleSheet,
+                onSelectScheduleRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule,
+                onSelectScheduleRecurrenceEndEpochMillis = resolvedOnSelectScheduleRecurrenceEndEpochMillis,
+                onSelectScheduleRecurrenceMaxOccurrences = resolvedOnSelectScheduleRecurrenceMaxOccurrences,
             )
         } else {
             ConversationModalSheetOverlay(
@@ -3332,6 +3242,144 @@ private data class PendingChatExportRequest(
     val scope: ChatExportScope,
     val delivery: ChatExportDelivery,
 )
+
+@Composable
+private fun ConversationEditScheduledMessageOverlay(
+    scheduled: InlineScheduledMessageUiModel,
+    onEditScheduledMessage: ((String, String, Long) -> Unit)?,
+    onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)?,
+    onEditScheduledMessageWithRecurrenceEndRules: (
+        (String, String, Long, String?, Boolean, Long?, Int?, Boolean) -> Unit
+    )?,
+    onDismiss: () -> Unit,
+) {
+    EditScheduledMessageDialog(
+        scheduled = scheduled,
+        onConfirmEdit = { updatedBody, updatedEpochMillis ->
+            onDismiss()
+            onEditScheduledMessage?.invoke(
+                scheduled.scheduleUuid,
+                updatedBody,
+                updatedEpochMillis,
+            )
+        },
+        onConfirmEditWithRecurrence =
+            onEditScheduledMessageWithRecurrence?.let { editWithRecurrence ->
+                { updatedBody, updatedEpochMillis, recurrenceRule, updateRecurrenceRule ->
+                    onDismiss()
+                    editWithRecurrence(
+                        scheduled.scheduleUuid,
+                        updatedBody,
+                        updatedEpochMillis,
+                        recurrenceRule,
+                        updateRecurrenceRule,
+                    )
+                }
+            },
+        onConfirmEditWithRecurrenceEndRules =
+            onEditScheduledMessageWithRecurrenceEndRules?.let { editWithEndRules ->
+                {
+                    updatedBody,
+                    updatedEpochMillis,
+                    recurrenceRule,
+                    updateRecurrenceRule,
+                    recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules,
+                    ->
+                    onDismiss()
+                    editWithEndRules(
+                        scheduled.scheduleUuid,
+                        updatedBody,
+                        updatedEpochMillis,
+                        recurrenceRule,
+                        updateRecurrenceRule,
+                        recurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences,
+                        updateRecurrenceEndRules,
+                    )
+                }
+            },
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+private fun ConversationScheduleSheetOverlay(
+    state: ConversationMoveUiState,
+    replyDraftStateFlow: StateFlow<ConversationReplyDraftState>?,
+    effectiveQuotedReply: QuotedReplyTarget?,
+    onSelectSchedulePreset: (ScheduleSendPreset) -> Unit,
+    onAdjustCustomSchedule: (Long, Long) -> Unit,
+    onSetCustomScheduleEpochMillis: ((Long) -> Unit)?,
+    onConfirmScheduleReply: () -> Unit,
+    onDismissScheduleSheet: () -> Unit,
+    onSelectScheduleRecurrenceRule: ((String?) -> Unit)?,
+    onSelectScheduleRecurrenceEndEpochMillis: ((Long?) -> Unit)?,
+    onSelectScheduleRecurrenceMaxOccurrences: ((Int?) -> Unit)?,
+) {
+    val activeScheduleDraft =
+        replyDraftStateFlow
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            ?.draft
+            ?.ifEmpty { state.replyDraft }
+            ?: state.replyDraft
+    val isMmsSchedule =
+        state.isGroupMmsThread ||
+            state.pendingAttachments.isNotEmpty() ||
+            state.replySubject.trim().isNotEmpty()
+    val effectiveScheduleDraft =
+        remember(
+            activeScheduleDraft,
+            effectiveQuotedReply,
+            state.activeSignature,
+            state.simpleCharactersEnabled,
+            isMmsSchedule,
+        ) {
+            SmsInlineQuoteSupport.composeOutboundReplyBody(
+                draft = activeScheduleDraft,
+                quotedReplyTarget = effectiveQuotedReply,
+                activeSignature = state.activeSignature,
+                simpleCharactersEnabled = state.simpleCharactersEnabled,
+                isMms = isMmsSchedule,
+            )
+        }
+    val segmentMetrics =
+        remember(effectiveScheduleDraft) {
+            SmsSegmentCounter.calculate(effectiveScheduleDraft)
+        }
+    InboxScheduleSendModalSheet(
+        selectedPreset = state.selectedSchedulePreset,
+        customScheduledEpochMillis = state.customScheduledEpochMillis,
+        simAndPartSummary =
+            "${state.selectedSimChipLabel} · ${segmentMetrics.formatUserSummary(includeRemaining = true)}",
+        canScheduleExactAlarms = state.canScheduleExactAlarms,
+        validationError = state.scheduleValidationError,
+        onSelectPreset = onSelectSchedulePreset,
+        onAdjustCustomSchedule = onAdjustCustomSchedule,
+        onSetCustomScheduleEpochMillis = { epochMillis ->
+            if (onSetCustomScheduleEpochMillis != null) {
+                onSetCustomScheduleEpochMillis(epochMillis)
+            } else {
+                val baseline =
+                    state.customScheduledEpochMillis
+                        ?: ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM)
+                val minuteDelta = ((epochMillis - baseline) / 60_000L)
+                onAdjustCustomSchedule(0L, minuteDelta)
+            }
+        },
+        onConfirmClick = onConfirmScheduleReply,
+        onCancelClick = onDismissScheduleSheet,
+        modalTestTag = "conversation_schedule_scrim",
+        selectedRecurrenceRule = state.selectedScheduleRecurrenceRule,
+        onSelectRecurrenceRule = onSelectScheduleRecurrenceRule ?: {},
+        selectedRecurrenceEndEpochMillis = state.selectedScheduleRecurrenceEndEpochMillis,
+        onSelectRecurrenceEndEpochMillis = onSelectScheduleRecurrenceEndEpochMillis ?: {},
+        selectedRecurrenceMaxOccurrences = state.selectedScheduleRecurrenceMaxOccurrences,
+        onSelectRecurrenceMaxOccurrences = onSelectScheduleRecurrenceMaxOccurrences ?: {},
+    )
+}
 
 @Composable
 private fun ConversationModalSheetOverlay(
