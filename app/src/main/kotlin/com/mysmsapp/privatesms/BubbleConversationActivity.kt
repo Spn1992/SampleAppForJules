@@ -205,6 +205,7 @@ class BubbleConversationActivity : FragmentActivity() {
                     smsRoleController = smsRoleController,
                     defaultSmsRoleController = defaultSmsRoleController,
                     backgroundInboxSorter = backgroundInboxSorter,
+                    privateSmsDatabase = privateSmsDatabase,
                 )
             }
         }
@@ -395,10 +396,17 @@ internal fun BubbleConversationContent(
     defaultSmsRoleController: Lazy<DefaultSmsRoleController>,
     backgroundInboxSorter: BackgroundInboxSorter,
     appName: String = AppBrandConfig.DEFAULT_APP_NAME,
+    privateSmsDatabase: Lazy<PrivateSmsDatabase>? = null,
     conversationViewModel: LiveConversationViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
+    val effectiveChatFontScaleState =
+        rememberEffectiveChatFontScaleState(
+            privateSmsDatabase = privateSmsDatabase,
+            liveFontScale = conversationState.chatFontScale,
+        )
     val trashSnackbarHostState = remember { SnackbarHostState() }
     val trashUndoMessages = remember(context) { context.trashUndoMessages() }
     val accessibilityManager = LocalAccessibilityManager.current
@@ -457,6 +465,11 @@ internal fun BubbleConversationContent(
         appName = appName,
         roleRefreshTrigger = roleRefreshTrigger,
         snackbarHostState = trashSnackbarHostState,
+        chatFontScale = effectiveChatFontScaleState.fontScale,
+        onChatFontScaleChanged = { scale ->
+            effectiveChatFontScaleState.markLocalPinch()
+            conversationViewModel.onChatFontScaleChanged(scale)
+        },
         conversationViewModel = conversationViewModel,
     )
 }

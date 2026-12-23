@@ -93,7 +93,6 @@ data class MmsAddressEntry(
     val charset: Int = 106,
 ) {
     companion object {
-        const val PDU_HEADER_BCC = 129
         const val PDU_HEADER_CC = 130
         const val PDU_HEADER_FROM = 137
         const val PDU_HEADER_TO = 151
@@ -123,9 +122,6 @@ data class MmsPartEntry(
 
     val isBinaryMediaPart: Boolean
         get() = encryptedAttachment != null
-
-    val isImageMediaPart: Boolean
-        get() = contentType.startsWith("image/", ignoreCase = true)
 }
 
 data class EncryptedAttachmentMetadata(

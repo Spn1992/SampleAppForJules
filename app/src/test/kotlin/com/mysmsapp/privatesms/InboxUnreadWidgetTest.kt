@@ -1,12 +1,17 @@
 package com.mysmsapp.privatesms
 
+import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -31,8 +36,10 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,7 +49,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowBroadcastPendingResult
+import org.robolectric.util.ReflectionHelpers
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -444,6 +455,95 @@ class InboxUnreadWidgetTest {
             TimeZone.setDefault(originalTimeZone)
         }
     }
+
+    @Test
+    fun fiveBackToBackAppWidgetUpdateBroadcastsCoalesceAndFinishEveryPendingResult() =
+        runBlocking {
+            val appWidgetManager = AppWidgetManager.getInstance(context)
+            val shadowWidgetManager = Shadows.shadowOf(appWidgetManager)
+            InboxUnreadWidgetProvider.testStateLoader = { InboxUnreadWidgetState.Empty }
+            val widgetId =
+                shadowWidgetManager.createWidget(
+                    InboxUnreadWidgetProvider::class.java,
+                    R.layout.widget_inbox_unread,
+                )
+            withTimeout(5_000L) {
+                InboxUnreadWidgetProvider.activeUpdateJobForTesting?.join()
+            }
+
+            val firstStarted = CompletableDeferred<Unit>()
+            val releaseLast = CompletableDeferred<Unit>()
+            val startedCount = AtomicInteger(0)
+            val completedCount = AtomicInteger(0)
+
+            InboxUnreadWidgetProvider.testStateLoader = { _ ->
+                val callIndex = startedCount.incrementAndGet()
+                if (callIndex == 1) {
+                    firstStarted.complete(Unit)
+                }
+                releaseLast.await()
+                completedCount.incrementAndGet()
+                InboxUnreadWidgetState.Empty
+            }
+
+            val pendingResults = mutableListOf<BroadcastReceiver.PendingResult>()
+            val widgetIds = intArrayOf(widgetId)
+            val updateIntent =
+                Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, widgetIds)
+                }
+
+            repeat(5) { index ->
+                val provider = InboxUnreadWidgetProvider()
+                val pendingResult = createPendingResult(Activity.RESULT_OK)
+                attachPendingResult(provider, pendingResult)
+                pendingResults += pendingResult
+                provider.onReceive(context, updateIntent)
+                if (index == 0) {
+                    withTimeout(2_000L) { firstStarted.await() }
+                }
+            }
+
+            releaseLast.complete(Unit)
+            withTimeout(5_000L) {
+                InboxUnreadWidgetProvider.activeUpdateJobForTesting?.join()
+            }
+
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (pendingResults.any { !isPendingResultFinished(it) } && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10L)
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            pendingResults.forEachIndexed { idx, result ->
+                assertTrue("PendingResult #$idx must be finished even when superseded", isPendingResultFinished(result))
+            }
+            assertEquals("Only the latest coalesced broadcast should complete widget rendering", 1, completedCount.get())
+        }
+
+    private fun createPendingResult(resultCode: Int): BroadcastReceiver.PendingResult =
+        ReflectionHelpers.callConstructor(
+            BroadcastReceiver.PendingResult::class.java,
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, resultCode),
+            ReflectionHelpers.ClassParameter.from(String::class.java, null),
+            ReflectionHelpers.ClassParameter.from(Bundle::class.java, null),
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+            ReflectionHelpers.ClassParameter.from(IBinder::class.java, null),
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        )
+
+    private fun attachPendingResult(
+        receiver: BroadcastReceiver,
+        pendingResult: BroadcastReceiver.PendingResult,
+    ) {
+        ReflectionHelpers.setField(receiver, "mPendingResult", pendingResult)
+    }
+
+    private fun isPendingResultFinished(pendingResult: BroadcastReceiver.PendingResult): Boolean =
+        Shadow.extract<ShadowBroadcastPendingResult>(pendingResult).future.isDone
 
     private fun widgetTimestampRow(
         threadId: Long,

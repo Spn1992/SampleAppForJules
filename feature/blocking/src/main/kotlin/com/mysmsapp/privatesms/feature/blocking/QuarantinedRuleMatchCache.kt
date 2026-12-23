@@ -53,7 +53,7 @@ internal class QuarantinedRuleMatchCache(
 
     private var cachedRuleSignatures: List<RuleSignature>? = null
     private var compiledRules: CompiledBlockRuleSet = CompiledBlockRuleSet.EMPTY
-    private var hasKeywordRules: Boolean = false
+    private var hasBodyDependentRules: Boolean = false
     private val messageMatchCache = HashMap<MessageMatchKey, CachedRuleMatch>()
     private val senderMatchCache = HashMap<String, CachedRuleMatch>()
 
@@ -76,7 +76,7 @@ internal class QuarantinedRuleMatchCache(
                 },
             rules = rules,
             matcher = matcher,
-            isUnknownSender = isUnknownSender,
+            isUnknownSenderMessage = { sender, _ -> isUnknownSender(sender) },
         )
 
     fun evaluateCandidates(
@@ -84,6 +84,19 @@ internal class QuarantinedRuleMatchCache(
         rules: List<BlockRuleEntity>,
         matcher: BlockRuleMatcher,
         isUnknownSender: (String) -> Boolean = { false },
+    ): List<QuarantinedMessageItem> =
+        evaluateCandidates(
+            messages = messages,
+            rules = rules,
+            matcher = matcher,
+            isUnknownSenderMessage = { sender, _ -> isUnknownSender(sender) },
+        )
+
+    fun evaluateCandidates(
+        messages: List<QuarantineCandidateMessageProjection>,
+        rules: List<BlockRuleEntity>,
+        matcher: BlockRuleMatcher,
+        isUnknownSenderMessage: (senderAddress: String, messageBody: String) -> Boolean,
     ): List<QuarantinedMessageItem> {
         syncRuleVersion(rules, matcher)
 
@@ -112,7 +125,7 @@ internal class QuarantinedRuleMatchCache(
                     resolveMatchedRule(key, message, compiledRules, matcher)
                 }
 
-            val reason = buildReason(matchedRule, message, isUnknownSender) ?: continue
+            val reason = buildReason(matchedRule, message, isUnknownSenderMessage) ?: continue
             results.add(
                 QuarantinedMessageItem(
                     smsId = message.smsId,
@@ -153,7 +166,11 @@ internal class QuarantinedRuleMatchCache(
                 } else {
                     matcher.compile(rules)
                 }
-            hasKeywordRules = rules.any { it.ruleType == BlockRuleType.KEYWORD.name }
+            hasBodyDependentRules =
+                rules.any {
+                    it.ruleType == BlockRuleType.KEYWORD.name ||
+                        it.ruleType == BlockingRuleKind.REGEX.storageType
+                }
             messageMatchCache.clear()
             senderMatchCache.clear()
         }
@@ -167,7 +184,7 @@ internal class QuarantinedRuleMatchCache(
     ): BlockRuleEntity? {
         messageMatchCache[key]?.let { return it.matchedRule }
 
-        if (!hasKeywordRules) {
+        if (!hasBodyDependentRules) {
             senderMatchCache[message.senderAddress]?.let { cached ->
                 messageMatchCache[key] = cached
                 return cached.matchedRule
@@ -182,7 +199,7 @@ internal class QuarantinedRuleMatchCache(
             )
         val cached = CachedRuleMatch(matched)
         messageMatchCache[key] = cached
-        if (!hasKeywordRules) {
+        if (!hasBodyDependentRules) {
             senderMatchCache[message.senderAddress] = cached
         }
         return matched
@@ -191,7 +208,7 @@ internal class QuarantinedRuleMatchCache(
     private fun buildReason(
         matchedRule: BlockRuleEntity?,
         message: QuarantineCandidateMessageProjection,
-        isUnknownSender: (String) -> Boolean,
+        isUnknownSenderMessage: (senderAddress: String, messageBody: String) -> Boolean,
     ): QuarantineReason? =
         when {
             matchedRule != null -> {
@@ -210,7 +227,7 @@ internal class QuarantinedRuleMatchCache(
                 QuarantineReason.Spam
             }
 
-            isUnknownSender(message.senderAddress) -> {
+            isUnknownSenderMessage(message.senderAddress, message.previewBody) -> {
                 QuarantineReason.UnknownSender
             }
 

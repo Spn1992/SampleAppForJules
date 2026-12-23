@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.Telephony
 import android.telephony.SubscriptionManager
+import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
@@ -138,10 +139,7 @@ class TelephonySmsProviderStore
             smsUri: Uri,
             deliveryStatus: Int,
         ): Int {
-            val values =
-                ContentValues().apply {
-                    put(Telephony.Sms.STATUS, deliveryStatus)
-                }
+            val values = contentValuesOf(Telephony.Sms.STATUS to deliveryStatus)
             return runCatching {
                 context.contentResolver.update(smsUri, values, null, null)
             }.getOrDefault(0)

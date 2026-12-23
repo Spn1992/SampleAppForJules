@@ -49,13 +49,15 @@ data class PinnedConversationMessageUiModel(
     val messageId: String,
     val previewText: String,
     val messageTimestampEpochMillis: Long,
+    val isVerifiedProviderBacked: Boolean = false,
 )
 
-internal fun PinnedMessageEntity.toUiModel(): PinnedConversationMessageUiModel =
+internal fun PinnedMessageEntity.toUiModel(isVerifiedProviderBacked: Boolean = false): PinnedConversationMessageUiModel =
     PinnedConversationMessageUiModel(
         messageId = messageId,
         previewText = previewText,
         messageTimestampEpochMillis = messageTimestampEpochMillis,
+        isVerifiedProviderBacked = isVerifiedProviderBacked,
     )
 
 internal fun buildPinnedMessagePreview(

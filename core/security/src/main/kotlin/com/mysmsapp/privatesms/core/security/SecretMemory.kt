@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.core.security
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 /**
@@ -34,7 +33,7 @@ object SecretMemory {
      */
     fun charArrayToUtf8Bytes(chars: CharArray): ByteArray {
         val encoder =
-            StandardCharsets.UTF_8
+            Charsets.UTF_8
                 .newEncoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
                 .onUnmappableCharacter(CodingErrorAction.REPLACE)

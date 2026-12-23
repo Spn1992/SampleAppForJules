@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
@@ -528,6 +529,7 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                         return null
                     }
                 }
+            val customZone = java.time.ZoneId.of("America/Los_Angeles")
             val smartIngestor =
                 SqlCipherTelephonySmsBatchIngestor(
                     scopedInboxRepository =
@@ -539,6 +541,7 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                     ledgerEngine = spyLedgerEngine,
                     smartCardExtractor = capturingExtractor,
                     scheduleCoordinator = coordinator,
+                    zoneIdProvider = { customZone },
                 )
 
             val decisions =
@@ -561,6 +564,7 @@ class SqlCipherTelephonySmsBatchIngestorTest {
 
             assertEquals(1, capturedInputs.size)
             assertEquals(decisions.getValue("sms:sc-trai-1").traiHeader, capturedInputs.single().parsedHeader)
+            assertEquals(customZone, capturedInputs.single().zoneId)
         }
 
     private fun buildReminderTestCoordinator(
@@ -732,12 +736,14 @@ class SqlCipherTelephonySmsBatchIngestorTest {
     private class RecordingPassbookLedgerEngine : PassbookLedgerEngine() {
         val calls = mutableListOf<ProcessCorpusInvocation>()
 
+        @Suppress("LongParameterList")
         override fun processCorpus(
             messages: List<PassbookSmsRecord>,
             userOverrides: Map<String, UserTransactionOverride>,
             referenceTimeEpochMillis: Long?,
             monthLabelOverride: String?,
             alreadyGated: Boolean,
+            persistedAccounts: List<FinancialAccountRef>?,
         ): MonthlyPassbookSummary {
             calls.add(
                 ProcessCorpusInvocation(
@@ -751,6 +757,7 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                 referenceTimeEpochMillis = referenceTimeEpochMillis,
                 monthLabelOverride = monthLabelOverride,
                 alreadyGated = alreadyGated,
+                persistedAccounts = persistedAccounts,
             )
         }
     }

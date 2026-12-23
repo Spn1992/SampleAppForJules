@@ -160,6 +160,18 @@ data class StarredMessageBackupRecord(
 )
 
 @Serializable
+data class PinnedMessageBackupRecord(
+    val threadId: Long,
+    val messageId: String,
+    val previewText: String,
+    val messageTimestampEpochMillis: Long,
+    val pinnedAtEpochMillis: Long,
+    val messageFingerprint: String? = null,
+    val protocol: String? = null,
+    val normalizedAddressKey: String? = null,
+)
+
+@Serializable
 data class SingleMessageOverrideBackupRecord(
     val messageId: String,
     val targetCategory: String,
@@ -378,6 +390,7 @@ data class RestoredOrganizationCounts(
     val keywordSortingRulesRestored: Int = 0,
     val customFoldersRestored: Int = 0,
     val starredMessagesRestored: Int = 0,
+    val pinnedMessagesRestored: Int = 0,
     val singleMessageOverridesRestored: Int = 0,
     val threadTriageStatesRestored: Int = 0,
     val conversationNotificationPreferencesRestored: Int = 0,
@@ -402,6 +415,7 @@ data class RestoredOrganizationCounts(
                 keywordSortingRulesRestored +
                 customFoldersRestored +
                 starredMessagesRestored +
+                pinnedMessagesRestored +
                 singleMessageOverridesRestored +
                 threadTriageStatesRestored +
                 conversationNotificationPreferencesRestored +

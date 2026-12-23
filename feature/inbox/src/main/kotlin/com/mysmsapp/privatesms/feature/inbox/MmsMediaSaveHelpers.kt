@@ -3,7 +3,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.content.ContentResolver
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -12,6 +11,7 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
+import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import kotlinx.coroutines.CancellationException
@@ -206,22 +206,19 @@ private fun insertAndCopyToMediaStore(
 ): MmsMediaSaveResult {
     val resolver = context.contentResolver
     val values =
-        ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
-            put(MediaStore.MediaColumns.MIME_TYPE, normalizedMime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, destination.relativePath)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
+        contentValuesOf(
+            MediaStore.MediaColumns.DISPLAY_NAME to displayName,
+            MediaStore.MediaColumns.MIME_TYPE to normalizedMime,
+            MediaStore.MediaColumns.RELATIVE_PATH to destination.relativePath,
+            MediaStore.MediaColumns.IS_PENDING to 1,
+        )
     var insertedUri: Uri? = null
     return try {
         insertedUri =
             resolver.insert(destination.collectionUri, values)
                 ?: return MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_unavailable_now))
         copyStreamsOrThrow(resolver, sourceUri, insertedUri)
-        val finalizeValues =
-            ContentValues().apply {
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
-            }
+        val finalizeValues = contentValuesOf(MediaStore.MediaColumns.IS_PENDING to 0)
         resolver.update(insertedUri, finalizeValues, null, null)
         MmsMediaSaveResult.Success(displayName = displayName, destinationLabel = destination.destinationLabel)
     } catch (_: IOException) {

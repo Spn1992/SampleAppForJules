@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.offers
 
 import android.content.Intent
 import android.content.res.Resources
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
 
@@ -138,13 +137,13 @@ object OfferShareAndReminderHelper {
 
     fun deterministicReminderUuid(offerId: String): String =
         UUID
-            .nameUUIDFromBytes("offer-expiry-reminder:$offerId".toByteArray(StandardCharsets.UTF_8))
+            .nameUUIDFromBytes("offer-expiry-reminder:$offerId".toByteArray(Charsets.UTF_8))
             .toString()
             .lowercase(Locale.ROOT)
 
     fun deterministicScheduleUuid(offerId: String): String =
         UUID
-            .nameUUIDFromBytes("offer-expiry-schedule:$offerId".toByteArray(StandardCharsets.UTF_8))
+            .nameUUIDFromBytes("offer-expiry-schedule:$offerId".toByteArray(Charsets.UTF_8))
             .toString()
             .lowercase(Locale.ROOT)
 

@@ -7,7 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 class DeterministicCouponExtractorTest {
     private val extractor = DeterministicCouponExtractor()
@@ -29,6 +31,7 @@ class DeterministicCouponExtractorTest {
                     sender = "VM-SWIGGY-P",
                     body = "Craving dinner? Get Flat Rs.150 off on Swiggy orders above Rs.399. Use code SWIGGY150. Valid till tonight!",
                     timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
                 ),
             )
 
@@ -54,6 +57,7 @@ class DeterministicCouponExtractorTest {
                     sender = "AD-MYNTRA-P",
                     body = "Style Sale! Get 20% off up to Rs 400 on winter wear. Apply promo code MYNTRA20. Offer valid until 18 Dec.",
                     timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
                 ),
             )
 
@@ -76,6 +80,7 @@ class DeterministicCouponExtractorTest {
                     sender = "JX-AJIOL-P",
                     body = "AJIO Mania: Extra ₹250 off on cart above Rs.999. Coupon code: AJIO250. Expires 25/12/2026.",
                     timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
                 ),
             )
 
@@ -98,6 +103,7 @@ class DeterministicCouponExtractorTest {
                     sender = "VM-BIGBSK-P",
                     body = "Fresh groceries delivered! Enjoy 15% cashback with code BB150. Valid for 5 days.",
                     timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
                 ),
             )
 
@@ -205,5 +211,112 @@ class DeterministicCouponExtractorTest {
             "Expected < 1.0 ms per message, got $perMessageMillis ms",
             perMessageMillis < 1.0,
         )
+    }
+
+    @Test
+    fun `resolves same-day and explicit-date coupon expiries to 23_59_59 in supplied device ZoneId`() {
+        val zones =
+            listOf(
+                ZoneId.of("America/Los_Angeles"),
+                ZoneId.of("Pacific/Auckland"),
+                ZoneOffset.UTC,
+                istZone,
+            )
+
+        for (zone in zones) {
+            val morningAnchor =
+                LocalDate
+                    .of(2026, 12, 16)
+                    .atTime(9, 0)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+
+            val sameDayCoupon =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:tz-today-${zone.id}",
+                        sender = "VM-SWIGGY-P",
+                        body = "Get Flat Rs.150 off on Swiggy. Use code SAVE150. Valid till today!",
+                        timestampEpochMillis = morningAnchor,
+                        zoneId = zone,
+                    ),
+                )
+            assertNotNull("Expected coupon in $zone", sameDayCoupon)
+            val expectedSameDayExpiry =
+                LocalDate
+                    .of(2026, 12, 16)
+                    .atTime(LocalTime.of(23, 59, 59))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            assertEquals("Same-day expiry mismatch in $zone", expectedSameDayExpiry, sameDayCoupon!!.expiryEpochMillis)
+
+            val explicitDateCoupon =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:tz-date-${zone.id}",
+                        sender = "AD-MYNTRA-P",
+                        body = "Get 20% off on Myntra. Apply promo code WINTER20. Expires 25/12/2026.",
+                        timestampEpochMillis = morningAnchor,
+                        zoneId = zone,
+                    ),
+                )
+            assertNotNull("Expected explicit-date coupon in $zone", explicitDateCoupon)
+            val expectedExplicitExpiry =
+                LocalDate
+                    .of(2026, 12, 25)
+                    .atTime(LocalTime.of(23, 59, 59))
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            assertEquals("Explicit-date expiry mismatch in $zone", expectedExplicitExpiry, explicitDateCoupon!!.expiryEpochMillis)
+        }
+    }
+
+    @Test
+    fun `respects explicit timezone tokens in coupon SMS regardless of device ZoneId`() {
+        val losAngeles = ZoneId.of("America/Los_Angeles")
+        val auckland = ZoneId.of("Pacific/Auckland")
+        val receivedAt =
+            LocalDate
+                .of(2026, 12, 16)
+                .atTime(9, 0)
+                .atZone(losAngeles)
+                .toInstant()
+                .toEpochMilli()
+
+        val cases =
+            listOf(
+                Triple(
+                    "Extra ₹250 off with code AJIO250. Expires 25/12/2026 IST.",
+                    losAngeles,
+                    LocalDate.of(2026, 12, 25).atTime(23, 59, 59).atZone(istZone),
+                ),
+                Triple(
+                    "Get 20% off with code MYN20. Offer valid until 18 Dec 2026 23:59 UTC.",
+                    auckland,
+                    LocalDate.of(2026, 12, 18).atTime(23, 59, 59).atZone(ZoneOffset.UTC),
+                ),
+                Triple(
+                    "Flat Rs.100 off with code SWIG100. Valid until 20/12/2026 +05:30.",
+                    losAngeles,
+                    LocalDate.of(2026, 12, 20).atTime(23, 59, 59).atZone(ZoneOffset.of("+05:30")),
+                ),
+            )
+
+        cases.forEachIndexed { idx, (body, deviceZone, expectedZoned) ->
+            val extracted =
+                extractor.extract(
+                    CouponExtractionInput(
+                        smsId = "sms:tz-explicit-$idx",
+                        sender = "VM-SWIGGY-P",
+                        body = body,
+                        timestampEpochMillis = receivedAt,
+                        zoneId = deviceZone,
+                    ),
+                )
+            assertEquals("Mismatch for '$body'", expectedZoned.toInstant().toEpochMilli(), extracted?.expiryEpochMillis)
+        }
     }
 }
