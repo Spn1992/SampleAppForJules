@@ -1,11 +1,14 @@
 package com.mysmsapp.privatesms.feature.inbox
 
-import androidx.compose.material3.SnackbarDuration
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -104,29 +107,90 @@ class WaveJm1InboxLoopFindingsTest {
             customFolders = customFolders,
         )
 
-    // Finding 1: Trash undo snackbar uses Long duration and supports Undo
+    // Finding 1: Trash undo snackbar uses accessible action timing and supports Undo
     @Test
-    fun finding1_trashUndoSnackbarUsesLongDurationAndInvokesUndo() {
-        assertEquals(SnackbarDuration.Long, TRASH_UNDO_SNACKBAR_DURATION)
+    fun finding1_trashUndoSnackbarUsesAccessibleDurationAndInvokesUndo() {
         val msg = sampleMessage("m-trash-1", body = "Delete me softly")
         var deletedId: String? = null
         var undoneId: String? = null
+        val extendedAccessibilityManager =
+            object : AccessibilityManager {
+                override fun calculateRecommendedTimeoutMillis(
+                    originalTimeoutMillis: Long,
+                    containsIcons: Boolean,
+                    containsText: Boolean,
+                    containsControls: Boolean,
+                ): Long = 30_000L
+            }
         composeRule.setContent {
-            MySmsTheme {
-                ConversationMoveRuleScreen(
-                    state = sampleState(messages = listOf(msg), activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR),
-                    onDeleteMessage = { deletedId = it.sms.messageId },
-                    onUndoDeleteMessage = { undoneId = it.sms.messageId },
-                )
+            CompositionLocalProvider(LocalAccessibilityManager provides extendedAccessibilityManager) {
+                MySmsTheme {
+                    ConversationMoveRuleScreen(
+                        state = sampleState(messages = listOf(msg), activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR),
+                        onDeleteMessage = { deletedId = it.sms.messageId },
+                        onUndoDeleteMessage = { undoneId = it.sms.messageId },
+                    )
+                }
             }
         }
         composeRule.onNodeWithTag("message_action_delete").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithTag("delete_message_confirm_button").performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
         assertEquals("m-trash-1", deletedId)
+
+        // Remains visible well past the 10-second SnackbarDuration.Long window under extended timeout.
+        composeRule.mainClock.advanceTimeBy(15_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Dismiss").assertIsDisplayed()
         composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
         assertEquals("m-trash-1", undoneId)
+    }
+
+    @Test
+    fun finding1_trashUndoSnackbarUsesLongDurationAndDismissActionUnderDefaultTimeout() {
+        val msg = sampleMessage("m-trash-2", body = "Delete me with default timeout")
+        var undoneId: String? = null
+        val defaultAccessibilityManager =
+            object : AccessibilityManager {
+                override fun calculateRecommendedTimeoutMillis(
+                    originalTimeoutMillis: Long,
+                    containsIcons: Boolean,
+                    containsText: Boolean,
+                    containsControls: Boolean,
+                ): Long = originalTimeoutMillis
+            }
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAccessibilityManager provides defaultAccessibilityManager) {
+                MySmsTheme {
+                    ConversationMoveRuleScreen(
+                        state = sampleState(messages = listOf(msg), activeSheetMode = ActiveSheetMode.MESSAGE_ACTION_BAR),
+                        onDeleteMessage = {},
+                        onUndoDeleteMessage = { undoneId = it.sms.messageId },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithTag("message_action_delete").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithTag("delete_message_confirm_button").performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+
+        // Visible with Dismiss button and Undo action within the Long (10s) window.
+        composeRule.onNodeWithContentDescription("Dismiss").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").assertIsDisplayed()
+
+        // Auto-dismisses after the Long (10s) window elapses under default timeout.
+        composeRule.mainClock.advanceTimeBy(11_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Undo").assertDoesNotExist()
+        assertNull(undoneId)
     }
 
     // Finding 2: Single-pointer text-size control bar adjusts scale & clamps bounds
