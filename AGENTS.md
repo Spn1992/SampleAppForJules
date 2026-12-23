@@ -63,7 +63,7 @@ All changes in this repository must follow these rules:
   ./gradlew spotlessApply
   ./gradlew --dependency-verification=strict spotlessCheck
   ```
-- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 25 active modules, Roborazzi golden screenshot verification, release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation):
+- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 25 active modules, Roborazzi golden screenshot verification, release Android Lint, Detekt, Detekt baseline verification (`verifyDetektBaseline`), Spotless, Licensee, and CycloneDX SBOM generation):
   ```bash
   ./scripts/ci/verify_gradle_gates.sh
   ```
@@ -72,9 +72,9 @@ All changes in this repository must follow these rules:
   - `:feature:backup` preserves `maxHeapSize = "256m"` and uses bounded unit-test fork batching (`forkEvery = 5` by default, capped to `1..5` via configuration-cache-safe `-Pprivatesms.backup.unitTest.forkEvery=<1..5>`, e.g., `-Pprivatesms.backup.unitTest.forkEvery=1` for single-class isolation debugging).
   - Bounded CI unit-test retries (`org.gradle.test-retry`) are configured across all 25 active modules via convention plugins: retries default to `0` locally and `2` when `CI=true`, with `maxFailures = 10` and `failOnPassedAfterRetry = false`. Pass `-Pprivatesms.unitTest.maxRetries=<N>` to override locally (for example, `-Pprivatesms.unitTest.maxRetries=2`).
   - Additional CI/release security and signing tools (`gitleaks`, `apksigner`, and `osv-scanner`) run in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
-- Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
+- Run Detekt static analysis and baseline verification across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
   ```bash
-  ./gradlew detekt
+  ./gradlew detekt verifyDetektBaseline
   ```
 - Verify and update committed Roborazzi golden screenshots (`feature/{inbox,finance,settings}/src/test/screenshots/`):
   ```bash
@@ -112,7 +112,7 @@ All changes in this repository must follow these rules:
   ./gradlew --dependency-verification=strict :app:assembleStandardDebug :app:assembleStandardDebugAndroidTest
   ./scripts/ci/verify_restricted_onboarding.sh --flavor standard --mode both
   ```
-- Install and run the tracked local pre-commit hook (configures `git config core.hooksPath .githooks` and runs `gitleaks`, `.github/` YAML and commit-SHA pin validation on staged snapshots, staged shell script syntax and `--self-test` suites, and fast strict Gradle static guardrails including Detekt and Spotless for Kotlin/Java/Gradle/Detekt/EditorConfig/version-catalog/verification-metadata/gradle.properties changes):
+- Install and run the tracked local pre-commit hook (configures `git config core.hooksPath .githooks` and runs `gitleaks`, `.github/` YAML and commit-SHA pin validation on staged snapshots, staged shell script syntax and `--self-test` suites, and fast strict Gradle static guardrails including Detekt, Detekt baseline verification (`verifyDetektBaseline`), and Spotless for Kotlin/Java/Gradle/Detekt/EditorConfig/version-catalog/verification-metadata/gradle.properties changes):
   ```bash
   ./gradlew installGitHooks
   ./.githooks/pre-commit

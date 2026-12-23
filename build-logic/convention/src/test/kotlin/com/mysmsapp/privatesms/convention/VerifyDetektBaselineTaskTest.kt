@@ -278,6 +278,30 @@ class VerifyDetektBaselineTaskTest {
         )
     }
 
+    @Test
+    fun `pre-commit hook and AGENTS doc wire and document verifyDetektBaseline parity`() {
+        val preCommitHook = File(repoRoot, ".githooks/pre-commit").readText()
+        val preCommitGradleBlock =
+            preCommitHook
+                .substringAfter("running fast Gradle static guardrails...")
+                .substringBefore("\nfi")
+        assertTrue(
+            Regex("""\bverifyDetektBaseline\b""").containsMatchIn(preCommitGradleBlock),
+            ".githooks/pre-commit Gradle static guardrails block must invoke verifyDetektBaseline",
+        )
+        assertTrue(
+            preCommitGradleBlock.contains("--no-daemon") &&
+                preCommitGradleBlock.contains("--dependency-verification=strict"),
+            ".githooks/pre-commit Gradle static guardrails block must preserve --no-daemon and --dependency-verification=strict",
+        )
+
+        val agentsDoc = File(repoRoot, "AGENTS.md").readText()
+        assertTrue(
+            Regex("""\bverifyDetektBaseline\b""").containsMatchIn(agentsDoc),
+            "AGENTS.md must document verifyDetektBaseline",
+        )
+    }
+
     private fun writeKotlinFile(
         dir: File,
         fileName: String,
