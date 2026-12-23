@@ -4,7 +4,6 @@ import android.util.Xml
 import org.xmlpull.v1.XmlSerializer
 import java.io.BufferedWriter
 import java.io.OutputStream
-import java.io.OutputStreamWriter
 import java.io.Writer
 import java.nio.charset.Charset
 
@@ -85,11 +84,11 @@ private class FallbackStreamingXmlSerializer : XmlSerializer {
         encoding: String?,
     ) {
         val charset = encoding?.let { Charset.forName(it) } ?: Charsets.UTF_8
-        writer = BufferedWriter(OutputStreamWriter(os, charset))
+        writer = os.bufferedWriter(charset)
     }
 
     override fun setOutput(writer: Writer) {
-        this.writer = if (writer is BufferedWriter) writer else BufferedWriter(writer)
+        this.writer = writer.buffered()
     }
 
     override fun startDocument(

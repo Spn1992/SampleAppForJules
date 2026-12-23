@@ -20,7 +20,6 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.OutputStreamWriter
 
 @Serializable
 data class BackupArchiveScopeSummary(
@@ -284,7 +283,7 @@ object BackupArchiveNdjsonCodec {
 
     fun openWriter(outputStream: OutputStream): NdjsonRecordWriter =
         NdjsonRecordWriter(
-            BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8), STREAM_BUFFER_SIZE_BYTES),
+            outputStream.writer(Charsets.UTF_8).buffered(STREAM_BUFFER_SIZE_BYTES),
         )
 
     fun forEachRecord(

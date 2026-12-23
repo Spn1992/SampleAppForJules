@@ -70,10 +70,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
-import java.io.BufferedWriter
 import java.io.IOException
 import java.io.OutputStream
-import java.io.OutputStreamWriter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -374,7 +372,7 @@ object PerChatExporter {
         zoneId: ZoneId,
         exportedAtEpochMs: Long,
     ): ChatExportResult {
-        val writer = BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8))
+        val writer = outputStream.bufferedWriter(Charsets.UTF_8)
         val exportedDate = PerChatExportFormatters.formatTimestamp(exportedAtEpochMs, zoneId)
         writer.write("Conversation: $conversationTitle\n")
         writer.write("Exported: $exportedDate\n")
@@ -399,7 +397,7 @@ object PerChatExporter {
         outputStream: OutputStream,
         zoneId: ZoneId,
     ): ChatExportResult {
-        val writer = BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8))
+        val writer = outputStream.bufferedWriter(Charsets.UTF_8)
         writer.write("timestamp_ms,timestamp_iso,direction,sender,category,body\n")
 
         var redactedCount = 0
@@ -440,7 +438,7 @@ object PerChatExporter {
         zoneId: ZoneId,
         exportedAtEpochMs: Long,
     ): ChatExportResult {
-        val writer = BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8))
+        val writer = outputStream.bufferedWriter(Charsets.UTF_8)
         writer.write("{\n")
         writer.write("  \"conversationTitle\": \"${PerChatExportFormatters.escapeJsonString(conversationTitle)}\",\n")
         writer.write("  \"exportedAtEpochMs\": $exportedAtEpochMs,\n")
