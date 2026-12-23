@@ -2074,13 +2074,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         return builder.build()
     }
 
-    private fun isWholeAppLocked(): Boolean {
-        val provider = vaultAuthSessionManagerProvider ?: return false
-        return runCatching { provider.invoke() }.fold(
-            onSuccess = { manager -> manager?.isWholeAppLocked() == true },
-            onFailure = { true },
-        )
-    }
+    private fun isWholeAppLocked(): Boolean = NotificationPrivacyLockSupport.isWholeAppLocked(vaultAuthSessionManagerProvider)
 
     private suspend fun resolveEffectivePreviewPrivacyModeSuspend(): NotificationPreviewPrivacyMode =
         if (isWholeAppLocked()) {
@@ -2768,27 +2762,17 @@ class AndroidSmsNotificationDispatcher private constructor(
         requestCode: Int,
         sender: String? = null,
         threadId: Long? = null,
-    ): PendingIntent? {
-        val launchIntent =
-            context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-                ?.apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    if (!sender.isNullOrBlank()) {
-                        putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
-                        putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, sender)
-                        putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, threadId ?: -1L)
-                    }
-                } ?: return null
-        return PendingIntent.getActivity(
-            context,
-            requestCode,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
+    ): PendingIntent? =
+        NotificationLaunchIntentSupport.buildLaunchPendingIntent(
+            context = context,
+            requestCode = requestCode,
+        ) {
+            if (!sender.isNullOrBlank()) {
+                putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, sender)
+                putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, threadId ?: -1L)
+            }
+        }
 
     private fun resolveRoutingStores(): NotificationRoutingStores? = routingStoresProvider?.let { runCatching { it.invoke() }.getOrNull() }
 
@@ -2936,29 +2920,13 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setAutoCancel(true)
                 .setNumber(0)
 
-        buildNeutralDiscreetVaultPendingIntent()?.let { builder.setContentIntent(it) }
+        NotificationLaunchIntentSupport
+            .buildDestinationLaunchPendingIntent(
+                context = context,
+                requestCode = NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID,
+                destination = NotificationActionContract.DESTINATION_VAULT_DISCREET,
+            )?.let { builder.setContentIntent(it) }
         return builder.build()
-    }
-
-    private fun buildNeutralDiscreetVaultPendingIntent(): PendingIntent? {
-        val launchIntent =
-            context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-                ?.apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra(
-                        NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
-                        NotificationActionContract.DESTINATION_VAULT_DISCREET,
-                    )
-                } ?: return null
-        return PendingIntent.getActivity(
-            context,
-            NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
     }
 
     private fun postSafely(

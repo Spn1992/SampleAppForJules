@@ -13,7 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
-import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
+import com.mysmsapp.privatesms.core.notifications.NotificationPrivacyLockSupport
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.R
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver
@@ -104,13 +104,7 @@ class AndroidAwayModeStatusNotifier private constructor(
     )
 
     private val isWholeAppLocked: Boolean
-        get() {
-            val provider = vaultAuthSessionManagerProvider ?: return false
-            return runCatching { provider.invoke() }.fold(
-                onSuccess = { manager -> manager?.isWholeAppLocked() == true },
-                onFailure = { true },
-            )
-        }
+        get() = NotificationPrivacyLockSupport.isWholeAppLocked(vaultAuthSessionManagerProvider)
 
     @SuppressLint("MissingPermission")
     override fun showOrUpdate(
