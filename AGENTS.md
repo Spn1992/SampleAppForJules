@@ -84,7 +84,7 @@ All changes in this repository must follow these rules:
   # Re-record golden baselines after an intentional Compose UI change (pass -ProborazziOnly=true or ROBORAZZI_ONLY=true to scope to screenshot test classes)
   ./gradlew --dependency-verification=strict -ProborazziOnly=true :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
   ```
-- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, GitHub Actions commit-SHA pin verification, shell/hook/YAML syntax verification, and JUnit XML step summary publisher):
+- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, GitHub Actions commit-SHA pin verification, shell/hook/YAML syntax verification, JUnit XML step summary publisher, and CI cache pruning):
   ```bash
   ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
@@ -93,6 +93,7 @@ All changes in this repository must follow these rules:
   ./scripts/ci/verify_ci_syntax.sh
   ./scripts/ci/verify_ci_syntax.sh --self-test
   ./scripts/ci/publish_junit_summary.sh --self-test
+  ./scripts/ci/prune_stale_caches.sh --self-test
   ```
 - Refresh `gradle/verification-metadata.xml` SHA-256 checksums after updating dependencies in `gradle/libs.versions.toml` (or trigger `.github/workflows/refresh-gradle-verification.yml` via `workflow_dispatch` with the Dependabot `pr_number`):
   ```bash
