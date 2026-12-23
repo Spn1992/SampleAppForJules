@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.rules
 
+import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -231,7 +232,7 @@ class JointSmsScorer(
         priorRule: SuffixPriorRule,
         lowerBody: String,
     ): Boolean {
-        if (hasAnyPositiveAnchor(lowerBody)) return false
+        if (hasAnyPositiveAnchor(sms.body, lowerBody)) return false
 
         val contentEval =
             evaluateNonAnchoredContent(
@@ -246,12 +247,13 @@ class JointSmsScorer(
         return baselineCategory == SmsCategory.PROMOTIONS || baselineCategory == SmsCategory.SPAM
     }
 
-    private fun hasAnyPositiveAnchor(lowerBody: String): Boolean {
+    private fun hasAnyPositiveAnchor(
+        rawBody: String,
+        lowerBody: String,
+    ): Boolean {
         val isConditionalOffer = rulePack.conditionalOfferExclusionMatcher.matchesLower(lowerBody)
         for (candidate in rulePack.compiledPositiveAnchors) {
-            val anchorType = candidate.rule.anchorType
-            val isFinancial = anchorType == VerifiedAnchorType.DEBIT || anchorType == VerifiedAnchorType.CREDIT
-            if (!(isConditionalOffer && isFinancial) && candidate.matcher.matchesLower(lowerBody)) {
+            if (matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)) {
                 return true
             }
         }
@@ -284,7 +286,7 @@ class JointSmsScorer(
                 ?.firstOrNull { it.matcher.matchesLower(lowerBody) }
                 ?.let { PhishingBanner(it.rule.id, it.rule.bannerTitle, it.rule.bannerDescription) }
 
-        val anchorEval = evaluatePositiveAnchor(lowerBody, isPromotionalCapped, detectedLabels)
+        val anchorEval = evaluatePositiveAnchor(sms.body, lowerBody, isPromotionalCapped, detectedLabels)
         val contentEval = evaluateNonAnchoredContent(lowerBody, anchorEval.anchorLocked, isPromotionalCapped, detectedLabels)
 
         val clampedTxScore = (priorRule.transactionPrior + anchorEval.txScoreDelta + contentEval.txScoreDelta).coerceIn(0.0, 1.0)
@@ -379,6 +381,7 @@ class JointSmsScorer(
     }
 
     private fun evaluatePositiveAnchor(
+        rawBody: String,
         lowerBody: String,
         isPromotionalCapped: Boolean,
         detectedLabels: MutableSet<MessageLabel>?,
@@ -387,11 +390,11 @@ class JointSmsScorer(
         val isConditionalOffer = rulePack.conditionalOfferExclusionMatcher.matchesLower(lowerBody)
         val matchedAnchor =
             rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
-                val isFinancial =
-                    candidate.rule.anchorType == VerifiedAnchorType.DEBIT ||
-                        candidate.rule.anchorType == VerifiedAnchorType.CREDIT
-                val skipFinancialFalsePositive = isConditionalOffer && isFinancial
-                !skipFinancialFalsePositive && candidate.matcher.matchesLower(lowerBody)
+                candidate.rule.anchorType.isPassbookLedgerAnchor &&
+                    matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)
+            } ?: rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
+                !candidate.rule.anchorType.isPassbookLedgerAnchor &&
+                    matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)
             } ?: return AnchorEvaluation()
 
         val isFailedTxn =
@@ -417,6 +420,19 @@ class JointSmsScorer(
                 winningSummary = "${matchedAnchor.rule.summary} (locked)",
             )
         }
+    }
+
+    private fun matchesPositiveAnchor(
+        candidate: CompiledRulePack.CompiledPositiveAnchor,
+        rawBody: String,
+        lowerBody: String,
+        isConditionalOffer: Boolean,
+    ): Boolean {
+        val anchorType = candidate.rule.anchorType
+        val isFinancial = anchorType == VerifiedAnchorType.DEBIT || anchorType == VerifiedAnchorType.CREDIT
+        if (isConditionalOffer && isFinancial) return false
+        if (!candidate.matcher.matchesLower(lowerBody)) return false
+        return anchorType != VerifiedAnchorType.OTP || OtpCodeExtractor.isOtpMessage(rawBody)
     }
 
     private fun evaluateNonAnchoredContent(

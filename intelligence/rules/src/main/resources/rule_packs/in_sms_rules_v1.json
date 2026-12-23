@@ -43,14 +43,6 @@
   "conditionalOfferExclusionPattern": "^\\s*(?:spend|shop\\s+for|transact\\s+for|pay\\s+using|use\\s+your\\s+card\\s+for)\\b.*?\\b(?:and\\s+get|to\\s+get|to\\s+win|to\\s+earn|cashback|voucher)\\b",
   "positiveAnchors": [
     {
-      "id": "anchor.otp.code",
-      "anchorType": "OTP",
-      "pattern": "(?:\\b(?:otp|one[\\s-]time\\s+password|verification\\s+code|login\\s+code|security\\s+code|auth(?:entication)?\\s+code)\\b[^\\n]{0,45}\\b[a-z0-9]{4,8}\\b|\\b[a-z0-9]{4,8}\\b\\s+(?:is\\s+(?:your|the)\\s+(?:[\\w-]+\\s+){0,3}(?:otp|code|password)))",
-      "transactionWeight": 0.90,
-      "labels": ["OTP"],
-      "summary": "Verified OTP anchor"
-    },
-    {
       "id": "anchor.refund.completed",
       "anchorType": "REFUND",
       "pattern": "(?:\\brefund\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\b|\\b(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+(?:has\\s+been\\s+|is\\s+)?refunded\\b|\\breversal\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\b)",
@@ -73,6 +65,14 @@
       "transactionWeight": 0.90,
       "labels": ["BANKING", "FINANCIAL_TRANSACTION", "CREDIT"],
       "summary": "Verified Credit anchor"
+    },
+    {
+      "id": "anchor.otp.code",
+      "anchorType": "OTP",
+      "pattern": "(?:\\b(?:otp|one[\\s-]time\\s+password|verification\\s+code|login\\s+code|security\\s+code|auth(?:entication)?\\s+code)\\b[^\\n]{0,45}\\b(?=[a-z0-9]*\\d)[a-z0-9]{4,8}\\b|\\b(?=[a-z0-9]*\\d)[a-z0-9]{4,8}\\b\\s+(?:is\\s+(?:your|the)\\s+(?:[\\w-]+\\s+){0,3}(?:otp|code|password)))",
+      "transactionWeight": 0.90,
+      "labels": ["OTP"],
+      "summary": "Verified OTP anchor"
     },
     {
       "id": "anchor.mandate.alert",

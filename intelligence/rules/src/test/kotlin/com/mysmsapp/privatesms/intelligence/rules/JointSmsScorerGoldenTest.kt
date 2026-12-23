@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.core.model.VerifiedAnchorType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -300,6 +301,73 @@ class JointSmsScorerGoldenTest {
                 "Rule pack must not hard-code sender/bank name '$bank'",
                 rawRulePack.contains(bank),
             )
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `bank alerts and delivery updates with OTP disclaimers are not misclassified as OTP while genuine OTPs remain OTP`() {
+        val bankAlertsWithOtpDisclaimer =
+            listOf(
+                Triple(
+                    "credit-otp-disclaimer",
+                    "Rs. 5000.00 credited to A/c XX1234 via UPI. Never share OTP with anyone.",
+                    VerifiedAnchorType.CREDIT,
+                ),
+                Triple(
+                    "debit-otp-disclaimer",
+                    "A/c XX1234 debited by Rs. 1,250.00 on 06-Dec-2026 via UPI Ref 634011223344. Never share OTP with anyone.",
+                    VerifiedAnchorType.DEBIT,
+                ),
+                Triple(
+                    "card-spend-otp-disclaimer",
+                    "INR 3,450.00 spent on Credit Card XX4821 at SWIGGY. Never share OTP with anyone.",
+                    VerifiedAnchorType.DEBIT,
+                ),
+                Triple(
+                    "upi-paid-otp-disclaimer",
+                    "Paid Rs. 780.00 to ZOMATO via UPI Ref 634099881122. Never share OTP with anyone.",
+                    VerifiedAnchorType.DEBIT,
+                ),
+                Triple(
+                    "refund-otp-disclaimer",
+                    "Refund of INR 1,499.00 from MYNTRA credited to Card XX4821. Never share OTP with anyone.",
+                    VerifiedAnchorType.REFUND,
+                ),
+            )
+
+        for ((id, body, expectedAnchor) in bankAlertsWithOtpDisclaimer) {
+            val decision = scorer.classify(IncomingSms(messageId = id, sender = "AX-HDFCBK-S", body = body))
+            assertEquals("Expected TRANSACTIONS for $id", SmsCategory.TRANSACTIONS, decision.category)
+            assertEquals("Wrong anchor for $id", expectedAnchor, decision.verifiedAnchor)
+            assertTrue("Expected passbookEligible=true for $id", decision.passbookEligible)
+            assertFalse("Unexpected OTP label on $id: ${decision.labels}", MessageLabel.OTP in decision.labels)
+        }
+
+        val deliveryNotice =
+            scorer.classify(
+                IncomingSms(
+                    messageId = "delivery-doorstep-otp",
+                    sender = "VM-AMZINB-S",
+                    body = "Your package is out for delivery. OTP required at doorstep.",
+                ),
+            )
+        assertEquals(SmsCategory.TRANSACTIONS, deliveryNotice.category)
+        assertEquals(VerifiedAnchorType.DELIVERY, deliveryNotice.verifiedAnchor)
+        assertFalse(deliveryNotice.passbookEligible)
+        assertFalse(MessageLabel.OTP in deliveryNotice.labels)
+
+        val genuineOtps =
+            listOf(
+                "otp-numeric" to "Your OTP is 849201 for NetBanking login. Valid for 5 mins. Do not share.",
+                "otp-alphanumeric" to "G7K9P2 is your verification code for account sign-in. Do not share with anyone.",
+            )
+        for ((id, body) in genuineOtps) {
+            val decision = scorer.classify(IncomingSms(messageId = id, sender = "AX-HDFCBK-T", body = body))
+            assertEquals(SmsCategory.TRANSACTIONS, decision.category)
+            assertEquals("Expected OTP anchor for $id", VerifiedAnchorType.OTP, decision.verifiedAnchor)
+            assertTrue("Expected OTP label for $id", MessageLabel.OTP in decision.labels)
+            assertFalse("OTP $id must not be passbookEligible", decision.passbookEligible)
         }
     }
 }

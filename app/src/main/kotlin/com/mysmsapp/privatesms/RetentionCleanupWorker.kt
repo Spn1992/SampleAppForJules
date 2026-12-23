@@ -113,6 +113,7 @@ class RetentionCleanupCoordinator(
     private data class CategoryResolution(
         val effectiveCategory: SmsCategory?,
         val hasOtpLabel: Boolean,
+        val isOtpRetentionExempt: Boolean,
         val hasNonSpamOverride: Boolean,
         val resolvedByHigherPrecedenceRule: Boolean,
     )
@@ -214,6 +215,7 @@ class RetentionCleanupCoordinator(
                     resolveEffectiveRetentionWindowMillis(
                         entity = entity,
                         hasOtpLabel = resolution.hasOtpLabel,
+                        isOtpRetentionExempt = resolution.isOtpRetentionExempt,
                         effectiveCategory = resolution.effectiveCategory,
                         isBlocked = isBlocked,
                         isTrustedSender = isTrustedSender,
@@ -334,15 +336,18 @@ class RetentionCleanupCoordinator(
                 ?.toSet()
                 .orEmpty()
         val hasOtpLabel = MessageLabel.OTP in auditLabels
+        val hasFinancialLedgerGuard = audit?.passbookEligible == true || auditLabels.any { it in FINANCIAL_LEDGER_LABELS }
 
         val overrideCategory =
             singleOverride?.targetCategory?.let {
                 runCatching { SmsCategory.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull()
             }
         if (overrideCategory != null) {
+            val isSingleOverrideRescue = overrideCategory != SmsCategory.PROMOTIONS && overrideCategory != SmsCategory.SPAM
             return CategoryResolution(
                 effectiveCategory = overrideCategory,
                 hasOtpLabel = hasOtpLabel,
+                isOtpRetentionExempt = hasFinancialLedgerGuard || isSingleOverrideRescue,
                 hasNonSpamOverride = overrideCategory != SmsCategory.SPAM,
                 resolvedByHigherPrecedenceRule = true,
             )
@@ -363,6 +368,7 @@ class RetentionCleanupCoordinator(
                 return CategoryResolution(
                     effectiveCategory = matchingScopedRule.targetCategory,
                     hasOtpLabel = hasOtpLabel,
+                    isOtpRetentionExempt = hasFinancialLedgerGuard,
                     hasNonSpamOverride = false,
                     resolvedByHigherPrecedenceRule = true,
                 )
@@ -375,6 +381,7 @@ class RetentionCleanupCoordinator(
         return CategoryResolution(
             effectiveCategory = effectiveCategory,
             hasOtpLabel = hasOtpLabel,
+            isOtpRetentionExempt = hasFinancialLedgerGuard,
             hasNonSpamOverride = false,
             resolvedByHigherPrecedenceRule = false,
         )
@@ -384,6 +391,7 @@ class RetentionCleanupCoordinator(
     private fun resolveEffectiveRetentionWindowMillis(
         entity: MessageMetaEntity,
         hasOtpLabel: Boolean,
+        isOtpRetentionExempt: Boolean,
         effectiveCategory: SmsCategory?,
         isBlocked: Boolean,
         isTrustedSender: Boolean,
@@ -397,7 +405,7 @@ class RetentionCleanupCoordinator(
         fun addWindow(millis: Long) {
             if (millis > 0L) candidateWindows += millis
         }
-        if (hasOtpLabel) {
+        if (hasOtpLabel && !isOtpRetentionExempt) {
             addWindow(preferences.otp.retentionMillis)
         }
         if (isBlocked && !isTrustedSender && !hasNonSpamOverride) {
@@ -447,6 +455,7 @@ class RetentionCleanupCoordinator(
             resolveEffectiveRetentionWindowMillis(
                 entity = entity,
                 hasOtpLabel = resolution.hasOtpLabel,
+                isOtpRetentionExempt = resolution.isOtpRetentionExempt,
                 effectiveCategory = matchedRule.targetCategory,
                 isBlocked = isBlocked,
                 isTrustedSender = isTrustedSender,
@@ -505,6 +514,13 @@ class RetentionCleanupCoordinator(
     private companion object {
         const val PAGE_SIZE = 250
         const val TRASH_BATCH_SIZE = 50
+        val FINANCIAL_LEDGER_LABELS =
+            setOf(
+                MessageLabel.FINANCIAL_TRANSACTION,
+                MessageLabel.DEBIT,
+                MessageLabel.CREDIT,
+                MessageLabel.REFUND,
+            )
     }
 }
 

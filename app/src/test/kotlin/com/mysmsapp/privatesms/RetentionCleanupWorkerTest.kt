@@ -316,6 +316,7 @@ class RetentionCleanupWorkerTest {
         isRead: Boolean = true,
         previewSummary: String = body,
         normalizedTemplateHash: String = "h-$providerId",
+        passbookEligible: Boolean = false,
     ): Long {
         val ts = if (ageDays == null) 0L else nowMillis - ageDays * RetentionPolicy.MILLIS_PER_DAY
         provider.smsRows[providerId] =
@@ -366,7 +367,7 @@ class RetentionCleanupWorkerTest {
                     rulePackVersion = "v1",
                     normalizedTemplateHash = normalizedTemplateHash,
                     phishingFlagged = false,
-                    passbookEligible = false,
+                    passbookEligible = passbookEligible,
                     visibleInAllMessages = true,
                     evaluatedAtEpochMs = nowMillis,
                 ),
@@ -840,7 +841,7 @@ class RetentionCleanupWorkerTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `enforces JointSmsScorer override precedence and keeps OTP retention independent of category moves`() =
+    fun `enforces JointSmsScorer override precedence and spares SingleMessageOverride rescues from OTP retention`() =
         runTest {
             retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
             retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
@@ -897,19 +898,109 @@ class RetentionCleanupWorkerTest {
             // 2. SIMILAR_MESSAGES(PERSONAL) beats ALL_NON_OTP(PROMOTIONS) and KeywordSortingRule(PROMOTIONS) -> spared
             val similarBeatsAllId =
                 seedSms(502L, "AX-BANK-S", "Branch alert", 14, SmsCategory.PROMOTIONS, normalizedTemplateHash = "tpl-keep")
-            // 3. Expired OTP moved to PERSONAL via SingleMessageOverride -> still trashed under OTP retention
-            val movedOtpId =
-                seedSms(503L, "AD-HDFCBK-S", "OTP 456789", 3, SmsCategory.TRANSACTIONS, labelsCsv = MessageLabel.OTP.name)
+            // 3. Expired OTP-labeled message rescued to PERSONAL via SingleMessageOverride -> spared
+            val rescuedOtpId =
+                seedSms(
+                    503L,
+                    "AD-HDFCBK-S",
+                    "Rs 5000 credited. Never share OTP.",
+                    3,
+                    SmsCategory.TRANSACTIONS,
+                    labelsCsv = MessageLabel.OTP.name,
+                )
             db.singleMessageOverrideDao().upsertOverride(
                 SingleMessageOverrideEntity("sms:503", SmsCategory.PERSONAL.name, null, nowMillis),
             )
+            // 4. Genuine non-overridden expired OTP -> still trashed under OTP retention
+            val genuineExpiredOtpId =
+                seedSms(504L, "AD-HDFCBK-S", "OTP 456789", 3, SmsCategory.TRANSACTIONS, labelsCsv = MessageLabel.OTP.name)
 
             val report = buildCoordinator(roleHeld = { true }).runCleanup()
 
             assertEquals(1, report.movedToTrashCount)
             assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(singleBeatsScopedId)!!.storageState)
             assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(similarBeatsAllId)!!.storageState)
-            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(movedOtpId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedOtpId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(genuineExpiredOtpId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `skips OTP retention for passbookEligible, financial ledger labels, and rescued single overrides while trashing genuine OTPs`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+
+            val passbookEligibleId =
+                seedSms(
+                    providerId = 601L,
+                    address = "AX-HDFCBK-S",
+                    body = "Rs 5000 credited. Never share OTP.",
+                    ageDays = 5,
+                    labelsCsv = MessageLabel.OTP.name,
+                    passbookEligible = true,
+                )
+            val debitLabeledId =
+                seedSms(
+                    providerId = 602L,
+                    address = "AX-HDFCBK-S",
+                    body = "Rs 1200 debited. Never share OTP.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.DEBIT.name}",
+                )
+            val creditLabeledId =
+                seedSms(
+                    providerId = 603L,
+                    address = "AX-HDFCBK-S",
+                    body = "Rs 2500 credited. Never share OTP.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.CREDIT.name}",
+                )
+            val refundLabeledId =
+                seedSms(
+                    providerId = 604L,
+                    address = "AX-HDFCBK-S",
+                    body = "Refund of Rs 999. Never share OTP.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.REFUND.name}",
+                )
+            val financialTxnLabeledId =
+                seedSms(
+                    providerId = 605L,
+                    address = "AX-HDFCBK-S",
+                    body = "Card spend Rs 700. Never share OTP.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.FINANCIAL_TRANSACTION.name}",
+                )
+            val rescuedToTxId =
+                seedSms(
+                    providerId = 606L,
+                    address = "AX-HDFCBK-S",
+                    body = "Legacy misclassified bank alert. Never share OTP.",
+                    ageDays = 5,
+                    labelsCsv = MessageLabel.OTP.name,
+                )
+            db.singleMessageOverrideDao().upsertOverride(
+                SingleMessageOverrideEntity("sms:606", SmsCategory.TRANSACTIONS.name, null, nowMillis),
+            )
+            val genuineOtpId =
+                seedSms(
+                    providerId = 607L,
+                    address = "AD-HDFCBK-T",
+                    body = "849201 is your OTP for NetBanking login.",
+                    ageDays = 5,
+                    labelsCsv = MessageLabel.OTP.name,
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(1, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(passbookEligibleId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(debitLabeledId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(creditLabeledId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(refundLabeledId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(financialTxnLabeledId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedToTxId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(genuineOtpId)!!.storageState)
         }
 
     @Test

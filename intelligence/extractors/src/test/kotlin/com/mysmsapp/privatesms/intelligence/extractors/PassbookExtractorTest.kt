@@ -274,4 +274,70 @@ class PassbookExtractorTest {
         assertEquals(10_000L, extracted!!.amountPaise)
         assertEquals(1, engine.processCorpus(listOf(nonQuoteGreaterThanRecord)).allTransactions.size)
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `extracts financial transactions with OTP disclaimers while rejecting pure OTP messages`() {
+        val directExtractor = IndianFinancialSmsExtractor()
+        val financialWithOtpDisclaimer =
+            listOf(
+                Triple(
+                    "otp-disc-credited",
+                    "Rs. 5,000.00 credited to A/c XX1234 via UPI Ref 634011223344. Never share OTP with anyone.",
+                    TransactionDirection.CREDIT,
+                ),
+                Triple(
+                    "otp-disc-spent",
+                    "INR 2,499.00 spent on Credit Card XX4821 at SWIGGY. Never share OTP with anyone.",
+                    TransactionDirection.DEBIT,
+                ),
+                Triple(
+                    "otp-disc-paid",
+                    "Paid Rs. 750.00 to ZOMATO from A/c XX1234 via UPI Ref 634011223345. Do not share OTP.",
+                    TransactionDirection.DEBIT,
+                ),
+                Triple(
+                    "otp-disc-sent",
+                    "Sent Rs. 1,200.00 from Bank A/c XX4421 to merchant@okaxis. UPI Ref 634011223346. Never share OTP.",
+                    TransactionDirection.DEBIT,
+                ),
+                Triple(
+                    "otp-disc-withdrawn",
+                    "INR 4,000.00 withdrawn from A/c XX7712 at ATM BLR09. Never share OTP with anyone.",
+                    TransactionDirection.DEBIT,
+                ),
+                Triple(
+                    "otp-disc-deducted",
+                    "Rs. 999.00 deducted from A/c XX1234 for broadband bill. Never share OTP with anyone.",
+                    TransactionDirection.DEBIT,
+                ),
+                Triple(
+                    "otp-disc-refund",
+                    "Refund of INR 1,499.00 from MYNTRA credited to A/c XX4821. Never share OTP with anyone.",
+                    TransactionDirection.CREDIT,
+                ),
+            )
+
+        for ((id, body, expectedDirection) in financialWithOtpDisclaimer) {
+            val record =
+                PassbookSmsRecord(
+                    smsId = id,
+                    senderAddress = "AX-HDFCBK-T",
+                    body = body,
+                    timestampEpochMillis = 1_764_960_000_000L,
+                )
+            val txn = directExtractor.extract(record)
+            assertNotNull("Expected extracted transaction for $id", txn)
+            assertEquals("Wrong direction for $id", expectedDirection, txn!!.direction)
+        }
+
+        val pureOtpWithAmount =
+            PassbookSmsRecord(
+                smsId = "pure-otp-amount",
+                senderAddress = "AD-HDFCBK-T",
+                body = "849201 is your OTP for HDFC Bank txn of INR 3,400.00 on Card XX1234. Do not share OTP with anyone.",
+                timestampEpochMillis = 1_764_960_060_000L,
+            )
+        assertNull("Pure OTP must not be extracted as a transaction", directExtractor.extract(pureOtpWithAmount))
+    }
 }
