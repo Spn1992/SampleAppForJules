@@ -3,11 +3,14 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +42,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
@@ -50,6 +54,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -67,6 +72,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -125,6 +134,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandl
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipGroupScope
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
@@ -231,11 +241,28 @@ fun PassbookScreen(
     onDismissIntrusionAlert: () -> Unit = {},
     onClearIntrusionHistory: () -> Unit = {},
     formatIntrusionTimestamp: ((Long) -> String)? = null,
+    onToggleActivitySelectionMode: (() -> Unit)? = null,
+    onToggleTransactionSelection: ((String) -> Unit)? = null,
+    onSelectAllVisibleActivity: (() -> Unit)? = null,
+    onClearTransactionSelection: (() -> Unit)? = null,
+    onBulkSetCategoryKeyOverride: ((Set<String>, PassbookCategoryKey?, String?) -> Unit)? = null,
+    onBulkAddTags: ((Set<String>, List<String>) -> Unit)? = null,
+    onBulkSetExcludedFromSpend: ((Set<String>, Boolean) -> Unit)? = null,
+    onUndoBulkAction: ((PassbookBulkUndoAction) -> Unit)? = null,
+    onDismissBulkActionFeedback: ((Long) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
     val resources = LocalResources.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showBulkCategorySheet by rememberSaveable { mutableStateOf(false) }
+    var showBulkTagSheet by rememberSaveable { mutableStateOf(false) }
+    var localSelectedTransactionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var localSelectionModeActive by rememberSaveable { mutableStateOf(false) }
+    var localBulkFeedback by remember { mutableStateOf<PassbookBulkActionFeedback?>(null) }
+    var localBulkFeedbackSeq by remember { mutableStateOf(0L) }
     val effectiveOnSetCategoryOverride: (String, PassbookExpenseCategory?) -> Unit =
         onSetCategoryOverride ?: { txnId, category ->
             PassbookCategoryOverrideStoreRegistry.getOrCreate(context).setCategoryOverride(txnId, category)
@@ -590,12 +617,114 @@ fun PassbookScreen(
         onToggleRecurringBillFilter?.invoke(merchantKey, merchantLabel)
     }
 
+    val useExternalSelectionState =
+        onToggleTransactionSelection != null ||
+            onToggleActivitySelectionMode != null ||
+            onClearTransactionSelection != null ||
+            effectiveState.isActivitySelectionMode
+    val effectiveSelectedTransactionIds =
+        if (useExternalSelectionState) effectiveState.selectedTransactionIds else localSelectedTransactionIds
+    val effectiveIsSelectionMode =
+        if (useExternalSelectionState) {
+            effectiveState.isActivitySelectionMode
+        } else {
+            localSelectionModeActive || localSelectedTransactionIds.isNotEmpty()
+        }
+    val effectiveOnToggleSelectionMode: () -> Unit = {
+        if (onToggleActivitySelectionMode != null) {
+            onToggleActivitySelectionMode()
+        } else if (effectiveIsSelectionMode) {
+            localSelectedTransactionIds = emptySet()
+            localSelectionModeActive = false
+        } else {
+            onSelectTransaction(null)
+            localSelectionModeActive = true
+        }
+    }
+    val effectiveOnToggleTransactionSelection: (String) -> Unit = { txnId ->
+        if (onToggleTransactionSelection != null) {
+            onToggleTransactionSelection(txnId)
+        } else {
+            localSelectedTransactionIds =
+                if (txnId in localSelectedTransactionIds) {
+                    localSelectedTransactionIds - txnId
+                } else {
+                    localSelectedTransactionIds + txnId
+                }
+            localSelectionModeActive = true
+        }
+    }
+    val effectiveOnSelectAllVisible: () -> Unit = {
+        if (onSelectAllVisibleActivity != null) {
+            onSelectAllVisibleActivity()
+        } else {
+            val visibleIds = effectiveState.visibleActivityTransactions.mapTo(LinkedHashSet()) { it.id }
+            localSelectedTransactionIds = visibleIds
+            localSelectionModeActive = visibleIds.isNotEmpty() || localSelectionModeActive
+        }
+    }
+    val effectiveOnClearTransactionSelection: () -> Unit = {
+        showBulkCategorySheet = false
+        showBulkTagSheet = false
+        if (onClearTransactionSelection != null) {
+            onClearTransactionSelection()
+        } else {
+            localSelectedTransactionIds = emptySet()
+            localSelectionModeActive = false
+        }
+    }
+    val effectiveBulkFeedback = effectiveState.pendingBulkActionFeedback ?: localBulkFeedback
+    LaunchedEffect(effectiveBulkFeedback?.id) {
+        val feedback = effectiveBulkFeedback ?: return@LaunchedEffect
+        val message = formatBulkActionSnackbarMessage(resources, feedback.kind)
+        val undoLabel = resources.getString(R.string.passbook_bulk_undo_action)
+        val result =
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
+                message = message,
+                actionLabel = undoLabel,
+            )
+        if (result == SnackbarResult.ActionPerformed) {
+            if (onUndoBulkAction != null) {
+                onUndoBulkAction(feedback.undoAction)
+            } else {
+                when (val undo = feedback.undoAction) {
+                    is PassbookBulkUndoAction.CategoryOverrides ->
+                        PassbookCategoryOverrideStoreRegistry
+                            .getOrCreate(context)
+                            .applyCategoryKeyOverrides(undo.priorCategoryKeyOverrides)
+                    is PassbookBulkUndoAction.Annotations ->
+                        PassbookLocalMetadataStoreRegistry
+                            .getOrCreate(context)
+                            .restoreAnnotations(undo.priorAnnotations)
+                }
+            }
+        }
+        if (effectiveState.pendingBulkActionFeedback?.id == feedback.id) {
+            onDismissBulkActionFeedback?.invoke(feedback.id)
+        } else if (localBulkFeedback?.id == feedback.id) {
+            localBulkFeedback = null
+        }
+    }
+    LaunchedEffect(state.isFinanceLocked) {
+        if (state.isFinanceLocked) {
+            showBulkCategorySheet = false
+            showBulkTagSheet = false
+            localSelectedTransactionIds = emptySet()
+            localSelectionModeActive = false
+        }
+    }
+
     SearchFilterBackHandler(
         hasActiveQuery = effectiveState.searchQuery.isNotBlank(),
         hasActiveFilters = effectiveState.hasActiveActivityFilters,
         onClearQuery = { onSearchQueryChange("") },
         onClearFilters = onClearAllFilters,
     )
+    BackHandler(enabled = effectiveIsSelectionMode && !state.isFinanceLocked) {
+        effectiveOnClearTransactionSelection()
+    }
 
     val summary = effectiveState.summary
     val hideBalances = effectiveState.hideBalances
@@ -1226,6 +1355,48 @@ fun PassbookScreen(
                                     showLocalExportDialog = true
                                 }
                             },
+                            isSelectionMode = effectiveIsSelectionMode,
+                            selectedTransactionIds = effectiveSelectedTransactionIds,
+                            onToggleSelectionMode = effectiveOnToggleSelectionMode,
+                            onToggleTransactionSelection = effectiveOnToggleTransactionSelection,
+                            onSelectAllVisible = effectiveOnSelectAllVisible,
+                            onClearSelection = effectiveOnClearTransactionSelection,
+                            onBulkRecategorizeClick = { showBulkCategorySheet = true },
+                            onBulkAddTagClick = { showBulkTagSheet = true },
+                            onBulkToggleExcludeSpendClick = {
+                                val targetIds = effectiveSelectedTransactionIds
+                                if (targetIds.isNotEmpty()) {
+                                    val allExcluded =
+                                        targetIds.all { txnId ->
+                                            effectiveState.transactionAnnotations[txnId]?.excludedFromSpend == true
+                                        }
+                                    val nextExcluded = !allExcluded
+                                    if (onBulkSetExcludedFromSpend != null) {
+                                        onBulkSetExcludedFromSpend(targetIds, nextExcluded)
+                                    } else {
+                                        val store = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
+                                        val prior = targetIds.associateWith { store.annotations.value[it] }
+                                        store.batchUpdateAnnotations(
+                                            transactionIds = targetIds,
+                                            excludedFromSpend = nextExcluded,
+                                        )
+                                        localSelectedTransactionIds = emptySet()
+                                        localSelectionModeActive = false
+                                        localBulkFeedbackSeq += 1L
+                                        localBulkFeedback =
+                                            PassbookBulkActionFeedback(
+                                                id = localBulkFeedbackSeq,
+                                                kind =
+                                                    if (nextExcluded) {
+                                                        PassbookBulkActionKind.ExcludedFromSpend(targetIds.size)
+                                                    } else {
+                                                        PassbookBulkActionKind.IncludedInSpend(targetIds.size)
+                                                    },
+                                                undoAction = PassbookBulkUndoAction.Annotations(prior),
+                                            )
+                                    }
+                                }
+                            },
                             onRowClick = { onSelectTransaction(it.id) },
                         )
                     }
@@ -1601,6 +1772,69 @@ fun PassbookScreen(
             )
         }
 
+        if (showBulkCategorySheet && !state.isFinanceLocked && effectiveSelectedTransactionIds.isNotEmpty()) {
+            PassbookBulkCategorySheet(
+                selectedCount = effectiveSelectedTransactionIds.size,
+                customCategories = state.customCategories,
+                onSelectCategory = { categoryKey, categoryLabel ->
+                    val targetIds = effectiveSelectedTransactionIds
+                    showBulkCategorySheet = false
+                    if (onBulkSetCategoryKeyOverride != null) {
+                        onBulkSetCategoryKeyOverride(targetIds, categoryKey, categoryLabel)
+                    } else {
+                        val store = PassbookCategoryOverrideStoreRegistry.getOrCreate(context)
+                        val prior = targetIds.associateWith { store.keyOverrides.value[it] }
+                        store.setCategoryKeyOverrides(targetIds, categoryKey)
+                        localSelectedTransactionIds = emptySet()
+                        localSelectionModeActive = false
+                        localBulkFeedbackSeq += 1L
+                        localBulkFeedback =
+                            PassbookBulkActionFeedback(
+                                id = localBulkFeedbackSeq,
+                                kind = PassbookBulkActionKind.Recategorized(targetIds.size, categoryLabel),
+                                undoAction = PassbookBulkUndoAction.CategoryOverrides(prior),
+                            )
+                    }
+                },
+                onDismiss = { showBulkCategorySheet = false },
+            )
+        }
+
+        if (showBulkTagSheet && !state.isFinanceLocked && effectiveSelectedTransactionIds.isNotEmpty()) {
+            PassbookBulkTagSheet(
+                selectedCount = effectiveSelectedTransactionIds.size,
+                availableTags = effectiveState.availableTags,
+                onApplyTags = { parsedTags ->
+                    val targetIds = effectiveSelectedTransactionIds
+                    showBulkTagSheet = false
+                    if (onBulkAddTags != null) {
+                        onBulkAddTags(targetIds, parsedTags)
+                    } else {
+                        val store = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
+                        val prior = targetIds.associateWith { store.annotations.value[it] }
+                        store.batchUpdateAnnotations(
+                            transactionIds = targetIds,
+                            tagsToAppend = parsedTags,
+                        )
+                        localSelectedTransactionIds = emptySet()
+                        localSelectionModeActive = false
+                        localBulkFeedbackSeq += 1L
+                        localBulkFeedback =
+                            PassbookBulkActionFeedback(
+                                id = localBulkFeedbackSeq,
+                                kind =
+                                    PassbookBulkActionKind.Tagged(
+                                        affectedCount = targetIds.size,
+                                        tagSummary = formatTransactionTags(parsedTags),
+                                    ),
+                                undoAction = PassbookBulkUndoAction.Annotations(prior),
+                            )
+                    }
+                },
+                onDismiss = { showBulkTagSheet = false },
+            )
+        }
+
         val expensePendingDelete = pendingDeleteManualCashExpense
         if (expensePendingDelete != null && !state.isFinanceLocked) {
             ManualCashDeleteConfirmDialog(
@@ -1616,6 +1850,15 @@ fun PassbookScreen(
                 },
             )
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .testTag(PassbookBulkSelectionTestTags.SNACKBAR_HOST),
+        )
     }
 }
 
@@ -2723,6 +2966,7 @@ private fun UpcomingAutoPayBanner(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun ActivityTransactionRow(
@@ -2733,6 +2977,9 @@ internal fun ActivityTransactionRow(
     customCategoryLabel: String? = null,
     annotation: TransactionAnnotation? = null,
     refundDisplayInfo: TransactionRefundDisplayInfo? = null,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val subtitleDisplay = formatActivityTransactionSubtitleDisplay(txn = txn, hideBalances = hideBalances)
 
@@ -2769,26 +3016,71 @@ internal fun ActivityTransactionRow(
         }
 
     val inspectTxnLabel = stringResource(R.string.passbook_txn_inspect_action)
+    val longPressSelectLabel = stringResource(R.string.passbook_txn_long_press_select_action)
+    val selectionClickLabel =
+        if (isSelected) {
+            stringResource(R.string.passbook_txn_deselect_action)
+        } else {
+            stringResource(R.string.passbook_txn_select_action)
+        }
+    val selectionStateLabel =
+        if (isSelected) {
+            stringResource(R.string.passbook_txn_state_selected)
+        } else {
+            stringResource(R.string.passbook_txn_state_not_selected)
+        }
+    val clickModifier =
+        if (onLongClick != null) {
+            Modifier.combinedClickable(
+                role = if (isSelectionMode) Role.Checkbox else Role.Button,
+                onClickLabel = if (isSelectionMode) selectionClickLabel else inspectTxnLabel,
+                onLongClickLabel = longPressSelectLabel,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+        } else {
+            Modifier.clickable(
+                role = if (isSelectionMode) Role.Checkbox else Role.Button,
+                onClickLabel = if (isSelectionMode) selectionClickLabel else inspectTxnLabel,
+                onClick = onClick,
+            )
+        }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = inspectTxnLabel,
-                    onClick = onClick,
-                ).then(
+                .then(clickModifier)
+                .semantics {
                     if (maskedRowCd != null) {
-                        Modifier.semantics { contentDescription = maskedRowCd }
-                    } else {
-                        Modifier
-                    },
-                ).padding(horizontal = 16.dp, vertical = 12.dp)
+                        contentDescription = maskedRowCd
+                    }
+                    if (isSelectionMode) {
+                        selected = isSelected
+                        stateDescription = selectionStateLabel
+                    }
+                }.padding(horizontal = 16.dp, vertical = 12.dp)
                 .testTag("txn_row_${txn.sourceSmsId}"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (isSelectionMode) {
+            Icon(
+                imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                contentDescription = null,
+                tint =
+                    if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier =
+                    Modifier
+                        .padding(end = 12.dp)
+                        .size(22.dp)
+                        .testTag(PassbookBulkSelectionTestTags.rowSelectionIndicatorTag(txn.sourceSmsId)),
+            )
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(3.dp),

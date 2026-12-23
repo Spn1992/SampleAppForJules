@@ -46,6 +46,19 @@ interface PassbookCategoryOverrideStore {
         categoryKey: PassbookCategoryKey?,
     )
 
+    fun setCategoryKeyOverrides(
+        transactionIds: Set<String>,
+        categoryKey: PassbookCategoryKey?,
+    ) {
+        applyCategoryKeyOverrides(transactionIds.associateWith { categoryKey })
+    }
+
+    fun applyCategoryKeyOverrides(updates: Map<String, PassbookCategoryKey?>) {
+        updates.forEach { (transactionId, categoryKey) ->
+            setCategoryKeyOverride(transactionId, categoryKey)
+        }
+    }
+
     fun clearCategoryOverride(transactionId: String) {
         setCategoryKeyOverride(transactionId, null)
     }
@@ -69,12 +82,20 @@ class InMemoryPassbookCategoryOverrideStore(
         categoryKey: PassbookCategoryKey?,
     ) {
         if (transactionId.isBlank()) return
-        val nextKeys =
+        applyCategoryKeyOverrides(mapOf(transactionId to categoryKey))
+    }
+
+    override fun applyCategoryKeyOverrides(updates: Map<String, PassbookCategoryKey?>) {
+        val sanitized = updates.filterKeys { it.isNotBlank() }
+        if (sanitized.isEmpty()) return
+        val nextKeys = LinkedHashMap(_keyOverrides.value)
+        sanitized.forEach { (transactionId, categoryKey) ->
             if (categoryKey == null) {
-                _keyOverrides.value - transactionId
+                nextKeys.remove(transactionId)
             } else {
-                _keyOverrides.value + (transactionId to categoryKey)
+                nextKeys[transactionId] = categoryKey
             }
+        }
         _keyOverrides.value = nextKeys
         _overrides.value = extractBuiltInOverrides(nextKeys)
     }
@@ -200,28 +221,41 @@ class RoomPassbookCategoryOverrideStore(
         categoryKey: PassbookCategoryKey?,
     ) {
         if (transactionId.isBlank()) return
+        applyCategoryKeyOverrides(mapOf(transactionId to categoryKey))
+    }
+
+    override fun applyCategoryKeyOverrides(updates: Map<String, PassbookCategoryKey?>) {
+        val sanitized = updates.filterKeys { it.isNotBlank() }
+        if (sanitized.isEmpty()) return
         synchronized(lock) {
-            val nextKeys =
-                if (categoryKey == null) {
-                    _keyOverrides.value - transactionId
-                } else {
-                    _keyOverrides.value + (transactionId to categoryKey)
-                }
-            _keyOverrides.value = nextKeys
-            _overrides.value = extractBuiltInOverrides(nextKeys)
-            writeGeneration++
+            val nextKeys = LinkedHashMap(_keyOverrides.value)
             val now = clockMillis()
-            enqueuePersistLocked {
+            val toUpsert = ArrayList<PassbookCategoryOverrideEntity>()
+            val toDelete = ArrayList<String>()
+            sanitized.forEach { (transactionId, categoryKey) ->
                 if (categoryKey == null) {
-                    dao.deleteByTransactionId(transactionId)
+                    nextKeys.remove(transactionId)
+                    toDelete.add(transactionId)
                 } else {
-                    dao.upsert(
+                    nextKeys[transactionId] = categoryKey
+                    toUpsert.add(
                         PassbookCategoryOverrideEntity(
                             transactionId = transactionId,
                             categoryName = categoryKey.rawKey,
                             updatedAtEpochMillis = now,
                         ),
                     )
+                }
+            }
+            _keyOverrides.value = nextKeys
+            _overrides.value = extractBuiltInOverrides(nextKeys)
+            writeGeneration++
+            enqueuePersistLocked {
+                if (toUpsert.isNotEmpty()) {
+                    dao.upsertAll(toUpsert)
+                }
+                toDelete.forEach { txnId ->
+                    dao.deleteByTransactionId(txnId)
                 }
             }
         }

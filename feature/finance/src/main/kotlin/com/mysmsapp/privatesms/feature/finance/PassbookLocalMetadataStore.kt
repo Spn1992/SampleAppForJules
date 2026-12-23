@@ -155,6 +155,14 @@ interface PassbookLocalMetadataStore {
         personalSharePaise: Long? = null,
     )
 
+    fun batchUpdateAnnotations(
+        transactionIds: Set<String>,
+        tagsToAppend: List<String> = emptyList(),
+        excludedFromSpend: Boolean? = null,
+    )
+
+    fun restoreAnnotations(priorAnnotations: Map<String, TransactionAnnotation?>)
+
     fun setAccountHidden(
         accountId: String,
         hidden: Boolean,
@@ -273,6 +281,88 @@ class InMemoryPassbookLocalMetadataStore(
                     } else {
                         item
                     }
+                }
+            }
+        }
+    }
+
+    override fun batchUpdateAnnotations(
+        transactionIds: Set<String>,
+        tagsToAppend: List<String>,
+        excludedFromSpend: Boolean?,
+    ) {
+        val sanitizedIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        val normalizedAppendTags = normalizeTagList(tagsToAppend)
+        if (sanitizedIds.isEmpty() || (normalizedAppendTags.isEmpty() && excludedFromSpend == null)) return
+        val now = clockMillis()
+        val updatedAnnotationsById = LinkedHashMap<String, TransactionAnnotation?>(sanitizedIds.size)
+        _annotations.update { current ->
+            val next = LinkedHashMap(current)
+            sanitizedIds.forEach { txnId ->
+                val existing = current[txnId]
+                val mergedTags =
+                    if (normalizedAppendTags.isEmpty()) {
+                        existing?.tags.orEmpty()
+                    } else {
+                        normalizeTagList(existing?.tags.orEmpty() + normalizedAppendTags)
+                    }
+                val nextExcluded = excludedFromSpend ?: (existing?.excludedFromSpend ?: false)
+                val candidate =
+                    TransactionAnnotation(
+                        transactionId = txnId,
+                        note = existing?.note.orEmpty(),
+                        tags = mergedTags,
+                        updatedAtEpochMillis = now,
+                        excludedFromSpend = nextExcluded,
+                        personalSharePaise = if (nextExcluded) null else existing?.personalSharePaise?.takeIf { it > 0L },
+                    )
+                if (candidate.isEmpty) {
+                    next.remove(txnId)
+                    updatedAnnotationsById[txnId] = null
+                } else {
+                    next[txnId] = candidate
+                    updatedAnnotationsById[txnId] = candidate
+                }
+            }
+            next
+        }
+        syncManualCashExpensesFromAnnotations(updatedAnnotationsById, now)
+    }
+
+    override fun restoreAnnotations(priorAnnotations: Map<String, TransactionAnnotation?>) {
+        val sanitized = priorAnnotations.filterKeys { it.isNotBlank() }
+        if (sanitized.isEmpty()) return
+        val now = clockMillis()
+        _annotations.update { current ->
+            val next = LinkedHashMap(current)
+            sanitized.forEach { (txnId, prior) ->
+                if (prior == null || prior.isEmpty) {
+                    next.remove(txnId)
+                } else {
+                    next[txnId] = prior
+                }
+            }
+            next
+        }
+        syncManualCashExpensesFromAnnotations(sanitized, now)
+    }
+
+    private fun syncManualCashExpensesFromAnnotations(
+        updates: Map<String, TransactionAnnotation?>,
+        now: Long,
+    ) {
+        if (updates.keys.none(::isManualCashTransactionId)) return
+        _manualCashExpenses.update { current ->
+            current.map { item ->
+                if (updates.containsKey(item.id)) {
+                    val annotation = updates[item.id]
+                    item.copy(
+                        note = annotation?.note.orEmpty(),
+                        tags = annotation?.tags.orEmpty(),
+                        updatedAtEpochMillis = annotation?.updatedAtEpochMillis?.takeIf { it > 0L } ?: now,
+                    )
+                } else {
+                    item
                 }
             }
         }
@@ -476,6 +566,35 @@ class RoomPassbookLocalMetadataStore(
                 excludedFromSpend = excludedFromSpend,
                 personalSharePaise = normalizedPersonalShare,
                 updatedAtEpochMillis = clockMillis(),
+            ),
+        )
+    }
+
+    override fun batchUpdateAnnotations(
+        transactionIds: Set<String>,
+        tagsToAppend: List<String>,
+        excludedFromSpend: Boolean?,
+    ) {
+        val sanitizedIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        val normalizedAppendTags = normalizeTagList(tagsToAppend)
+        if (sanitizedIds.isEmpty() || (normalizedAppendTags.isEmpty() && excludedFromSpend == null)) return
+        dispatchMutation(
+            MutationCommand.BatchUpdateAnnotations(
+                transactionIds = sanitizedIds,
+                tagsToAppend = normalizedAppendTags,
+                excludedFromSpend = excludedFromSpend,
+                updatedAtEpochMillis = clockMillis(),
+            ),
+        )
+    }
+
+    override fun restoreAnnotations(priorAnnotations: Map<String, TransactionAnnotation?>) {
+        val sanitized = priorAnnotations.filterKeys { it.isNotBlank() }
+        if (sanitized.isEmpty()) return
+        dispatchMutation(
+            MutationCommand.RestoreAnnotations(
+                priorAnnotations = sanitized,
+                restoredAtEpochMillis = clockMillis(),
             ),
         )
     }
@@ -720,6 +839,18 @@ class RoomPassbookLocalMetadataStore(
             val updatedAtEpochMillis: Long,
         ) : MutationCommand
 
+        data class BatchUpdateAnnotations(
+            val transactionIds: Set<String>,
+            val tagsToAppend: List<String>,
+            val excludedFromSpend: Boolean?,
+            val updatedAtEpochMillis: Long,
+        ) : MutationCommand
+
+        data class RestoreAnnotations(
+            val priorAnnotations: Map<String, TransactionAnnotation?>,
+            val restoredAtEpochMillis: Long,
+        ) : MutationCommand
+
         data class SetAccountHidden(
             val accountId: String,
             val hidden: Boolean,
@@ -756,6 +887,8 @@ class RoomPassbookLocalMetadataStore(
             is MutationCommand.UpsertManualCashExpense -> applyUpsertManualCashExpense(state, command.expense)
             is MutationCommand.DeleteManualCashExpense -> applyDeleteManualCashExpense(state, command.expenseId)
             is MutationCommand.SetAnnotation -> applySetAnnotation(state, command)
+            is MutationCommand.BatchUpdateAnnotations -> applyBatchUpdateAnnotations(state, command)
+            is MutationCommand.RestoreAnnotations -> applyRestoreAnnotations(state, command)
             is MutationCommand.SetAccountHidden -> applySetAccountHidden(state, command)
             MutationCommand.RestoreAllHiddenAccounts -> applyRestoreAllHiddenAccounts(state)
             is MutationCommand.SetAccountNickname -> applySetAccountNickname(state, command)
@@ -857,6 +990,48 @@ class RoomPassbookLocalMetadataStore(
             } else {
                 state.expenses
             }
+        val dirty = LinkedHashSet<PassbookMetadataDomain>(2)
+        if (nextAnnotations != state.annotations) dirty.add(PassbookMetadataDomain.ANNOTATIONS)
+        if (nextExpenses != state.expenses) dirty.add(PassbookMetadataDomain.MANUAL_EXPENSES)
+        return AppliedMutation(
+            state = state.copy(expenses = nextExpenses, annotations = nextAnnotations),
+            dirtyDomains = dirty,
+        )
+    }
+
+    private fun applyBatchUpdateAnnotations(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand.BatchUpdateAnnotations,
+    ): AppliedMutation {
+        val (nextAnnotations, nextExpenses) =
+            computeBatchUpdatedAnnotations(
+                currentAnnotations = state.annotations,
+                currentExpenses = state.expenses,
+                transactionIds = command.transactionIds,
+                tagsToAppend = command.tagsToAppend,
+                excludedFromSpend = command.excludedFromSpend,
+                updatedAtEpochMillis = command.updatedAtEpochMillis,
+            )
+        val dirty = LinkedHashSet<PassbookMetadataDomain>(2)
+        if (nextAnnotations != state.annotations) dirty.add(PassbookMetadataDomain.ANNOTATIONS)
+        if (nextExpenses != state.expenses) dirty.add(PassbookMetadataDomain.MANUAL_EXPENSES)
+        return AppliedMutation(
+            state = state.copy(expenses = nextExpenses, annotations = nextAnnotations),
+            dirtyDomains = dirty,
+        )
+    }
+
+    private fun applyRestoreAnnotations(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand.RestoreAnnotations,
+    ): AppliedMutation {
+        val (nextAnnotations, nextExpenses) =
+            computeRestoredAnnotations(
+                currentAnnotations = state.annotations,
+                currentExpenses = state.expenses,
+                priorAnnotations = command.priorAnnotations,
+                restoredAtEpochMillis = command.restoredAtEpochMillis,
+            )
         val dirty = LinkedHashSet<PassbookMetadataDomain>(2)
         if (nextAnnotations != state.annotations) dirty.add(PassbookMetadataDomain.ANNOTATIONS)
         if (nextExpenses != state.expenses) dirty.add(PassbookMetadataDomain.MANUAL_EXPENSES)
@@ -974,6 +1149,85 @@ class RoomPassbookLocalMetadataStore(
         internal const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
         internal const val METADATA_KEY_FINANCIAL_MONTH_START_DAY: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
+    }
+}
+
+@Suppress("LongParameterList")
+private fun computeBatchUpdatedAnnotations(
+    currentAnnotations: Map<String, TransactionAnnotation>,
+    currentExpenses: List<ManualCashExpense>,
+    transactionIds: Set<String>,
+    tagsToAppend: List<String>,
+    excludedFromSpend: Boolean?,
+    updatedAtEpochMillis: Long,
+): Pair<Map<String, TransactionAnnotation>, List<ManualCashExpense>> {
+    val nextAnnotations = LinkedHashMap(currentAnnotations)
+    val updatedById = LinkedHashMap<String, TransactionAnnotation?>(transactionIds.size)
+    transactionIds.forEach { txnId ->
+        val existing = currentAnnotations[txnId]
+        val mergedTags =
+            if (tagsToAppend.isEmpty()) {
+                existing?.tags.orEmpty()
+            } else {
+                normalizeTagList(existing?.tags.orEmpty() + tagsToAppend)
+            }
+        val nextExcluded = excludedFromSpend ?: (existing?.excludedFromSpend ?: false)
+        val candidate =
+            TransactionAnnotation(
+                transactionId = txnId,
+                note = existing?.note.orEmpty(),
+                tags = mergedTags,
+                updatedAtEpochMillis = updatedAtEpochMillis,
+                excludedFromSpend = nextExcluded,
+                personalSharePaise = if (nextExcluded) null else existing?.personalSharePaise?.takeIf { it > 0L },
+            )
+        if (candidate.isEmpty) {
+            nextAnnotations.remove(txnId)
+            updatedById[txnId] = null
+        } else {
+            nextAnnotations[txnId] = candidate
+            updatedById[txnId] = candidate
+        }
+    }
+    val nextExpenses = syncManualExpensesWithAnnotationMap(currentExpenses, updatedById, updatedAtEpochMillis)
+    return nextAnnotations to nextExpenses
+}
+
+private fun computeRestoredAnnotations(
+    currentAnnotations: Map<String, TransactionAnnotation>,
+    currentExpenses: List<ManualCashExpense>,
+    priorAnnotations: Map<String, TransactionAnnotation?>,
+    restoredAtEpochMillis: Long,
+): Pair<Map<String, TransactionAnnotation>, List<ManualCashExpense>> {
+    val nextAnnotations = LinkedHashMap(currentAnnotations)
+    priorAnnotations.forEach { (txnId, prior) ->
+        if (prior == null || prior.isEmpty) {
+            nextAnnotations.remove(txnId)
+        } else {
+            nextAnnotations[txnId] = prior
+        }
+    }
+    val nextExpenses = syncManualExpensesWithAnnotationMap(currentExpenses, priorAnnotations, restoredAtEpochMillis)
+    return nextAnnotations to nextExpenses
+}
+
+private fun syncManualExpensesWithAnnotationMap(
+    currentExpenses: List<ManualCashExpense>,
+    updatesById: Map<String, TransactionAnnotation?>,
+    fallbackUpdatedAtMillis: Long,
+): List<ManualCashExpense> {
+    if (updatesById.keys.none(::isManualCashTransactionId)) return currentExpenses
+    return currentExpenses.map { item ->
+        if (updatesById.containsKey(item.id)) {
+            val annotation = updatesById[item.id]
+            item.copy(
+                note = annotation?.note.orEmpty(),
+                tags = annotation?.tags.orEmpty(),
+                updatedAtEpochMillis = annotation?.updatedAtEpochMillis?.takeIf { it > 0L } ?: fallbackUpdatedAtMillis,
+            )
+        } else {
+            item
+        }
     }
 }
 

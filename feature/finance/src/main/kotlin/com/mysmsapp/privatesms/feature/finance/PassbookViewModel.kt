@@ -1460,6 +1460,9 @@ data class PassbookUiState(
     val selectedTab: PassbookTab = PassbookTab.OVERVIEW,
     val selectedAccountId: String? = null,
     val selectedTransactionId: String? = null,
+    val selectedTransactionIds: Set<String> = emptySet(),
+    val isActivitySelectionModeActive: Boolean = false,
+    val pendingBulkActionFeedback: PassbookBulkActionFeedback? = null,
     val highlightedSmsId: String? = null,
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
@@ -1656,6 +1659,16 @@ data class PassbookUiState(
 
     val filteredMandateCaps: List<FinancialTransaction>
         get() = derivedCache.filteredMandateCaps(this)
+
+    val visibleActivityTransactions: List<FinancialTransaction>
+        get() {
+            val settled = filteredSettledActivity
+            val mandateCaps = filteredMandateCaps
+            return if (mandateCaps.isEmpty()) settled else settled + mandateCaps
+        }
+
+    val isActivitySelectionMode: Boolean
+        get() = isActivitySelectionModeActive || selectedTransactionIds.isNotEmpty()
 
     val categoryTotalsPaise: Map<PassbookExpenseCategory, Long>
         get() = derivedCache.categoryTotalsPaise(this)
@@ -1864,6 +1877,7 @@ class PassbookViewModel(
     private var hasManualHideBalancesToggle: Boolean = false
 
     private val baseSummaryGeneration = AtomicLong(0L)
+    private val bulkFeedbackSequence = AtomicLong(0L)
     private val initialEmptyBaseSummary = PassbookUiState.empty().summary
     private val initialEffectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
     private val baseSummaryFlow =
@@ -2074,6 +2088,9 @@ class PassbookViewModel(
                     isFinanceLocked = true,
                     isLoading = nextIsLoading,
                     selectedTransactionId = null,
+                    selectedTransactionIds = emptySet(),
+                    isActivitySelectionModeActive = false,
+                    pendingBulkActionFeedback = null,
                     loadedSelectedTransaction = null,
                     loadedSelectedSourceSms = null,
                     highlightedSmsId = null,
@@ -2648,7 +2665,255 @@ class PassbookViewModel(
 
     fun selectTab(tab: PassbookTab) {
         _uiState.update { current ->
-            if (current.selectedTab == tab) current else current.copy(selectedTab = tab)
+            if (current.selectedTab == tab) {
+                current
+            } else {
+                current.copy(
+                    selectedTab = tab,
+                    selectedTransactionIds =
+                        if (tab == PassbookTab.ACTIVITY) current.selectedTransactionIds else emptySet(),
+                    isActivitySelectionModeActive =
+                        if (tab == PassbookTab.ACTIVITY) current.isActivitySelectionModeActive else false,
+                )
+            }
+        }
+    }
+
+    fun toggleActivitySelectionMode() {
+        _uiState.update { current ->
+            if (current.isActivitySelectionMode) {
+                current.copy(
+                    selectedTransactionIds = emptySet(),
+                    isActivitySelectionModeActive = false,
+                )
+            } else {
+                current.copy(
+                    selectedTransactionId = null,
+                    isActivitySelectionModeActive = true,
+                )
+            }
+        }
+    }
+
+    fun toggleTransactionSelection(transactionId: String) {
+        if (transactionId.isBlank()) return
+        _uiState.update { current ->
+            val nextSelected =
+                if (transactionId in current.selectedTransactionIds) {
+                    current.selectedTransactionIds - transactionId
+                } else {
+                    current.selectedTransactionIds + transactionId
+                }
+            current.copy(
+                selectedTransactionId = null,
+                selectedTransactionIds = nextSelected,
+                isActivitySelectionModeActive = true,
+            )
+        }
+    }
+
+    fun selectAllVisibleActivityTransactions() {
+        _uiState.update { current ->
+            val visibleIds = current.visibleActivityTransactions.mapTo(LinkedHashSet()) { it.id }
+            current.copy(
+                selectedTransactionId = null,
+                selectedTransactionIds = visibleIds,
+                isActivitySelectionModeActive = visibleIds.isNotEmpty() || current.isActivitySelectionModeActive,
+            )
+        }
+    }
+
+    fun clearTransactionSelection() {
+        _uiState.update { current ->
+            if (!current.isActivitySelectionMode) {
+                current
+            } else {
+                current.copy(
+                    selectedTransactionIds = emptySet(),
+                    isActivitySelectionModeActive = false,
+                )
+            }
+        }
+    }
+
+    fun bulkSetCategoryKeyOverride(
+        transactionIds: Set<String>,
+        categoryKey: PassbookCategoryKey?,
+        categoryLabel: String? = null,
+    ) {
+        val targetIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        if (targetIds.isEmpty()) return
+        val existingKeyOverrides = categoryOverrideStore.keyOverrides.value
+        val existingManualById = localMetadataStore.manualCashExpenses.value.associateBy { it.id }
+        val priorKeyOverrides = LinkedHashMap<String, PassbookCategoryKey?>(targetIds.size)
+        val priorManualCategories = LinkedHashMap<String, PassbookExpenseCategory?>()
+        val storeUpdates = LinkedHashMap<String, PassbookCategoryKey?>(targetIds.size)
+
+        targetIds.forEach { txnId ->
+            priorKeyOverrides[txnId] = existingKeyOverrides[txnId]
+            storeUpdates[txnId] =
+                resolveBulkCategoryStoreUpdate(
+                    txnId = txnId,
+                    categoryKey = categoryKey,
+                    existingManualById = existingManualById,
+                    priorManualCategories = priorManualCategories,
+                )
+        }
+        categoryOverrideStore.applyCategoryKeyOverrides(storeUpdates)
+        val feedback =
+            PassbookBulkActionFeedback(
+                id = bulkFeedbackSequence.incrementAndGet(),
+                kind =
+                    PassbookBulkActionKind.Recategorized(
+                        affectedCount = targetIds.size,
+                        categoryLabel = categoryLabel,
+                    ),
+                undoAction =
+                    PassbookBulkUndoAction.CategoryOverrides(
+                        priorCategoryKeyOverrides = priorKeyOverrides,
+                        priorManualCashCategories = priorManualCategories,
+                    ),
+            )
+        val latestOverrides = categoryOverrideStore.overrides.value
+        val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
+        _uiState.update { current ->
+            current.copy(
+                categoryOverrides = latestOverrides,
+                categoryKeyOverrides = latestKeyOverrides,
+                selectedTransactionIds = emptySet(),
+                isActivitySelectionModeActive = false,
+                pendingBulkActionFeedback = feedback,
+            )
+        }
+    }
+
+    private fun resolveBulkCategoryStoreUpdate(
+        txnId: String,
+        categoryKey: PassbookCategoryKey?,
+        existingManualById: Map<String, ManualCashExpense>,
+        priorManualCategories: MutableMap<String, PassbookExpenseCategory?>,
+    ): PassbookCategoryKey? {
+        if (!isManualCashTransactionId(txnId)) return categoryKey
+        val existingManual = existingManualById[txnId]
+        priorManualCategories[txnId] = existingManual?.category
+        val isCustomKey = categoryKey != null && categoryKey.isCustom
+        val nextManualCategory = if (isCustomKey) null else categoryKey?.builtInOrNull
+        if (existingManual != null) {
+            localMetadataStore.upsertManualCashExpense(existingManual.copy(category = nextManualCategory))
+        }
+        return if (isCustomKey) categoryKey else null
+    }
+
+    fun bulkAddTags(
+        transactionIds: Set<String>,
+        rawTags: List<String>,
+    ) {
+        val targetIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        val normalizedTags = normalizeTagList(rawTags)
+        if (targetIds.isEmpty() || normalizedTags.isEmpty()) return
+        val existingAnnotations = localMetadataStore.annotations.value
+        val priorAnnotations = targetIds.associateWith { existingAnnotations[it] }
+        localMetadataStore.batchUpdateAnnotations(
+            transactionIds = targetIds,
+            tagsToAppend = normalizedTags,
+        )
+        val feedback =
+            PassbookBulkActionFeedback(
+                id = bulkFeedbackSequence.incrementAndGet(),
+                kind =
+                    PassbookBulkActionKind.Tagged(
+                        affectedCount = targetIds.size,
+                        tagSummary = formatTransactionTags(normalizedTags),
+                    ),
+                undoAction = PassbookBulkUndoAction.Annotations(priorAnnotations = priorAnnotations),
+            )
+        val latestAnnotations = localMetadataStore.annotations.value
+        _uiState.update { current ->
+            current.copy(
+                transactionAnnotations = latestAnnotations,
+                selectedTransactionIds = emptySet(),
+                isActivitySelectionModeActive = false,
+                pendingBulkActionFeedback = feedback,
+            )
+        }
+    }
+
+    fun bulkSetExcludedFromSpend(
+        transactionIds: Set<String>,
+        excludedFromSpend: Boolean,
+    ) {
+        val targetIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        if (targetIds.isEmpty()) return
+        val existingAnnotations = localMetadataStore.annotations.value
+        val priorAnnotations = targetIds.associateWith { existingAnnotations[it] }
+        localMetadataStore.batchUpdateAnnotations(
+            transactionIds = targetIds,
+            excludedFromSpend = excludedFromSpend,
+        )
+        val feedback =
+            PassbookBulkActionFeedback(
+                id = bulkFeedbackSequence.incrementAndGet(),
+                kind =
+                    if (excludedFromSpend) {
+                        PassbookBulkActionKind.ExcludedFromSpend(affectedCount = targetIds.size)
+                    } else {
+                        PassbookBulkActionKind.IncludedInSpend(affectedCount = targetIds.size)
+                    },
+                undoAction = PassbookBulkUndoAction.Annotations(priorAnnotations = priorAnnotations),
+            )
+        val latestAnnotations = localMetadataStore.annotations.value
+        _uiState.update { current ->
+            current.copy(
+                transactionAnnotations = latestAnnotations,
+                selectedTransactionIds = emptySet(),
+                isActivitySelectionModeActive = false,
+                pendingBulkActionFeedback = feedback,
+            )
+        }
+    }
+
+    fun undoBulkAction(undoAction: PassbookBulkUndoAction) {
+        when (undoAction) {
+            is PassbookBulkUndoAction.CategoryOverrides -> {
+                categoryOverrideStore.applyCategoryKeyOverrides(undoAction.priorCategoryKeyOverrides)
+                restoreManualCashCategoriesForUndo(undoAction.priorManualCashCategories)
+                val latestOverrides = categoryOverrideStore.overrides.value
+                val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
+                _uiState.update { current ->
+                    current.copy(
+                        categoryOverrides = latestOverrides,
+                        categoryKeyOverrides = latestKeyOverrides,
+                    )
+                }
+            }
+            is PassbookBulkUndoAction.Annotations -> {
+                localMetadataStore.restoreAnnotations(undoAction.priorAnnotations)
+                val latestAnnotations = localMetadataStore.annotations.value
+                _uiState.update { current ->
+                    current.copy(transactionAnnotations = latestAnnotations)
+                }
+            }
+        }
+    }
+
+    private fun restoreManualCashCategoriesForUndo(priorManualCashCategories: Map<String, PassbookExpenseCategory?>) {
+        if (priorManualCashCategories.isEmpty()) return
+        val existingManualById = localMetadataStore.manualCashExpenses.value.associateBy { it.id }
+        priorManualCashCategories.forEach { (txnId, priorCategory) ->
+            val existingManual = existingManualById[txnId]
+            if (existingManual != null && existingManual.category != priorCategory) {
+                localMetadataStore.upsertManualCashExpense(existingManual.copy(category = priorCategory))
+            }
+        }
+    }
+
+    fun dismissBulkActionFeedback(feedbackId: Long) {
+        _uiState.update { current ->
+            if (current.pendingBulkActionFeedback?.id == feedbackId) {
+                current.copy(pendingBulkActionFeedback = null)
+            } else {
+                current
+            }
         }
     }
 
