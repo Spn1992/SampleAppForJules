@@ -63,6 +63,13 @@ object NotificationActionContract {
     const val BILL_PAY_UPI_URI = "upi://pay"
     const val BILL_PAY_WEB_FALLBACK_URL = "https://www.bharatbillpay.com/"
 
+    fun resolveSnoozeDurationMillis(requestedDurationMillis: Long): Long =
+        if (requestedDurationMillis in MIN_REMINDER_SNOOZE_MILLIS..MAX_REMINDER_SNOOZE_MILLIS) {
+            requestedDurationMillis
+        } else {
+            DEFAULT_REMINDER_SNOOZE_MILLIS
+        }
+
     const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
     const val METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE = "notification_preview_privacy_mode"
     const val METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS = "notification_hide_sensitive_previews"

@@ -202,7 +202,8 @@ class ScheduleNotificationHelper private constructor(
                             destination = NotificationActionContract.DESTINATION_REMINDERS,
                         )?.let { setContentIntent(it) }
                     if (!isLocked && effectiveReminderId.isNotBlank()) {
-                        val effectiveSnoozeDurationMillis = resolveSnoozeDurationMillis(snoozeDurationMillis)
+                        val effectiveSnoozeDurationMillis =
+                            NotificationActionContract.resolveSnoozeDurationMillis(snoozeDurationMillis)
                         addAction(
                             buildBroadcastAction(
                                 action = NotificationActionContract.ACTION_SNOOZE_REMINDER,
@@ -323,16 +324,6 @@ class ScheduleNotificationHelper private constructor(
             -> CHANNEL_REMINDERS
             DirectBootItemType.BILL_REMINDER -> CHANNEL_BILLS
             DirectBootItemType.SCHEDULED_SMS -> CHANNEL_SCHEDULED_MESSAGES
-        }
-
-    private fun resolveSnoozeDurationMillis(requestedDurationMillis: Long): Long =
-        if (
-            requestedDurationMillis in
-            NotificationActionContract.MIN_REMINDER_SNOOZE_MILLIS..NotificationActionContract.MAX_REMINDER_SNOOZE_MILLIS
-        ) {
-            requestedDurationMillis
-        } else {
-            NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS
         }
 
     private fun buildPayBillAction(notificationId: Int): NotificationCompat.Action {
