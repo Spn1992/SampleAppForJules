@@ -817,33 +817,49 @@ class MainActivity : FragmentActivity() {
                         val navController = rememberNavController()
                         val preLockScope = rememberCoroutineScope()
                         val inboxSnackbarHostState = remember { SnackbarHostState() }
-                        var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
+                        var isRoleHeld by remember { mutableStateOf(true) }
                         var roleRefreshGeneration by remember { mutableIntStateOf(0) }
+                        val roleRefreshCoordinator =
+                            remember(preLockScope) {
+                                AsyncRoleRefreshCoordinator(scope = preLockScope)
+                            }
                         val defaultSmsRoleLauncher =
                             androidx.activity.compose.rememberLauncherForActivityResult(
                                 contract = ActivityResultContracts.StartActivityForResult(),
                             ) {
                                 val previouslyHeld = isRoleHeld
-                                val currentlyHeld = smsRoleController.isSmsRoleHeld()
-                                isRoleHeld = currentlyHeld
-                                roleRefreshGeneration += 1
-                                backgroundInboxSorter.syncAuthorizationState()
-                                if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
-                                    backgroundInboxSorter.refreshInboxIfAuthorized()
-                                    if (!previouslyHeld) {
-                                        preLockScope.launch(Dispatchers.IO) {
-                                            resumeSyncCoordinator.reconcileOnResumeIfNeeded(
-                                                roleRestored = true,
-                                                readFingerprint = {
-                                                    readTelephonyProviderFingerprint(this@MainActivity.contentResolver)
-                                                },
-                                                reconcileFull = {
-                                                    telephonySyncReconciler.get().reconcileWithProvider()
-                                                },
-                                            )
+                                val onboardingCompleted = onboardingState == OnboardingCompletionState.Completed
+                                roleRefreshCoordinator.launchRolePickerReturn(
+                                    readRoleAndSync = {
+                                        val currentlyHeld = smsRoleController.isSmsRoleHeld()
+                                        backgroundInboxSorter.syncAuthorizationState()
+                                        if (onboardingCompleted && currentlyHeld) {
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
                                         }
-                                    }
-                                }
+                                        currentlyHeld
+                                    },
+                                    onResultOnMain = { currentlyHeld, isLatestGeneration ->
+                                        if (isLatestGeneration) {
+                                            isRoleHeld = currentlyHeld
+                                        }
+                                        roleRefreshGeneration += 1
+                                        if (onboardingCompleted && currentlyHeld && !previouslyHeld) {
+                                            preLockScope.launch(Dispatchers.IO) {
+                                                resumeSyncCoordinator.reconcileOnResumeIfNeeded(
+                                                    roleRestored = true,
+                                                    readFingerprint = {
+                                                        readTelephonyProviderFingerprint(
+                                                            this@MainActivity.contentResolver,
+                                                        )
+                                                    },
+                                                    reconcileFull = {
+                                                        telephonySyncReconciler.get().reconcileWithProvider()
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
                             }
 
                         fun requestDefaultSmsRoleInline() {
@@ -1119,6 +1135,39 @@ class MainActivity : FragmentActivity() {
                             }
                             onPauseOrDispose { }
                         }
+
+                        HostRoleResumeRefreshEffect(
+                            onboardingState = onboardingState,
+                            smsRoleController = smsRoleController,
+                            backgroundInboxSorter = backgroundInboxSorter,
+                            roleRefreshCoordinator = roleRefreshCoordinator,
+                            currentIsRoleHeld = { isRoleHeld },
+                            onRoleStateUpdated = { currentlyHeld, previouslyHeld ->
+                                isRoleHeld = currentlyHeld
+                                if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
+                                    val nowMs = System.currentTimeMillis()
+                                    val roleRestored = !previouslyHeld
+                                    if (
+                                        resumeSyncCoordinator.tryClaimResumeSyncWindow(
+                                            nowMs = nowMs,
+                                            roleRestored = roleRestored,
+                                        )
+                                    ) {
+                                        preLockScope.launch(Dispatchers.IO) {
+                                            resumeSyncCoordinator.reconcileOnResumeIfNeeded(
+                                                roleRestored = roleRestored,
+                                                readFingerprint = {
+                                                    readTelephonyProviderFingerprint(this@MainActivity.contentResolver)
+                                                },
+                                                reconcileFull = {
+                                                    telephonySyncReconciler.get().reconcileWithProvider()
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        )
 
                         Box(modifier = Modifier.fillMaxSize()) {
                             NavHost(
@@ -1487,36 +1536,6 @@ class MainActivity : FragmentActivity() {
                                         }
 
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
-
-                                    LifecycleResumeEffect(onboardingState) {
-                                        val previouslyHeld = isRoleHeld
-                                        val currentlyHeld = smsRoleController.isSmsRoleHeld()
-                                        isRoleHeld = currentlyHeld
-                                        backgroundInboxSorter.syncAuthorizationState()
-                                        if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
-                                            val nowMs = System.currentTimeMillis()
-                                            val roleRestored = !previouslyHeld
-                                            if (
-                                                resumeSyncCoordinator.tryClaimResumeSyncWindow(
-                                                    nowMs = nowMs,
-                                                    roleRestored = roleRestored,
-                                                )
-                                            ) {
-                                                resumeScope.launch(Dispatchers.IO) {
-                                                    resumeSyncCoordinator.reconcileOnResumeIfNeeded(
-                                                        roleRestored = roleRestored,
-                                                        readFingerprint = {
-                                                            readTelephonyProviderFingerprint(context.contentResolver)
-                                                        },
-                                                        reconcileFull = {
-                                                            telephonySyncReconciler.get().reconcileWithProvider()
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        onPauseOrDispose { }
-                                    }
 
                                     DisposableEffect(onboardingState, isRoleHeld) {
                                         val observerHandler = Handler(Looper.getMainLooper())
@@ -2527,6 +2546,7 @@ class MainActivity : FragmentActivity() {
                                         appName = bootstrapMetadata.appName,
                                         highlightedMessageId = highlightSmsId,
                                         hostIsSmsRoleHeld = isRoleHeld,
+                                        roleRefreshTrigger = roleRefreshGeneration,
                                         onRoleStateRefreshed = { currentlyHeld -> isRoleHeld = currentlyHeld },
                                         chatFontScale = effectiveChatFontScaleState.fontScale,
                                         onChatFontScaleChanged = { scale ->
