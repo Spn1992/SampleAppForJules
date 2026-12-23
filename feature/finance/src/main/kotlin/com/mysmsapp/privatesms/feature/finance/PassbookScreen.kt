@@ -1041,6 +1041,23 @@ fun PassbookScreen(
                             }
                         }
 
+                        val liquidPositionSummary = effectiveState.liquidPositionSummary
+                        if (liquidPositionSummary.shouldDisplay) {
+                            item(key = "liquid_position_summary") {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .padding(horizontal = 16.dp)
+                                            .padding(top = 16.dp),
+                                ) {
+                                    LiquidPositionSummaryCard(
+                                        summary = liquidPositionSummary,
+                                        hideBalances = hideBalances,
+                                    )
+                                }
+                            }
+                        }
+
                         if (summary.accounts.isNotEmpty() || state.hiddenAccounts.isNotEmpty()) {
                             item(key = "account_and_card_grid") {
                                 Box(modifier = Modifier.padding(top = 16.dp)) {
