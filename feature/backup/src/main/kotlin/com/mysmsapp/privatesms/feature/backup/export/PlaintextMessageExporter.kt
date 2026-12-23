@@ -23,10 +23,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.xmlpull.v1.XmlSerializer
 import java.io.BufferedOutputStream
-import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
-import java.io.OutputStreamWriter
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -569,7 +567,7 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8)).use { writer ->
+        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.write("MySMSApp Plaintext Message Export (OTPs Redacted)\n")
             writer.write("=================================================\n\n")
             messages.collect { msg ->
@@ -597,7 +595,7 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8)).use { writer ->
+        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.write("Timestamp,Direction,Sender,Category,Body\r\n")
             messages.collect { msg ->
                 currentCoroutineContext().ensureActive()
@@ -630,7 +628,7 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8)).use { writer ->
+        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.write("{\"format\":\"mysmsapp_plaintext_v1\",\"otpRedacted\":true,\"messages\":[")
             var first = true
             messages.collect { msg ->

@@ -5,9 +5,7 @@ import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
-import java.io.BufferedWriter
 import java.io.OutputStream
-import java.io.OutputStreamWriter
 import java.time.Instant
 
 enum class PassbookCsvExportScope(
@@ -42,7 +40,7 @@ object PassbookCsvExporter {
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(refundLinks)
         val refundLinkByCreditId = refundLinks.associateBy { it.refundTransactionId }
         val customCategoriesById = customCategories.associateBy { it.id }
-        BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8)).use { writer ->
+        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.write(CSV_HEADER)
             writer.write("\r\n")
             transactions.forEach { txn ->
