@@ -133,7 +133,7 @@ class PrivacySafeLoggerTest {
 
             logger.info(
                 tag = "PrivacySafeBackupWorkerExtraLongTag",
-                event = LogEvent.BACKUP_COMPLETED,
+                event = LogEvent.OUTBOUND_MMS_COMPLETED,
                 attributes =
                     linkedMapOf(
                         "archiveCount" to LogAttributeValue.of(3),
@@ -146,7 +146,7 @@ class PrivacySafeLoggerTest {
             assertEquals(23, tagSlot.captured.length)
             assertEquals("PrivacySafeBackupWorker", tagSlot.captured)
             assertEquals(
-                "event=backup_completed archiveCount=3 verified=true category=TRANSACTIONS ratio=0.875",
+                "event=outbound_mms_completed archiveCount=3 verified=true category=TRANSACTIONS ratio=0.875",
                 msgSlot.captured,
             )
         } finally {
@@ -171,7 +171,7 @@ class PrivacySafeLoggerTest {
 
             logger.error(
                 tag = "BackupRestore",
-                event = LogEvent.RESTORE_FAILED,
+                event = LogEvent.OUTBOUND_SMS_FAILED,
                 throwable = sensitiveThrowable,
                 attributes =
                     linkedMapOf(
@@ -183,7 +183,7 @@ class PrivacySafeLoggerTest {
             verify(exactly = 0) { Log.e(any(), any(), any()) }
             assertEquals("BackupRestore", tagSlot.captured)
             val logged = msgSlot.captured
-            assertTrue(logged.contains("event=restore_failed"))
+            assertTrue(logged.contains("event=outbound_sms_failed"))
             assertTrue(logged.contains("slotIndex=2"))
             assertTrue(logged.contains("otpAttempt=[REDACTED]"))
             assertTrue(logged.contains("exception=GeneralSecurityException"))
@@ -316,11 +316,11 @@ class PrivacySafeLoggerTest {
                 clockMillis = { nowMs++ },
             )
 
-        logger.info("Tag1", LogEvent.APP_BOOTSTRAP, mapOf("statusCode" to LogAttributeValue.of(200)))
+        logger.info("Tag1", LogEvent.INBOUND_SMS_PERSISTED, mapOf("statusCode" to LogAttributeValue.of(200)))
         logger.warn("Tag2", "Failed SMS from +919876543210 OTP 482910 body=Secret message")
         logger.error(
             tag = "Tag3",
-            event = LogEvent.RESTORE_FAILED,
+            event = LogEvent.OUTBOUND_SMS_FAILED,
             throwable = GeneralSecurityException("Secret key 0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ"),
             attributes = mapOf("otpCode" to LogAttributeValue.of(123456)),
         )
@@ -349,7 +349,7 @@ class PrivacySafeLoggerTest {
         assertFalse(snapshotText.contains("HDFCBK"))
         assertFalse(snapshotText.contains("5000"))
         assertFalse(snapshotText.contains("@ibl"))
-        assertTrue(snapshotText.contains("event=restore_failed"))
+        assertTrue(snapshotText.contains("event=outbound_sms_failed"))
         assertTrue(snapshotText.contains("exception=GeneralSecurityException"))
         assertTrue(snapshotText.contains("(exception=IOException)"))
 
