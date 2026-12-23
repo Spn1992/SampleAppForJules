@@ -245,25 +245,21 @@ class WaveD9SettingsImprovementsTest {
         runTest {
             assertEquals(
                 BatteryOptimizationStatus.EXEMPTED,
-                AndroidBatteryOptimizationChecker.evaluate(sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { true },
+                AndroidBatteryOptimizationChecker.evaluate { true },
             )
             assertEquals(
                 BatteryOptimizationStatus.RESTRICTED,
-                AndroidBatteryOptimizationChecker.evaluate(sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { false },
+                AndroidBatteryOptimizationChecker.evaluate { false },
             )
             assertEquals(
                 BatteryOptimizationStatus.UNKNOWN,
-                AndroidBatteryOptimizationChecker.evaluate(sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { null },
+                AndroidBatteryOptimizationChecker.evaluate { null },
             )
             assertEquals(
                 BatteryOptimizationStatus.UNKNOWN,
-                AndroidBatteryOptimizationChecker.evaluate(sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                AndroidBatteryOptimizationChecker.evaluate {
                     error("PowerManager unavailable")
                 },
-            )
-            assertEquals(
-                BatteryOptimizationStatus.EXEMPTED,
-                AndroidBatteryOptimizationChecker.evaluate(sdkInt = Build.VERSION_CODES.LOLLIPOP_MR1) { false },
             )
 
             val primaryIntent = BatteryOptimizationIntentFactory.buildBatteryOptimizationSettingsIntent()
