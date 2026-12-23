@@ -185,7 +185,6 @@ import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -808,7 +807,6 @@ class MainActivity : FragmentActivity() {
                         )
                     } else {
                         val navController = rememberNavController()
-                        val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
                         val preLockScope = rememberCoroutineScope()
                         val inboxSnackbarHostState = remember { SnackbarHostState() }
                         var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
@@ -1641,7 +1639,6 @@ class MainActivity : FragmentActivity() {
                                         onHighlightSms = { highlightedSmsId = it },
                                         focusedReminderId = focusedBillReminderId,
                                         onFocusedReminderConsumed = { focusedBillReminderId = null },
-                                        capabilities = capabilities,
                                         financeContent = {
                                             FinancePassbookSection(
                                                 activity = this@MainActivity,
@@ -3505,7 +3502,6 @@ internal fun MainWorkspaceShell(
     leftSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_LEFT,
     rightSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_RIGHT,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
-    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onOpenOffersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
@@ -3596,7 +3592,6 @@ internal fun MainWorkspaceShell(
                                 onStatusBannerAction = onStatusBannerAction,
                                 leftSwipeAction = leftSwipeAction,
                                 rightSwipeAction = rightSwipeAction,
-                                capabilities = capabilities,
                                 onOpenSettingsClick = onOpenSettingsClick,
                                 onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
                                 hideVaultEntryPoints = hideVaultEntryPoints,
@@ -3645,7 +3640,6 @@ internal fun MainWorkspaceShell(
                                 viewModel = hiltViewModel(),
                                 onOpenSchedulerClick = onOpenSchedulerClick,
                                 onOpenSchedulerForSchedule = onOpenSchedulerForSchedule,
-                                capabilities = capabilities,
                                 onOpenSourceSms = { smsId ->
                                     onHighlightSms(smsId)
                                     onSelectSection(PrimarySectionTab.MESSAGES)
@@ -3716,7 +3710,6 @@ fun InboxHomeScreen(
     customFolders: List<String> = emptyList(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
-    capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
@@ -4518,8 +4511,7 @@ fun InboxHomeScreen(
                 }
 
                 val shouldShowOtpStrip =
-                    capabilities.otpStripEnabled &&
-                        selectedCustomFolder == null &&
+                    selectedCustomFolder == null &&
                         (selectedTab == InboxFilterTab.ALL_MESSAGES || selectedTab == InboxFilterTab.TRANSACTIONS)
                 if (shouldShowOtpStrip) {
                     item(key = "recent_otps_strip") {
@@ -4577,7 +4569,6 @@ fun InboxHomeScreen(
                             }
                         RecentOtpsSection(
                             threads = threads,
-                            enabled = capabilities.otpStripEnabled,
                             expiryMinutes = otpExpiryMinutes,
                             onSelectExpiryMinutes = onOtpExpiryMinutesChange,
                             nowEpochMsProvider = nowEpochMsProvider,
