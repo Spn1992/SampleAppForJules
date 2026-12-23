@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,17 +9,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
@@ -28,8 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -60,11 +49,9 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
@@ -254,7 +241,6 @@ internal fun BackupScopeFilterSection(
     onOpenConversationPicker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -297,53 +283,28 @@ internal fun BackupScopeFilterSection(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(BackupScopeTestTags.CONVERSATIONS_ROW),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    text = stringResource(R.string.backup_scope_conversations_title),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                val selectedCount = selection.includedThreadIds.size
-                Text(
-                    text =
-                        if (selectedCount == 0) {
-                            stringResource(R.string.backup_scope_conversations_all)
-                        } else {
-                            pluralStringResource(
-                                R.plurals.backup_scope_conversations_selected,
-                                selectedCount,
-                                selectedCount,
-                            )
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        val selectedCount = selection.includedThreadIds.size
+        val conversationsSubtitle =
+            if (selectedCount == 0) {
+                stringResource(R.string.backup_scope_conversations_all)
+            } else {
+                pluralStringResource(
+                    R.plurals.backup_scope_conversations_selected,
+                    selectedCount,
+                    selectedCount,
                 )
             }
-            OutlinedButton(
-                onClick = onOpenConversationPicker,
-                border = BorderStroke(1.dp, extendedColors.controlBorder),
-                shape = CircleShape,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(BackupScopeTestTags.CONVERSATIONS_CHOOSE_BTN),
-            ) {
-                Text(text = stringResource(R.string.backup_scope_conversations_choose_btn))
-            }
-        }
+        ConversationFilterSummaryRow(
+            title = stringResource(R.string.backup_scope_conversations_title),
+            subtitle = conversationsSubtitle,
+            buttonLabel = stringResource(R.string.backup_scope_conversations_choose_btn),
+            buttonTestTag = BackupScopeTestTags.CONVERSATIONS_CHOOSE_BTN,
+            onClick = onOpenConversationPicker,
+            modifier = Modifier.testTag(BackupScopeTestTags.CONVERSATIONS_ROW),
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BackupConversationPickerSheet(
     conversations: List<BackupConversationSummary>,
@@ -354,177 +315,46 @@ internal fun BackupConversationPickerSheet(
     onApplySelection: (Set<Long>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    var draftSelected by remember(selectedThreadIds) { mutableStateOf(selectedThreadIds) }
-    val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
-    val filteredConversations =
-        remember(conversations, normalizedQuery) {
-            if (normalizedQuery.isEmpty()) {
-                conversations
-            } else {
-                conversations.filter { item ->
-                    item.displayLabel.lowercase(Locale.ROOT).contains(normalizedQuery) ||
-                        item.address.lowercase(Locale.ROOT).contains(normalizedQuery)
-                }
-            }
-        }
-
-    MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag(BackupScopeTestTags.CONVERSATION_PICKER_SHEET),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.backup_scope_conversation_picker_title),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+    ConversationSelectionPickerSheet(
+        items = conversations,
+        selectedKeys = selectedThreadIds,
+        itemKey = { it.threadId },
+        matchesQuery = { item, query ->
+            item.displayLabel.lowercase(Locale.ROOT).contains(query) ||
+                item.address.lowercase(Locale.ROOT).contains(query)
+        },
+        itemTitle = { it.displayLabel },
+        itemDetail = { conversation ->
+            pluralStringResource(
+                R.plurals.backup_scope_conversation_message_count,
+                conversation.messageCount,
+                conversation.messageCount,
             )
-            Text(
-                text = stringResource(R.string.backup_scope_conversation_picker_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onUpdateSearchQuery,
-                singleLine = true,
-                label = { Text(stringResource(R.string.backup_scope_conversation_search_label)) },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(BackupScopeTestTags.CONVERSATION_SEARCH_INPUT),
-            )
-            when {
-                isLoading -> {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp)
-                                .semantics(mergeDescendants = true) {
-                                    liveRegion = LiveRegionMode.Polite
-                                },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text(
-                            text = stringResource(R.string.backup_scope_conversation_loading),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                filteredConversations.isEmpty() -> {
-                    Text(
-                        text = stringResource(R.string.backup_scope_conversation_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier =
-                            Modifier
-                                .padding(vertical = 12.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
-                else -> {
-                    LazyColumn(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        items(filteredConversations, key = { it.threadId }) { conversation ->
-                            val isSelected = conversation.threadId in draftSelected
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clip(MaterialTheme.shapes.small)
-                                        .toggleable(
-                                            value = isSelected,
-                                            role = Role.Checkbox,
-                                            onValueChange = { checked ->
-                                                draftSelected =
-                                                    if (checked) {
-                                                        draftSelected + conversation.threadId
-                                                    } else {
-                                                        draftSelected - conversation.threadId
-                                                    }
-                                            },
-                                        ).padding(horizontal = 4.dp, vertical = 4.dp)
-                                        .testTag("backup_conversation_item_${conversation.threadId}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = isSelected,
-                                    onCheckedChange = null,
-                                    colors =
-                                        CheckboxDefaults.colors(
-                                            checkedColor = extendedColors.primaryAction.container,
-                                            checkmarkColor = extendedColors.primaryAction.content,
-                                            uncheckedColor = extendedColors.controlBorder,
-                                        ),
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = conversation.displayLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text =
-                                            pluralStringResource(
-                                                R.plurals.backup_scope_conversation_message_count,
-                                                conversation.messageCount,
-                                                conversation.messageCount,
-                                            ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            AdaptiveActionRow(
-                modifier = Modifier.padding(bottom = 12.dp),
-                leadingContent = {
-                    TextButton(
-                        onClick = { onApplySelection(emptySet()) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(BackupScopeTestTags.CONVERSATION_ALL_BTN),
-                    ) {
-                        Text(stringResource(R.string.backup_scope_conversation_all_btn))
-                    }
-                },
-                trailingContent = {
-                    PrivateSmsPrimaryButton(
-                        onClick = { onApplySelection(draftSelected) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(BackupScopeTestTags.CONVERSATION_APPLY_BTN),
-                    ) {
-                        Text(stringResource(R.string.backup_scope_conversation_apply_btn))
-                    }
-                },
-            )
-        }
-    }
+        },
+        searchQuery = searchQuery,
+        onUpdateSearchQuery = onUpdateSearchQuery,
+        onApplySelection = onApplySelection,
+        onDismiss = onDismiss,
+        tags =
+            ConversationSelectionPickerTags(
+                sheetTag = BackupScopeTestTags.CONVERSATION_PICKER_SHEET,
+                searchInputTag = BackupScopeTestTags.CONVERSATION_SEARCH_INPUT,
+                itemTagPrefix = "backup_conversation_item_",
+                allButtonTag = BackupScopeTestTags.CONVERSATION_ALL_BTN,
+                applyButtonTag = BackupScopeTestTags.CONVERSATION_APPLY_BTN,
+            ),
+        copy =
+            ConversationSelectionPickerCopy(
+                title = stringResource(R.string.backup_scope_conversation_picker_title),
+                subtitle = stringResource(R.string.backup_scope_conversation_picker_subtitle),
+                searchLabel = stringResource(R.string.backup_scope_conversation_search_label),
+                emptyText = stringResource(R.string.backup_scope_conversation_empty),
+                allButtonLabel = stringResource(R.string.backup_scope_conversation_all_btn),
+                applyButtonLabel = stringResource(R.string.backup_scope_conversation_apply_btn),
+                loadingText = stringResource(R.string.backup_scope_conversation_loading),
+            ),
+        isLoading = isLoading,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
