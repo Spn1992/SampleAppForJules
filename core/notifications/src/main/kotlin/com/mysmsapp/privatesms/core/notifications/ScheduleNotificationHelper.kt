@@ -48,13 +48,7 @@ class ScheduleNotificationHelper private constructor(
     )
 
     private val isWholeAppLocked: Boolean
-        get() {
-            val provider = vaultAuthSessionManagerProvider ?: return false
-            return runCatching { provider.invoke() }.fold(
-                onSuccess = { manager -> manager?.isWholeAppLocked() == true },
-                onFailure = { true },
-            )
-        }
+        get() = NotificationPrivacyLockSupport.isWholeAppLocked(vaultAuthSessionManagerProvider)
 
     fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
@@ -134,10 +128,12 @@ class ScheduleNotificationHelper private constructor(
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)
                 .apply {
-                    buildDestinationLaunchPendingIntent(
-                        requestCode = notificationId,
-                        destination = destination,
-                    )?.let { setContentIntent(it) }
+                    NotificationLaunchIntentSupport
+                        .buildDestinationLaunchPendingIntent(
+                            context = context,
+                            requestCode = notificationId,
+                            destination = destination,
+                        )?.let { setContentIntent(it) }
                 }.build()
 
         manager.notify(notificationId, redactedNotification)
@@ -199,10 +195,12 @@ class ScheduleNotificationHelper private constructor(
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)
                 .apply {
-                    buildDestinationLaunchPendingIntent(
-                        requestCode = notificationId,
-                        destination = NotificationActionContract.DESTINATION_REMINDERS,
-                    )?.let { setContentIntent(it) }
+                    NotificationLaunchIntentSupport
+                        .buildDestinationLaunchPendingIntent(
+                            context = context,
+                            requestCode = notificationId,
+                            destination = NotificationActionContract.DESTINATION_REMINDERS,
+                        )?.let { setContentIntent(it) }
                     if (!isLocked && effectiveReminderId.isNotBlank()) {
                         val effectiveSnoozeDurationMillis = resolveSnoozeDurationMillis(snoozeDurationMillis)
                         addAction(
@@ -294,10 +292,12 @@ class ScheduleNotificationHelper private constructor(
                 .setPublicVersion(publicFallback)
                 .setAutoCancel(true)
                 .apply {
-                    buildDestinationLaunchPendingIntent(
-                        requestCode = notificationId,
-                        destination = NotificationActionContract.DESTINATION_SCHEDULER,
-                    )?.let { setContentIntent(it) }
+                    NotificationLaunchIntentSupport
+                        .buildDestinationLaunchPendingIntent(
+                            context = context,
+                            requestCode = notificationId,
+                            destination = NotificationActionContract.DESTINATION_SCHEDULER,
+                        )?.let { setContentIntent(it) }
                     if (!isLocked && !succeeded && scheduleUuid.isNotBlank()) {
                         addAction(
                             buildBroadcastAction(
@@ -324,29 +324,6 @@ class ScheduleNotificationHelper private constructor(
             DirectBootItemType.BILL_REMINDER -> CHANNEL_BILLS
             DirectBootItemType.SCHEDULED_SMS -> CHANNEL_SCHEDULED_MESSAGES
         }
-
-    private fun buildDestinationLaunchPendingIntent(
-        requestCode: Int,
-        destination: String?,
-    ): PendingIntent? {
-        val launchIntent =
-            context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-                ?.apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    if (!destination.isNullOrBlank()) {
-                        putExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION, destination)
-                    }
-                } ?: return null
-        return PendingIntent.getActivity(
-            context,
-            requestCode,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
 
     private fun resolveSnoozeDurationMillis(requestedDurationMillis: Long): Long =
         if (

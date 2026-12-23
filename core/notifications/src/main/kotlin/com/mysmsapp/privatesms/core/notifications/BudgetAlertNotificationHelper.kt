@@ -1,9 +1,7 @@
 package com.mysmsapp.privatesms.core.notifications
 
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -73,18 +71,10 @@ class BudgetAlertNotificationHelper private constructor(
     )
 
     private val isWholeAppLocked: Boolean
-        get() =
-            runCatching { vaultAuthSessionManagerProvider?.invoke() }.fold(
-                onSuccess = { manager -> manager?.isWholeAppLocked() == true },
-                onFailure = { true },
-            )
+        get() = NotificationPrivacyLockSupport.isWholeAppLocked(vaultAuthSessionManagerProvider)
 
     private val isFinanceLocked: Boolean
-        get() =
-            runCatching { financeAuthSessionManagerProvider?.invoke() }.fold(
-                onSuccess = { manager -> manager?.isFinanceLocked() == true },
-                onFailure = { true },
-            )
+        get() = NotificationPrivacyLockSupport.isFinanceLocked(financeAuthSessionManagerProvider)
 
     fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
@@ -141,7 +131,12 @@ class BudgetAlertNotificationHelper private constructor(
                 .setPublicVersion(publicFallback)
                 .setAutoCancel(true)
                 .apply {
-                    buildPassbookLaunchPendingIntent(notificationId)?.let { setContentIntent(it) }
+                    NotificationLaunchIntentSupport
+                        .buildDestinationLaunchPendingIntent(
+                            context = context,
+                            requestCode = notificationId,
+                            destination = NotificationActionContract.DESTINATION_PASSBOOK,
+                        )?.let { setContentIntent(it) }
                 }.build()
 
         manager.notify(notificationId, notification)
@@ -187,28 +182,6 @@ class BudgetAlertNotificationHelper private constructor(
                 )
             title to body
         }
-    }
-
-    private fun buildPassbookLaunchPendingIntent(requestCode: Int): PendingIntent? {
-        val launchIntent =
-            context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-                ?.apply {
-                    flags =
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra(
-                        NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
-                        NotificationActionContract.DESTINATION_PASSBOOK,
-                    )
-                } ?: return null
-        return PendingIntent.getActivity(
-            context,
-            requestCode,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
     }
 
     companion object {
