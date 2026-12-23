@@ -164,3 +164,57 @@ fun AdaptiveActionRow(
         }
     }
 }
+
+/**
+ * Equal-weight two-button bar that places [firstButton] and [secondButton] side by side with
+ * equal `Modifier.weight(1f)` in a horizontal [Row] on wide viewports, and stacks both buttons
+ * at full width in a [Column] when [fontScale][LocalDensity] >= [maxFontScaleForInline] or
+ * available width < [minWidthForInline].
+ *
+ * Set [reverseOrderWhenStacked] to `true` when [secondButton] (such as a primary confirmation
+ * action) should appear above [firstButton] (such as Cancel) in stacked vertical mode.
+ */
+@Composable
+fun AdaptiveEqualButtonRow(
+    firstButton: @Composable (modifier: Modifier, isStacked: Boolean) -> Unit,
+    secondButton: @Composable (modifier: Modifier, isStacked: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalSpacing: Dp = 8.dp,
+    verticalSpacing: Dp = 8.dp,
+    minWidthForInline: Dp = 340.dp,
+    maxFontScaleForInline: Float = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+    reverseOrderWhenStacked: Boolean = false,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isStacked =
+            shouldReflowAdaptiveLayout(
+                maxWidth = maxWidth,
+                fontScale = fontScale,
+                minWidthForInline = minWidthForInline,
+                maxFontScaleForInline = maxFontScaleForInline,
+            )
+        if (isStacked) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+            ) {
+                if (reverseOrderWhenStacked) {
+                    secondButton(Modifier.fillMaxWidth(), true)
+                    firstButton(Modifier.fillMaxWidth(), true)
+                } else {
+                    firstButton(Modifier.fillMaxWidth(), true)
+                    secondButton(Modifier.fillMaxWidth(), true)
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+            ) {
+                firstButton(Modifier.weight(1f), false)
+                secondButton(Modifier.weight(1f), false)
+            }
+        }
+    }
+}
