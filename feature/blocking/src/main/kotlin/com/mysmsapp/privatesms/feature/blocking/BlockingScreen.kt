@@ -96,6 +96,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 
 @Composable
 fun BlockingRoute(
@@ -182,10 +183,18 @@ fun BlockingRoute(
         onRetryQuarantinedLoad = viewModel::retryQuarantinedLoad,
         onToggleQuarantineUnknownSenders = { enabled ->
             if (enabled && !state.isContactsPermissionGranted) {
-                viewModel.requestEnableUnknownSenderQuarantineAfterPermission()
+                viewModel.requestEnableUnknownSenderQuarantineAfterPermission(UnknownSenderQuarantineMode.ALL)
                 launchContactsPermissionOrSettings()
             } else {
                 viewModel.setQuarantineUnknownSenders(enabled)
+            }
+        },
+        onSelectUnknownSenderQuarantineMode = { mode ->
+            if (mode.isEnabled && !state.isContactsPermissionGranted) {
+                viewModel.requestEnableUnknownSenderQuarantineAfterPermission(mode)
+                launchContactsPermissionOrSettings()
+            } else {
+                viewModel.setUnknownSenderQuarantineMode(mode)
             }
         },
         onRequestContactsPermission = launchContactsPermissionOrSettings,
@@ -280,6 +289,7 @@ fun BlockingScreen(
     onDismissBlocklistImport: () -> Unit = {},
     onRequestPermanentDeleteQuarantinedMessage: () -> Unit = {},
     onConfirmPermanentDeleteQuarantinedMessage: (QuarantinedMessageItem) -> Unit = {},
+    onSelectUnknownSenderQuarantineMode: ((UnknownSenderQuarantineMode) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -509,6 +519,7 @@ fun BlockingScreen(
                             onRemoveRule = onRequestRemoveRule,
                             onRetryLoad = onRetryLoad,
                             onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                            onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
                             onRequestContactsPermission = onRequestContactsPermission,
                             onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                             onAddTrustedSender = onAddTrustedSender,
@@ -1108,6 +1119,7 @@ private fun BlockRulesTabContent(
     onRemoveRule: (BlockRuleItem) -> Unit,
     onRetryLoad: () -> Unit,
     onToggleQuarantineUnknownSenders: (Boolean) -> Unit = {},
+    onSelectUnknownSenderQuarantineMode: ((UnknownSenderQuarantineMode) -> Unit)? = null,
     onRequestContactsPermission: () -> Unit = {},
     onTrustedSenderInputChanged: (String) -> Unit = {},
     onAddTrustedSender: () -> Unit = {},
@@ -1129,6 +1141,7 @@ private fun BlockRulesTabContent(
                     state = state,
                     onSelectRuleKindFilter = onSelectRuleKindFilter,
                     onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                    onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
                     onRequestContactsPermission = onRequestContactsPermission,
                 )
                 AccessibleStatePlaceholder(
@@ -1154,6 +1167,7 @@ private fun BlockRulesTabContent(
                     state = state,
                     onSelectRuleKindFilter = onSelectRuleKindFilter,
                     onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                    onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
                     onRequestContactsPermission = onRequestContactsPermission,
                 )
                 AccessibleStatePlaceholder(
@@ -1183,6 +1197,7 @@ private fun BlockRulesTabContent(
                     state = state,
                     onSelectRuleKindFilter = onSelectRuleKindFilter,
                     onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                    onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
                     onRequestContactsPermission = onRequestContactsPermission,
                 )
                 AccessibleListEmptyState(
@@ -1221,6 +1236,7 @@ private fun BlockRulesTabContent(
                 onSelectRuleKindFilter = onSelectRuleKindFilter,
                 onOpenAddRule = onOpenAddRule,
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
                 onRequestContactsPermission = onRequestContactsPermission,
                 onTrustedSenderInputChanged = onTrustedSenderInputChanged,
                 onAddTrustedSender = onAddTrustedSender,
@@ -1242,6 +1258,7 @@ private fun BlockRulesTabContent(
                         state = state,
                         onSelectRuleKindFilter = onSelectRuleKindFilter,
                         onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                        onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
                         onRequestContactsPermission = onRequestContactsPermission,
                     )
                 }

@@ -61,6 +61,7 @@ import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.CreditCardUtilizationCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
@@ -112,6 +113,10 @@ object PassbookAccountCardsTestTags {
     fun accountCardSettingsSaveButton(accountId: String): String = "passbook_account_card_settings_save_$accountId"
 
     fun accountCardSettingsClearButton(accountId: String): String = "passbook_account_card_settings_clear_$accountId"
+
+    const val CARD_SETTINGS_CLEAR_CONFIRM_DIALOG = "passbook_card_settings_clear_confirm_dialog"
+    const val CARD_SETTINGS_CLEAR_CONFIRM_BUTTON = "passbook_card_settings_clear_confirm_button"
+    const val CARD_SETTINGS_CLEAR_DISMISS_BUTTON = "passbook_card_settings_clear_dismiss_button"
 }
 
 @Suppress("LongParameterList")
@@ -980,6 +985,7 @@ internal fun PassbookManageAccountsSheet(
     var totalLimitInvalid by remember { mutableStateOf(false) }
     var billingCycleDayInvalid by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    var pendingClearCardConfigAccount by remember { mutableStateOf<FinancialAccountRef?>(null) }
 
     val editingCardAccount = editingCardConfigAccountId?.let { accountsById[it] }
     val totalLimitState =
@@ -1095,12 +1101,7 @@ internal fun PassbookManageAccountsSheet(
                         }
                     },
                     onClearCardConfig = {
-                        onSetCreditCardConfig(account.accountId, null, null)
-                        billingCycleDayDraft = ""
-                        totalLimitInvalid = false
-                        billingCycleDayInvalid = false
-                        editingCardConfigAccountId = null
-                        cardConfigEditSession++
+                        pendingClearCardConfigAccount = account
                     },
                     onCancelCardConfigEdit = {
                         editingCardConfigAccountId = null
@@ -1138,11 +1139,40 @@ internal fun PassbookManageAccountsSheet(
         }
     }
 
+    val accountPendingClear = pendingClearCardConfigAccount
+    if (accountPendingClear != null) {
+        val accountLabel = resolveAccountDisplayName(accountPendingClear, accountNicknames)
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_card_settings_clear_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.passbook_card_settings_clear_confirm_impact,
+                    accountLabel,
+                ),
+            confirmLabel = stringResource(R.string.passbook_card_settings_clear_confirm_action),
+            cancelLabel = stringResource(R.string.passbook_cancel),
+            onConfirm = {
+                pendingClearCardConfigAccount = null
+                onSetCreditCardConfig(accountPendingClear.accountId, null, null)
+                billingCycleDayDraft = ""
+                totalLimitInvalid = false
+                billingCycleDayInvalid = false
+                editingCardConfigAccountId = null
+                cardConfigEditSession++
+            },
+            onDismiss = { pendingClearCardConfigAccount = null },
+            dialogTestTag = PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_DIALOG,
+            confirmTestTag = PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_BUTTON,
+            dismissTestTag = PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_DISMISS_BUTTON,
+        )
+    }
+
     if (showDiscardConfirm) {
         PassbookDiscardChangesDialog(
             onKeepEditing = { showDiscardConfirm = false },
             onDiscard = {
                 showDiscardConfirm = false
+                pendingClearCardConfigAccount = null
                 editingAccountId = null
                 editingCardConfigAccountId = null
                 onDismiss()

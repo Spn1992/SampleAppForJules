@@ -207,4 +207,154 @@ class CreditCardLimitsAndBillingCyclesTest {
         assertEquals(20, inferred.utilizationPercent)
         assertTrue(inferred.isInferredTotalLimit)
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `processCorpus preserves persisted card config recomputes custom cycle spend and drops absent accounts`() {
+        val beforeCycleVisa =
+            PassbookSmsRecord(
+                smsId = "CC-FULL-0",
+                senderAddress = "AX-HDFCBK-T",
+                body =
+                    "INR 2,500.00 spent on HDFC Visa Credit Card XX4821 at Uber. " +
+                        "Avl Limit: INR 1,47,500.00. Total Credit Limit: INR 1,50,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 3, 10, 9, 0),
+            )
+        val inCycleMarchVisa =
+            PassbookSmsRecord(
+                smsId = "CC-FULL-1",
+                senderAddress = "AX-HDFCBK-T",
+                body =
+                    "INR 5,000.00 spent on HDFC Visa Credit Card XX4821 at Amazon. " +
+                        "Avl Limit: INR 1,42,500.00. Total Credit Limit: INR 1,50,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 3, 18, 12, 0),
+            )
+        val inCycleAprilVisa =
+            PassbookSmsRecord(
+                smsId = "CC-FULL-2",
+                senderAddress = "AX-HDFCBK-T",
+                body =
+                    "INR 3,000.00 spent on HDFC Visa Credit Card XX4821 at Flipkart. " +
+                        "Avl Limit: INR 1,39,500.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 16, 0),
+            )
+        val inCycleMarchRupayUpi =
+            PassbookSmsRecord(
+                smsId = "CC-FULL-RUPAY-1",
+                senderAddress = "VM-SBICRD-T",
+                body =
+                    "INR 700.00 spent on SBI RuPay Credit Card XX9012 via UPI at Starbucks. " +
+                        "RRN 640000000041. Avl Limit: INR 99,300.00. Total Limit: INR 1,00,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 3, 20, 11, 0),
+            )
+        val inCycleAprilRupayUpi =
+            PassbookSmsRecord(
+                smsId = "CC-FULL-RUPAY-2",
+                senderAddress = "VM-SBICRD-T",
+                body =
+                    "INR 300.00 spent on SBI RuPay Credit Card XX9012 via UPI at BlueTokai. " +
+                        "RRN 640000000042. Avl Limit: INR 99,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 4, 4, 10, 0),
+            )
+
+        val refTime = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 18, 0)
+        val messages =
+            listOf(
+                beforeCycleVisa,
+                inCycleMarchVisa,
+                inCycleAprilVisa,
+                inCycleMarchRupayUpi,
+                inCycleAprilRupayUpi,
+            )
+
+        val visaPersisted =
+            FinancialAccountRef(
+                accountId = "credit_card_hdfc_credit_card_4821",
+                institution = "HDFC Credit Card",
+                displayName = "HDFC Credit Card ··4821",
+                accountKind = AccountKind.CREDIT_CARD,
+                last4 = "4821",
+                reportedBalancePaise = 99_999_900L, // Stale balance must not leak into full rebuild
+                availableCreditLimitPaise = 1_000_000L, // Stale available limit must be recomputed from corpus
+                totalCreditLimitPaise = 20_000_000L, // Manual override should win over SMS-extracted 15,000,000
+                cycleUpiSpendPaise = 999_900L, // Stale spend must be recomputed, not maxOf'd
+                cycleTotalSpendPaise = 999_900L,
+                billingCycleDay = 15,
+                lastSmsTimestampMillis = refTime + 10_000L, // Stale newer anchor must not override corpus anchor
+                lastSmsId = "STALE-SMS",
+            )
+        val rupayPersistedWithoutManualLimit =
+            FinancialAccountRef(
+                accountId = "rupay_credit_card_sbi_rupay_card_9012",
+                institution = "SBI RuPay Card",
+                displayName = "SBI RuPay Card ··9012",
+                accountKind = AccountKind.RUPAY_CREDIT_CARD,
+                last4 = "9012",
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = 5_000_000L,
+                totalCreditLimitPaise = null, // Absent manual limit should fall back to SMS-extracted 10,000,000
+                cycleUpiSpendPaise = 500_000L,
+                cycleTotalSpendPaise = 500_000L,
+                billingCycleDay = 15,
+                lastSmsTimestampMillis = refTime + 10_000L,
+                lastSmsId = "STALE-RUPAY",
+            )
+        val removedPersistedAccount =
+            FinancialAccountRef(
+                accountId = "credit_card_icici_credit_card_2290",
+                institution = "ICICI Credit Card",
+                displayName = "ICICI Credit Card ··2290",
+                accountKind = AccountKind.CREDIT_CARD,
+                last4 = "2290",
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = 8_000_000L,
+                totalCreditLimitPaise = 10_000_000L,
+                cycleUpiSpendPaise = 0L,
+                cycleTotalSpendPaise = 200_000L,
+                billingCycleDay = 10,
+                lastSmsTimestampMillis = refTime,
+                lastSmsId = "REMOVED-SMS",
+            )
+
+        val rebuilt =
+            ledgerEngine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = refTime,
+                alreadyGated = true,
+                persistedAccounts = listOf(visaPersisted, rupayPersistedWithoutManualLimit, removedPersistedAccount),
+            )
+
+        // Removed account absent from corpus must NOT be retained
+        assertEquals(2, rebuilt.accounts.size)
+        assertTrue(rebuilt.accounts.none { it.accountId == removedPersistedAccount.accountId })
+
+        val visa = rebuilt.accounts.single { it.accountId == visaPersisted.accountId }
+        assertEquals(15, visa.billingCycleDay)
+        assertEquals(20_000_000L, visa.totalCreditLimitPaise)
+        assertNull(visa.reportedBalancePaise)
+        assertEquals(13_950_000L, visa.availableCreditLimitPaise)
+        assertEquals(800_000L, visa.cycleTotalSpendPaise) // 5,000 (18 Mar) + 3,000 (5 Apr)
+        assertEquals(0L, visa.cycleUpiSpendPaise)
+        assertEquals("CC-FULL-2", visa.lastSmsId)
+
+        val rupay = rebuilt.accounts.single { it.accountId == rupayPersistedWithoutManualLimit.accountId }
+        assertEquals(15, rupay.billingCycleDay)
+        assertEquals(10_000_000L, rupay.totalCreditLimitPaise) // Falls back to SMS-extracted limit
+        assertEquals(9_900_000L, rupay.availableCreditLimitPaise)
+        assertEquals(100_000L, rupay.cycleUpiSpendPaise) // 700 (20 Mar) + 300 (4 Apr)
+        assertEquals(100_000L, rupay.cycleTotalSpendPaise)
+        assertEquals("CC-FULL-RUPAY-2", rupay.lastSmsId)
+
+        // Default behavior when persistedAccounts is omitted stays unchanged (calendar month, null cycle day, SMS limit)
+        val defaultRebuilt =
+            ledgerEngine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = refTime,
+                alreadyGated = true,
+            )
+        val defaultVisa = defaultRebuilt.accounts.single { it.accountId == visaPersisted.accountId }
+        assertNull(defaultVisa.billingCycleDay)
+        assertEquals(15_000_000L, defaultVisa.totalCreditLimitPaise)
+        assertEquals(300_000L, defaultVisa.cycleTotalSpendPaise) // April-only spend
+    }
 }

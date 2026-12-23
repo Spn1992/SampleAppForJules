@@ -94,9 +94,6 @@ internal class TrashUndoCoordinator(
 ) {
     private val isTrashFlowActive = AtomicBoolean(false)
 
-    val isTrashInProgress: Boolean
-        get() = isTrashFlowActive.get()
-
     fun showTrashUndoSnackbar(
         movedIds: List<Long>,
         onRestored: () -> Unit = {},

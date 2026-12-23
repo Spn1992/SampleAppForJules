@@ -145,7 +145,7 @@ internal class ConversationVaultTrashCoordinator(
         }.getOrDefault(emptyList())
     }
 
-    private fun cleanupPrivacySurfacesForThreads(threads: List<InboxThreadSummary>) {
+    private suspend fun cleanupPrivacySurfacesForThreads(threads: List<InboxThreadSummary>) {
         val threadIds = LinkedHashSet<Long>()
         val senderAddresses = LinkedHashSet<String>()
         for (thread in threads) {
@@ -159,6 +159,7 @@ internal class ConversationVaultTrashCoordinator(
                     ?.cancelConversationNotification(threadId = validThreadId, sender = trimmedSender)
             }
         }
+        clearPinnedMessagesForThreads(threadIds)
         ConversationShortcutManager.revokeConversationShortcuts(
             context = context,
             threadIds = threadIds,
@@ -166,7 +167,7 @@ internal class ConversationVaultTrashCoordinator(
         )
     }
 
-    private fun cleanupPrivacySurfacesForConversation(
+    private suspend fun cleanupPrivacySurfacesForConversation(
         threadId: Long?,
         senderAddress: String?,
     ) {
@@ -175,11 +176,24 @@ internal class ConversationVaultTrashCoordinator(
                 ?.get()
                 ?.cancelConversationNotification(threadId = threadId, sender = senderAddress)
         }
+        clearPinnedMessagesForThreads(listOfNotNull(threadId))
         ConversationShortcutManager.revokeConversationShortcuts(
             context = context,
             threadIds = listOfNotNull(threadId),
             senderAddresses = listOfNotNull(senderAddress),
         )
+    }
+
+    private suspend fun clearPinnedMessagesForThreads(threadIds: Collection<Long>) {
+        if (threadIds.isEmpty()) return
+        runCatchingNonCancellation {
+            val dao = privateSmsDatabase.get().pinnedMessageDao()
+            for (threadId in threadIds) {
+                if (threadId > 0L) {
+                    dao.unpinThread(threadId)
+                }
+            }
+        }
     }
 }
 

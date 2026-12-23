@@ -7,7 +7,6 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.Writer
 import java.nio.charset.Charset
-import java.nio.charset.StandardCharsets
 
 /**
  * Shared XML 1.0 sanitization and streaming [XmlSerializer] factory used by backup and per-chat
@@ -85,7 +84,7 @@ private class FallbackStreamingXmlSerializer : XmlSerializer {
         os: OutputStream,
         encoding: String?,
     ) {
-        val charset = encoding?.let { Charset.forName(it) } ?: StandardCharsets.UTF_8
+        val charset = encoding?.let { Charset.forName(it) } ?: Charsets.UTF_8
         writer = BufferedWriter(OutputStreamWriter(os, charset))
     }
 
@@ -97,7 +96,7 @@ private class FallbackStreamingXmlSerializer : XmlSerializer {
         encoding: String?,
         standalone: Boolean?,
     ) {
-        val enc = encoding ?: StandardCharsets.UTF_8.name()
+        val enc = encoding ?: Charsets.UTF_8.name()
         val standaloneAttr = standalone?.let { if (it) " standalone='yes'" else " standalone='no'" }.orEmpty()
         writer?.write("<?xml version='1.0' encoding='$enc'$standaloneAttr ?>")
     }
