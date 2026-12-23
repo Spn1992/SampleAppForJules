@@ -1,9 +1,9 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.model.UnicodeNfcFastPath
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.text.Normalizer
 
 /**
  * Canonical SHA-256 digest and byte count for a `Telephony.Mms.Part` payload.
@@ -74,7 +74,7 @@ object PartPayloadHasher {
      * [PartPayloadDigest] (`sha256Hex` and canonical UTF-8 `byteSize`).
      */
     fun hashTextNfc(text: String): PartPayloadDigest {
-        val normalized = Normalizer.normalize(text, Normalizer.Form.NFC)
+        val normalized = UnicodeNfcFastPath.normalizeNfc(text)
         val utf8Bytes = normalized.toByteArray(StandardCharsets.UTF_8)
         return PartPayloadDigest(
             sha256Hex = sha256Hex(utf8Bytes),

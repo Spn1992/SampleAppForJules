@@ -2,10 +2,10 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.model.UnicodeNfcFastPath
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.text.Normalizer
 import java.util.Locale
 
 /**
@@ -43,7 +43,7 @@ class RestoreFingerprinter(
 
     fun fingerprintSms(input: SmsFingerprintInput): RestoreFingerprint {
         val normalizedAddress = addressNormalizer.normalize(input.address)
-        val normalizedBody = Normalizer.normalize(input.body, Normalizer.Form.NFC)
+        val normalizedBody = UnicodeNfcFastPath.normalizeNfc(input.body)
 
         val frame =
             CanonicalFrameDigester(DOMAIN_SMS_V2)
@@ -195,7 +195,7 @@ class RestoreFingerprinter(
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
                     ?: return ""
-            return Normalizer.normalize(trimmed, Normalizer.Form.NFC)
+            return UnicodeNfcFastPath.normalizeNfc(trimmed)
         }
 
         internal fun normalizePartFileName(rawName: String?): String {
@@ -205,7 +205,7 @@ class RestoreFingerprinter(
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
                     ?: return ""
-            return Normalizer.normalize(trimmed, Normalizer.Form.NFC)
+            return UnicodeNfcFastPath.normalizeNfc(trimmed)
         }
 
         internal fun coalescePartFileName(
@@ -227,7 +227,7 @@ class RestoreFingerprinter(
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
                     ?: return ""
-            return Normalizer.normalize(trimmed, Normalizer.Form.NFC)
+            return UnicodeNfcFastPath.normalizeNfc(trimmed)
         }
     }
 }

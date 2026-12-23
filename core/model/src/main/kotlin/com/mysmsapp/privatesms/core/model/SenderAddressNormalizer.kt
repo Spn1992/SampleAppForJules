@@ -37,8 +37,13 @@ class SenderAddressNormalizer(
             return ""
         }
 
-        val nfc = Normalizer.normalize(rawAddress, Normalizer.Form.NFC)
-        val stripped = stripFormattingAndBidiControls(nfc).trim()
+        val stripped =
+            if (UnicodeNfcFastPath.isAscii(rawAddress)) {
+                rawAddress.trim()
+            } else {
+                val nfc = Normalizer.normalize(rawAddress, Normalizer.Form.NFC)
+                stripFormattingAndBidiControls(nfc).trim()
+            }
         if (stripped.isEmpty()) {
             return ""
         }
@@ -253,14 +258,27 @@ class SenderAddressNormalizer(
         (digits.startsWith("1800") || digits.startsWith("1860")) &&
             digits.length in INDIAN_TOLL_FREE_MIN_DIGITS..INDIAN_TOLL_FREE_MAX_DIGITS
 
-    private fun stripFormattingAndBidiControls(text: String): String =
-        buildString(text.length) {
-            for (ch in text) {
+    internal fun stripFormattingAndBidiControls(text: String): String {
+        var firstControlIndex = -1
+        for (i in 0 until text.length) {
+            if (isBidiOrZeroWidthControl(text[i])) {
+                firstControlIndex = i
+                break
+            }
+        }
+        if (firstControlIndex < 0) {
+            return text
+        }
+        return buildString(text.length - 1) {
+            append(text, 0, firstControlIndex)
+            for (i in firstControlIndex + 1 until text.length) {
+                val ch = text[i]
                 if (!isBidiOrZeroWidthControl(ch)) {
                     append(ch)
                 }
             }
         }
+    }
 
     private fun isBidiOrZeroWidthControl(ch: Char): Boolean =
         ch in '\u200B'..'\u200F' ||

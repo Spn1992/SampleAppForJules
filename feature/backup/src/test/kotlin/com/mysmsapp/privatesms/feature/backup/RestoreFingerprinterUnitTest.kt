@@ -8,8 +8,11 @@ import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import java.nio.charset.StandardCharsets
+import java.text.Normalizer
 
 class RestoreFingerprinterUnitTest {
     private val fingerprinter = RestoreFingerprinter()
@@ -510,5 +513,111 @@ class RestoreFingerprinterUnitTest {
         assertEquals("+447911123456", ukNormalizer.normalize("07911 123456"))
         assertEquals("+447911123456", ukNormalizer.normalize("+44 07911 123456"))
         assertEquals("+447911123456", ukNormalizer.normalize("0044 07911 123456"))
+    }
+
+    @Test
+    fun `SMS fingerprint and PartPayloadHasher maintain exact NFC parity across ASCII, Devanagari, NFD, and bidi inputs`() {
+        val ts = EpochMillis(1_796_485_900_123L)
+
+        // SMS body parity: Devanagari U+0958 (composition exclusion -> U+0915 U+093C in NFC), Latin NFD vs NFC, ASCII, and bidi controls
+        val devanagariRaw = "\u0958\u092E\u0932 OTP 123456"
+        val devanagariNfc = Normalizer.normalize(devanagariRaw, Normalizer.Form.NFC)
+        assertEquals(
+            fingerprinter.fingerprintSms("VM-HDFCBK-T", ts, devanagariRaw),
+            fingerprinter.fingerprintSms("  \u202Avm-hdfcbk-t\u202C  ", ts, devanagariNfc),
+        )
+
+        val emailNfd = "Cafe\u0301@Example.COM"
+        val emailNfc = "caf\u00E9@example.com"
+        assertEquals(
+            fingerprinter.fingerprintSms(emailNfd, ts, "Plain ASCII body 1234"),
+            fingerprinter.fingerprintSms(emailNfc, ts, "Plain ASCII body 1234"),
+        )
+
+        // PartPayloadHasher.hashTextNfc parity against direct Normalizer.normalize(..., NFC)
+        val textSamples =
+            listOf(
+                "",
+                "Rs. 500.00 debited from A/c XX1234 via UPI",
+                "VM-HDFCBK-T alert",
+                "user@example.com",
+                "आपका ओटीपी 654321 है",
+                devanagariRaw,
+                "Cafe\u0301 statement",
+                "\u200B+91 98765-43210\u202C",
+            )
+        for (sample in textSamples) {
+            val expectedBytes = Normalizer.normalize(sample, Normalizer.Form.NFC).toByteArray(StandardCharsets.UTF_8)
+            val expectedDigest = PartPayloadHasher.hashBytes(expectedBytes)
+            assertEquals(expectedDigest, PartPayloadHasher.hashTextNfc(sample), "hashTextNfc mismatch for '$sample'")
+            assertEquals(expectedDigest.sha256Hex, PartPayloadHasher.sha256TextNfcHex(sample))
+        }
+    }
+
+    @Test
+    fun `MMS fingerprint and mmsMetadataKey maintain exact NFC parity across ASCII, Devanagari, NFD, and bidi inputs`() {
+        val ts = EpochMillis(1_796_485_900_123L)
+        val mmsPartHash = PartPayloadHasher.hashTextNfc("\u0958\u092E\u0932 OTP 123456")
+        val mmsNfd =
+            MmsFingerprintInput(
+                messageId = "<msg-\u0958@mms.carrier>",
+                timestamp = ts,
+                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                subject = "Bill \u0958 Cafe\u0301",
+                addresses = listOf(MmsAddressRole(MmsAddressRole.TYPE_FROM, "\u202A+91 98765-43210\u202C")),
+                parts =
+                    listOf(
+                        MmsPartDigest(
+                            contentType = "text/plain",
+                            payloadSha256Hex = mmsPartHash.sha256Hex,
+                            fileName = "receipt_Cafe\u0301.txt",
+                            byteSize = mmsPartHash.byteSize,
+                        ),
+                    ),
+            )
+        val mmsNfc =
+            mmsNfd.copy(
+                messageId = Normalizer.normalize(mmsNfd.messageId, Normalizer.Form.NFC),
+                subject = Normalizer.normalize(mmsNfd.subject, Normalizer.Form.NFC),
+                addresses = listOf(MmsAddressRole(MmsAddressRole.TYPE_FROM, "+919876543210")),
+                parts =
+                    listOf(
+                        mmsNfd.parts.single().copy(
+                            fileName = Normalizer.normalize(mmsNfd.parts.single().fileName, Normalizer.Form.NFC),
+                        ),
+                    ),
+            )
+        assertEquals(fingerprinter.fingerprintMms(mmsNfd), fingerprinter.fingerprintMms(mmsNfc))
+
+        val metaNfd =
+            MmsMetadataKeyInput(
+                messageId = mmsNfd.messageId,
+                timestamp = ts,
+                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                subject = mmsNfd.subject,
+                addresses = mmsNfd.addresses,
+                parts = listOf(MmsPartMetadataDescriptor("text/plain", "receipt_Cafe\u0301.txt")),
+            )
+        val metaNfc =
+            MmsMetadataKeyInput(
+                messageId = mmsNfc.messageId,
+                timestamp = ts,
+                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                subject = mmsNfc.subject,
+                addresses = mmsNfc.addresses,
+                parts = listOf(MmsPartMetadataDescriptor("text/plain", "receipt_Caf\u00E9.txt")),
+            )
+        assertEquals(fingerprinter.mmsMetadataKey(metaNfd), fingerprinter.mmsMetadataKey(metaNfc))
+    }
+
+    @Test
+    fun `RestoreFingerprinter helpers return already-trimmed pure ASCII strings by reference identity`() {
+        val asciiMsgId = String("<msg-42@mms.carrier>".toCharArray())
+        val asciiFileName = String("statement_2026.pdf".toCharArray())
+        val asciiSubject = String("Monthly Statement".toCharArray())
+
+        assertSame(asciiMsgId, RestoreFingerprinter.resolveCanonicalMessageId(asciiMsgId))
+        assertSame(asciiFileName, RestoreFingerprinter.normalizePartFileName(asciiFileName))
+        assertSame(asciiSubject, RestoreFingerprinter.normalizeMmsSubject(asciiSubject))
     }
 }
