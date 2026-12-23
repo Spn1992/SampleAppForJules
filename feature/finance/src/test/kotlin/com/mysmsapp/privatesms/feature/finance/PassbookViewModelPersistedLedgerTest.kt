@@ -310,12 +310,14 @@ class PassbookViewModelPersistedLedgerTest {
     ) : PassbookLedgerEngine() {
         val processCorpusCalls = AtomicInteger(0)
 
+        @Suppress("LongParameterList")
         override fun processCorpus(
             messages: List<PassbookSmsRecord>,
             userOverrides: Map<String, UserTransactionOverride>,
             referenceTimeEpochMillis: Long?,
             monthLabelOverride: String?,
             alreadyGated: Boolean,
+            persistedAccounts: List<FinancialAccountRef>?,
         ): MonthlyPassbookSummary {
             processCorpusCalls.incrementAndGet()
             recordedThreads.add(Thread.currentThread().name)
@@ -325,6 +327,7 @@ class PassbookViewModelPersistedLedgerTest {
                 referenceTimeEpochMillis = referenceTimeEpochMillis,
                 monthLabelOverride = monthLabelOverride,
                 alreadyGated = alreadyGated,
+                persistedAccounts = persistedAccounts,
             )
         }
 

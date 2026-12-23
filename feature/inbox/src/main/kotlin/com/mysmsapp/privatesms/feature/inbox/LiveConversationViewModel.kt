@@ -45,6 +45,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.clearSampledLocalImageCache
@@ -52,6 +53,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -222,6 +224,7 @@ class LiveConversationViewModel(
     private val threadSearchMaxTelephonyPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_TELEPHONY_SCAN_PAGES,
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val pinnedMessageDao: PinnedMessageDao? = null,
+    private val vaultTrashDao: VaultTrashDao? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -255,6 +258,7 @@ class LiveConversationViewModel(
         trustedSenderDao: TrustedSenderDao,
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
         pinnedMessageDao: PinnedMessageDao,
+        vaultTrashDao: VaultTrashDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -287,6 +291,7 @@ class LiveConversationViewModel(
         threadSearchDebounceMs = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
         pinnedMessageDao = pinnedMessageDao,
+        vaultTrashDao = vaultTrashDao,
     )
 
     private var observeJob: Job? = null
@@ -1003,26 +1008,89 @@ class LiveConversationViewModel(
             viewModelScope.launch {
                 dao
                     .observePinnedMessage(resolvedThreadId)
-                    .map { entity -> entity?.toUiModel() }
                     .flowOn(ioDispatcher)
                     .distinctUntilChanged()
-                    .collect { pinnedUiModel ->
+                    .collect { entity ->
                         if (bindGeneration.get() != expectedGeneration) return@collect
-                        val shouldClearMissing =
-                            pinnedUiModel != null &&
-                                !hasMoreOlderMessages &&
-                                loadedThreadRecords.isNotEmpty() &&
-                                !hasLoadedRecordWithId(loadedThreadRecords, pinnedUiModel.messageId)
-                        if (shouldClearMissing) {
+                        if (entity == null) {
                             _uiState.update { it.copy(pinnedMessage = null) }
-                            viewModelScope.launch(ioDispatcher) {
-                                dao.unpinIfMatches(resolvedThreadId, pinnedUiModel.messageId)
-                            }
-                        } else {
-                            _uiState.update { it.copy(pinnedMessage = pinnedUiModel) }
+                            return@collect
                         }
+                        val resolved =
+                            withContext(ioDispatcher) {
+                                resolveObservedPinnedMessage(dao, entity, resolvedThreadId)
+                            }
+                        if (bindGeneration.get() != expectedGeneration) return@collect
+                        _uiState.update { it.copy(pinnedMessage = resolved) }
                     }
             }
+    }
+
+    private suspend fun resolveObservedPinnedMessage(
+        dao: PinnedMessageDao,
+        entity: PinnedMessageEntity,
+        resolvedThreadId: Long,
+    ): PinnedConversationMessageUiModel? {
+        val inLoaded = hasLoadedRecordWithId(loadedThreadRecords, entity.messageId)
+        val isInitialLoading = _uiState.value.isInitialLoading
+        val trashDao = vaultTrashDao
+        if (trashDao != null) {
+            val isVisible =
+                isPinnedMessageProviderBackedAndUnsuppressed(
+                    vaultTrashDao = trashDao,
+                    messageId = entity.messageId,
+                    inLoadedRecords = inLoaded,
+                )
+            val missingFromLoaded = !isInitialLoading && !inLoaded && (!hasMoreOlderMessages || loadedThreadRecords.isEmpty())
+            if (!isVisible || missingFromLoaded) {
+                dao.unpinIfMatches(resolvedThreadId, entity.messageId)
+                return null
+            }
+            return entity.toUiModel(isVerifiedProviderBacked = true)
+        }
+        if (inLoaded) {
+            return entity.toUiModel(isVerifiedProviderBacked = true)
+        }
+        if (!isInitialLoading && (!hasMoreOlderMessages || loadedThreadRecords.isEmpty())) {
+            dao.unpinIfMatches(resolvedThreadId, entity.messageId)
+            return null
+        }
+        return entity.toUiModel(isVerifiedProviderBacked = false)
+    }
+
+    private suspend fun isPinnedMessageProviderBackedAndUnsuppressed(
+        vaultTrashDao: VaultTrashDao,
+        messageId: String,
+        inLoadedRecords: Boolean,
+    ): Boolean {
+        val (protocol, providerId) = parseCanonicalPinnedMessageId(messageId) ?: return false
+        if (vaultTrashDao.findTombstoneByProviderId(protocol, providerId) != null) {
+            return false
+        }
+        val meta = vaultTrashDao.findByProviderMessage(protocol, providerId)
+        if (meta != null) {
+            return meta.storageState == MessageStorageState.PROVIDER_BACKED
+        }
+        return inLoadedRecords
+    }
+
+    private fun parseCanonicalPinnedMessageId(messageId: String): Pair<MessageProtocol, Long>? {
+        val trimmed = messageId.trim()
+        return when {
+            trimmed.startsWith("sms:") ->
+                trimmed
+                    .removePrefix("sms:")
+                    .toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?.let { MessageProtocol.SMS to it }
+            trimmed.startsWith("mms:") ->
+                trimmed
+                    .removePrefix("mms:")
+                    .toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?.let { MessageProtocol.MMS to it }
+            else -> null
+        }
     }
 
     private fun observePendingScheduledMessages(
@@ -3651,6 +3719,7 @@ class LiveConversationViewModel(
                 messageId = message.sms.messageId,
                 previewText = preview,
                 messageTimestampEpochMillis = message.sms.timestampEpochMs,
+                isVerifiedProviderBacked = true,
             )
         val feedback = resolveText(R.string.inbox_feedback_message_pinned, "Message pinned")
         _uiState.update { current ->
@@ -3793,16 +3862,66 @@ class LiveConversationViewModel(
         evaluated: List<EvaluatedSmsMessage>,
         hasMoreOlder: Boolean,
     ): PinnedConversationMessageUiModel? {
-        val stalePinnedId =
-            currentPinned
-                ?.takeIf { pin ->
-                    !hasMoreOlder && evaluated.none { it.sms.messageId == pin.messageId }
-                }?.messageId
-        if (stalePinnedId != null) {
-            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = stalePinnedId)
+        val pin = currentPinned ?: return null
+        if (evaluated.isEmpty()) {
+            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = pin.messageId)
             return null
         }
-        return currentPinned
+        val inEvaluated = evaluated.any { it.sms.messageId == pin.messageId }
+        if (inEvaluated) {
+            if (vaultTrashDao != null) {
+                revalidatePinnedMessageAsync(
+                    threadId = boundThreadId,
+                    messageId = pin.messageId,
+                    inLoadedRecords = true,
+                )
+            }
+            return pin.copy(isVerifiedProviderBacked = true)
+        }
+        if (!hasMoreOlder) {
+            clearStalePinnedMessageAsync(threadId = boundThreadId, messageId = pin.messageId)
+            return null
+        }
+        if (vaultTrashDao != null) {
+            revalidatePinnedMessageAsync(
+                threadId = boundThreadId,
+                messageId = pin.messageId,
+                inLoadedRecords = false,
+            )
+            return pin.takeIf { it.isVerifiedProviderBacked }
+        }
+        return pin
+    }
+
+    private fun revalidatePinnedMessageAsync(
+        threadId: Long,
+        messageId: String,
+        inLoadedRecords: Boolean,
+    ) {
+        val trashDao = vaultTrashDao ?: return
+        val pinDao = pinnedMessageDao ?: return
+        if (threadId <= 0L) return
+        val expectedGeneration = bindGeneration.get()
+        viewModelScope.launch(ioDispatcher) {
+            val isVisible =
+                isPinnedMessageProviderBackedAndUnsuppressed(
+                    vaultTrashDao = trashDao,
+                    messageId = messageId,
+                    inLoadedRecords = inLoadedRecords,
+                )
+            if (!isVisible) {
+                pinDao.unpinIfMatches(threadId = threadId, messageId = messageId)
+                if (bindGeneration.get() == expectedGeneration) {
+                    _uiState.update { current ->
+                        if (current.pinnedMessage?.messageId == messageId) {
+                            current.copy(pinnedMessage = null)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun jumpToDateEpochDay(

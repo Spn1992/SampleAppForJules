@@ -154,7 +154,8 @@ if [ -n "$STAGED_EXISTING" ]; then
            [ "$file" = "scripts/ci/verify_restricted_onboarding.sh" ] || \
            [ "$file" = "scripts/ci/install_security_scanners.sh" ] || \
            [ "$file" = "scripts/ci/verify_ci_syntax.sh" ] || \
-           [ "$file" = "scripts/ci/publish_junit_summary.sh" ]; then
+           [ "$file" = "scripts/ci/publish_junit_summary.sh" ] || \
+           [ "$file" = "scripts/ci/prune_stale_caches.sh" ]; then
           run_staged_self_test "$file"
         fi
         ;;

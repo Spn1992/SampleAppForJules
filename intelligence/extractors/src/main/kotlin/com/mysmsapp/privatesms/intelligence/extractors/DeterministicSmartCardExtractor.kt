@@ -46,6 +46,7 @@ class DeterministicSmartCardExtractor
                     entityCode = header.principalEntityCode.orEmpty().uppercase(Locale.ROOT),
                     anchorMillis = anchorMillis,
                     numericSmsId = SmartCardParsingSupport.parseNumericSmsId(input.smsId),
+                    zoneId = input.zoneId,
                 )
 
             return TravelAndEventSmartCardRules.extractTravelAndEntertainment(ctx)

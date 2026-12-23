@@ -26,7 +26,6 @@ enum class MmsCharset(
 
     companion object {
         const val MIB_US_ASCII: Int = 3
-        const val MIB_ISO_8859_1: Int = 4
         const val MIB_UTF_8: Int = 106
         const val MIB_UTF_16BE: Int = 1013
         const val MIB_UTF_16LE: Int = 1014

@@ -269,6 +269,7 @@ class BackupOrchestrator
                                 )
 
                                 val starredMessages = dataSource.starredMessages().toList()
+                                val pinnedMessages = dataSource.pinnedMessages().toList()
                                 val singleMessageOverrides = dataSource.singleMessageOverrides().toList()
                                 val savedOfferBookmarks = dataSource.savedOfferBookmarks().toList()
                                 val reminders =
@@ -307,6 +308,15 @@ class BackupOrchestrator
                                     if (starred.messageFingerprint.isNullOrBlank()) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parse(starred.messageId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
+                                }
+                                for (pinned in pinnedMessages) {
+                                    if (pinned.messageFingerprint.isNullOrBlank()) {
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parse(pinned.messageId),
                                             referencedSmsProviderIds,
                                             referencedMmsProviderIds,
                                         )
@@ -556,6 +566,37 @@ class BackupOrchestrator
                                             )
                                         }
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.StarredMessage(enriched))
+                                }
+                                for (pinned in pinnedMessages) {
+                                    val enriched =
+                                        if (!pinned.messageFingerprint.isNullOrBlank()) {
+                                            pinned
+                                        } else {
+                                            val parsed = CanonicalMessageIdCodec.parse(pinned.messageId)
+                                            val resolvedFingerprint =
+                                                when (parsed?.protocol) {
+                                                    CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
+                                                    CanonicalMessageIdCodec.PROTOCOL_SMS ->
+                                                        smsFingerprintsByProviderId[parsed.providerId]
+                                                            ?: mmsFingerprintsByProviderId[parsed.providerId]
+                                                    else -> null
+                                                }
+                                            val resolvedProtocol =
+                                                when {
+                                                    parsed?.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS ->
+                                                        CanonicalMessageIdCodec.PROTOCOL_MMS
+                                                    parsed != null && smsFingerprintsByProviderId.containsKey(parsed.providerId) ->
+                                                        CanonicalMessageIdCodec.PROTOCOL_SMS
+                                                    parsed != null && mmsFingerprintsByProviderId.containsKey(parsed.providerId) ->
+                                                        CanonicalMessageIdCodec.PROTOCOL_MMS
+                                                    else -> pinned.protocol ?: parsed?.protocol
+                                                }
+                                            pinned.copy(
+                                                messageFingerprint = resolvedFingerprint,
+                                                protocol = resolvedProtocol,
+                                            )
+                                        }
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.PinnedMessage(enriched))
                                 }
                                 for (overrideRecord in singleMessageOverrides) {
                                     val enriched =

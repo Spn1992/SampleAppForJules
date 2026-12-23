@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -114,7 +115,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
@@ -148,6 +151,12 @@ object PassbookCustomCategoryDeleteTestTags {
     const val DIALOG = "custom_category_delete_confirm_dialog"
     const val CONFIRM_BUTTON = "custom_category_delete_confirm_button"
     const val CANCEL_BUTTON = "custom_category_delete_cancel_button"
+}
+
+object PassbookMerchantRuleClearTestTags {
+    const val DIALOG = "merchant_rule_clear_confirm_dialog"
+    const val CONFIRM_BUTTON = "merchant_rule_clear_confirm_button"
+    const val CANCEL_BUTTON = "merchant_rule_clear_cancel_button"
 }
 
 @Suppress("LongMethod", "CyclomaticComplexMethod")
@@ -688,6 +697,13 @@ fun PassbookScreen(
             }
         }
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
+    val canShowFinanceIntrusionAudit = state.isFinanceLockEnabled && !state.isFinanceLocked
+    var showIntrusionLogSheet by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(canShowFinanceIntrusionAudit, intrusionAuditEntries.isEmpty()) {
+        if (!canShowFinanceIntrusionAudit || intrusionAuditEntries.isEmpty()) {
+            showIntrusionLogSheet = false
+        }
+    }
 
     Box(
         modifier =
@@ -834,6 +850,14 @@ fun PassbookScreen(
                 if (state.isFinanceLockEnabled) {
                     item(key = "finance_lock_banner") {
                         FinanceLockActiveBanner(
+                            intrusionAuditCount =
+                                if (canShowFinanceIntrusionAudit) intrusionAuditEntries.size else 0,
+                            onOpenIntrusionLog =
+                                if (canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
+                                    { showIntrusionLogSheet = true }
+                                } else {
+                                    null
+                                },
                             modifier =
                                 Modifier
                                     .padding(horizontal = 16.dp)
@@ -842,28 +866,18 @@ fun PassbookScreen(
                     }
                 }
 
-                val canShowFinanceIntrusionAudit = state.isFinanceLockEnabled && !state.isFinanceLocked
                 if (canShowFinanceIntrusionAudit && unacknowledgedIntrusionCount > 0) {
                     item(key = "finance_intrusion_alert_banner") {
                         FinanceIntrusionAlertBannerSection(
                             isAuthenticated = true,
                             unacknowledgedCount = unacknowledgedIntrusionCount,
                             onDismiss = onDismissIntrusionAlert,
-                            modifier =
-                                Modifier
-                                    .padding(horizontal = 16.dp)
-                                    .padding(bottom = 12.dp),
-                        )
-                    }
-                }
-
-                if (canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
-                    item(key = "finance_intrusion_history_card") {
-                        FinanceIntrusionHistoryCardSection(
-                            isAuthenticated = true,
-                            entries = intrusionAuditEntries,
-                            onClearHistory = onClearIntrusionHistory,
-                            formatTimestamp = formatIntrusionTimestamp,
+                            onReviewLog =
+                                if (intrusionAuditEntries.isNotEmpty()) {
+                                    { showIntrusionLogSheet = true }
+                                } else {
+                                    null
+                                },
                             modifier =
                                 Modifier
                                     .padding(horizontal = 16.dp)
@@ -1521,6 +1535,15 @@ fun PassbookScreen(
             )
         }
 
+        if (showIntrusionLogSheet && canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
+            FinanceIntrusionHistorySheet(
+                entries = intrusionAuditEntries,
+                onClearHistory = onClearIntrusionHistory,
+                onDismiss = { showIntrusionLogSheet = false },
+                formatTimestamp = formatIntrusionTimestamp,
+            )
+        }
+
         val expensePendingDelete = pendingDeleteManualCashExpense
         if (expensePendingDelete != null && !state.isFinanceLocked) {
             ManualCashDeleteConfirmDialog(
@@ -1625,33 +1648,119 @@ private fun PassbookHeader(
 }
 
 @Composable
-private fun FinanceLockActiveBanner(modifier: Modifier = Modifier) {
+private fun FinanceLockActiveBanner(
+    modifier: Modifier = Modifier,
+    intrusionAuditCount: Int = 0,
+    onOpenIntrusionLog: (() -> Unit)? = null,
+) {
+    val hasLogTrigger = intrusionAuditCount > 0 && onOpenIntrusionLog != null
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
         modifier =
             modifier
                 .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
+                .semantics(mergeDescendants = !hasLogTrigger) {
                     liveRegion = LiveRegionMode.Polite
                 }.testTag("finance_lock_active_banner"),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Fingerprint,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = stringResource(R.string.passbook_lock_active_banner),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
+        if (hasLogTrigger) {
+            val triggerCd =
+                pluralStringResource(
+                    R.plurals.passbook_intrusion_log_chip_cd,
+                    intrusionAuditCount,
+                    intrusionAuditCount,
+                )
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fingerprint,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_lock_active_banner),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = triggerCd,
+                                onClick = onOpenIntrusionLog,
+                            ).semantics(mergeDescendants = true) {
+                                contentDescription = triggerCd
+                            }.testTag(FinanceIntrusionTestTags.LOG_TRIGGER_BUTTON),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.passbook_intrusion_log_chip, intrusionAuditCount),
+                                style = TabularDisplayStyle.merge(MaterialTheme.typography.labelSmall),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Fingerprint,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.passbook_lock_active_banner),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
         }
     }
 }
@@ -3115,6 +3224,7 @@ private fun TransactionDetailOverlay(
                         if (effectiveMerchantRuleKey.isNotEmpty()) {
                             onSetMerchantCategoryRule(effectiveMerchantRuleKey, null)
                         }
+                        applyToMerchant = false
                     },
                     onAddCustomCategory = onAddCustomCategory,
                     onDeleteCustomCategory = { categoryId ->
@@ -3500,19 +3610,15 @@ private fun TransactionDetailMoreDetailsSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Surface(
+        PrivateSmsInteractiveRowSurface(
+            onClick = onToggleExpanded,
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.large)
-                    .heightIn(min = 48.dp)
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = toggleActionLabel,
-                        onClick = onToggleExpanded,
-                    ).semantics {
+                    .semantics {
+                        role = Role.Button
+                        onClick(label = toggleActionLabel, action = null)
                         stateDescription = toggleStateDesc
                     }.testTag("detail_more_details_toggle"),
         ) {
@@ -3749,12 +3855,9 @@ private fun TransactionDetailSourceSmsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FilledTonalButton(
+                PrivateSmsOutlinedButton(
                     onClick = { onSetSheetRevealed(true) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("detail_sms_reveal_button"),
+                    modifier = Modifier.testTag("detail_sms_reveal_button"),
                 ) {
                     Text(stringResource(R.string.passbook_detail_sms_show_preview))
                 }
@@ -3932,6 +4035,9 @@ private fun CategoryOverrideSelector(
     var newCategoryName by remember(transaction.id) { mutableStateOf("") }
     var creatorError by remember(transaction.id) { mutableStateOf<PassbookCustomCategoryValidationError?>(null) }
     var pendingDeleteCustomCategory by remember(transaction.id) { mutableStateOf<PassbookCustomCategory?>(null) }
+    var showClearMerchantRuleConfirm by remember(transaction.id, merchantRuleKey, activeMerchantRuleKey) {
+        mutableStateOf(false)
+    }
 
     SectionHeader(
         title = stringResource(R.string.passbook_detail_category_header),
@@ -4138,7 +4244,7 @@ private fun CategoryOverrideSelector(
                         .testTag("merchant_rule_active_badge"),
             )
             TextButton(
-                onClick = onClearMerchantRule,
+                onClick = { showClearMerchantRuleConfirm = true },
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -4147,6 +4253,27 @@ private fun CategoryOverrideSelector(
                 Text(stringResource(R.string.passbook_merchant_rule_clear))
             }
         }
+    }
+
+    if (showClearMerchantRuleConfirm && merchantRuleKey.isNotEmpty() && activeMerchantRuleKey != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_merchant_rule_clear_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.passbook_merchant_rule_clear_confirm_body,
+                    merchantDisplayName,
+                ),
+            confirmLabel = stringResource(R.string.passbook_merchant_rule_clear_confirm_action),
+            cancelLabel = stringResource(R.string.passbook_cancel),
+            onConfirm = {
+                showClearMerchantRuleConfirm = false
+                onClearMerchantRule()
+            },
+            onDismiss = { showClearMerchantRuleConfirm = false },
+            dialogTestTag = PassbookMerchantRuleClearTestTags.DIALOG,
+            confirmTestTag = PassbookMerchantRuleClearTestTags.CONFIRM_BUTTON,
+            dismissTestTag = PassbookMerchantRuleClearTestTags.CANCEL_BUTTON,
+        )
     }
 
     if (merchantRuleKey.isNotEmpty() && currentCategoryKeyOverride != null) {

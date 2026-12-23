@@ -50,6 +50,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PinnedMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingReport
@@ -518,6 +519,12 @@ interface SmsRestoreStore {
     suspend fun restoreStarredMessagesBatch(
         items: List<StarredMessageBackupRecord>,
         resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int = 0
+
+    suspend fun restorePinnedMessagesBatch(
+        items: List<PinnedMessageBackupRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
 
     suspend fun restoreSingleMessageOverridesBatch(
@@ -1405,6 +1412,7 @@ private fun logStreamingRestoreCompleted(
                 "blockRulesRestored" to orgCounts.blockRulesRestored.toString(),
                 "customFoldersRestored" to orgCounts.customFoldersRestored.toString(),
                 "starredMessagesRestored" to orgCounts.starredMessagesRestored.toString(),
+                "pinnedMessagesRestored" to orgCounts.pinnedMessagesRestored.toString(),
                 "singleMessageOverridesRestored" to orgCounts.singleMessageOverridesRestored.toString(),
                 "threadTriageStatesRestored" to orgCounts.threadTriageStatesRestored.toString(),
                 "conversationNotificationPreferencesRestored" to
@@ -1828,23 +1836,42 @@ private fun bufferSecondaryOrganizationRecord(
     contentSelection: RestoreContentSelection = RestoreContentSelection(),
 ) {
     if (bufferPassbookOrganizationRecord(record, acc, contentSelection)) return
+    if (bufferSmsMetadataOrganizationRecord(record, acc, contentSelection)) return
     when (record) {
-        is NdjsonArchiveRecord.ConversationNotificationPreference ->
-            if (contentSelection.includeSms) acc.conversationNotificationPreferenceBuffer.add(record.record)
         is NdjsonArchiveRecord.ThreadCustomization ->
             if (contentSelection.includeSettings || contentSelection.includeSms) {
                 acc.threadCustomizationBuffer.add(record.record)
             }
-        is NdjsonArchiveRecord.PendingScheduledSms ->
-            if (contentSelection.includeSms) {
-                acc.pendingScheduledSmsBuffer.add(acc.simRemapper.remapPendingScheduledSmsRecord(record.record))
-            }
         is NdjsonArchiveRecord.TrustedSender ->
             if (contentSelection.includeRules) acc.trustedSenderBuffer.add(record.record)
-        is NdjsonArchiveRecord.SavedOfferBookmark ->
-            if (contentSelection.includeSms) acc.savedOfferBookmarkBuffer.add(record.record)
         else -> Unit
     }
+}
+
+private fun bufferSmsMetadataOrganizationRecord(
+    record: NdjsonArchiveRecord,
+    acc: StreamingApplyAccumulator,
+    contentSelection: RestoreContentSelection,
+): Boolean {
+    val isSmsRecord =
+        record is NdjsonArchiveRecord.ConversationNotificationPreference ||
+            record is NdjsonArchiveRecord.PendingScheduledSms ||
+            record is NdjsonArchiveRecord.SavedOfferBookmark ||
+            record is NdjsonArchiveRecord.PinnedMessage
+    if (!isSmsRecord) return false
+    if (!contentSelection.includeSms) return true
+    when (record) {
+        is NdjsonArchiveRecord.ConversationNotificationPreference ->
+            acc.conversationNotificationPreferenceBuffer.add(record.record)
+        is NdjsonArchiveRecord.PendingScheduledSms ->
+            acc.pendingScheduledSmsBuffer.add(acc.simRemapper.remapPendingScheduledSmsRecord(record.record))
+        is NdjsonArchiveRecord.SavedOfferBookmark ->
+            acc.savedOfferBookmarkBuffer.add(record.record)
+        is NdjsonArchiveRecord.PinnedMessage ->
+            acc.pinnedMessageBuffer.add(record.record)
+        else -> Unit
+    }
+    return true
 }
 
 private fun bufferPassbookOrganizationRecord(
@@ -2114,6 +2141,7 @@ private class StreamingApplyAccumulator(
     val keywordSortingRuleBuffer = ArrayList<KeywordSortingRuleBackupRecord>()
     val customFolderBuffer = ArrayList<CustomFolderBackupRecord>()
     val starredMessageBuffer = ArrayList<StarredMessageBackupRecord>()
+    val pinnedMessageBuffer = ArrayList<PinnedMessageBackupRecord>()
     val singleMessageOverrideBuffer = ArrayList<SingleMessageOverrideBackupRecord>()
     val threadTriageBuffer = ArrayList<ThreadTriageStateBackupRecord>()
     val conversationNotificationPreferenceBuffer = ArrayList<ConversationNotificationPreferenceBackupRecord>()
@@ -2135,6 +2163,7 @@ private class StreamingApplyAccumulator(
     var keywordSortingRulesRestored = 0
     var customFoldersRestored = 0
     var starredMessagesRestored = 0
+    var pinnedMessagesRestored = 0
     var singleMessageOverridesRestored = 0
     var threadTriageStatesRestored = 0
     var conversationNotificationPreferencesRestored = 0
@@ -2257,6 +2286,7 @@ private suspend fun flushOrganizationRecords(
         keywordSortingRulesRestored = acc.keywordSortingRulesRestored,
         customFoldersRestored = acc.customFoldersRestored,
         starredMessagesRestored = acc.starredMessagesRestored,
+        pinnedMessagesRestored = acc.pinnedMessagesRestored,
         singleMessageOverridesRestored = acc.singleMessageOverridesRestored,
         threadTriageStatesRestored = acc.threadTriageStatesRestored,
         conversationNotificationPreferencesRestored = acc.conversationNotificationPreferencesRestored,
@@ -2333,6 +2363,14 @@ private suspend fun flushRelinkedOrganizationBuffers(
     acc.starredMessagesRestored +=
         flushChunkedOrgBuffer(acc.starredMessageBuffer) { chunk ->
             store.restoreStarredMessagesBatch(chunk, session::resolveSmsProviderIdByFingerprint)
+        }
+    acc.pinnedMessagesRestored +=
+        flushChunkedOrgBuffer(acc.pinnedMessageBuffer) { chunk ->
+            store.restorePinnedMessagesBatch(
+                items = chunk,
+                resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
+                resolveThreadIdByNormalizedAddress = session::resolveThreadIdByNormalizedAddress,
+            )
         }
     acc.singleMessageOverridesRestored +=
         flushChunkedOrgBuffer(acc.singleMessageOverrideBuffer) { chunk ->

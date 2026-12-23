@@ -261,13 +261,14 @@ open class PassbookLedgerEngine(
         )
     }
 
-    @Suppress("LongMethod", "CyclomaticComplexMethod")
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
     open fun processCorpus(
         messages: List<PassbookSmsRecord>,
         userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
         referenceTimeEpochMillis: Long? = null,
         monthLabelOverride: String? = null,
         alreadyGated: Boolean = false,
+        persistedAccounts: List<FinancialAccountRef>? = null,
     ): MonthlyPassbookSummary {
         val sortedSms = messages.sortedBy { it.timestampEpochMillis }
         val effectiveReferenceTime =
@@ -302,6 +303,8 @@ open class PassbookLedgerEngine(
             referenceTimeEpochMillis = effectiveReferenceTime,
             monthLabelOverride = monthLabelOverride,
             rowTimeOrder = RowTimeOrder.ASCENDING,
+            persistedAccounts = persistedAccounts,
+            mergePersistedAccountsState = false,
         )
     }
 
@@ -906,7 +909,7 @@ open class PassbookLedgerEngine(
         )
     }
 
-    @Suppress("LongMethod", "CyclomaticComplexMethod")
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
     private fun buildMonthlySummary(
         rows: List<FinancialTransaction>,
         referenceTimeEpochMillis: Long,
@@ -914,6 +917,7 @@ open class PassbookLedgerEngine(
         rowTimeOrder: RowTimeOrder,
         persistedAccounts: List<FinancialAccountRef>? = null,
         persistedReminders: List<SmartReminderItem>? = null,
+        mergePersistedAccountsState: Boolean = true,
     ): MonthlyPassbookSummary {
         // Hide secondary paired card-receipt row from visible list so a paired RRN transfer shows once
         val descendingVisibleRows = collectVisibleRowsDescending(rows, rowTimeOrder)
@@ -951,12 +955,17 @@ open class PassbookLedgerEngine(
                 referenceTimeEpochMillis = targetReferenceTime,
                 persistedAccountsById = persistedAccountsById,
             )
-        val accountsWithStateOverride =
-            rows
-                .asSequence()
-                .filter { it.userOverridden }
-                .mapTo(HashSet()) { it.accountId }
-        val accounts = mergePersistedAccounts(derivedAccounts, persistedAccounts, accountsWithStateOverride)
+        val accounts =
+            if (mergePersistedAccountsState) {
+                val accountsWithStateOverride =
+                    rows
+                        .asSequence()
+                        .filter { it.userOverridden }
+                        .mapTo(HashSet()) { it.accountId }
+                mergePersistedAccounts(derivedAccounts, persistedAccounts, accountsWithStateOverride)
+            } else {
+                derivedAccounts
+            }
         val reminders =
             if (summaryAcc.derivedReminders.isEmpty() && !persistedReminders.isNullOrEmpty()) {
                 persistedReminders.sortedBy { it.dueAtEpochMillis }
@@ -1044,7 +1053,12 @@ open class PassbookLedgerEngine(
                 acc.latestWithTotalLimit = row
             }
             if (row.direction == TransactionDirection.DEBIT && row.isInr) {
-                val billingCycleDay = persistedAccountsById[row.accountId]?.billingCycleDay
+                val billingCycleDay =
+                    persistedAccountsById[row.accountId]
+                        ?.billingCycleDay
+                        ?.takeIf {
+                            it in FinancialAccountRef.MIN_BILLING_CYCLE_DAY..FinancialAccountRef.MAX_BILLING_CYCLE_DAY
+                        }
                 val cycleWindow = cycleWindowFor(billingCycleDay)
                 val inActiveCycle =
                     row.occurredAtEpochMillis in cycleWindow.startInclusiveMillis until cycleWindow.endExclusiveMillis
@@ -1070,6 +1084,11 @@ open class PassbookLedgerEngine(
                     else -> latestWithBalance ?: latest
                 }
             val persisted = persistedAccountsById[accountId]
+            val persistedTotalCreditLimitPaise = persisted?.totalCreditLimitPaise?.takeIf { it > 0L }
+            val persistedBillingCycleDay =
+                persisted?.billingCycleDay?.takeIf {
+                    it in FinancialAccountRef.MIN_BILLING_CYCLE_DAY..FinancialAccountRef.MAX_BILLING_CYCLE_DAY
+                }
 
             refs.add(
                 FinancialAccountRef(
@@ -1083,9 +1102,9 @@ open class PassbookLedgerEngine(
                     cycleUpiSpendPaise = acc.upiSpendPaise,
                     lastSmsTimestampMillis = anchorTxn.occurredAtEpochMillis,
                     lastSmsId = anchorTxn.sourceSmsId,
-                    totalCreditLimitPaise = acc.latestWithTotalLimit?.totalLimitAfterPaise,
+                    totalCreditLimitPaise = persistedTotalCreditLimitPaise ?: acc.latestWithTotalLimit?.totalLimitAfterPaise,
                     cycleTotalSpendPaise = acc.cycleTotalSpendPaise,
-                    billingCycleDay = persisted?.billingCycleDay,
+                    billingCycleDay = persistedBillingCycleDay,
                 ),
             )
         }

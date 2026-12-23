@@ -12,6 +12,11 @@
     <string name="passbook_balances_state_hidden">Balances hidden</string>
     <string name="passbook_balances_state_visible">Balances visible</string>
     <string name="passbook_lock_active_banner">Finance lock active · Biometrics or PIN on exit</string>
+    <string name="passbook_intrusion_log_chip">Log (%1$d)</string>
+    <plurals name="passbook_intrusion_log_chip_cd">
+        <item quantity="one">Open local PIN intrusion log, %1$d failed attempt recorded</item>
+        <item quantity="other">Open local PIN intrusion log, %1$d failed attempts recorded</item>
+    </plurals>
     <string name="passbook_locked_title">Passbook Locked</string>
     <string name="passbook_locked_body">Balances and transactions stay encrypted on your device. Authenticate to view your passbook.</string>
     <string name="passbook_unlock_biometrics">Unlock with Biometrics</string>
@@ -386,6 +391,9 @@
     <string name="passbook_budget_clear_confirm_impact_recurring">This removes the recurring monthly budget target for %1$s.</string>
     <string name="passbook_budget_clear_confirm_impact_month">This removes the %2$s budget override for %1$s.</string>
     <string name="passbook_budget_clear_confirm_action">Clear budget</string>
+    <string name="passbook_card_settings_clear_confirm_title">Clear card settings?</string>
+    <string name="passbook_card_settings_clear_confirm_impact">This removes the saved credit limit and billing cycle day for %1$s.</string>
+    <string name="passbook_card_settings_clear_confirm_action">Clear settings</string>
 
     <!-- Active filter summary chips & analytics drill-downs -->
     <string name="passbook_active_filter_merchant">Merchant: %1$s</string>
@@ -403,6 +411,11 @@
     <string name="passbook_custom_category_delete_confirm_title">Delete \"%1$s\" category?</string>
     <string name="passbook_custom_category_delete_confirm_body">Deleting \"%1$s\" will also clear its associated transaction category overrides, merchant rules, and monthly budgets.</string>
     <string name="passbook_custom_category_delete_confirm_action">Delete</string>
+
+    <!-- Merchant category rule clear confirmation -->
+    <string name="passbook_merchant_rule_clear_confirm_title">Clear merchant rule?</string>
+    <string name="passbook_merchant_rule_clear_confirm_body">Clearing the automatic category rule for \"%1$s\" removes it across matching transactions immediately.</string>
+    <string name="passbook_merchant_rule_clear_confirm_action">Clear rule</string>
 
     <!-- Passbook income and cashflow summary & trend -->
     <string name="passbook_cashflow_income_label">Income</string>
