@@ -10,7 +10,6 @@ import androidx.core.app.Person
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -37,7 +36,7 @@ object ConversationBubbleSupport {
         val digest =
             MessageDigest
                 .getInstance("SHA-256")
-                .digest(canonicalKey.trim().lowercase(Locale.ROOT).toByteArray(StandardCharsets.UTF_8))
+                .digest(canonicalKey.trim().lowercase(Locale.ROOT).toByteArray(Charsets.UTF_8))
         val hex =
             buildString(SHORTCUT_HASH_HEX_LENGTH) {
                 for (i in 0 until SHORTCUT_HASH_HEX_LENGTH / 2) {

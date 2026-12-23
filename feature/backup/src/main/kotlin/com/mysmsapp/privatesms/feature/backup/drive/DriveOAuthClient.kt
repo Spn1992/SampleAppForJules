@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.net.URI
 import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 data class DriveOAuthToken(
@@ -176,8 +175,8 @@ interface DriveOAuthClient {
             expected: String,
         ): Boolean =
             MessageDigest.isEqual(
-                actual.toByteArray(StandardCharsets.UTF_8),
-                expected.toByteArray(StandardCharsets.UTF_8),
+                actual.toByteArray(Charsets.UTF_8),
+                expected.toByteArray(Charsets.UTF_8),
             )
 
         internal fun parseQueryParams(rawQuery: String?): Map<String, String> {
@@ -188,8 +187,8 @@ interface DriveOAuthClient {
                 val eqIndex = pair.indexOf('=')
                 val rawKey = if (eqIndex >= 0) pair.substring(0, eqIndex) else pair
                 val rawValue = if (eqIndex >= 0) pair.substring(eqIndex + 1) else ""
-                val key = URLDecoder.decode(rawKey, StandardCharsets.UTF_8.name())
-                val value = URLDecoder.decode(rawValue, StandardCharsets.UTF_8.name())
+                val key = URLDecoder.decode(rawKey, Charsets.UTF_8.name())
+                val value = URLDecoder.decode(rawValue, Charsets.UTF_8.name())
                 result[key] = value
             }
             return result

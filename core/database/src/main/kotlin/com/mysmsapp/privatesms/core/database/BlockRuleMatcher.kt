@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
+import java.util.regex.Pattern
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,6 +25,7 @@ class CompiledBlockRuleSet internal constructor(
     internal val hasWildcardRules: Boolean = false,
     internal val hasNonNumericRules: Boolean = false,
     internal val hasInternationalPrefixRules: Boolean = false,
+    internal val hasRegexRules: Boolean = false,
     internal val senderByCompact: Map<String, Int> = emptyMap(),
     internal val senderByCanonical: Map<String, Int> = emptyMap(),
     internal val headerByNormalizedPattern: Map<String, Int> = emptyMap(),
@@ -100,6 +102,7 @@ class CompiledBlockRuleSet internal constructor(
                 hasWildcardRules = false,
                 hasNonNumericRules = false,
                 hasInternationalPrefixRules = false,
+                hasRegexRules = false,
             )
     }
 }
@@ -142,6 +145,7 @@ internal data class CompiledBlockRule(
     val matchDigitsFallback: Boolean = false,
     val internationalPrefixWithPlus: String? = null,
     val excludedLocalPrefix: String? = null,
+    val compiledRegex: Pattern? = null,
 )
 
 /**
@@ -459,8 +463,12 @@ class BlockRuleMatcher private constructor(
         const val NON_LOCAL_INTERNATIONAL_INPUT = ExtendedBlockRuleSupport.NON_LOCAL_INTERNATIONAL_INPUT
         const val DEFAULT_LOCAL_CALLING_CODE = ExtendedBlockRuleSupport.DEFAULT_LOCAL_CALLING_CODE
         const val NON_LOCAL_PREFIX = ExtendedBlockRuleSupport.NON_LOCAL_PREFIX
+        const val MAX_REGEX_PATTERN_LENGTH = SafeRegexRuleSupport.MAX_REGEX_PATTERN_LENGTH
+        const val DEFAULT_REGEX_MAX_STEPS = SafeRegexRuleSupport.DEFAULT_REGEX_MAX_STEPS
 
         private data class MessageEvaluationContext(
+            val rawSender: String,
+            val rawBody: String,
             val rawSenderUpper: String,
             val compactSender: String,
             val canonicalSender: String,
@@ -536,9 +544,17 @@ class BlockRuleMatcher private constructor(
                 } else {
                     ""
                 }
+            val rawBody =
+                if (compiledRules.hasRegexRules) {
+                    messageBody?.trim().orEmpty()
+                } else {
+                    ""
+                }
             val (wildcardCompact, nonNumeric, internationalForm) =
                 extractExtendedSenderContext(rawSender, hasSender, compiledRules)
             return MessageEvaluationContext(
+                rawSender = if (compiledRules.hasRegexRules) rawSender else "",
+                rawBody = rawBody,
                 rawSenderUpper = rawUpper,
                 compactSender = compact,
                 canonicalSender = canonical,
@@ -638,7 +654,26 @@ class BlockRuleMatcher private constructor(
                         rule = rule,
                         internationalForm = context.internationalForm,
                     )
+
+                CompiledBlockRuleKind.REGEX ->
+                    matchesRegexRule(
+                        rule = rule,
+                        rawSender = context.rawSender,
+                        rawBody = context.rawBody,
+                    )
             }
+
+        private fun matchesRegexRule(
+            rule: CompiledBlockRule,
+            rawSender: String,
+            rawBody: String,
+        ): Boolean {
+            val compiled = rule.compiledRegex ?: return false
+            if (rawBody.isNotEmpty() && SafeRegexRuleSupport.matchesSafely(compiled, rawBody)) {
+                return true
+            }
+            return rawSender.isNotEmpty() && SafeRegexRuleSupport.matchesSafely(compiled, rawSender)
+        }
 
         private fun matchesSender(
             rule: CompiledBlockRule,
@@ -708,6 +743,7 @@ class BlockRuleMatcher private constructor(
             private var hasWildcard = false
             private var hasNonNumeric = false
             private var hasInternationalPrefix = false
+            private var hasRegex = false
             private var senderByCompact: HashMap<String, Int>? = null
             private var senderByCanonical: HashMap<String, Int>? = null
             private var headerByNormalizedPattern: HashMap<String, Int>? = null
@@ -771,6 +807,7 @@ class BlockRuleMatcher private constructor(
                     CompiledBlockRuleKind.WILDCARD -> hasWildcard = true
                     CompiledBlockRuleKind.NON_NUMERIC -> hasNonNumeric = true
                     CompiledBlockRuleKind.INTERNATIONAL_PREFIX -> hasInternationalPrefix = true
+                    CompiledBlockRuleKind.REGEX -> hasRegex = true
                     CompiledBlockRuleKind.SENDER, CompiledBlockRuleKind.HEADER -> Unit
                 }
                 val list = nonIndexedRules ?: ArrayList<CompiledBlockRule>().also { nonIndexedRules = it }
@@ -794,6 +831,7 @@ class BlockRuleMatcher private constructor(
                     hasWildcardRules = hasWildcard,
                     hasNonNumericRules = hasNonNumeric,
                     hasInternationalPrefixRules = hasInternationalPrefix,
+                    hasRegexRules = hasRegex,
                     senderByCompact = senderByCompact.orEmpty(),
                     senderByCanonical = senderByCanonical.orEmpty(),
                     headerByNormalizedPattern = headerByNormalizedPattern.orEmpty(),
@@ -824,6 +862,9 @@ class BlockRuleMatcher private constructor(
 
                 CompiledBlockRuleKind.INTERNATIONAL_PREFIX ->
                     ExtendedBlockRuleSupport.compileInternationalPrefixRule(rule, rawSource, defaultLocalCallingCode)
+
+                CompiledBlockRuleKind.REGEX ->
+                    SafeRegexRuleSupport.compileRule(rule, rawSource)
 
                 else -> compileLegacyRule(rule, kind, rawSource)
             }
@@ -935,6 +976,14 @@ class BlockRuleMatcher private constructor(
 
         fun extractInternationalForm(senderAddress: String): String? = ExtendedBlockRuleSupport.extractInternationalForm(senderAddress)
 
+        fun validateRegexPattern(rawPattern: String): RegexRuleValidationResult = SafeRegexRuleSupport.validate(rawPattern)
+
+        fun matchesRegexSafely(
+            pattern: Pattern,
+            input: String,
+            maxSteps: Int = DEFAULT_REGEX_MAX_STEPS,
+        ): Boolean = SafeRegexRuleSupport.matchesSafely(pattern = pattern, input = input, maxSteps = maxSteps)
+
         fun extractDigits(value: String): String {
             val sb = StringBuilder(value.length)
             for (i in value.indices) {
@@ -962,6 +1011,7 @@ class BlockRuleMatcher private constructor(
                 "WILDCARD" -> CompiledBlockRuleKind.WILDCARD
                 "NON_NUMERIC" -> CompiledBlockRuleKind.NON_NUMERIC
                 "INTERNATIONAL_PREFIX" -> CompiledBlockRuleKind.INTERNATIONAL_PREFIX
+                "REGEX" -> CompiledBlockRuleKind.REGEX
                 else -> null
             }
 

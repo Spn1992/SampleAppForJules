@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -48,22 +46,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.DateTimePickerMath
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPickerModals
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceEndSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceOption
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
-import java.time.Instant
-import java.time.ZoneId
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 /**
@@ -76,6 +72,10 @@ data class InlineScheduledMessageUiModel(
     val simLabel: String? = null,
     val exactAlarmGranted: Boolean = true,
     val recurrenceRule: String? = null,
+    val recurrenceEndEpochMillis: Long? = null,
+    val recurrenceMaxOccurrences: Int? = null,
+    val recurrenceCompletedCount: Int = 0,
+    val isPaused: Boolean = false,
     val isMms: Boolean = false,
     val mmsSubject: String? = null,
     val attachmentCount: Int = 0,
@@ -109,6 +109,10 @@ internal fun InboxScheduleSendModalSheet(
     testTags: ScheduleSendSheetTestTags = InboxScheduleSendTestTags,
     selectedRecurrenceRule: String? = null,
     onSelectRecurrenceRule: (String?) -> Unit = {},
+    selectedRecurrenceEndEpochMillis: Long? = null,
+    onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
+    selectedRecurrenceMaxOccurrences: Int? = null,
+    onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
 ) {
     ScheduleSendModalBottomSheet(
         selectedPreset = selectedPreset,
@@ -125,6 +129,10 @@ internal fun InboxScheduleSendModalSheet(
         modalTestTag = modalTestTag,
         selectedRecurrenceRule = selectedRecurrenceRule,
         onSelectRecurrenceRule = onSelectRecurrenceRule,
+        selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+        onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
+        selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+        onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
     )
 }
 
@@ -212,34 +220,10 @@ internal fun InlineScheduledMessageCard(
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (recurrenceOption != ScheduleSendRecurrenceOption.NEVER) {
-                Surface(
-                    modifier =
-                        Modifier
-                            .testTag("inline_scheduled_recurrence_badge_${scheduled.scheduleUuid}")
-                            .semantics(mergeDescendants = true) {},
-                    shape = CircleShape,
-                    color = colors.tertiaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Repeat,
-                            contentDescription = null,
-                            tint = colors.onTertiaryContainer,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = stringResource(recurrenceOption.labelRes),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                            color = colors.onTertiaryContainer,
-                        )
-                    }
-                }
-            }
+            InlineScheduledRecurrenceAndStatusMeta(
+                scheduled = scheduled,
+                recurrenceOption = recurrenceOption,
+            )
             if (!scheduled.mmsSubject.isNullOrBlank()) {
                 Text(
                     text = stringResource(R.string.inbox_inline_scheduled_subject_format, scheduled.mmsSubject),
@@ -292,22 +276,24 @@ internal fun InlineScheduledMessageCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(text = stringResource(R.string.inbox_inline_scheduled_edit_cta))
                 }
-                PrivateSmsOutlinedButton(
-                    onClick = onSendNowClick,
-                    shape = MaterialTheme.shapes.small,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("inline_scheduled_send_now_${scheduled.scheduleUuid}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = stringResource(R.string.inbox_inline_scheduled_send_now_cta))
+                if (!scheduled.isPaused) {
+                    PrivateSmsOutlinedButton(
+                        onClick = onSendNowClick,
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("inline_scheduled_send_now_${scheduled.scheduleUuid}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text = stringResource(R.string.inbox_inline_scheduled_send_now_cta))
+                    }
                 }
                 TextButton(
                     onClick = onCancelClick,
@@ -333,8 +319,113 @@ internal fun InlineScheduledMessageCard(
     }
 }
 
+@Composable
+private fun InlineScheduledRecurrenceAndStatusMeta(
+    scheduled: InlineScheduledMessageUiModel,
+    recurrenceOption: ScheduleSendRecurrenceOption,
+) {
+    val colors = MaterialTheme.colorScheme
+    val progressLabel = resolveInlineRecurrenceProgressLabel(scheduled, recurrenceOption)
+    if (recurrenceOption != ScheduleSendRecurrenceOption.NEVER || scheduled.isPaused) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (recurrenceOption != ScheduleSendRecurrenceOption.NEVER) {
+                Surface(
+                    modifier =
+                        Modifier
+                            .testTag("inline_scheduled_recurrence_badge_${scheduled.scheduleUuid}")
+                            .semantics(mergeDescendants = true) {},
+                    shape = CircleShape,
+                    color = colors.tertiaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Repeat,
+                            contentDescription = null,
+                            tint = colors.onTertiaryContainer,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = stringResource(recurrenceOption.labelRes),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = colors.onTertiaryContainer,
+                        )
+                    }
+                }
+            }
+            if (scheduled.isPaused) {
+                Surface(
+                    modifier = Modifier.testTag("inline_scheduled_paused_badge_${scheduled.scheduleUuid}"),
+                    shape = CircleShape,
+                    color = colors.surfaceVariant,
+                ) {
+                    Text(
+                        text = stringResource(R.string.inbox_inline_scheduled_paused_badge),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+    if (!progressLabel.isNullOrBlank()) {
+        Text(
+            text = progressLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSecondaryContainer,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("inline_scheduled_recurrence_progress_${scheduled.scheduleUuid}"),
+        )
+    }
+}
+
+@Composable
+private fun resolveInlineRecurrenceProgressLabel(
+    scheduled: InlineScheduledMessageUiModel,
+    recurrenceOption: ScheduleSendRecurrenceOption,
+): String? {
+    if (recurrenceOption == ScheduleSendRecurrenceOption.NEVER) return null
+    val maxOccurrences = scheduled.recurrenceMaxOccurrences?.takeIf { it > 0 }
+    val endEpochMillis = scheduled.recurrenceEndEpochMillis
+    val formattedEndDate =
+        remember(endEpochMillis) {
+            endEpochMillis?.let { ScheduleSendTimeCalculator.formatDateOnly(it) }
+        }
+    val completedCount = scheduled.recurrenceCompletedCount.coerceAtLeast(0)
+    return when {
+        maxOccurrences != null && formattedEndDate != null ->
+            stringResource(
+                R.string.inbox_inline_scheduled_recurrence_progress_and_end_format,
+                completedCount,
+                maxOccurrences,
+                formattedEndDate,
+            )
+        maxOccurrences != null ->
+            stringResource(
+                R.string.inbox_inline_scheduled_recurrence_progress_count_format,
+                completedCount,
+                maxOccurrences,
+            )
+        formattedEndDate != null ->
+            stringResource(
+                R.string.inbox_inline_scheduled_recurrence_ends_on_format,
+                formattedEndDate,
+            )
+        else -> null
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 internal fun EditScheduledMessageDialog(
     scheduled: InlineScheduledMessageUiModel,
     onConfirmEdit: (updatedBody: String, updatedEpochMillis: Long) -> Unit,
@@ -347,10 +438,19 @@ internal fun EditScheduledMessageDialog(
             updateRecurrenceRule: Boolean,
         ) -> Unit
     )? = null,
+    onConfirmEditWithRecurrenceEndRules: (
+        (
+            updatedBody: String,
+            updatedEpochMillis: Long,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+        ) -> Unit
+    )? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val zoneId = remember { ZoneId.systemDefault() }
-    val fontScale = LocalDensity.current.fontScale
     var bodyText by remember(scheduled.scheduleUuid) { mutableStateOf(scheduled.bodyText) }
     var targetEpochMillis by remember(scheduled.scheduleUuid) { mutableStateOf(scheduled.scheduledForEpochMillis) }
     val initialRecurrenceOption =
@@ -363,62 +463,37 @@ internal fun EditScheduledMessageDialog(
     var hasModifiedRecurrence by remember(scheduled.scheduleUuid, scheduled.recurrenceRule) {
         mutableStateOf(false)
     }
+    var selectedRecurrenceEndEpochMillis by remember(scheduled.scheduleUuid, scheduled.recurrenceEndEpochMillis) {
+        mutableStateOf(scheduled.recurrenceEndEpochMillis)
+    }
+    var selectedRecurrenceMaxOccurrences by remember(scheduled.scheduleUuid, scheduled.recurrenceMaxOccurrences) {
+        mutableStateOf(scheduled.recurrenceMaxOccurrences)
+    }
+    var hasModifiedRecurrenceEndRules by remember(
+        scheduled.scheduleUuid,
+        scheduled.recurrenceEndEpochMillis,
+        scheduled.recurrenceMaxOccurrences,
+    ) {
+        mutableStateOf(false)
+    }
     var validationError by remember(scheduled.scheduleUuid) { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     val emptyBodyError = stringResource(R.string.inbox_inline_scheduled_edit_empty_error)
     val pastTimeError = stringResource(R.string.inbox_schedule_future_time_error)
 
-    if (showDatePicker) {
-        val initialEpochDay =
-            remember(targetEpochMillis, zoneId) {
-                DateTimePickerMath.utcDatePickerMillisToEpochDay(
-                    ScheduleSendTimeCalculator.toUtcDatePickerInitialMillis(targetEpochMillis, zoneId),
-                )
-            }
-        MySmsDatePickerModal(
-            initialEpochDay = initialEpochDay,
-            onDismiss = { showDatePicker = false },
-            onConfirmEpochDay = { pickedEpochDay ->
-                val pickedUtcMillis = DateTimePickerMath.epochDayToUtcDatePickerMillis(pickedEpochDay)
-                targetEpochMillis =
-                    ScheduleSendTimeCalculator.combinePickedDateUtcMillisWithTime(
-                        pickedUtcDateMillis = pickedUtcMillis,
-                        baseEpochMillis = targetEpochMillis,
-                        zoneId = zoneId,
-                    )
-                validationError = null
-                showDatePicker = false
-            },
-            dialogTestTag = "inbox_schedule_date_picker_dialog",
-            confirmTestTag = "inbox_schedule_date_picker_confirm",
-        )
-    }
-
-    if (showTimePicker) {
-        val initialZdt =
-            remember(targetEpochMillis, zoneId) {
-                Instant.ofEpochMilli(targetEpochMillis).atZone(zoneId)
-            }
-        MySmsTimePickerModal(
-            initialHour = initialZdt.hour,
-            initialMinute = initialZdt.minute,
-            onDismiss = { showTimePicker = false },
-            onConfirmTime = { hour, minute ->
-                targetEpochMillis =
-                    ScheduleSendTimeCalculator.combineDateWithPickedTime(
-                        baseEpochMillis = targetEpochMillis,
-                        hour = hour,
-                        minute = minute,
-                        zoneId = zoneId,
-                    )
-                validationError = null
-                showTimePicker = false
-            },
-            modalTestTag = "inbox_schedule_time_picker_dialog",
-            confirmTestTag = "inbox_schedule_time_picker_confirm",
-        )
-    }
+    ScheduleSendPickerModals(
+        showDatePicker = showDatePicker,
+        showTimePicker = showTimePicker,
+        baseCustomMillis = targetEpochMillis,
+        testTags = InboxScheduleSendTestTags,
+        onDismissDatePicker = { showDatePicker = false },
+        onDismissTimePicker = { showTimePicker = false },
+        onSetCustomScheduleEpochMillis = { updatedMillis ->
+            targetEpochMillis = updatedMillis
+            validationError = null
+        },
+    )
 
     val formattedTime =
         remember(targetEpochMillis) {
@@ -480,19 +555,41 @@ internal fun EditScheduledMessageDialog(
                     modifier = Modifier.testTag("inline_scheduled_edit_time_value"),
                 )
                 EditScheduledMessageDateTimeButtons(
-                    fontScale = fontScale,
                     onPickDate = { showDatePicker = true },
                     onPickTime = { showTimePicker = true },
                 )
-                if (onConfirmEditWithRecurrence != null) {
+                if (onConfirmEditWithRecurrence != null || onConfirmEditWithRecurrenceEndRules != null) {
                     ScheduleSendRecurrenceSelector(
                         selectedOption = selectedRecurrenceOption,
                         onSelectOption = { option ->
                             selectedRecurrenceOption = option
                             hasModifiedRecurrence = true
+                            if (option == ScheduleSendRecurrenceOption.NEVER) {
+                                selectedRecurrenceEndEpochMillis = null
+                                selectedRecurrenceMaxOccurrences = null
+                                hasModifiedRecurrenceEndRules = true
+                            }
                         },
                         testTags = InboxScheduleSendTestTags,
                     )
+                    if (selectedRecurrenceOption != ScheduleSendRecurrenceOption.NEVER &&
+                        onConfirmEditWithRecurrenceEndRules != null
+                    ) {
+                        ScheduleSendRecurrenceEndSelector(
+                            recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                            recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                            onSelectRecurrenceEndEpochMillis = { endEpochMillis ->
+                                selectedRecurrenceEndEpochMillis = endEpochMillis
+                                hasModifiedRecurrenceEndRules = true
+                            },
+                            onSelectRecurrenceMaxOccurrences = { maxOccurrences ->
+                                selectedRecurrenceMaxOccurrences = maxOccurrences
+                                hasModifiedRecurrenceEndRules = true
+                            },
+                            referenceEpochMillis = targetEpochMillis,
+                            testTags = InboxScheduleSendTestTags,
+                        )
+                    }
                 }
                 if (!validationError.isNullOrBlank() && bodyValidationError == null) {
                     Text(
@@ -517,21 +614,46 @@ internal fun EditScheduledMessageDialog(
                     else -> {
                         val updateRecurrence =
                             hasModifiedRecurrence || selectedRecurrenceOption != initialRecurrenceOption
-                        if (onConfirmEditWithRecurrence != null) {
-                            onConfirmEditWithRecurrence(
-                                trimmed,
-                                targetEpochMillis,
-                                selectedRecurrenceOption.rfc5545Rule,
-                                updateRecurrence,
-                            )
-                        } else {
-                            onConfirmEdit(trimmed, targetEpochMillis)
+                        val updateEndRules =
+                            hasModifiedRecurrenceEndRules ||
+                                selectedRecurrenceEndEpochMillis != scheduled.recurrenceEndEpochMillis ||
+                                selectedRecurrenceMaxOccurrences != scheduled.recurrenceMaxOccurrences
+                        val effectiveEndEpochMillis =
+                            if (selectedRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+                                null
+                            } else {
+                                selectedRecurrenceEndEpochMillis
+                            }
+                        val effectiveMaxOccurrences =
+                            if (selectedRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+                                null
+                            } else {
+                                selectedRecurrenceMaxOccurrences
+                            }
+                        when {
+                            onConfirmEditWithRecurrenceEndRules != null ->
+                                onConfirmEditWithRecurrenceEndRules(
+                                    trimmed,
+                                    targetEpochMillis,
+                                    selectedRecurrenceOption.rfc5545Rule,
+                                    updateRecurrence,
+                                    effectiveEndEpochMillis,
+                                    effectiveMaxOccurrences,
+                                    updateEndRules,
+                                )
+                            onConfirmEditWithRecurrence != null ->
+                                onConfirmEditWithRecurrence(
+                                    trimmed,
+                                    targetEpochMillis,
+                                    selectedRecurrenceOption.rfc5545Rule,
+                                    updateRecurrence,
+                                )
+                            else -> onConfirmEdit(trimmed, targetEpochMillis)
                         }
                     }
                 }
             }
             EditScheduledMessageActionButtons(
-                fontScale = fontScale,
                 onDismiss = onDismiss,
                 onSaveClick = onSaveClick,
             )
@@ -541,132 +663,68 @@ internal fun EditScheduledMessageDialog(
 
 @Composable
 private fun EditScheduledMessageDateTimeButtons(
-    fontScale: Float,
     onPickDate: () -> Unit,
     onPickTime: () -> Unit,
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val stackButtons = fontScale >= 1.5f || maxWidth < 340.dp
-        if (stackButtons) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+    AdaptiveEqualButtonRow(
+        firstButton = { buttonModifier, isStacked ->
+            PrivateSmsOutlinedButton(
+                onClick = onPickDate,
+                modifier =
+                    buttonModifier
+                        .heightIn(min = 48.dp)
+                        .testTag("inline_scheduled_edit_date_btn"),
             ) {
-                PrivateSmsOutlinedButton(
-                    onClick = onPickDate,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("inline_scheduled_edit_date_btn"),
-                ) {
-                    Text(text = stringResource(DesignSystemR.string.schedule_send_pick_date_cta))
-                }
-                PrivateSmsOutlinedButton(
-                    onClick = onPickTime,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("inline_scheduled_edit_time_btn"),
-                ) {
-                    Text(text = stringResource(DesignSystemR.string.schedule_send_pick_time_cta))
-                }
+                Text(
+                    text = stringResource(DesignSystemR.string.schedule_send_pick_date_cta),
+                    maxLines = if (isStacked) Int.MAX_VALUE else 2,
+                )
             }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        },
+        secondButton = { buttonModifier, isStacked ->
+            PrivateSmsOutlinedButton(
+                onClick = onPickTime,
+                modifier =
+                    buttonModifier
+                        .heightIn(min = 48.dp)
+                        .testTag("inline_scheduled_edit_time_btn"),
             ) {
-                PrivateSmsOutlinedButton(
-                    onClick = onPickDate,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("inline_scheduled_edit_date_btn"),
-                ) {
-                    Text(
-                        text = stringResource(DesignSystemR.string.schedule_send_pick_date_cta),
-                        maxLines = 2,
-                    )
-                }
-                PrivateSmsOutlinedButton(
-                    onClick = onPickTime,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("inline_scheduled_edit_time_btn"),
-                ) {
-                    Text(
-                        text = stringResource(DesignSystemR.string.schedule_send_pick_time_cta),
-                        maxLines = 2,
-                    )
-                }
+                Text(
+                    text = stringResource(DesignSystemR.string.schedule_send_pick_time_cta),
+                    maxLines = if (isStacked) Int.MAX_VALUE else 2,
+                )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
 private fun EditScheduledMessageActionButtons(
-    fontScale: Float,
     onDismiss: () -> Unit,
     onSaveClick: () -> Unit,
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val stackActions = fontScale >= 1.5f || maxWidth < 340.dp
-        if (stackActions) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+    AdaptiveEqualButtonRow(
+        horizontalSpacing = 10.dp,
+        verticalSpacing = 8.dp,
+        reverseOrderWhenStacked = true,
+        firstButton = { buttonModifier, _ ->
+            PrivateSmsOutlinedButton(
+                onClick = onDismiss,
+                modifier = buttonModifier.heightIn(min = 48.dp),
             ) {
-                PrivateSmsPrimaryButton(
-                    onClick = onSaveClick,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("inline_scheduled_edit_save_btn"),
-                ) {
-                    Text(stringResource(R.string.inbox_inline_scheduled_save_cta))
-                }
-                PrivateSmsOutlinedButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(DesignSystemR.string.schedule_send_cancel_label))
-                }
+                Text(stringResource(DesignSystemR.string.schedule_send_cancel_label))
             }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+        },
+        secondButton = { buttonModifier, _ ->
+            PrivateSmsPrimaryButton(
+                onClick = onSaveClick,
+                modifier =
+                    buttonModifier
+                        .heightIn(min = 48.dp)
+                        .testTag("inline_scheduled_edit_save_btn"),
             ) {
-                PrivateSmsOutlinedButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(DesignSystemR.string.schedule_send_cancel_label))
-                }
-                PrivateSmsPrimaryButton(
-                    onClick = onSaveClick,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("inline_scheduled_edit_save_btn"),
-                ) {
-                    Text(stringResource(R.string.inbox_inline_scheduled_save_cta))
-                }
+                Text(stringResource(R.string.inbox_inline_scheduled_save_cta))
             }
-        }
-    }
+        },
+    )
 }

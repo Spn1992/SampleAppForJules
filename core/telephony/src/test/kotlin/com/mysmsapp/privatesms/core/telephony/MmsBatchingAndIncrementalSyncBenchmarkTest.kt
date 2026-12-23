@@ -738,7 +738,10 @@ class MmsBatchingAndIncrementalSyncBenchmarkTest {
                 samplesMs += (System.nanoTime() - startNs) / 1_000_000.0
                 assertEquals(1, report.prunedExternallyDeletedProviderMessages)
                 assertEquals(0, fullCountingDao.getMessageMetaByIdCalls.get())
-                assertEquals(5, fullCountingDao.getMessageMetasByIdsCalls.get())
+                assertTrue(
+                    "Count-drop verification must batch reads in 1..5 chunks with early exit, got ${fullCountingDao.getMessageMetasByIdsCalls.get()}",
+                    fullCountingDao.getMessageMetasByIdsCalls.get() in 1..5,
+                )
             }
             samplesMs.sorted()[samplesMs.size / 2]
         } finally {

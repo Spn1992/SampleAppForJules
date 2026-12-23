@@ -454,7 +454,7 @@ fun PassbookScreen(
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
     var showFinancialMonthStartDayDialog by remember { mutableStateOf(false) }
     var managingRecurringCommitment by remember { mutableStateOf<PassbookRecurringBillItem?>(null) }
-    var localSelectedTab by rememberSaveable { mutableStateOf(PassbookTab.OVERVIEW) }
+    var localSelectedTab by rememberSaveable { mutableStateOf(state.selectedTab) }
     val effectiveSelectedTab = selectedTab ?: localSelectedTab
     val effectiveOnSelectTab: (PassbookTab) -> Unit = { tab ->
         if (onSelectTab != null) {
@@ -593,7 +593,6 @@ fun PassbookScreen(
     val summary = effectiveState.summary
     val hideBalances = effectiveState.hideBalances
     val selectedAccount = remember(summary, effectiveState.selectedAccountId) { effectiveState.selectedAccount }
-    val filteredSettledActivity = state.filteredSettledActivity
     val createCsvDocumentLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("text/csv"),
@@ -607,7 +606,7 @@ fun PassbookScreen(
                 } else {
                     val txns =
                         when (scope) {
-                            PassbookCsvExportScope.ACTIVE_FILTERED -> filteredSettledActivity
+                            PassbookCsvExportScope.ACTIVE_FILTERED -> state.filteredSettledActivity
                             PassbookCsvExportScope.FULL_SETTLED -> summary.settledActivity
                         }
                     coroutineScope.launch {
@@ -666,36 +665,6 @@ fun PassbookScreen(
         }
     val effectiveCsvFeedback = resolvedCsvFeedback ?: localCsvFeedback
     val showExportCsvDialog = state.showExportCsvDialog || showLocalExportDialog
-    val filteredMandateCaps =
-        remember(
-            summary,
-            effectiveState.periodScope,
-            effectiveState.minAmountPaise,
-            effectiveState.maxAmountPaise,
-            effectiveState.selectedAccountId,
-            effectiveState.searchQuery,
-            effectiveState.directionFilter,
-            effectiveState.selectedCurrencyCode,
-            effectiveState.selectedCategory,
-            effectiveState.selectedCategoryKey,
-            effectiveState.selectedMerchantKey,
-            effectiveState.selectedTrendYearMonth,
-            effectiveState.selectedRecurringMerchantKey,
-            effectiveState.categoryOverrides,
-            effectiveState.categoryKeyOverrides,
-            effectiveState.merchantCategoryRules,
-            effectiveState.customCategories,
-            effectiveState.manualCashExpenses,
-            effectiveState.transactionAnnotations,
-        ) { effectiveState.filteredMandateCaps }
-    val combinedSettledActivity =
-        remember(filteredSettledActivity, filteredMandateCaps) {
-            if (filteredMandateCaps.isEmpty()) {
-                filteredSettledActivity
-            } else {
-                filteredSettledActivity + filteredMandateCaps
-            }
-        }
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
     val canShowFinanceIntrusionAudit = state.isFinanceLockEnabled && !state.isFinanceLocked
     var showIntrusionLogSheet by rememberSaveable { mutableStateOf(false) }
@@ -792,7 +761,6 @@ fun PassbookScreen(
                 }
             val hasUpcomingMandates = activeUpcomingMandates.isNotEmpty()
             val listState = rememberLazyListState()
-            val budgetSummary = effectiveState.budgetSummary
             val navigateToActivityTab: () -> Unit = {
                 effectiveOnSelectTab(PassbookTab.ACTIVITY)
                 coroutineScope.launch {
@@ -982,6 +950,26 @@ fun PassbookScreen(
                     )
                 }
 
+                item(key = "passbook_period_header") {
+                    PassbookPeriodHeaderCard(
+                        monthLabel = summary.monthLabel,
+                        financialCycleDateRange = effectiveState.activeFinancialCycleDateRange,
+                        financialMonthStartDay = effectiveState.financialMonthStartDay,
+                        periodScope = effectiveState.periodScope,
+                        canNavigatePreviousPeriod = effectiveState.canNavigatePreviousPeriod,
+                        canNavigateNextPeriod = effectiveState.canNavigateNextPeriod,
+                        onPreviousPeriodClick = effectiveOnPreviousPeriodClick,
+                        onNextPeriodClick = effectiveOnNextPeriodClick,
+                        onSelectPeriodScopeKind = effectiveOnSelectPeriodScopeKind,
+                        onEditCustomRangeClick = { showCustomRangeDialog = true },
+                        onOpenCycleStartDayPicker = { showFinancialMonthStartDayDialog = true },
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 12.dp),
+                    )
+                }
+
                 if (selectedAccountDisplayName != null && effectiveSelectedTab != PassbookTab.ACTIVITY) {
                     item(key = "passbook_account_filter_indicator") {
                         PassbookAccountFilterIndicator(
@@ -999,12 +987,12 @@ fun PassbookScreen(
 
                 when (effectiveSelectedTab) {
                     PassbookTab.OVERVIEW -> {
+                        val budgetSummary = effectiveState.budgetSummary
                         item(key = "net_spend_hero") {
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 NetSpendHeroCard(
                                     monthLabel = summary.monthLabel,
                                     financialCycleDateRange = effectiveState.activeFinancialCycleDateRange,
-                                    financialMonthStartDay = effectiveState.financialMonthStartDay,
                                     periodScope = effectiveState.periodScope,
                                     netSpendPaise = effectiveState.activePeriodNetSpendPaise,
                                     totalIncomePaise = effectiveState.activePeriodTotalIncomePaise,
@@ -1013,13 +1001,6 @@ fun PassbookScreen(
                                     excludedMandateCapsPaise = effectiveState.activePeriodExcludedMandateCapPaise,
                                     buckets = effectiveState.activePeriodSpendChartBuckets,
                                     hideBalances = hideBalances,
-                                    canNavigatePreviousMonth = effectiveState.canNavigatePreviousPeriod,
-                                    canNavigateNextMonth = effectiveState.canNavigateNextPeriod,
-                                    onPreviousMonthClick = effectiveOnPreviousPeriodClick,
-                                    onNextMonthClick = effectiveOnNextPeriodClick,
-                                    onSelectPeriodScopeKind = effectiveOnSelectPeriodScopeKind,
-                                    onEditCustomRangeClick = { showCustomRangeDialog = true },
-                                    onOpenCycleStartDayPicker = { showFinancialMonthStartDayDialog = true },
                                     isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
                                     overallBudgetProgress = budgetSummary.overallProgress,
                                     hasAnyBudget = budgetSummary.hasAnyBudget,
@@ -1038,6 +1019,23 @@ fun PassbookScreen(
                                         }
                                     },
                                 )
+                            }
+                        }
+
+                        val liquidPositionSummary = effectiveState.liquidPositionSummary
+                        if (liquidPositionSummary.shouldDisplay) {
+                            item(key = "liquid_position_summary") {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .padding(horizontal = 16.dp)
+                                            .padding(top = 16.dp),
+                                ) {
+                                    LiquidPositionSummaryCard(
+                                        summary = liquidPositionSummary,
+                                        hideBalances = hideBalances,
+                                    )
+                                }
                             }
                         }
 
@@ -1125,6 +1123,14 @@ fun PassbookScreen(
                     }
 
                     PassbookTab.ACTIVITY -> {
+                        val filteredSettledActivity = state.filteredSettledActivity
+                        val filteredMandateCaps = effectiveState.filteredMandateCaps
+                        val combinedSettledActivity =
+                            if (filteredMandateCaps.isEmpty()) {
+                                filteredSettledActivity
+                            } else {
+                                filteredSettledActivity + filteredMandateCaps
+                            }
                         settledActivityItems(
                             combined = combinedSettledActivity,
                             selectedAccount = selectedAccount,
@@ -1196,6 +1202,28 @@ fun PassbookScreen(
                     }
 
                     PassbookTab.BUDGETS_AND_BILLS -> {
+                        val budgetSummary = effectiveState.budgetSummary
+
+                        item(key = "monthly_budget_summary_card") {
+                            PassbookMonthlyBudgetSummaryCard(
+                                isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
+                                overallProgress = budgetSummary.overallProgress,
+                                hasAnyBudget = budgetSummary.hasAnyBudget,
+                                monthLabel = summary.monthLabel,
+                                hideBalances = hideBalances,
+                                onOpenBudgetEditor = {
+                                    budgetEditorInitialCategoryKey = null
+                                    showBudgetEditor = true
+                                },
+                                onSwitchToMonth = {
+                                    effectiveOnSelectPeriodScopeKind(PassbookPeriodScopeKind.MONTH)
+                                },
+                                modifier =
+                                    Modifier
+                                        .padding(horizontal = 16.dp)
+                                        .padding(bottom = 12.dp),
+                            )
+                        }
                         if (effectiveState.isMonthlyBudgetScope && budgetSummary.activeAlerts.isNotEmpty()) {
                             budgetSummary.activeAlerts.forEach { alert ->
                                 item(key = "budget_alert_${alert.scopeKey}_${alert.yearMonth}") {
@@ -1347,7 +1375,7 @@ fun PassbookScreen(
 
         if (showExportCsvDialog && !state.isFinanceLocked) {
             PassbookCsvExportDialog(
-                filteredCount = filteredSettledActivity.size,
+                filteredCount = state.filteredSettledActivity.size,
                 fullSettledCount = summary.settledActivity.size,
                 onDismiss = {
                     showLocalExportDialog = false
@@ -1898,90 +1926,173 @@ private fun LockedPassbookCard(
     }
 }
 
-@Suppress("LongParameterList")
 @Composable
-private fun NetSpendMonthHeaderRow(
+private fun activePeriodLabel(
     monthLabel: String,
-    financialCycleDateRange: String? = null,
+    financialCycleDateRange: String?,
     periodScope: PassbookPeriodScope,
-    canNavigatePreviousMonth: Boolean,
-    canNavigateNextMonth: Boolean,
-    onPreviousMonthClick: () -> Unit,
-    onNextMonthClick: () -> Unit,
+): String =
+    when (periodScope) {
+        PassbookPeriodScope.Month ->
+            financialCycleDateRange?.takeIf { it.isNotBlank() } ?: monthLabel.trim()
+        is PassbookPeriodScope.Quarter ->
+            stringResource(R.string.passbook_period_quarter_label, periodScope.quarter, periodScope.year)
+        is PassbookPeriodScope.Year ->
+            stringResource(R.string.passbook_period_year_label, periodScope.year)
+        is PassbookPeriodScope.CustomRange ->
+            PassbookDateFormatters.formatDateRange(periodScope.startDate, periodScope.endDate)
+    }
+
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun PassbookPeriodHeaderCard(
+    monthLabel: String,
+    financialCycleDateRange: String?,
+    financialMonthStartDay: Int,
+    periodScope: PassbookPeriodScope,
+    canNavigatePreviousPeriod: Boolean,
+    canNavigateNextPeriod: Boolean,
+    onPreviousPeriodClick: () -> Unit,
+    onNextPeriodClick: () -> Unit,
+    onSelectPeriodScopeKind: (PassbookPeriodScopeKind) -> Unit,
     onEditCustomRangeClick: () -> Unit,
+    onOpenCycleStartDayPicker: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val activePeriodLabel =
-        when (periodScope) {
-            PassbookPeriodScope.Month ->
-                financialCycleDateRange?.takeIf { it.isNotBlank() } ?: monthLabel.trim()
-            is PassbookPeriodScope.Quarter ->
-                stringResource(R.string.passbook_period_quarter_label, periodScope.quarter, periodScope.year)
-            is PassbookPeriodScope.Year ->
-                stringResource(R.string.passbook_period_year_label, periodScope.year)
-            is PassbookPeriodScope.CustomRange ->
-                PassbookDateFormatters.formatDateRange(periodScope.startDate, periodScope.endDate)
-        }
-    val netSpendTitle =
-        if (activePeriodLabel.isBlank()) {
-            stringResource(R.string.passbook_net_spend_title)
-        } else {
-            stringResource(R.string.passbook_net_spend_month_title, activePeriodLabel)
-        }
+    val periodLabel =
+        activePeriodLabel(
+            monthLabel = monthLabel,
+            financialCycleDateRange = financialCycleDateRange,
+            periodScope = periodScope,
+        )
     val prevCdRes = periodNavigationCdRes(periodScope, isNext = false)
     val nextCdRes = periodNavigationCdRes(periodScope, isNext = true)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag("passbook_period_header_card"),
     ) {
-        SectionHeader(
-            title = netSpendTitle,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .testTag("net_spend_title"),
-        )
-        if (periodScope is PassbookPeriodScope.CustomRange) {
-            IconButton(
-                onClick = onEditCustomRangeClick,
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (periodLabel.isNotBlank() || periodScope is PassbookPeriodScope.CustomRange) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = periodLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .testTag("passbook_period_header_label"),
+                    )
+                    if (periodScope is PassbookPeriodScope.CustomRange) {
+                        IconButton(
+                            onClick = onEditCustomRangeClick,
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("passbook_edit_custom_range_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DateRange,
+                                contentDescription = stringResource(R.string.passbook_custom_range_edit_cd),
+                            )
+                        }
+                    } else if (periodLabel.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = onPreviousPeriodClick,
+                                enabled = canNavigatePreviousPeriod,
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("passbook_prev_month_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                                    contentDescription = stringResource(prevCdRes),
+                                )
+                            }
+                            IconButton(
+                                onClick = onNextPeriodClick,
+                                enabled = canNavigateNextPeriod,
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("passbook_next_month_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                    contentDescription = stringResource(nextCdRes),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            FlowRow(
                 modifier =
                     Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("passbook_edit_custom_range_btn"),
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .testTag("passbook_period_scope_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.DateRange,
-                    contentDescription = stringResource(R.string.passbook_custom_range_edit_cd),
-                )
-            }
-        } else if (activePeriodLabel.isNotBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onPreviousMonthClick,
-                    enabled = canNavigatePreviousMonth,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("passbook_prev_month_btn"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                        contentDescription = stringResource(prevCdRes),
+                PassbookPeriodScopeKind.entries.forEach { kind ->
+                    val labelRes =
+                        when (kind) {
+                            PassbookPeriodScopeKind.MONTH -> R.string.passbook_period_scope_month
+                            PassbookPeriodScopeKind.QUARTER -> R.string.passbook_period_scope_quarter
+                            PassbookPeriodScopeKind.YEAR -> R.string.passbook_period_scope_year
+                            PassbookPeriodScopeKind.CUSTOM -> R.string.passbook_period_scope_custom
+                        }
+                    PrivateSmsFilterChip(
+                        selected = periodScope.kind == kind,
+                        onClick = { onSelectPeriodScopeKind(kind) },
+                        label = { Text(stringResource(labelRes)) },
+                        role = Role.RadioButton,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("passbook_period_scope_${kind.name}"),
                     )
                 }
-                IconButton(
-                    onClick = onNextMonthClick,
-                    enabled = canNavigateNextMonth,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("passbook_next_month_btn"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = stringResource(nextCdRes),
+                if (periodScope is PassbookPeriodScope.Month) {
+                    val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
+                    val cycleChipCd =
+                        stringResource(R.string.passbook_cycle_start_day_chip_cd, normalizedStartDay)
+                    PrivateSmsFilterChip(
+                        selected = normalizedStartDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+                        onClick = onOpenCycleStartDayPicker,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.DateRange,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = {
+                            Text(stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay))
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = cycleChipCd
+                                }.testTag("passbook_cycle_start_day_chip"),
                     )
                 }
             }
@@ -2216,7 +2327,6 @@ private fun PassbookFinancialMonthStartDayDialog(
 private fun NetSpendHeroCard(
     monthLabel: String,
     financialCycleDateRange: String? = null,
-    financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
     netSpendPaise: Long,
     totalIncomePaise: Long = 0L,
@@ -2225,13 +2335,6 @@ private fun NetSpendHeroCard(
     excludedMandateCapsPaise: Long,
     buckets: List<SpendBreakdownBucket>,
     hideBalances: Boolean,
-    canNavigatePreviousMonth: Boolean = false,
-    canNavigateNextMonth: Boolean = false,
-    onPreviousMonthClick: () -> Unit = {},
-    onNextMonthClick: () -> Unit = {},
-    onSelectPeriodScopeKind: (PassbookPeriodScopeKind) -> Unit = {},
-    onEditCustomRangeClick: () -> Unit = {},
-    onOpenCycleStartDayPicker: () -> Unit = {},
     isMonthlyBudgetScope: Boolean = true,
     overallBudgetProgress: PassbookBudgetProgress? = null,
     hasAnyBudget: Boolean = false,
@@ -2240,6 +2343,19 @@ private fun NetSpendHeroCard(
     selectedCurrencyCode: String? = null,
     onToggleCurrencyFilter: (String) -> Unit = {},
 ) {
+    val periodLabel =
+        activePeriodLabel(
+            monthLabel = monthLabel,
+            financialCycleDateRange = financialCycleDateRange,
+            periodScope = periodScope,
+        )
+    val netSpendTitle =
+        if (periodLabel.isBlank()) {
+            stringResource(R.string.passbook_net_spend_title)
+        } else {
+            stringResource(R.string.passbook_net_spend_month_title, periodLabel)
+        }
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -2253,67 +2369,15 @@ private fun NetSpendHeroCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            NetSpendMonthHeaderRow(
-                monthLabel = monthLabel,
-                financialCycleDateRange = financialCycleDateRange,
-                periodScope = periodScope,
-                canNavigatePreviousMonth = canNavigatePreviousMonth,
-                canNavigateNextMonth = canNavigateNextMonth,
-                onPreviousMonthClick = onPreviousMonthClick,
-                onNextMonthClick = onNextMonthClick,
-                onEditCustomRangeClick = onEditCustomRangeClick,
-            )
-            FlowRow(
+            SectionHeader(
+                title = netSpendTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .selectableGroup()
-                        .testTag("passbook_period_scope_row"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PassbookPeriodScopeKind.entries.forEach { kind ->
-                    val labelRes =
-                        when (kind) {
-                            PassbookPeriodScopeKind.MONTH -> R.string.passbook_period_scope_month
-                            PassbookPeriodScopeKind.QUARTER -> R.string.passbook_period_scope_quarter
-                            PassbookPeriodScopeKind.YEAR -> R.string.passbook_period_scope_year
-                            PassbookPeriodScopeKind.CUSTOM -> R.string.passbook_period_scope_custom
-                        }
-                    PrivateSmsFilterChip(
-                        selected = periodScope.kind == kind,
-                        onClick = { onSelectPeriodScopeKind(kind) },
-                        label = { Text(stringResource(labelRes)) },
-                        role = Role.RadioButton,
-                        modifier = Modifier.testTag("passbook_period_scope_${kind.name}"),
-                    )
-                }
-                if (periodScope is PassbookPeriodScope.Month) {
-                    val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
-                    val cycleChipCd =
-                        stringResource(R.string.passbook_cycle_start_day_chip_cd, normalizedStartDay)
-                    PrivateSmsFilterChip(
-                        selected = normalizedStartDay != SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
-                        onClick = onOpenCycleStartDayPicker,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.DateRange,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        label = {
-                            Text(stringResource(R.string.passbook_cycle_start_day_chip, normalizedStartDay))
-                        },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = cycleChipCd
-                                }.testTag("passbook_cycle_start_day_chip"),
-                    )
-                }
-            }
+                        .testTag("net_spend_title"),
+            )
             PassbookMaskedAmountText(
                 paise = netSpendPaise,
                 hideBalances = hideBalances,

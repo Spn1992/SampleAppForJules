@@ -4,7 +4,6 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.serialization.Serializable
 import java.io.File
-import java.nio.charset.StandardCharsets
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -149,6 +148,6 @@ class KeystoreVaultPinStore private constructor(
     companion object {
         const val WRAPPED_KEYSET_FILE_NAME = "vault_pin_keyset.enc"
         const val ENCRYPTED_STATE_FILE_NAME = "vault_pin_state.enc"
-        private val VAULT_PIN_AAD = "privatesms_vault_pin_state_v1".toByteArray(StandardCharsets.UTF_8)
+        private val VAULT_PIN_AAD = "privatesms_vault_pin_state_v1".toByteArray(Charsets.UTF_8)
     }
 }

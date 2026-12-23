@@ -7,7 +7,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.util.UUID
 
@@ -59,7 +58,7 @@ class BackupEnvelopeHeader internal constructor(
 
     companion object {
         const val MAGIC_STRING = "PSMSBK01"
-        val MAGIC_BYTES: ByteArray = MAGIC_STRING.toByteArray(StandardCharsets.US_ASCII)
+        val MAGIC_BYTES: ByteArray = MAGIC_STRING.toByteArray(Charsets.US_ASCII)
         const val CURRENT_FORMAT_VERSION = 1
 
         private const val PREAMBLE_LENGTH = 14 // 8B magic + 2B version + 4B total length
@@ -199,8 +198,12 @@ class BackupEnvelopeHeader internal constructor(
             val remainingBytes = readExact(inputStream, remainingLength, "backup envelope header body")
 
             val rawHeaderBytes = ByteArray(totalLength)
-            System.arraycopy(preamble, 0, rawHeaderBytes, 0, PREAMBLE_LENGTH)
-            System.arraycopy(remainingBytes, 0, rawHeaderBytes, PREAMBLE_LENGTH, remainingLength)
+            preamble.copyInto(rawHeaderBytes, endIndex = PREAMBLE_LENGTH)
+            remainingBytes.copyInto(
+                destination = rawHeaderBytes,
+                destinationOffset = PREAMBLE_LENGTH,
+                endIndex = remainingLength,
+            )
 
             return parseRawHeader(rawHeaderBytes)
         }

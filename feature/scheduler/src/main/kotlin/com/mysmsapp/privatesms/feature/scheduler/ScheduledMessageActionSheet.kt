@@ -17,8 +17,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PauseCircleOutline
+import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +63,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceEndSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceOption
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -70,6 +75,9 @@ import java.time.ZoneId
 
 object ScheduledMessageActionSheetTestTags {
     const val SHEET = "scheduled_message_action_sheet"
+    const val SEND_NOW_ROW = "scheduled_action_sheet_send_now_row"
+    const val SKIP_NEXT_ROW = "scheduled_action_sheet_skip_next_row"
+    const val PAUSE_RESUME_ROW = "scheduled_action_sheet_pause_resume_row"
     const val EDIT_ROW = "scheduled_action_sheet_edit_row"
     const val CANCEL_ROW = "scheduled_action_sheet_cancel_row"
     const val DISMISS_BUTTON = "scheduled_action_sheet_dismiss_button"
@@ -141,6 +149,11 @@ data class ScheduledMessageActionSheetTarget(
     val mmsSubject: String? = null,
     val attachmentCount: Int = 0,
     val groupRecipientCount: Int = 1,
+    val recurrenceEndEpochMillis: Long? = null,
+    val recurrenceMaxOccurrences: Int? = null,
+    val recurrenceCompletedCount: Int = 0,
+    val isPaused: Boolean = false,
+    val isPending: Boolean = true,
 )
 
 private enum class ActionSheetMode {
@@ -204,9 +217,31 @@ fun ScheduledMessageActionSheet(
             updateRecurrenceRule: Boolean,
         ) -> Unit
     )? = null,
+    onSendNow: ((String) -> Unit)? = null,
+    onSkipNext: ((String) -> Unit)? = null,
+    onTogglePause: ((scheduleUuid: String, pause: Boolean) -> Unit)? = null,
+    onSaveEditWithRecurrenceEndRules: (
+        (
+            scheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+        ) -> Unit
+    )? = null,
 ) {
     val isBodyLocked = target.sentPartCount > 0
-    val canEditInline = onSaveEditWithRecurrence != null || onSaveEditWithDetails != null || onSaveEdit != null
+    val canEditInline =
+        onSaveEditWithRecurrenceEndRules != null ||
+            onSaveEditWithRecurrence != null ||
+            onSaveEditWithDetails != null ||
+            onSaveEdit != null
     var mode by remember(target.scheduleUuid, openDirectlyInEditMode) {
         mutableStateOf(if (openDirectlyInEditMode) ActionSheetMode.EDIT else ActionSheetMode.ACTIONS)
     }
@@ -226,6 +261,13 @@ fun ScheduledMessageActionSheet(
         mutableStateOf(target.recurrenceRule)
     }
     var recurrenceSelectionChanged by remember(target.scheduleUuid) { mutableStateOf(false) }
+    var selectedRecurrenceEndEpochMillis by remember(target.scheduleUuid, target.recurrenceEndEpochMillis) {
+        mutableStateOf(target.recurrenceEndEpochMillis)
+    }
+    var selectedRecurrenceMaxOccurrences by remember(target.scheduleUuid, target.recurrenceMaxOccurrences) {
+        mutableStateOf(target.recurrenceMaxOccurrences)
+    }
+    var recurrenceEndRulesChanged by remember(target.scheduleUuid) { mutableStateOf(false) }
     var showPastTimeError by remember(target.scheduleUuid) { mutableStateOf(false) }
     var pendingDiscardTarget by remember(target.scheduleUuid) { mutableStateOf<PendingEditDiscardTarget?>(null) }
 
@@ -248,8 +290,12 @@ fun ScheduledMessageActionSheet(
         }
     val simChanged = selectedSubId != target.subId
     val recurrenceChanged = selectedRecurrenceRule != target.recurrenceRule
+    val endRulesChanged =
+        selectedRecurrenceEndEpochMillis != target.recurrenceEndEpochMillis ||
+            selectedRecurrenceMaxOccurrences != target.recurrenceMaxOccurrences
     val hasUnsavedEditChanges =
-        mode == ActionSheetMode.EDIT && (bodyChanged || scheduleTimeChanged || simChanged || recurrenceChanged)
+        mode == ActionSheetMode.EDIT &&
+            (bodyChanged || scheduleTimeChanged || simChanged || recurrenceChanged || endRulesChanged)
 
     val resetEditDrafts: () -> Unit = {
         draftBody = target.bodyText
@@ -261,6 +307,9 @@ fun ScheduledMessageActionSheet(
         simSelectionChanged = false
         selectedRecurrenceRule = target.recurrenceRule
         recurrenceSelectionChanged = false
+        selectedRecurrenceEndEpochMillis = target.recurrenceEndEpochMillis
+        selectedRecurrenceMaxOccurrences = target.recurrenceMaxOccurrences
+        recurrenceEndRulesChanged = false
         showPastTimeError = false
     }
 
@@ -342,6 +391,33 @@ fun ScheduledMessageActionSheet(
             if (mode == ActionSheetMode.ACTIONS) {
                 ActionSheetMainContent(
                     target = target,
+                    onSendNowClick =
+                        if (target.isPending && !target.isPaused && onSendNow != null) {
+                            {
+                                onSendNow(target.scheduleUuid)
+                                onDismiss()
+                            }
+                        } else {
+                            null
+                        },
+                    onSkipNextClick =
+                        if (target.isPending && !target.recurrenceRule.isNullOrBlank() && onSkipNext != null) {
+                            {
+                                onSkipNext(target.scheduleUuid)
+                                onDismiss()
+                            }
+                        } else {
+                            null
+                        },
+                    onTogglePauseClick =
+                        if (target.isPending && !target.recurrenceRule.isNullOrBlank() && onTogglePause != null) {
+                            {
+                                onTogglePause(target.scheduleUuid, !target.isPaused)
+                                onDismiss()
+                            }
+                        } else {
+                            null
+                        },
                     onEditClick = {
                         if (canEditInline) {
                             mode = ActionSheetMode.EDIT
@@ -389,6 +465,21 @@ fun ScheduledMessageActionSheet(
                     onSelectRecurrenceRule = { nextRule ->
                         selectedRecurrenceRule = nextRule
                         recurrenceSelectionChanged = true
+                        if (nextRule == null) {
+                            selectedRecurrenceEndEpochMillis = null
+                            selectedRecurrenceMaxOccurrences = null
+                            recurrenceEndRulesChanged = true
+                        }
+                    },
+                    selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                    selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                    onSelectRecurrenceEndEpochMillis = { nextEnd ->
+                        selectedRecurrenceEndEpochMillis = nextEnd
+                        recurrenceEndRulesChanged = true
+                    },
+                    onSelectRecurrenceMaxOccurrences = { nextMax ->
+                        selectedRecurrenceMaxOccurrences = nextMax
+                        recurrenceEndRulesChanged = true
                     },
                     onSelectPreset = { preset ->
                         selectedPreset = preset
@@ -447,7 +538,21 @@ fun ScheduledMessageActionSheet(
                             selectedSubId?.let { id ->
                                 availableSims.firstOrNull { it.subscriptionId == id }?.chipLabel ?: target.simLabel
                             }
-                        if (onSaveEditWithRecurrence != null) {
+                        if (onSaveEditWithRecurrenceEndRules != null) {
+                            onSaveEditWithRecurrenceEndRules(
+                                target.scheduleUuid,
+                                if (isBodyLocked) null else trimmed,
+                                updatedEpochMillis,
+                                selectedSubId,
+                                simSelectionChanged,
+                                selectedSimLabel,
+                                selectedRecurrenceRule,
+                                recurrenceSelectionChanged,
+                                selectedRecurrenceEndEpochMillis,
+                                selectedRecurrenceMaxOccurrences,
+                                recurrenceEndRulesChanged || recurrenceSelectionChanged,
+                            )
+                        } else if (onSaveEditWithRecurrence != null) {
                             onSaveEditWithRecurrence(
                                 target.scheduleUuid,
                                 if (isBodyLocked) null else trimmed,
@@ -593,8 +698,12 @@ fun ScheduledMessageActionSheet(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun ActionSheetMainContent(
     target: ScheduledMessageActionSheetTarget,
+    onSendNowClick: (() -> Unit)?,
+    onSkipNextClick: (() -> Unit)?,
+    onTogglePauseClick: (() -> Unit)?,
     onEditClick: () -> Unit,
     onCancelClick: () -> Unit,
     onDismiss: () -> Unit,
@@ -627,105 +736,71 @@ private fun ActionSheetMainContent(
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val editTitle = stringResource(R.string.scheduler_sheet_edit_title)
-            val editSubtitle = stringResource(R.string.scheduler_sheet_edit_subtitle)
-            val editRowCd =
-                stringResource(R.string.scheduler_content_description_pair_format, editTitle, editSubtitle)
-            Surface(
+            if (onSendNowClick != null) {
+                ActionSheetRowCard(
+                    title = stringResource(R.string.scheduler_sheet_send_now_title),
+                    subtitle = stringResource(R.string.scheduler_sheet_send_now_subtitle),
+                    icon = Icons.AutoMirrored.Outlined.Send,
+                    testTag = ScheduledMessageActionSheetTestTags.SEND_NOW_ROW,
+                    isDestructive = false,
+                    onClick = onSendNowClick,
+                )
+            }
+            if (onSkipNextClick != null) {
+                ActionSheetRowCard(
+                    title = stringResource(R.string.scheduler_sheet_skip_next_title),
+                    subtitle = stringResource(R.string.scheduler_sheet_skip_next_subtitle),
+                    icon = Icons.Outlined.SkipNext,
+                    testTag = ScheduledMessageActionSheetTestTags.SKIP_NEXT_ROW,
+                    isDestructive = false,
+                    onClick = onSkipNextClick,
+                )
+            }
+            if (onTogglePauseClick != null) {
+                ActionSheetRowCard(
+                    title =
+                        stringResource(
+                            if (target.isPaused) {
+                                R.string.scheduler_sheet_resume_title
+                            } else {
+                                R.string.scheduler_sheet_pause_title
+                            },
+                        ),
+                    subtitle =
+                        stringResource(
+                            if (target.isPaused) {
+                                R.string.scheduler_sheet_resume_subtitle
+                            } else {
+                                R.string.scheduler_sheet_pause_subtitle
+                            },
+                        ),
+                    icon =
+                        if (target.isPaused) {
+                            Icons.Outlined.PlayCircleOutline
+                        } else {
+                            Icons.Outlined.PauseCircleOutline
+                        },
+                    testTag = ScheduledMessageActionSheetTestTags.PAUSE_RESUME_ROW,
+                    isDestructive = false,
+                    onClick = onTogglePauseClick,
+                )
+            }
+            ActionSheetRowCard(
+                title = stringResource(R.string.scheduler_sheet_edit_title),
+                subtitle = stringResource(R.string.scheduler_sheet_edit_subtitle),
+                icon = Icons.Outlined.Edit,
+                testTag = ScheduledMessageActionSheetTestTags.EDIT_ROW,
+                isDestructive = false,
                 onClick = onEditClick,
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.50f),
-                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.EDIT_ROW)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = editRowCd
-                        },
-            ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier =
-                            Modifier
-                                .padding(top = 2.dp)
-                                .size(22.dp),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = editTitle,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = editSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            val cancelTitle = stringResource(R.string.scheduler_sheet_cancel_title)
-            val cancelSubtitle = stringResource(R.string.scheduler_sheet_cancel_subtitle)
-            val cancelRowCd =
-                stringResource(R.string.scheduler_content_description_pair_format, cancelTitle, cancelSubtitle)
-            Surface(
+            )
+            ActionSheetRowCard(
+                title = stringResource(R.string.scheduler_sheet_cancel_title),
+                subtitle = stringResource(R.string.scheduler_sheet_cancel_subtitle),
+                icon = Icons.Outlined.DeleteOutline,
+                testTag = ScheduledMessageActionSheetTestTags.CANCEL_ROW,
+                isDestructive = true,
                 onClick = onCancelClick,
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.destructiveControlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .testTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = cancelRowCd
-                        },
-            ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .padding(top = 2.dp)
-                                .size(22.dp),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = cancelTitle,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        Text(
-                            text = cancelSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
-            }
+            )
         }
 
         val dismissLabel = stringResource(R.string.scheduler_sheet_dismiss)
@@ -751,6 +826,75 @@ private fun ActionSheetMainContent(
 }
 
 @Composable
+private fun ActionSheetRowCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    testTag: String,
+    isDestructive: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val rowCd = stringResource(R.string.scheduler_content_description_pair_format, title, subtitle)
+    val containerColor =
+        if (isDestructive) {
+            colors.errorContainer.copy(alpha = 0.45f)
+        } else {
+            colors.secondaryContainer.copy(alpha = 0.50f)
+        }
+    val borderColor = if (isDestructive) extendedColors.destructiveControlBorder else extendedColors.controlBorder
+    val accentColor = if (isDestructive) colors.error else colors.primary
+    val subtitleColor = if (isDestructive) colors.onErrorContainer else colors.onSurfaceVariant
+
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .testTag(testTag)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = rowCd
+                },
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier =
+                    Modifier
+                        .padding(top = 2.dp)
+                        .size(22.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = accentColor,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = subtitleColor,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 @Suppress("LongParameterList")
 private fun ActionSheetEditContent(
     target: ScheduledMessageActionSheetTarget,
@@ -767,6 +911,10 @@ private fun ActionSheetEditContent(
     onSelectSim: (Int?) -> Unit,
     selectedRecurrenceRule: String?,
     onSelectRecurrenceRule: (String?) -> Unit,
+    selectedRecurrenceEndEpochMillis: Long?,
+    selectedRecurrenceMaxOccurrences: Int?,
+    onSelectRecurrenceEndEpochMillis: (Long?) -> Unit,
+    onSelectRecurrenceMaxOccurrences: (Int?) -> Unit,
     onSelectPreset: (ReschedulePreset) -> Unit,
     onAdjustTime: (deltaDays: Long, deltaMinutes: Long) -> Unit,
     onOpenDatePicker: () -> Unit,
@@ -881,6 +1029,16 @@ private fun ActionSheetEditContent(
             selectedRecurrenceRule = selectedRecurrenceRule,
             onSelectRecurrenceRule = onSelectRecurrenceRule,
         )
+
+        if (ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule) != ScheduleSendRecurrenceOption.NEVER) {
+            ScheduleSendRecurrenceEndSelector(
+                recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
+                onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
+                referenceEpochMillis = effectiveEpochMillis,
+            )
+        }
 
         FlowRow(
             modifier = Modifier.fillMaxWidth(),

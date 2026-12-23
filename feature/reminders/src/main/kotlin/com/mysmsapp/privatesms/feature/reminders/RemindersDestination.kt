@@ -113,6 +113,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
+import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -120,6 +121,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
@@ -168,6 +170,11 @@ object RemindersTestTags {
     const val CLEAR_COMPLETED_DISMISS_BUTTON = "reminders_clear_completed_dismiss_button"
     const val UNPAID_BILLS_SUMMARY_CARD = "reminders_unpaid_bills_summary_card"
     const val OVERDUE_SECTION_HEADER = "reminders_overdue_section_header"
+    const val NOTIFICATION_PERMISSION_BANNER = "reminders_notification_permission_banner"
+    const val NOTIFICATION_PERMISSION_OPEN_SETTINGS_BUTTON = "reminders_notification_permission_open_settings_button"
+    const val SHEET_NOTIFICATION_PERMISSION_BANNER = "reminders_sheet_notification_permission_banner"
+    const val SHEET_NOTIFICATION_PERMISSION_OPEN_SETTINGS_BUTTON =
+        "reminders_sheet_notification_permission_open_settings_button"
 
     fun copyPnrButton(reminderId: String): String = "reminder_copy_pnr_$reminderId"
 
@@ -483,7 +490,12 @@ fun RemindersScreen(
     onClearCompletedRemindersClick: () -> Unit = {},
     focusedReminderId: String? = null,
     onFocusedReminderConsumed: () -> Unit = {},
+    onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
 ) {
+    val notificationPermissionGuard =
+        rememberNotificationPermissionGuard(
+            onRequestPermission = onRequestNotificationPermission,
+        )
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
     var editingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
     var snoozingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -731,6 +743,17 @@ fun RemindersScreen(
                     onAllowExactTimingClick = onAllowExactTimingClick,
                 )
 
+                if (!notificationPermissionGuard.canPostNotifications) {
+                    item(key = "reminders_notification_permission_banner") {
+                        NotificationPermissionBlockedBanner(
+                            message = stringResource(R.string.reminders_notification_permission_blocked),
+                            onOpenSettings = notificationPermissionGuard::openSettings,
+                            bannerTestTag = RemindersTestTags.NOTIFICATION_PERMISSION_BANNER,
+                            settingsButtonTestTag = RemindersTestTags.NOTIFICATION_PERMISSION_OPEN_SETTINGS_BUTTON,
+                        )
+                    }
+                }
+
                 if (visibleNeedsAttention.isNotEmpty()) {
                     scheduleNeedsAttentionSection(
                         items = visibleNeedsAttention,
@@ -773,7 +796,11 @@ fun RemindersScreen(
                         }
                         SuggestedReminderCard(
                             item = suggestion,
-                            onConfirmClick = { onConfirmSuggestedReminderClick(suggestion.reminderId) },
+                            onConfirmClick = {
+                                notificationPermissionGuard.requestPermission { _ ->
+                                    onConfirmSuggestedReminderClick(suggestion.reminderId)
+                                }
+                            },
                             onDismissClick = {
                                 onDismissSuggestedReminderClick(suggestion.reminderId)
                                 coroutineScope.launch {
@@ -1156,6 +1183,7 @@ fun RemindersScreen(
                 initialEventEpochMillis = null,
                 initialRecurrenceRule = null,
                 initialAlertOffsetsMillis = listOf(0L),
+                notificationPermissionGuard = notificationPermissionGuard,
                 onDismiss = { showCreateSheet = false },
                 onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis ->
                     when {
@@ -1191,6 +1219,7 @@ fun RemindersScreen(
                 initialEventEpochMillis = initialEditTimestamp,
                 initialRecurrenceRule = target.recurrenceRule,
                 initialAlertOffsetsMillis = target.alertOffsetsMillis,
+                notificationPermissionGuard = notificationPermissionGuard,
                 onDismiss = { editingReminderId = null },
                 onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis ->
                     when {

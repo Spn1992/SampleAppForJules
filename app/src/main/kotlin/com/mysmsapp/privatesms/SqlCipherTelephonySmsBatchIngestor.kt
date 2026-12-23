@@ -17,9 +17,11 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.DeletedTelephonyReconciliationResult
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
+import com.mysmsapp.privatesms.core.telephony.MessageDeletionCleanupCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
@@ -36,6 +38,7 @@ import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -67,6 +70,8 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val threadTriageStateDao: ThreadTriageStateDao? = null,
     private val budgetAlertEvaluator: PassbookBudgetAlertEvaluator? = null,
     private val passbookDao: PassbookDao? = null,
+    private val maxPrunePagesPerPass: Int = DEFAULT_MAX_PRUNE_PAGES_PER_PASS,
+    private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) : TelephonySmsBatchIngestor {
     @Inject
@@ -80,6 +85,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         threadTriageStateDao: ThreadTriageStateDao,
         budgetAlertEvaluator: PassbookBudgetAlertEvaluator,
         passbookDao: PassbookDao,
+        deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -94,6 +100,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         threadTriageStateDao = threadTriageStateDao,
         budgetAlertEvaluator = budgetAlertEvaluator,
         passbookDao = passbookDao,
+        deletionCleanupCoordinator = deletionCleanupCoordinator,
         zoneIdProvider = ZoneId::systemDefault,
     )
 
@@ -104,6 +111,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val dirtyFinancialSmsIds = LinkedHashSet<String>()
     private val pruneInFlight = AtomicBoolean(false)
     private val lastPruneReconcileEpochMs = AtomicLong(Long.MIN_VALUE)
+    private val pruneSweepCursor = AtomicReference("")
     private val billReminderReconciler = BillReminderReconciler()
 
     override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
@@ -309,7 +317,12 @@ class SqlCipherTelephonySmsBatchIngestor(
     override suspend fun reconcileDeletedTelephonyIds(
         pageSize: Int,
         findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
-    ): Int {
+    ): Int = reconcileDeletedTelephonyIdsDetailed(pageSize, findPresentIds).prunedCount
+
+    override suspend fun reconcileDeletedTelephonyIdsDetailed(
+        pageSize: Int,
+        findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+    ): DeletedTelephonyReconciliationResult {
         val nowMs = clockMillis()
         val lastRunMs = lastPruneReconcileEpochMs.get()
         if (
@@ -317,17 +330,20 @@ class SqlCipherTelephonySmsBatchIngestor(
             lastRunMs != Long.MIN_VALUE &&
             nowMs - lastRunMs in 0L until pruneReconcileIntervalMs
         ) {
-            return 0
+            return DeletedTelephonyReconciliationResult()
         }
         if (!pruneInFlight.compareAndSet(false, true)) {
-            return 0
+            return DeletedTelephonyReconciliationResult()
         }
         return try {
             var probeFailed = false
+            val startCursor = pruneSweepCursor.get()
             val result =
                 offlinePassbookRepository.pruneMissingTelephonyIds(
                     pageSize = pageSize,
                     financialCategory = SmsCategory.TRANSACTIONS.name,
+                    afterSmsId = startCursor,
+                    maxPages = maxPrunePagesPerPass,
                     findPresentIds = { chunk ->
                         findPresentIds(chunk).also { present ->
                             if (present == null) {
@@ -336,14 +352,31 @@ class SqlCipherTelephonySmsBatchIngestor(
                         }
                     },
                 )
-            if (!probeFailed) {
+            if (probeFailed) {
+                pruneSweepCursor.set("")
+            } else {
+                pruneSweepCursor.set(if (result.reachedEnd) "" else result.nextAfterSmsId)
                 lastPruneReconcileEpochMs.set(clockMillis())
+            }
+            if (result.prunedIds.isNotEmpty()) {
+                runCatching {
+                    deletionCleanupCoordinator?.cleanupDeletedMessages(
+                        canonicalMessageIds = result.prunedIds,
+                        includePassbook = false,
+                        includeOffers = false,
+                    )
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }
             }
             if (result.prunedFinancialCount > 0) {
                 fullRebuildRequired.set(true)
                 passbookDirty.set(true)
             }
-            result.prunedMessageCount
+            DeletedTelephonyReconciliationResult(
+                prunedCount = result.prunedMessageCount,
+                prunedIds = result.prunedIds,
+            )
         } finally {
             pruneInFlight.set(false)
         }
@@ -643,6 +676,7 @@ class SqlCipherTelephonySmsBatchIngestor(
 
     companion object {
         const val DEFAULT_PRUNE_RECONCILE_INTERVAL_MS: Long = 5L * 60L * 1000L
+        const val DEFAULT_MAX_PRUNE_PAGES_PER_PASS: Int = 8
     }
 }
 

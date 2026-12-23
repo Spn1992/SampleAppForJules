@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performClick
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -85,8 +86,8 @@ class WaveAr6BlockingAllowlistAndA11yTest {
         composeRule.setContent {
             MySmsTheme {
                 UnknownSenderQuarantineCard(
-                    enabled = true,
-                    onToggle = {},
+                    mode = UnknownSenderQuarantineMode.ALL,
+                    onSelectMode = {},
                     isContactsPermissionGranted = false,
                 )
             }

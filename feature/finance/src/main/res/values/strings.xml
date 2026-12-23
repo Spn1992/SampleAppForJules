@@ -78,7 +78,6 @@
     <string name="passbook_account_balance_unavailable">Not reported</string>
     <string name="passbook_account_limit_unavailable">Not reported</string>
     <string name="passbook_account_bank_cd">%1$s, Available balance %2$s, %3$s. %4$s</string>
-    <string name="passbook_account_rupay_cd">%1$s, Card Liability, UPI Spend %2$s, Available Limit %3$s, %4$s. %5$s</string>
     <string name="passbook_account_credit_card_cd">%1$s, Card Liability, %2$s, Available Limit %3$s%4$s, %5$s. %6$s</string>
     <string name="passbook_account_wallet_cd">%1$s, Balance %2$s, %3$s. %4$s</string>
     <string name="passbook_export_csv_button">Export CSV</string>
@@ -108,6 +107,10 @@
     <string name="passbook_budget_set_cta">Set budget</string>
     <string name="passbook_budget_edit_cta">Edit budget</string>
     <string name="passbook_budget_overall_label">Monthly budget</string>
+    <string name="passbook_budget_summary_empty_prompt" formatted="false">Set a monthly spending limit to track overall progress and receive 80% and 100% budget alerts.</string>
+    <string name="passbook_budget_summary_no_overall_prompt">No overall monthly limit set yet. Tap Edit budget to add an overall spending cap.</string>
+    <string name="passbook_budget_monthly_only_notice">Monthly budgets track limits per month. Switch back to Month to view or edit your budgets.</string>
+    <string name="passbook_budget_switch_to_month_cta">Switch to Month</string>
     <string name="passbook_budget_progress_remaining">%1$s of %2$s · %3$s left</string>
     <string name="passbook_budget_progress_overspent">%1$s of %2$s · Over by %3$s</string>
     <string name="passbook_budget_progress_cd">%1$s: %2$d percent used, %3$s spent of %4$s</string>
@@ -506,4 +509,19 @@
         <item quantity="other">%1$s, %2$d active filters</item>
     </plurals>
     <string name="passbook_account_filter_indicator">Account: %1$s</string>
+
+    <!-- Liquid Position Summary Card -->
+    <string name="passbook_liquid_position_title">Liquid Position</string>
+    <string name="passbook_liquid_position_net_label">Net Liquid Position</string>
+    <string name="passbook_liquid_position_total_liquid_label">Total Liquid Balance</string>
+    <string name="passbook_liquid_position_card_dues_label">Total Card Dues</string>
+    <plurals name="passbook_liquid_position_coverage">
+        <item quantity="one">Based on %1$d of %2$d account</item>
+        <item quantity="other">Based on %1$d of %2$d accounts</item>
+    </plurals>
+    <string name="passbook_liquid_position_coverage_with_date">%1$s · Oldest SMS %2$s</string>
+    <plurals name="passbook_liquid_position_card_dues_only_coverage">
+        <item quantity="one">Based on %1$d card bill due · No liquid balances reported</item>
+        <item quantity="other">Based on %1$d card bills due · No liquid balances reported</item>
+    </plurals>
 </resources>

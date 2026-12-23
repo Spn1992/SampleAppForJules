@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import android.Manifest
+import android.app.Application
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
@@ -49,6 +51,7 @@ class WaveAk4RemindersTest {
                         packageName = context.packageName
                     }
                 Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+                Shadows.shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
 
