@@ -13,8 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 object SettingsWaveAj1TestTags {
@@ -428,7 +427,7 @@ internal fun SettingsSmsSignatureCard(
                             .testTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_INPUT),
                 )
 
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = { onSaveGlobalSignature(globalDraft) },
                     enabled = isGlobalDirty,
                     modifier =
@@ -437,11 +436,6 @@ internal fun SettingsSmsSignatureCard(
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_SAVE_BUTTON),
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                 ) {
                     Text(stringResource(R.string.settings_sms_signature_save_global_cta))
                 }

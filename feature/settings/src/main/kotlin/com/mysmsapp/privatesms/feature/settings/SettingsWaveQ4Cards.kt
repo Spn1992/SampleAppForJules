@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
 @Composable
@@ -101,7 +100,7 @@ internal fun SettingsSpamAndBlockedCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onOpenSpamAndBlockedClick,
                 modifier =
                     Modifier
@@ -109,11 +108,6 @@ internal fun SettingsSpamAndBlockedCard(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON),
                 shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
             ) {
                 Text(
                     text = stringResource(R.string.settings_spam_and_blocked_cta),

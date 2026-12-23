@@ -76,7 +76,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -174,6 +173,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -3413,7 +3413,7 @@ internal fun HighlightedAllMessagesSection(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            FilledTonalButton(
+            PrivateSmsTonalButton(
                 onClick = onBackToInbox,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
@@ -3444,7 +3444,7 @@ internal fun HighlightedAllMessagesSection(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    FilledTonalButton(
+                    PrivateSmsTonalButton(
                         onClick = onBackToInbox,
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
@@ -5670,7 +5670,7 @@ internal fun InboxEmptyThreadsCard(
                 color = LocalPrivateSmsExtendedColors.current.subtleText,
             )
             if (showResetButton) {
-                FilledTonalButton(
+                PrivateSmsTonalButton(
                     onClick = onShowAllClick,
                     modifier =
                         Modifier

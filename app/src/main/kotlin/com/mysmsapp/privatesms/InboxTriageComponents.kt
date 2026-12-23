@@ -42,8 +42,6 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -626,7 +625,7 @@ internal fun InboxMoveToBottomSheet(
                         maxLines = 2,
                     )
                 }
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = {
                         if (onConfirmMoveToCustomFolder != null) {
                             onConfirmMoveToCustomFolder(selectedCategory, selectedScope, selectedCustomFolder)
@@ -639,11 +638,6 @@ internal fun InboxMoveToBottomSheet(
                             .heightIn(min = 48.dp)
                             .testTag(InboxTestTags.MOVE_TO_CONFIRM_BUTTON),
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                 ) {
                     Text(
                         text = stringResource(R.string.inbox_move_to_confirm),

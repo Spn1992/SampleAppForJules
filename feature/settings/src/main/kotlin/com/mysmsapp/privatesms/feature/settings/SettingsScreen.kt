@@ -40,8 +40,6 @@ import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,6 +79,7 @@ import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -294,7 +293,7 @@ fun LostDefaultSmsBanner(
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onRestoreClick,
                 modifier =
                     Modifier
@@ -302,11 +301,6 @@ fun LostDefaultSmsBanner(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsTestTags.BANNER_RESTORE_BUTTON),
                 shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
             ) {
                 Text(
                     text = stringResource(R.string.settings_lost_default_sms_restore_cta),
@@ -1483,7 +1477,7 @@ internal fun SettingsRestrictedUnlockChecklistCard(
                 onSelectOemSkin = onSelectOemSkin,
             )
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onOpenAppInfoClick,
                 modifier =
                     Modifier
@@ -1491,11 +1485,6 @@ internal fun SettingsRestrictedUnlockChecklistCard(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsTestTags.SETTINGS_OPEN_APP_INFO_BUTTON),
                 shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             ) {
                 Text(
@@ -1863,7 +1852,7 @@ internal fun SettingsDefaultSmsRoleCard(
             )
 
             if (!uiState.isSmsRoleHeld && !uiState.showRestrictedUnlockGuide) {
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onRestoreDefaultSmsClick,
                     modifier =
                         Modifier
@@ -1871,11 +1860,6 @@ internal fun SettingsDefaultSmsRoleCard(
                             .heightIn(min = 48.dp)
                             .testTag(SettingsTestTags.SETTINGS_RESTORE_ROLE_BUTTON),
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                 ) {
                     Text(
                         text = stringResource(R.string.settings_default_sms_restore_cta),

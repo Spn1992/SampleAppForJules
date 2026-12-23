@@ -1162,10 +1162,74 @@ class NonTextContrastGuardrailTest {
             "Expected Dark controlBorder on secondaryContainer ($darkControlOnSecondaryContainer) to stay < 3.0:1 " +
                 "(use primary or onSecondaryContainer instead)",
         )
+        val amoledControlOnSecondaryContainer =
+            NonTextContrastDetectors.contrastRatio(AmoledExtendedColors.controlBorder, AmoledColors.secondaryContainer)
+        assertTrue(
+            amoledControlOnSecondaryContainer < 3.0,
+            "Expected AMOLED controlBorder on secondaryContainer ($amoledControlOnSecondaryContainer) to stay < 3.0:1 " +
+                "(use primary or onSecondaryContainer instead)",
+        )
     }
 
     @Test
-    fun `expanded non-text contrast detectors catch cardBorder, borderless FilledTonalButton, and primaryContainer Button`() {
+    fun `wave N305 primary, tonal button, and interactive card tokens meet WCAG 2_2 AA across themes`() {
+        matrices.forEach { (name, scheme, extended) ->
+            // PrivateSmsPrimaryButton: primaryAction fill >= 3.0:1 against neutral surfaces + errorContainer, text >= 4.5:1
+            val primaryParentSurfaces =
+                listOf(
+                    "surface" to scheme.surface,
+                    "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                    "surfaceContainerLow" to scheme.surfaceContainerLow,
+                    "surfaceContainer" to scheme.surfaceContainer,
+                    "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+                    "errorContainer" to scheme.errorContainer,
+                )
+            primaryParentSurfaces.forEach { (surfaceName, bg) ->
+                assertContrast("$name: PrivateSmsPrimaryButton fill on $surfaceName", extended.primaryAction.container, bg, 3.0)
+            }
+            assertContrast(
+                "$name: PrivateSmsPrimaryButton label on fill",
+                extended.primaryAction.content,
+                extended.primaryAction.container,
+                4.5,
+            )
+
+            // PrivateSmsTonalButton: secondaryContainer/onSecondaryContainer text >= 4.5:1,
+            // opaque onSecondaryContainer border >= 3.0:1 against inner fill and all outer neutral surfaces
+            assertContrast(
+                "$name: PrivateSmsTonalButton label on secondaryContainer",
+                scheme.onSecondaryContainer,
+                scheme.secondaryContainer,
+                4.5,
+            )
+            assertContrast(
+                "$name: PrivateSmsTonalButton border on secondaryContainer",
+                scheme.onSecondaryContainer,
+                scheme.secondaryContainer,
+                3.0,
+            )
+            val tonalOuterSurfaces =
+                listOf(
+                    "surface" to scheme.surface,
+                    "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                    "surfaceContainerLow" to scheme.surfaceContainerLow,
+                    "surfaceContainer" to scheme.surfaceContainer,
+                    "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+                    "surfaceContainerHighest" to scheme.surfaceContainerHighest,
+                )
+            tonalOuterSurfaces.forEach { (surfaceName, bg) ->
+                assertContrast("$name: PrivateSmsTonalButton border on $surfaceName", scheme.onSecondaryContainer, bg, 3.0)
+            }
+
+            // BackupHubCategoryCard / PrivateSmsInteractiveSurfaceDefaults.border() (controlBorder)
+            val cardBorder = PrivateSmsInteractiveSurfaceDefaults.resolveBorderColor(extended)
+            assertContrast("$name: BackupHubCategoryCard controlBorder on surface", cardBorder, scheme.surface, 3.0)
+            assertContrast("$name: BackupHubCategoryCard controlBorder on surfaceContainerLow", cardBorder, scheme.surfaceContainerLow, 3.0)
+        }
+    }
+
+    @Test
+    fun `expanded non-text contrast detectors catch cardBorder, raw FilledTonalButton, and borderless container Button`() {
         val clickableCardBorder = "Surface(modifier = Modifier.clickable(onClick = {}), border = BorderStroke(1.dp, extended.cardBorder))"
         val staticCardBorder = "Surface(shape = MaterialTheme.shapes.large, border = BorderStroke(1.dp, extended.cardBorder))"
         assertTrue(
@@ -1178,55 +1242,78 @@ class NonTextContrastGuardrailTest {
         )
 
         val rawTonal = "FilledTonalButton(onClick = {}, modifier = Modifier.testTag(\"reveal\")) { Text(\"Show\") }"
-        val borderedTonal =
-            "FilledTonalButton(onClick = {}, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) { Text(\"Show\") }"
+        val sharedTonal = "PrivateSmsTonalButton(onClick = {}, modifier = Modifier.testTag(\"reveal\")) { Text(\"Show\") }"
         assertTrue(
-            NonTextContrastDetectors.findBorderlessFilledTonalButtons(rawTonal).isNotEmpty(),
-            "Expected detector to catch raw FilledTonalButton without a border",
+            NonTextContrastDetectors.findRawFilledTonalButtons(rawTonal).isNotEmpty(),
+            "Expected detector to catch raw FilledTonalButton(",
         )
         assertTrue(
-            NonTextContrastDetectors.findBorderlessFilledTonalButtons(borderedTonal).isEmpty(),
-            "Expected detector to allow FilledTonalButton with explicit high-contrast border",
+            NonTextContrastDetectors.findRawFilledTonalButtons(sharedTonal).isEmpty(),
+            "Expected detector to allow PrivateSmsTonalButton(",
         )
 
         val primaryContainerBtn =
             "Button(onClick = {}, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {}"
+        val secondaryContainerBtn =
+            "Button(onClick = {}, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {}"
+        val borderedContainerBtn =
+            "Button(onClick = {}, border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondaryContainer), " +
+                "colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {}"
         val primaryActionBtn =
             "PrivateSmsPrimaryButton(onClick = {}, colorPair = LocalPrivateSmsExtendedColors.current.primaryAction) {}"
         assertTrue(
-            NonTextContrastDetectors.findPrimaryContainerButtons(primaryContainerBtn).isNotEmpty(),
-            "Expected detector to catch Button using primaryContainer on neutral surface",
+            NonTextContrastDetectors.findBorderlessContainerButtons(primaryContainerBtn).isNotEmpty(),
+            "Expected detector to catch borderless Button using primaryContainer",
         )
         assertTrue(
-            NonTextContrastDetectors.findPrimaryContainerButtons(primaryActionBtn).isEmpty(),
+            NonTextContrastDetectors.findBorderlessContainerButtons(secondaryContainerBtn).isNotEmpty(),
+            "Expected detector to catch borderless Button using secondaryContainer",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessContainerButtons(borderedContainerBtn).isEmpty(),
+            "Expected detector to allow Button with explicit border",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessContainerButtons(primaryActionBtn).isEmpty(),
             "Expected detector to allow PrivateSmsPrimaryButton with primaryAction",
         )
     }
 
     @Test
-    fun `ui sources enforce expanded cardBorder, FilledTonalButton, and primaryContainer Button guardrails`() {
+    fun `ui sources enforce expanded cardBorder, FilledTonalButton, and container Button guardrails`() {
         val root = repoRoot()
-        val files = mainUiKotlinFiles(root)
+        val filesOutsideDesignSystem =
+            mainUiKotlinFiles(root).filterNot { file ->
+                file
+                    .relativeTo(root)
+                    .path
+                    .replace(File.separatorChar, '/')
+                    .startsWith("core/designsystem/")
+            }
         NonTextContrastDetectors.assertRatchetedCounts(
             root = root,
-            files = files,
+            files = filesOutsideDesignSystem,
             detector = NonTextContrastDetectors::findInteractiveCardBorderSurfaces,
             legacyAllowlist = NonTextContrastDetectors.LEGACY_INTERACTIVE_CARD_BORDER_COUNTS,
-            guidance = "Interactive Surface calls must not use cardBorder; use PrivateSmsInteractiveRowSurface / controlBorder",
+            guidance =
+                "Interactive Surface calls outside :core:designsystem must not use cardBorder; " +
+                    "use PrivateSmsInteractiveSurfaceDefaults.border()",
         )
         NonTextContrastDetectors.assertRatchetedCounts(
             root = root,
-            files = files,
-            detector = NonTextContrastDetectors::findBorderlessFilledTonalButtons,
-            legacyAllowlist = NonTextContrastDetectors.LEGACY_BORDERLESS_FILLED_TONAL_BUTTON_COUNTS,
-            guidance = "Raw FilledTonalButton calls without high-contrast borders are forbidden; use PrivateSmsOutlinedButton",
+            files = filesOutsideDesignSystem,
+            detector = NonTextContrastDetectors::findRawFilledTonalButtons,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_RAW_FILLED_TONAL_BUTTON_COUNTS,
+            guidance = "Raw FilledTonalButton calls outside :core:designsystem are forbidden; use PrivateSmsTonalButton",
         )
         NonTextContrastDetectors.assertRatchetedCounts(
             root = root,
-            files = files,
-            detector = NonTextContrastDetectors::findPrimaryContainerButtons,
-            legacyAllowlist = NonTextContrastDetectors.LEGACY_PRIMARY_CONTAINER_BUTTON_COUNTS,
-            guidance = "Button calls using primaryContainer on neutral surfaces are forbidden; use PrivateSmsPrimaryButton",
+            files = filesOutsideDesignSystem,
+            detector = NonTextContrastDetectors::findBorderlessContainerButtons,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_BORDERLESS_CONTAINER_BUTTON_COUNTS,
+            guidance =
+                "Borderless Button calls using primaryContainer or secondaryContainer outside :core:designsystem are forbidden; " +
+                    "use PrivateSmsPrimaryButton or PrivateSmsTonalButton",
         )
     }
 
@@ -1365,47 +1452,29 @@ private object NonTextContrastDetectors {
     private val cardBorderRegex = Regex("""\bborder\s*=\s*BorderStroke\s*\([^)]*\bcardBorder\b""")
     private val borderParamRegex = Regex("""\bborder\s*=""")
     private val primaryContainerRegex = Regex("""\bprimaryContainer\b""")
+    private val secondaryContainerRegex = Regex("""\bsecondaryContainer\b""")
 
     val LEGACY_INTERACTIVE_CARD_BORDER_COUNTS: Map<String, Int> = emptyMap()
 
-    val LEGACY_BORDERLESS_FILLED_TONAL_BUTTON_COUNTS: Map<String, Int> =
-        mapOf(
-            "app/src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt" to 3,
-            "feature/finance/src/main/kotlin/com/mysmsapp/privatesms/feature/finance/PassbookRefundLinkingSection.kt" to 1,
-            "feature/finance/src/main/kotlin/com/mysmsapp/privatesms/feature/finance/PassbookScreen.kt" to 1,
-            "feature/offers/src/main/kotlin/com/mysmsapp/privatesms/feature/offers/OfferDetailSheet.kt" to 1,
-        )
+    val LEGACY_RAW_FILLED_TONAL_BUTTON_COUNTS: Map<String, Int> = emptyMap()
 
-    val LEGACY_PRIMARY_CONTAINER_BUTTON_COUNTS: Map<String, Int> =
-        mapOf(
-            "app/src/main/kotlin/com/mysmsapp/privatesms/InboxTriageComponents.kt" to 1,
-            "feature/backup/src/main/kotlin/com/mysmsapp/privatesms/feature/backup/ui/BackupScopePickerComponents.kt" to 1,
-            "feature/onboarding/src/main/kotlin/com/mysmsapp/privatesms/feature/onboarding/OnboardingScreen.kt" to 4,
-            "feature/scheduler/src/main/kotlin/com/mysmsapp/privatesms/feature/scheduler/ScheduledMessageActionSheet.kt" to 1,
-            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsAwayModeCard.kt" to 1,
-            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsScreen.kt" to 3,
-            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsSubScreenSections.kt" to 1,
-            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveAj1Cards.kt" to 1,
-            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveAm1Cards.kt" to 2,
-            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveBCards.kt" to 4,
-            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveD9BatteryExemption.kt" to 1,
-            "feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveQ4Cards.kt" to 1,
-        )
+    val LEGACY_BORDERLESS_CONTAINER_BUTTON_COUNTS: Map<String, Int> = emptyMap()
 
     fun findInteractiveCardBorderSurfaces(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
             .filter { args -> interactiveSurfaceRegex.containsMatchIn(args) && cardBorderRegex.containsMatchIn(args) }
             .map { "Surface(..., border = BorderStroke(..., cardBorder))" }
 
-    fun findBorderlessFilledTonalButtons(source: String): List<String> =
+    fun findRawFilledTonalButtons(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])FilledTonalButton\s*\("""))
-            .filter { args -> !borderParamRegex.containsMatchIn(args) }
-            .map { "FilledTonalButton(...) without border" }
+            .map { "FilledTonalButton(...)" }
 
-    fun findPrimaryContainerButtons(source: String): List<String> =
+    fun findBorderlessContainerButtons(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Button\s*\("""))
-            .filter { args -> primaryContainerRegex.containsMatchIn(args) }
-            .map { "Button(..., containerColor = ...primaryContainer)" }
+            .filter { args ->
+                !borderParamRegex.containsMatchIn(args) &&
+                    (primaryContainerRegex.containsMatchIn(args) || secondaryContainerRegex.containsMatchIn(args))
+            }.map { "Button(..., containerColor = ...primaryContainer/secondaryContainer) without border" }
 
     fun assertRatchetedCounts(
         root: File,

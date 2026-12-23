@@ -28,8 +28,6 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -54,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.GuidedStepTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockScreen
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -420,7 +419,7 @@ private fun RoleExplanationScreen(
                             .navigationBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = onRequestSmsRoleClick,
                         modifier =
                             Modifier
@@ -428,11 +427,6 @@ private fun RoleExplanationScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON),
                         shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         Text(
@@ -508,7 +502,7 @@ private fun NotificationsStepScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = onPrimaryClick,
                         modifier =
                             Modifier
@@ -516,11 +510,6 @@ private fun NotificationsStepScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON),
                         shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
                     ) {
                         Text(
                             text =
@@ -606,7 +595,7 @@ private fun ContactsStepScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = onPrimaryClick,
                         modifier =
                             Modifier
@@ -614,11 +603,6 @@ private fun ContactsStepScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag(OnboardingTestTags.CONTACTS_PRIMARY_BUTTON),
                         shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
                     ) {
                         Text(
                             text = stringResource(R.string.onboarding_contacts_allow_cta),
@@ -680,7 +664,7 @@ private fun BackupRestoreStepScreen(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = onPrimaryClick,
                         modifier =
                             Modifier
@@ -688,11 +672,6 @@ private fun BackupRestoreStepScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON),
                         shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
                     ) {
                         Text(
                             text = stringResource(R.string.onboarding_backup_restore_primary_cta),

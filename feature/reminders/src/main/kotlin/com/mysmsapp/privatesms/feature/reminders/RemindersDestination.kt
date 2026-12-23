@@ -51,7 +51,6 @@ import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -118,6 +117,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -1615,14 +1615,9 @@ private fun SuggestedReminderCard(
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
-                    Button(
+                    PrivateSmsTonalButton(
                         onClick = onConfirmClick,
                         shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            ),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                         modifier =
                             Modifier
@@ -2369,14 +2364,9 @@ private fun ReminderActionFooter(
                         style = buttonTextStyle,
                     )
                 }
-                Button(
+                PrivateSmsTonalButton(
                     onClick = onMarkDoneClick,
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
                     contentPadding = buttonPadding,
                     modifier =
                         Modifier
@@ -2436,14 +2426,9 @@ private fun ReminderActionFooter(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Button(
+                PrivateSmsTonalButton(
                     onClick = onMarkDoneClick,
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
                     contentPadding = buttonPadding,
                     modifier =
                         Modifier

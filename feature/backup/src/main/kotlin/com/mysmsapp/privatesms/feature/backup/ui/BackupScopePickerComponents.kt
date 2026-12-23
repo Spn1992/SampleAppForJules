@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -617,7 +616,7 @@ internal fun BackupCustomDateRangeDialog(
                     ) {
                         Text(stringResource(R.string.backup_cancel))
                     }
-                    Button(
+                    PrivateSmsPrimaryButton(
                         onClick = {
                             if (validation is BackupCustomDateRangeValidation.Valid) {
                                 onApply(validation.startEpochMs, validation.endEpochMs)
@@ -625,11 +624,6 @@ internal fun BackupCustomDateRangeDialog(
                         },
                         enabled = validation is BackupCustomDateRangeValidation.Valid,
                         shape = CircleShape,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
