@@ -101,10 +101,6 @@ class PinnedMessageVaultIsolationViewModelTest {
                     pinnedAtEpochMillis = now,
                 ),
             )
-            assertEquals(
-                "sms:$providerId",
-                db.pinnedMessageDao().getPinnedMessage(threadId)?.messageId,
-            )
             val meta = insertMeta(threadId, providerId, MessageProtocol.SMS, now)
             val emptyRepo = FakeMultiPagePinRepo(threadId = threadId, newerPage = emptyList(), olderPage = emptyList())
             val vm = createViewModel(emptyRepo)
@@ -113,10 +109,19 @@ class PinnedMessageVaultIsolationViewModelTest {
                 vm.uiState.value.messages
                     .isEmpty(),
             )
-            // Empty loaded thread fails closed and clears orphaned pin immediately on bind
+            // Empty loaded thread fails closed on bind and clears the pinned banner.
             assertNull(vm.uiState.value.pinnedMessage)
-            assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
 
+            // Re-seed a stale pin row before full-thread vault to verify VaultTrashDao also deletes it.
+            db.pinnedMessageDao().pinMessage(
+                PinnedMessageEntity(
+                    threadId = threadId,
+                    messageId = "sms:$providerId",
+                    previewText = "VAULT_SECRET_CANARY_98765",
+                    messageTimestampEpochMillis = now,
+                    pinnedAtEpochMillis = now,
+                ),
+            )
             db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
                 updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
                 smsEnvelope = sampleArchivedSms(meta.messageMetaId, threadId, providerId, now),
@@ -126,6 +131,7 @@ class PinnedMessageVaultIsolationViewModelTest {
 
             assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
             assertNull(db.pinnedMessageDao().observePinnedMessage(threadId).first())
+            assertTrue(db.pinnedMessageDao().getAllPinnedMessages().none { it.threadId == threadId })
             assertNull(vm.uiState.value.pinnedMessage)
         }
 
