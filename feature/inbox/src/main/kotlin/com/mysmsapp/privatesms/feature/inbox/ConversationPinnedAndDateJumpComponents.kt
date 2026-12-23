@@ -40,6 +40,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 private const val PINNED_PREVIEW_MAX_LENGTH = 160
+private val PINNED_PREVIEW_WHITESPACE_REGEX = Regex("\\s+")
 
 /**
  * UI representation of the single active pinned message rendered in the sticky banner below the
@@ -68,7 +69,7 @@ internal fun buildPinnedMessagePreview(
         body
             .replace('\n', ' ')
             .replace('\r', ' ')
-            .replace(Regex("\\s+"), " ")
+            .replace(PINNED_PREVIEW_WHITESPACE_REGEX, " ")
             .trim()
     val candidate = collapsed.ifEmpty { attachmentFallback }
     return if (candidate.length <= PINNED_PREVIEW_MAX_LENGTH) {
@@ -96,12 +97,16 @@ internal fun resolveMessageIdForDateJump(
             .atStartOfDay(zoneId)
             .toInstant()
             .toEpochMilli()
-    return messages
-        .asSequence()
-        .sortedBy { it.sms.timestampEpochMs }
-        .firstOrNull { it.sms.timestampEpochMs >= startOfDayEpochMillis }
-        ?.sms
-        ?.messageId
+    var bestMessageId: String? = null
+    var bestTimestamp = Long.MAX_VALUE
+    for (message in messages) {
+        val timestamp = message.sms.timestampEpochMs
+        if (timestamp >= startOfDayEpochMillis && (bestMessageId == null || timestamp < bestTimestamp)) {
+            bestTimestamp = timestamp
+            bestMessageId = message.sms.messageId
+        }
+    }
+    return bestMessageId
 }
 
 /**
