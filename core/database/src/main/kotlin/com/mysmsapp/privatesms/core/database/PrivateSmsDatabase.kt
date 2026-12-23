@@ -2555,6 +2555,22 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v41 -> v42: Add non-destructive index on `passbook_category_overrides(category_name)` so
+     * deleting a custom category via `deleteByCategoryName` uses an index lookup instead of a
+     * full table scan.
+     */
+    val MIGRATION_41_42: Migration =
+        object : Migration(41, 42) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_passbook_category_overrides_category_name` " +
+                        "ON `passbook_category_overrides` (`category_name`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2597,6 +2613,7 @@ object DatabaseMigrations {
             MIGRATION_38_39,
             MIGRATION_39_40,
             MIGRATION_40_41,
+            MIGRATION_41_42,
         )
 }
 
@@ -2640,7 +2657,7 @@ object DatabaseMigrations {
         ConversationNotificationPreferenceEntity::class,
         PinnedMessageEntity::class,
     ],
-    version = 41,
+    version = 42,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

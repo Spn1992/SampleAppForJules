@@ -679,6 +679,15 @@ private class ControlledFakeCategoryOverrideDao(
         emissions.emit(snapshot)
     }
 
+    override suspend fun deleteByTransactionIdsChunk(transactionIds: List<String>) {
+        val snapshot =
+            synchronized(lock) {
+                transactionIds.forEach { rows.remove(it) }
+                rows.values.toList()
+            }
+        emissions.emit(snapshot)
+    }
+
     override suspend fun deleteByCategoryName(categoryName: String) {
         val snapshot =
             synchronized(lock) {
