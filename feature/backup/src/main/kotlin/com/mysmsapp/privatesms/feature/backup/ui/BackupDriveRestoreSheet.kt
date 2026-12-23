@@ -35,9 +35,11 @@ private val DRIVE_RESTORE_PICKER_TAGS =
         archiveListTag = "drive_restore_archive_list",
         continueBtnTag = "drive_restore_continue_btn",
         secondaryActionBtnTag = "drive_restore_local_instead_btn",
+        viewBackupBtnTag = "drive_restore_view_backup_btn",
     )
 
 @Composable
+@Suppress("LongParameterList")
 internal fun DriveRestorePickerBottomSheet(
     archives: List<DriveRemoteArchive>,
     isLoading: Boolean,
@@ -47,6 +49,7 @@ internal fun DriveRestorePickerBottomSheet(
     onRetry: () -> Unit,
     onRestoreLocalInstead: () -> Unit,
     onDeleteArchive: ((DriveRemoteArchive) -> Unit)? = null,
+    onViewArchive: ((DriveRemoteArchive) -> Unit)? = null,
 ) {
     var selectedFileId by remember(archives) {
         mutableStateOf(archives.firstOrNull()?.fileId)
@@ -70,6 +73,7 @@ internal fun DriveRestorePickerBottomSheet(
                 continueLabel = stringResource(R.string.backup_restore_picker_continue),
                 refreshLabel = stringResource(R.string.backup_restore_picker_refresh),
                 secondaryActionLabel = stringResource(R.string.backup_drive_restore_local_instead),
+                viewBackupLabel = stringResource(R.string.backup_view_backup_btn),
             ),
         isLoading = isLoading,
         errorMessage = errorMessage,
@@ -83,6 +87,14 @@ internal fun DriveRestorePickerBottomSheet(
             }
         },
         onSecondaryAction = onRestoreLocalInstead,
+        onViewBackup =
+            onViewArchive?.let { callback ->
+                {
+                    if (selectedArchive != null) {
+                        callback(selectedArchive)
+                    }
+                }
+            },
     ) {
         archives.forEachIndexed { index, archive ->
             BackupRestoreArchiveRow(
