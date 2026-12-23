@@ -47,6 +47,7 @@ internal data class ThreadFullHistorySearchResult(
     val isTruncated: Boolean = false,
     val nextTelephonyScanCursor: ThreadMessageCursor? = null,
     val nextIndexedScanCursor: IndexedThreadSearchCursor? = null,
+    val matchTimestampsById: Map<String, Long> = emptyMap(),
 )
 
 private data class IndexedSubstringScanResult(
@@ -121,15 +122,21 @@ internal object ThreadFullHistorySearchHelper {
                 TelephonyScanResult(hits = emptyList(), isTruncated = false, nextCursor = null)
             }
 
+        val (matchIds, matchTimestampsById) =
+            mergeAndDeduplicateHitsWithTimestamps(inMemoryHits, offlineResult.hits, telephonyResult.hits)
         return ThreadFullHistorySearchResult(
-            matchIds = mergeAndDeduplicateHits(inMemoryHits, offlineResult.hits, telephonyResult.hits),
+            matchIds = matchIds,
             isTruncated = offlineResult.isTruncated || telephonyResult.isTruncated,
             nextTelephonyScanCursor = telephonyResult.nextCursor,
             nextIndexedScanCursor = offlineResult.nextCursor,
+            matchTimestampsById = matchTimestampsById,
         )
     }
 
-    fun mergeAndDeduplicateHits(vararg hitLists: List<ThreadSearchHit>): List<String> {
+    fun mergeAndDeduplicateHits(vararg hitLists: List<ThreadSearchHit>): List<String> =
+        mergeAndDeduplicateHitsWithTimestamps(*hitLists).first
+
+    internal fun mergeAndDeduplicateHitsWithTimestamps(vararg hitLists: List<ThreadSearchHit>): Pair<List<String>, Map<String, Long>> {
         val byId = LinkedHashMap<String, Long>()
         for (list in hitLists) {
             for (hit in list) {
@@ -139,9 +146,14 @@ internal object ThreadFullHistorySearchHelper {
                 }
             }
         }
-        return byId.entries
-            .sortedWith(compareBy<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
-            .map { it.key }
+        val sortedEntries =
+            byId.entries.sortedWith(compareBy<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
+        val matchIds = sortedEntries.map { it.key }
+        val timestampsById = LinkedHashMap<String, Long>(sortedEntries.size)
+        for (entry in sortedEntries) {
+            timestampsById[entry.key] = entry.value
+        }
+        return matchIds to timestampsById
     }
 
     private fun collectInMemoryHits(

@@ -210,7 +210,8 @@ class WaveN16FullHistoryThreadSearchTest {
                 vm.uiState.value.messages
                     .any { it.sms.messageId == "sms:5" },
             )
-            assertEquals(65, vm.uiState.value.messages.size)
+            assertEquals(61, vm.uiState.value.messages.size)
+            assertTrue(vm.uiState.value.hasMoreOlderMessages)
         }
 
     @OptIn(ExperimentalCoroutinesApi::class)
