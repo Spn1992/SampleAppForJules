@@ -958,6 +958,15 @@ interface VaultTrashDao {
 
     // --- Atomic SQLCipher State Machine Transactions ---
 
+    @Query("DELETE FROM pinned_messages WHERE message_id = ('sms:' || :providerId)")
+    suspend fun deletePinnedSmsMessageByProviderId(providerId: Long)
+
+    @Query("DELETE FROM pinned_messages WHERE message_id = ('mms:' || :providerId)")
+    suspend fun deletePinnedMmsMessageByProviderId(providerId: Long)
+
+    @Query("DELETE FROM pinned_messages WHERE thread_id = :threadId")
+    suspend fun deletePinnedMessagesByThreadId(threadId: Long)
+
     @Transaction
     suspend fun commitSmsSnapshotAndSuppressBeforeProviderDelete(
         updatedMeta: MessageMetaEntity,
@@ -969,8 +978,10 @@ interface VaultTrashDao {
         upsertArchivedSms(smsEnvelope)
         upsertSuppressionTombstone(tombstone)
         deleteFtsEntry(updatedMeta.messageMetaId)
+        deletePinnedSmsMessageByProviderId(tombstone.suppressedProviderId)
         if (vaultThreadRule != null) {
             upsertVaultedThread(vaultThreadRule)
+            deletePinnedMessagesByThreadId(vaultThreadRule.threadId)
         }
     }
 
@@ -990,8 +1001,10 @@ interface VaultTrashDao {
         insertArchivedMmsParts(parts)
         upsertSuppressionTombstone(tombstone)
         deleteFtsEntry(updatedMeta.messageMetaId)
+        deletePinnedMmsMessageByProviderId(tombstone.suppressedProviderId)
         if (vaultThreadRule != null) {
             upsertVaultedThread(vaultThreadRule)
+            deletePinnedMessagesByThreadId(vaultThreadRule.threadId)
         }
     }
 

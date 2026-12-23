@@ -788,7 +788,7 @@ class NotificationActionReceiver(
         lastAsyncJob =
             receiverScope.launch {
                 try {
-                    if (!isUserUnlocked(context)) return@launch
+                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
                     val resolved =
                         if (awayModePreferencesStoreOverride != null && awayModeStatusNotifierOverride != null) {
                             null
@@ -799,7 +799,11 @@ class NotificationActionReceiver(
                     val notifier =
                         awayModeStatusNotifierOverride
                             ?: resolved?.awayModeStatusNotifier
-                            ?: AndroidAwayModeStatusNotifier(context.applicationContext ?: context)
+                            ?: AndroidAwayModeStatusNotifier(
+                                context = context.applicationContext ?: context,
+                                vaultAuthSessionManager =
+                                    vaultAuthSessionManagerOverride ?: resolved?.vaultAuthSessionManager,
+                            )
                     if (store != null) {
                         runCatching { store.deactivateAwayMode() }
                             .onFailure { if (it is CancellationException) throw it }
