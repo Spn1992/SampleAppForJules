@@ -8,6 +8,8 @@ import android.os.Build
 import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
@@ -47,6 +49,7 @@ import java.io.File
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class InboundMessagePostPersistenceCoordinatorTest {
     private lateinit var context: Context
     private lateinit var dbFile: File
@@ -655,6 +658,227 @@ class InboundMessagePostPersistenceCoordinatorTest {
         assertEquals(1, resolver.lookupCalls)
         assertFalse(resolver.lookupCalls > 1)
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `processInboundSms bypasses quarantine for TRAI alphanumeric OTPs, short codes, and outbound-participated threads`() =
+        runTest {
+            val now = 1_750_000_090_000L
+            database.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    InboxThreadSummaryEntity(
+                        threadKey = "thread:903",
+                        threadId = 903L,
+                        latestMessageRowId = 10L,
+                        latestMessageIsMms = false,
+                        senderAddress = "+919800001234",
+                        snippet = "Sure, call me back",
+                        timestampEpochMs = now - 5_000L,
+                        latestMessageIsRead = true,
+                        subId = 1,
+                        mmsDownloadState = "NOT_APPLICABLE",
+                        unreadCount = 0,
+                        isOtp = false,
+                        hasAutoPayNotice = false,
+                        category = SmsCategory.PERSONAL.name,
+                        updatedAtEpochMs = now - 5_000L,
+                        latestMessageIsOutbound = true,
+                        hasOutboundMessage = true,
+                    ),
+                    InboxThreadSummaryEntity(
+                        threadKey = "thread:904",
+                        threadId = 904L,
+                        latestMessageRowId = 11L,
+                        latestMessageIsMms = false,
+                        senderAddress = "+919800009876",
+                        snippet = "Inbound only spam",
+                        timestampEpochMs = now - 5_000L,
+                        latestMessageIsRead = false,
+                        subId = 1,
+                        mmsDownloadState = "NOT_APPLICABLE",
+                        unreadCount = 1,
+                        isOtp = false,
+                        hasAutoPayNotice = false,
+                        category = SmsCategory.GENERAL.name,
+                        updatedAtEpochMs = now - 5_000L,
+                        latestMessageIsOutbound = false,
+                        hasOutboundMessage = false,
+                    ),
+                ),
+            )
+
+            val realSummaryDao = database.inboxThreadSummaryDao()
+            var getAllCalls = 0
+            val indexedOnlySummaryDao =
+                object : InboxThreadSummaryDao by realSummaryDao {
+                    override suspend fun getAll(): List<InboxThreadSummaryEntity> {
+                        getAllCalls += 1
+                        error("Live custody must not call InboxThreadSummaryDao.getAll()")
+                    }
+                }
+
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                    contactsResolver = ConfigurableContactsResolver(hasPermission = { true }),
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(quarantineUnknownSendersEnabled = true),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    trustedSenderDao = database.trustedSenderDao(),
+                    inboxThreadSummaryDao = indexedOnlySummaryDao,
+                    isUserUnlocked = { true },
+                )
+
+            // 1. TRAI alphanumeric bank OTP header
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 901L),
+                    sender = "VM-HDFCBK-T",
+                    body = "Your HDFC Bank OTP is 654321",
+                    subId = 1,
+                    threadId = 901L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+            // 2. Short code (< 5 digits)
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 902L),
+                    sender = "1909",
+                    body = "DND status confirmed",
+                    subId = 1,
+                    threadId = 902L,
+                    receivedAtEpochMs = now + 1_000L,
+                ),
+            )
+            // 3. Unsaved 10-digit number with prior outbound participation
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 903L),
+                    sender = "+919800001234",
+                    body = "Thanks, calling now",
+                    subId = 1,
+                    threadId = 903L,
+                    receivedAtEpochMs = now + 2_000L,
+                ),
+            )
+            // 4. Genuinely unknown 10-digit number with no outbound participation
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 904L),
+                    sender = "+919800009876",
+                    body = "Unsolicited loan offer",
+                    subId = 1,
+                    threadId = 904L,
+                    receivedAtEpochMs = now + 3_000L,
+                ),
+            )
+
+            assertEquals(0, getAllCalls)
+            assertEquals(3, dispatcher.smsCalls.size)
+            assertNull(database.threadTriageStateDao().getByThreadKey("thread:901"))
+            assertNull(database.threadTriageStateDao().getByThreadKey("thread:902"))
+            assertNull(database.threadTriageStateDao().getByThreadKey("thread:903"))
+            val unknownTriage = database.threadTriageStateDao().getByThreadKey("thread:904")
+            assertTrue(unknownTriage != null && unknownTriage.isArchived && unknownTriage.isMuted)
+            assertNull(database.passbookDao().getSmsById("sms:901"))
+            assertNull(database.passbookDao().getSmsById("sms:902"))
+            assertNull(database.passbookDao().getSmsById("sms:903"))
+            assertNotNull(database.passbookDao().getSmsById("sms:904"))
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `processInboundSms fails open on outbound-participation DB error and preserves Direct Boot safety`() =
+        runTest {
+            val now = 1_750_000_095_000L
+            val throwingSummaryDao =
+                object : InboxThreadSummaryDao by database.inboxThreadSummaryDao() {
+                    override suspend fun hasOutboundParticipation(
+                        threadId: Long?,
+                        senderAddress: String?,
+                        normalizedSender: String?,
+                    ): Boolean = error("Simulated SQLCipher read error")
+                }
+
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+            val contacts = ConfigurableContactsResolver(hasPermission = { true })
+
+            // Case 1: Outbound-participation DB lookup error fails open -> notifies, does not quarantine
+            val failOpenCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    contactsResolver = contacts,
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(quarantineUnknownSendersEnabled = true),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    inboxThreadSummaryDao = throwingSummaryDao,
+                    isUserUnlocked = { true },
+                )
+            failOpenCoordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 910L),
+                    sender = "+919800001910",
+                    body = "Active reply during transient DB failure",
+                    subId = 1,
+                    threadId = 910L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+            assertEquals(1, dispatcher.smsCalls.size)
+            assertNull(database.threadTriageStateDao().getByThreadKey("thread:910"))
+
+            // Case 2: Direct Boot locked -> never queries Contacts or InboxThreadSummaryDao
+            var lockedSummaryCalls = 0
+            val lockedSummaryDao =
+                object : InboxThreadSummaryDao by database.inboxThreadSummaryDao() {
+                    override suspend fun hasOutboundParticipation(
+                        threadId: Long?,
+                        senderAddress: String?,
+                        normalizedSender: String?,
+                    ): Boolean {
+                        lockedSummaryCalls += 1
+                        return false
+                    }
+                }
+            val lockedContacts = ConfigurableContactsResolver(hasPermission = { true })
+            val lockedCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    contactsResolver = lockedContacts,
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(quarantineUnknownSendersEnabled = true),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    inboxThreadSummaryDao = lockedSummaryDao,
+                    isUserUnlocked = { false },
+                )
+            lockedCoordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 911L),
+                    sender = "+919800001911",
+                    body = "Arrived before unlock",
+                    subId = 1,
+                    threadId = 911L,
+                    receivedAtEpochMs = now + 1_000L,
+                ),
+            )
+            assertEquals(0, lockedSummaryCalls)
+            assertEquals(0, lockedContacts.lookupCalls)
+            assertEquals(2, dispatcher.smsCalls.size)
+            assertNull(database.threadTriageStateDao().getByThreadKey("thread:911"))
+        }
 
     private suspend fun assertThrowsCancellation(block: suspend () -> Unit) {
         try {

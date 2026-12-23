@@ -61,6 +61,7 @@ import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -119,6 +120,16 @@ data class ScheduleSendSheetTestTags(
     val repeatWeekly: String = "schedule_repeat_weekly",
     val repeatMonthly: String = "schedule_repeat_monthly",
     val repeatYearly: String = "schedule_repeat_yearly",
+    val repeatEndGroup: String = "schedule_repeat_end_group",
+    val repeatEndNever: String = "schedule_repeat_end_never",
+    val repeatEndOnDate: String = "schedule_repeat_end_on_date",
+    val repeatEndAfterCount: String = "schedule_repeat_end_after_count",
+    val repeatEndPickDateButton: String = "schedule_repeat_end_pick_date_button",
+    val repeatEndDatePickerDialog: String = "schedule_repeat_end_date_picker_dialog",
+    val repeatEndDatePickerConfirmButton: String = "schedule_repeat_end_date_picker_confirm",
+    val repeatEndCountMinusButton: String = "schedule_repeat_end_count_minus",
+    val repeatEndCountPlusButton: String = "schedule_repeat_end_count_plus",
+    val repeatEndCountValue: String = "schedule_repeat_end_count_value",
 ) {
     fun repeatTagFor(option: ScheduleSendRecurrenceOption): String =
         when (option) {
@@ -129,6 +140,13 @@ data class ScheduleSendSheetTestTags(
             ScheduleSendRecurrenceOption.YEARLY -> repeatYearly
         }
 
+    fun repeatEndTagFor(mode: ScheduleSendRecurrenceEndMode): String =
+        when (mode) {
+            ScheduleSendRecurrenceEndMode.NEVER -> repeatEndNever
+            ScheduleSendRecurrenceEndMode.ON_DATE -> repeatEndOnDate
+            ScheduleSendRecurrenceEndMode.AFTER_COUNT -> repeatEndAfterCount
+        }
+
     companion object {
         val Default = ScheduleSendSheetTestTags()
     }
@@ -136,6 +154,7 @@ data class ScheduleSendSheetTestTags(
 
 object ScheduleSendTimeCalculator {
     private const val DISPLAY_DATE_TIME_PATTERN = "EEE, MMM d · h:mm a"
+    private const val DISPLAY_DATE_ONLY_PATTERN = "MMM d, yyyy"
     private const val TIME_ONLY_PATTERN = "h:mm a"
 
     @Suppress("LongParameterList")
@@ -258,6 +277,27 @@ object ScheduleSendTimeCalculator {
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
             .format(DateTimeFormatter.ofPattern(TIME_ONLY_PATTERN, Locale.getDefault()))
+
+    fun formatDateOnly(
+        epochMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String =
+        Instant
+            .ofEpochMilli(epochMillis)
+            .atZone(zoneId)
+            .format(DateTimeFormatter.ofPattern(DISPLAY_DATE_ONLY_PATTERN, locale))
+
+    fun endOfLocalDayEpochMillis(
+        epochDay: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long =
+        LocalDate
+            .ofEpochDay(epochDay)
+            .atTime(23, 59, 59, 999_000_000)
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
 }
 
 /**
@@ -268,6 +308,7 @@ object ScheduleSendTimeCalculator {
  * TalkBack labels, SIM/part context, exact vs. approximate alarm notice, and past-date validation.
  */
 @Composable
+@Suppress("CyclomaticComplexMethod")
 fun ScheduleSendBottomSheet(
     selectedPreset: ScheduleSendPreset,
     customScheduledEpochMillis: Long?,
@@ -299,6 +340,10 @@ fun ScheduleSendBottomSheet(
     timePickerTitle: String = stringResource(R.string.date_time_picker_select_time),
     selectedRecurrenceRule: String? = null,
     onSelectRecurrenceRule: (String?) -> Unit = {},
+    selectedRecurrenceEndEpochMillis: Long? = null,
+    selectedRecurrenceMaxOccurrences: Int? = null,
+    onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
+    onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
 ) {
     SheetBackPressEffect(enabled = handleBackPress, onBack = onCancelClick)
     var showDatePicker by remember { mutableStateOf(false) }
@@ -458,11 +503,25 @@ fun ScheduleSendBottomSheet(
                     )
                 }
 
+                val activeRecurrenceOption = ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule)
                 ScheduleSendRecurrenceSelector(
-                    selectedOption = ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule),
+                    selectedOption = activeRecurrenceOption,
                     onSelectOption = { option -> onSelectRecurrenceRule(option.rfc5545Rule) },
                     testTags = testTags,
                 )
+
+                if (activeRecurrenceOption != ScheduleSendRecurrenceOption.NEVER) {
+                    ScheduleSendRecurrenceEndSelector(
+                        recurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                        onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
+                        onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
+                        referenceEpochMillis = baseCustomMillis,
+                        pickerConfirmLabel = pickerConfirmLabel,
+                        pickerDismissLabel = pickerDismissLabel,
+                        testTags = testTags,
+                    )
+                }
 
                 if (!validationError.isNullOrBlank()) {
                     Surface(
@@ -613,6 +672,10 @@ fun ScheduleSendModalBottomSheet(
     timePickerTitle: String = stringResource(R.string.date_time_picker_select_time),
     selectedRecurrenceRule: String? = null,
     onSelectRecurrenceRule: (String?) -> Unit = {},
+    selectedRecurrenceEndEpochMillis: Long? = null,
+    selectedRecurrenceMaxOccurrences: Int? = null,
+    onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
+    onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onCancelClick,
@@ -653,23 +716,31 @@ fun ScheduleSendModalBottomSheet(
             timePickerTitle = timePickerTitle,
             selectedRecurrenceRule = selectedRecurrenceRule,
             onSelectRecurrenceRule = onSelectRecurrenceRule,
+            selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+            selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+            onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
+            onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
         )
     }
 }
 
+/**
+ * Shared date and time picker modals for custom schedule selection with UTC-to-local timezone
+ * conversions, configurable labels, and test tags.
+ */
 @Composable
-private fun ScheduleSendPickerModals(
+fun ScheduleSendPickerModals(
     showDatePicker: Boolean,
     showTimePicker: Boolean,
     baseCustomMillis: Long,
-    testTags: ScheduleSendSheetTestTags,
-    pickerConfirmLabel: String,
-    pickerDismissLabel: String,
-    timePickerTitle: String,
     onDismissDatePicker: () -> Unit,
     onDismissTimePicker: () -> Unit,
-    onSetCustomScheduleEpochMillis: ((Long) -> Unit)?,
-    onAdjustCustomSchedule: (deltaDays: Long, deltaMinutes: Long) -> Unit,
+    onSetCustomScheduleEpochMillis: ((Long) -> Unit)? = null,
+    onAdjustCustomSchedule: (deltaDays: Long, deltaMinutes: Long) -> Unit = { _, _ -> },
+    testTags: ScheduleSendSheetTestTags = ScheduleSendSheetTestTags.Default,
+    pickerConfirmLabel: String = stringResource(R.string.date_time_picker_ok),
+    pickerDismissLabel: String = stringResource(R.string.date_time_picker_cancel),
+    timePickerTitle: String = stringResource(R.string.date_time_picker_select_time),
 ) {
     if (showDatePicker) {
         val zoneId = remember { ZoneId.systemDefault() }
@@ -753,57 +824,30 @@ private fun ScheduleSendCustomControls(
     val minus15MinCd = stringResource(R.string.schedule_send_subtract_15_min_cd)
     val plusHourCd = stringResource(R.string.schedule_send_add_hour_cd)
     val adjustPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-    val fontScale = LocalDensity.current.fontScale
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackPickers = fontScale >= 1.5f || maxWidth < 340.dp
-            if (stackPickers) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ScheduleSendPickActionButton(
-                        icon = Icons.Outlined.CalendarToday,
-                        label = pickDateButtonLabel,
-                        testTag = testTags.customPickDateButton,
-                        contentPadding = adjustPadding,
-                        onClick = onOpenDatePicker,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ScheduleSendPickActionButton(
-                        icon = Icons.Outlined.Schedule,
-                        label = pickTimeButtonLabel,
-                        testTag = testTags.customPickTimeButton,
-                        contentPadding = adjustPadding,
-                        onClick = onOpenTimePicker,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ScheduleSendPickActionButton(
-                        icon = Icons.Outlined.CalendarToday,
-                        label = pickDateButtonLabel,
-                        testTag = testTags.customPickDateButton,
-                        contentPadding = adjustPadding,
-                        onClick = onOpenDatePicker,
-                        modifier = Modifier.weight(1f),
-                    )
-                    ScheduleSendPickActionButton(
-                        icon = Icons.Outlined.Schedule,
-                        label = pickTimeButtonLabel,
-                        testTag = testTags.customPickTimeButton,
-                        contentPadding = adjustPadding,
-                        onClick = onOpenTimePicker,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
+        AdaptiveEqualButtonRow(
+            firstButton = { buttonModifier, _ ->
+                ScheduleSendPickActionButton(
+                    icon = Icons.Outlined.CalendarToday,
+                    label = pickDateButtonLabel,
+                    testTag = testTags.customPickDateButton,
+                    contentPadding = adjustPadding,
+                    onClick = onOpenDatePicker,
+                    modifier = buttonModifier,
+                )
+            },
+            secondButton = { buttonModifier, _ ->
+                ScheduleSendPickActionButton(
+                    icon = Icons.Outlined.Schedule,
+                    label = pickTimeButtonLabel,
+                    testTag = testTags.customPickTimeButton,
+                    contentPadding = adjustPadding,
+                    onClick = onOpenTimePicker,
+                    modifier = buttonModifier,
+                )
+            },
+        )
 
         FlowRow(
             modifier = Modifier.fillMaxWidth(),

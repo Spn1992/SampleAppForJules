@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -352,6 +353,114 @@ class InboundMmsPostPersistenceCoordinatorTest {
 
             assertTrue(dispatcher.calls.isEmpty())
             assertEquals(1, sorter.refreshCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `processInboundMms bypasses quarantine for TRAI, short codes, and outbound threads while quarantining unknown numbers`() =
+        runTest {
+            val now = 1_750_000_040_000L
+            database.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    InboxThreadSummaryEntity(
+                        threadKey = "thread:803",
+                        threadId = 803L,
+                        latestMessageRowId = 20L,
+                        latestMessageIsMms = false,
+                        senderAddress = "+919800008030",
+                        snippet = "Sent reply earlier",
+                        timestampEpochMs = now - 5_000L,
+                        latestMessageIsRead = true,
+                        subId = 1,
+                        mmsDownloadState = "NOT_APPLICABLE",
+                        unreadCount = 0,
+                        isOtp = false,
+                        hasAutoPayNotice = false,
+                        category = SmsCategory.PERSONAL.name,
+                        updatedAtEpochMs = now - 5_000L,
+                        latestMessageIsOutbound = false,
+                        hasOutboundMessage = true,
+                    ),
+                ),
+            )
+            val dispatcher = RecordingMmsDispatcher()
+            val sorter = RecordingSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                    contactsResolver = FakeContactsResolver(hasPermission = true, contactsByAddress = emptyMap()),
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(quarantineUnknownSendersEnabled = true),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    trustedSenderDao = database.trustedSenderDao(),
+                    inboxThreadSummaryDao = database.inboxThreadSummaryDao(),
+                    isUserUnlocked = { true },
+                )
+
+            // 1. TRAI alphanumeric sender
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 801L),
+                    senderAddress = "VM-HDFCBK-T",
+                    subject = "Bank Alert",
+                    previewText = "Your OTP is 112233",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 801L,
+                    receivedAtEpochMs = now,
+                ),
+            )
+            // 2. Short code sender
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 802L),
+                    senderAddress = "1909",
+                    subject = "Short code MMS",
+                    previewText = "Service alert",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 802L,
+                    receivedAtEpochMs = now + 1_000L,
+                ),
+            )
+            // 3. Unsaved 10-digit number with outbound participation
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 803L),
+                    senderAddress = "+919800008030",
+                    subject = "Photo reply",
+                    previewText = "Here is the receipt",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 803L,
+                    receivedAtEpochMs = now + 2_000L,
+                ),
+            )
+            // 4. Genuinely unknown 10-digit number without outbound participation
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 804L),
+                    senderAddress = "+919800008040",
+                    subject = "Unknown MMS",
+                    previewText = "Unsolicited MMS",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 804L,
+                    receivedAtEpochMs = now + 3_000L,
+                ),
+            )
+
+            assertEquals(3, dispatcher.calls.size)
+            assertEquals(listOf("VM-HDFCBK-T", "1909", "+919800008030"), dispatcher.calls.map { it.sender })
+            assertNull(database.threadTriageStateDao().getByThreadKey("thread:801"))
+            assertNull(database.threadTriageStateDao().getByThreadKey("thread:802"))
+            assertNull(database.threadTriageStateDao().getByThreadKey("thread:803"))
+            val unknownTriage = database.threadTriageStateDao().getByThreadKey("thread:804")
+            assertTrue(unknownTriage != null && unknownTriage.isArchived && unknownTriage.isMuted)
+            assertNotNull(database.passbookDao().getSmsById("mms:804"))
         }
 
     private data class RecordedMmsNotification(

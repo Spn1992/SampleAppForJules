@@ -165,6 +165,56 @@ interface InboxThreadSummaryDao {
 
     fun observeOutboundParticipatedSenderAddresses(): Flow<List<String>> = flow { emit(getOutboundParticipatedSenderAddresses()) }
 
+    suspend fun hasOutboundParticipationByThreadId(threadId: Long): Boolean =
+        getAll().any {
+            it.threadId == threadId &&
+                (it.hasOutboundMessage == true || it.latestMessageIsOutbound == true)
+        }
+
+    suspend fun hasOutboundParticipationByThreadKey(threadKey: String): Boolean =
+        getAll().any {
+            it.threadKey == threadKey &&
+                (it.hasOutboundMessage == true || it.latestMessageIsOutbound == true)
+        }
+
+    suspend fun hasOutboundParticipationBySenderAddress(senderAddress: String): Boolean {
+        val trimmed = senderAddress.trim()
+        if (trimmed.isEmpty()) return false
+        return getAll().any {
+            it.senderAddress.equals(trimmed, ignoreCase = true) &&
+                (it.hasOutboundMessage == true || it.latestMessageIsOutbound == true)
+        }
+    }
+
+    @Suppress("ReturnCount")
+    suspend fun hasOutboundParticipation(
+        threadId: Long?,
+        senderAddress: String?,
+        normalizedSender: String? = null,
+    ): Boolean {
+        if (threadId != null && threadId > 0L && hasOutboundParticipationByThreadId(threadId)) {
+            return true
+        }
+        val normalized = normalizedSender?.trim().orEmpty()
+        if (normalized.isNotEmpty() && hasOutboundParticipationByThreadKey("sender:$normalized")) {
+            return true
+        }
+        if (threadId == null || threadId <= 0L) {
+            val trimmed = senderAddress?.trim().orEmpty()
+            if (trimmed.isNotEmpty() && hasOutboundParticipationBySenderAddress(trimmed)) {
+                return true
+            }
+            if (
+                normalized.isNotEmpty() &&
+                !normalized.equals(trimmed, ignoreCase = true) &&
+                hasOutboundParticipationBySenderAddress(normalized)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     @Upsert
     suspend fun upsertAll(summaries: List<InboxThreadSummaryEntity>)
 
@@ -200,6 +250,21 @@ interface InboxThreadSummaryDao {
 
     @Query("DELETE FROM inbox_thread_summaries")
     suspend fun clearAll()
+
+    suspend fun deleteByThreadKeys(threadKeys: List<String>) {
+        if (threadKeys.isEmpty()) return
+        val keySet = threadKeys.toHashSet()
+        val remaining = getAll().filterNot { it.threadKey in keySet }
+        replaceAll(remaining)
+    }
+
+    @Transaction
+    suspend fun deleteByThreadKeysInChunks(threadKeys: List<String>) {
+        if (threadKeys.isEmpty()) return
+        for (chunk in threadKeys.chunked(BATCH_CHUNK_SIZE)) {
+            deleteByThreadKeys(chunk)
+        }
+    }
 
     @Transaction
     suspend fun upsertInChunks(summaries: List<InboxThreadSummaryEntity>) {
@@ -287,4 +352,46 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
         """,
     )
     abstract override fun observeOutboundParticipatedSenderAddresses(): Flow<List<String>>
+
+    @Query("DELETE FROM inbox_thread_summaries WHERE thread_key IN (:threadKeys)")
+    abstract override suspend fun deleteByThreadKeys(threadKeys: List<String>)
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1
+            FROM inbox_thread_summaries
+            WHERE thread_id = :threadId
+              AND (has_outbound_message = 1 OR latest_message_is_outbound = 1)
+            LIMIT 1
+        )
+        """,
+    )
+    abstract override suspend fun hasOutboundParticipationByThreadId(threadId: Long): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1
+            FROM inbox_thread_summaries
+            WHERE thread_key = :threadKey
+              AND (has_outbound_message = 1 OR latest_message_is_outbound = 1)
+            LIMIT 1
+        )
+        """,
+    )
+    abstract override suspend fun hasOutboundParticipationByThreadKey(threadKey: String): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1
+            FROM inbox_thread_summaries
+            WHERE sender_address = :senderAddress COLLATE NOCASE
+              AND (has_outbound_message = 1 OR latest_message_is_outbound = 1)
+            LIMIT 1
+        )
+        """,
+    )
+    abstract override suspend fun hasOutboundParticipationBySenderAddress(senderAddress: String): Boolean
 }

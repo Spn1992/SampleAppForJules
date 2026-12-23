@@ -6,6 +6,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -44,6 +50,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -437,5 +444,67 @@ class ComposeSavedListsOverflowAndUndoTest {
         composeRule.onNodeWithContentDescription("More options for Beta Team").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag(ComposeRecipientGroupsTestTags.savedListRow("alpha")).fetchSemanticsNodes().size)
         assertNull(viewModel.uiState.value.savedRecipientListSheetFeedback)
+    }
+
+    @Test
+    fun savedListRow_exposesSiblingSelectButtonAndOverflowIconButtonWithoutNestedClickable() {
+        val dao = InMemoryAppMetadataDao()
+        val list = sampleList(id = "weekend", name = "Weekend Crew", memberCount = 3)
+        seedLists(dao, listOf(list))
+        val viewModel = buildViewModel(dao)
+        setComposeContent(viewModel)
+
+        composeRule.onNodeWithTag(ComposeTestTags.GROUPS_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(ComposeRecipientGroupsTestTags.savedListRow("weekend"))
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        composeRule
+            .onNodeWithTag(ComposeRecipientGroupsTestTags.savedListOverflowButton("weekend"))
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        val mergedSheetRoot =
+            generateSequence(
+                composeRule
+                    .onNodeWithTag(
+                        ComposeRecipientGroupsTestTags.savedListRow("weekend"),
+                        useUnmergedTree = false,
+                    ).fetchSemanticsNode(),
+            ) { it.parent }.last()
+        val unmergedSheetRoot =
+            generateSequence(
+                composeRule
+                    .onNodeWithTag(
+                        ComposeRecipientGroupsTestTags.savedListRow("weekend"),
+                        useUnmergedTree = true,
+                    ).fetchSemanticsNode(),
+            ) { it.parent }.last()
+        assertNoNestedClickableNodes(mergedSheetRoot)
+        assertNoNestedClickableNodes(unmergedSheetRoot)
+    }
+
+    private fun assertNoNestedClickableNodes(root: SemanticsNode) {
+        fun SemanticsNode.isInteractive(): Boolean = SemanticsActions.OnClick in config || SemanticsProperties.ToggleableState in config
+
+        fun walk(
+            node: SemanticsNode,
+            interactiveAncestor: SemanticsNode?,
+        ) {
+            val currentIsInteractive = node.isInteractive()
+            if (currentIsInteractive && interactiveAncestor != null) {
+                fail(
+                    "Nested interactive semantics node ${node.config} found inside ancestor ${interactiveAncestor.config}",
+                )
+            }
+            val nextAncestor = if (currentIsInteractive) node else interactiveAncestor
+            node.children.forEach { child -> walk(child, nextAncestor) }
+        }
+
+        walk(root, interactiveAncestor = null)
     }
 }

@@ -745,6 +745,9 @@ interface PassbookDao {
     @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
     suspend fun getTransactionsSnapshot(): List<FinancialTransactionEntity>
 
+    @Query("SELECT id FROM financial_transactions")
+    suspend fun getTransactionIdsSnapshot(): List<String>
+
     @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
     suspend fun getAccountsSnapshot(): List<FinancialAccountEntity>
 

@@ -95,4 +95,25 @@
         <item quantity="one">%1$d attachment</item>
         <item quantity="other">%1$d attachments</item>
     </plurals>
+    <string name="scheduler_sheet_send_now_title">Send now</string>
+    <string name="scheduler_sheet_send_now_subtitle">Deliver this scheduled message immediately</string>
+    <string name="scheduler_sheet_skip_next_title">Skip next send</string>
+    <string name="scheduler_sheet_skip_next_subtitle">Advance to the following recurring date without sending</string>
+    <string name="scheduler_sheet_pause_title">Pause recurring schedule</string>
+    <string name="scheduler_sheet_pause_subtitle">Hold future sends and clear alarms until you resume</string>
+    <string name="scheduler_sheet_resume_title">Resume recurring schedule</string>
+    <string name="scheduler_sheet_resume_subtitle">Recalculate the next upcoming send and re-arm alarm</string>
+    <string name="scheduler_paused_badge">Paused</string>
+    <string name="scheduler_timing_paused_format">Paused · Was %1$s</string>
+    <string name="scheduler_recurrence_progress_count_format">Sent %1$d of %2$d</string>
+    <string name="scheduler_recurrence_ends_on_format">Ends %1$s</string>
+    <string name="scheduler_recurrence_progress_and_end_format">Sent %1$d of %2$d · Ends %3$s</string>
+    <string name="scheduler_status_sending_now">Sending scheduled message now…</string>
+    <string name="scheduler_status_skipped_next_format">Skipped next send. Next scheduled for %1$s.</string>
+    <string name="scheduler_status_skip_blocked_end">Cannot skip past the configured end date.</string>
+    <string name="scheduler_status_paused">Recurring schedule paused.</string>
+    <string name="scheduler_status_resumed_format">Recurring schedule resumed for %1$s.</string>
+    <string name="scheduler_error_send_now">Unable to send scheduled message now.</string>
+    <string name="scheduler_error_skip_next">Unable to skip the next occurrence.</string>
+    <string name="scheduler_error_pause_resume">Unable to update schedule pause state.</string>
 </resources>

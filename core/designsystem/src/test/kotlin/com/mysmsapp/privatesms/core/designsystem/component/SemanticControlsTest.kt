@@ -696,3 +696,114 @@ class SemanticControlsTest {
         walk(root, interactiveAncestor = null)
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class PrivateSmsNavigationCardAndSectionHeaderTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun privateSmsNavigationCard_exposesButtonRoleOnClickLabelAndNoHeadingSemantics() {
+        var iconCardClicks = 0
+        var plainCardClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    PrivateSmsNavigationCard(
+                        title = "Appearance & inbox",
+                        summary = "System · Compact",
+                        onClickLabel = "Open Appearance & inbox",
+                        onClick = { iconCardClicks++ },
+                        leadingIcon = Icons.Filled.Star,
+                        titleModifier = Modifier.testTag("nav_card_icon_title"),
+                        modifier = Modifier.testTag("nav_card_icon"),
+                    )
+                    PrivateSmsNavigationCard(
+                        title = "Quick replies",
+                        summary = "3 saved templates",
+                        onClickLabel = "Open Quick replies",
+                        onClick = { plainCardClicks++ },
+                        contentDescription = "Quick replies, 3 saved templates",
+                        modifier = Modifier.testTag("nav_card_plain"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertNavigationCardSemantics("nav_card_icon", "Open Appearance & inbox")
+        composeRule
+            .onNodeWithTag("nav_card_icon_title", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+
+        assertNavigationCardSemantics("nav_card_plain", "Open Quick replies")
+        composeRule
+            .onNodeWithTag("nav_card_plain")
+            .assertContentDescriptionEquals("Quick replies, 3 saved templates")
+
+        composeRule.onNodeWithTag("nav_card_icon").performClick()
+        composeRule.onNodeWithTag("nav_card_plain").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, iconCardClicks)
+        assertEquals(1, plainCardClicks)
+    }
+
+    @Test
+    fun sectionHeader_exposesHeadingSemanticsWithOptionalMaskedContentDescription() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    SectionHeader(
+                        title = "Subscriptions · 2 · ₹649/mo",
+                        modifier = Modifier.testTag("header_unmasked"),
+                    )
+                    SectionHeader(
+                        title = "Subscriptions · 2 · ••••",
+                        contentDescription = "Subscriptions · 2 · Amount hidden",
+                        modifier = Modifier.testTag("header_masked"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        val unmasked = composeRule.onNodeWithTag("header_unmasked")
+        unmasked.assertIsDisplayed().assert(isHeading)
+        assertNull(
+            unmasked.fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.ContentDescription) { null },
+        )
+
+        composeRule
+            .onNodeWithTag("header_masked")
+            .assertIsDisplayed()
+            .assert(isHeading)
+            .assertContentDescriptionEquals("Subscriptions · 2 · Amount hidden")
+    }
+
+    private fun assertNavigationCardSemantics(
+        tag: String,
+        expectedClickLabel: String,
+    ) {
+        val noHeading = SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading)
+        val card = composeRule.onNodeWithTag(tag)
+        card
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(noHeading)
+        assertEquals(expectedClickLabel, card.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        assertNoHeadingInSubtree(composeRule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode())
+    }
+
+    private fun assertNoHeadingInSubtree(node: SemanticsNode) {
+        if (SemanticsProperties.Heading in node.config) {
+            fail("Unexpected Heading semantics on clickable navigation card node: ${node.config}")
+        }
+        node.children.forEach { child -> assertNoHeadingInSubtree(child) }
+    }
+}
