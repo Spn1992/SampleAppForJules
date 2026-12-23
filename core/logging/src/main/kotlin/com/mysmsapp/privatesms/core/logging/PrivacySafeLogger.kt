@@ -235,8 +235,6 @@ private fun normalizeLogLineText(raw: String): String =
 enum class LogEvent(
     val code: String,
 ) {
-    APP_BOOTSTRAP("app_bootstrap"),
-    SMS_ROLE_CHANGED("sms_role_changed"),
     INBOUND_SMS_PERSISTED("inbound_sms_persisted"),
     INBOUND_MMS_PERSISTED("inbound_mms_persisted"),
     INBOUND_MMS_DOWNLOAD_DEFERRED("inbound_mms_download_deferred"),
@@ -250,19 +248,7 @@ enum class LogEvent(
     MMS_WAP_PUSH_REJECTED("mms_wap_push_rejected"),
     OUTBOUND_SMS_DISPATCHED("outbound_sms_dispatched"),
     OUTBOUND_SMS_FAILED("outbound_sms_failed"),
-    INBOX_SORT_COMPLETED("inbox_sort_completed"),
-    CLASSIFICATION_RECORDED("classification_recorded"),
-    DATABASE_INITIALIZED("database_initialized"),
     DATABASE_MAINTENANCE("database_maintenance"),
-    BACKUP_STARTED("backup_started"),
-    BACKUP_COMPLETED("backup_completed"),
-    BACKUP_FAILED("backup_failed"),
-    RESTORE_COMPLETED("restore_completed"),
-    RESTORE_FAILED("restore_failed"),
-    DRIVE_SYNC_STATUS("drive_sync_status"),
-    SCHEDULER_STATE_CHANGED("scheduler_state_changed"),
-    DIAGNOSTIC_EXPORT_COMPLETED("diagnostic_export_completed"),
-    SECURITY_CHECK_FAILED("security_check_failed"),
 }
 
 /**
