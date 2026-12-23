@@ -30,7 +30,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.time.Instant
@@ -352,7 +351,10 @@ class OkHttpGoogleDriveSyncClient(
             val rootFolderId =
                 when (val root = resolveBackupRootFolder(accessToken, scopeMode, createIfMissing = false)) {
                     is FolderResolution.Ok -> root.folderId
-                    is FolderResolution.Error -> return@withContext emptySet()
+                    is FolderResolution.Error ->
+                        throw IOException(
+                            "Failed to resolve Google Drive backup root folder (${root.failure.diagnosticCode})",
+                        )
                     is FolderResolution.NotFound -> return@withContext emptySet()
                 }
             val blobsFolderId =
@@ -367,7 +369,10 @@ class OkHttpGoogleDriveSyncClient(
                         )
                 ) {
                     is FolderResolution.Ok -> blobs.folderId
-                    is FolderResolution.Error -> return@withContext emptySet()
+                    is FolderResolution.Error ->
+                        throw IOException(
+                            "Failed to resolve Google Drive blobs subfolder (${blobs.failure.diagnosticCode})",
+                        )
                     is FolderResolution.NotFound -> return@withContext emptySet()
                 }
             val listed = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
@@ -1454,7 +1459,7 @@ class OkHttpGoogleDriveSyncClient(
         val digest =
             MessageDigest
                 .getInstance("SHA-256")
-                .digest(accessToken.toByteArray(StandardCharsets.UTF_8))
+                .digest(accessToken.toByteArray(Charsets.UTF_8))
         return digest.take(TOKEN_FINGERPRINT_BYTES).joinToString("") { "%02x".format(it) }
     }
 

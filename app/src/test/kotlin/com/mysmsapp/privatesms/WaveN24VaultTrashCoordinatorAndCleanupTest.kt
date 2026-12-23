@@ -9,6 +9,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -37,6 +38,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -302,6 +304,45 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
         ShortcutManagerCompat.requestPinShortcut(context, pinned, null)
         return pinned
     }
+
+    @Test
+    fun `transitionThreadsInVaultTrash and transitionSenderInVaultTrash clear pinned_messages for transitioned threads`() =
+        runTest {
+            val smsId1 = provider.addSms(threadId = 61L, address = "+919800000061", body = "Pinned vaulted thread")
+            val smsId2 = provider.addSms(threadId = 62L, address = "+919800000062", body = "Pinned trashed thread")
+            reconciler.reconcileWithProvider()
+            db.pinnedMessageDao().pinMessages(
+                listOf(
+                    PinnedMessageEntity(
+                        threadId = 61L,
+                        messageId = "sms:$smsId1",
+                        previewText = "Pinned vaulted thread",
+                        messageTimestampEpochMillis = 1_730_000_000_001L,
+                        pinnedAtEpochMillis = 1_730_000_000_001L,
+                    ),
+                    PinnedMessageEntity(
+                        threadId = 62L,
+                        messageId = "sms:$smsId2",
+                        previewText = "Pinned trashed thread",
+                        messageTimestampEpochMillis = 1_730_000_000_002L,
+                        pinnedAtEpochMillis = 1_730_000_000_002L,
+                    ),
+                ),
+            )
+
+            coordinator.transitionThreadsInVaultTrash(
+                threads = listOf(sampleThreadSummary(threadId = 61L, sender = "+919800000061", snippet = "Pinned vaulted thread")),
+                moveToTrash = false,
+            )
+            assertNull(db.pinnedMessageDao().getPinnedMessage(61L))
+
+            coordinator.transitionSenderInVaultTrash(
+                senderAddress = "+919800000062",
+                threadId = 62L,
+                moveToTrash = true,
+            )
+            assertNull(db.pinnedMessageDao().getPinnedMessage(62L))
+        }
 }
 
 private class RecordingNotificationDispatcher : SmsNotificationDispatcher {

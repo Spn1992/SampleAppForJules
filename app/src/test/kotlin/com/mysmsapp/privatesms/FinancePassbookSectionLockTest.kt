@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
@@ -305,6 +306,11 @@ class FinancePassbookSectionLockTest {
                     )
                 }
             }
+            composeRule.waitForIdle()
+
+            composeRule
+                .onNodeWithTag("passbook_lazy_list")
+                .performScrollToKey("account_and_card_grid")
             composeRule.waitForIdle()
 
             composeRule

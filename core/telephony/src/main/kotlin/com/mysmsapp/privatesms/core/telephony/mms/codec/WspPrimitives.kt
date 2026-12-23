@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.telephony.mms.codec
 
 import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
 
 /**
  * Strict bounds enforced by the clean-room MMS PDU decoder before any heap allocation.
@@ -280,7 +279,7 @@ internal class BoundedWspReader(
     fun readNullTerminatedAscii(stripDoubleQuote: Boolean = false): String {
         val hadLeadingDoubleQuote = stripDoubleQuote && hasRemaining && peekUnsignedByte() == WSP_DOUBLE_QUOTE
         val raw = readNullTerminatedBytes(stripLeadQuote7f = true, stripLeadQuote22 = stripDoubleQuote)
-        val decoded = String(raw, StandardCharsets.ISO_8859_1)
+        val decoded = String(raw, Charsets.ISO_8859_1)
         return if (hadLeadingDoubleQuote && decoded.endsWith('"')) {
             decoded.dropLast(1)
         } else {
@@ -360,7 +359,7 @@ internal class BoundedWspReader(
             val isPureAscii = rawBytes.all { (it.toInt() and 0xFF) in 0x01..0x7F }
             val mib = if (isPureAscii) MmsCharset.MIB_US_ASCII else MmsCharset.MIB_UTF_8
             MmsEncodedText(
-                text = String(rawBytes, StandardCharsets.UTF_8),
+                text = String(rawBytes, Charsets.UTF_8),
                 charsetMibEnum = mib,
             )
         }
@@ -487,7 +486,7 @@ internal class WspByteWriter(
      * if the first byte has MSB set (`>= 0x80`).
      */
     fun writeTextString(value: String) {
-        val bytes = value.toByteArray(StandardCharsets.ISO_8859_1)
+        val bytes = value.toByteArray(Charsets.ISO_8859_1)
         require(bytes.none { it == 0.toByte() }) { "WSP Text-string cannot embed NUL bytes" }
         if (bytes.isNotEmpty() && (bytes[0].toInt() and 0x80) != 0) {
             writeOctet(BoundedWspReader.WSP_QUOTE_OCTET)
@@ -500,7 +499,7 @@ internal class WspByteWriter(
      * Writes a NUL-terminated `Token-text` (`WAP-230` Section 8.4.2.1).
      */
     fun writeTokenText(token: String) {
-        val bytes = token.toByteArray(StandardCharsets.US_ASCII)
+        val bytes = token.toByteArray(Charsets.US_ASCII)
         require(bytes.isNotEmpty() && bytes.none { it == 0.toByte() }) {
             "WSP Token-text must be non-empty US-ASCII without NUL"
         }
@@ -513,7 +512,7 @@ internal class WspByteWriter(
      */
     fun writeQuotedString(value: String) {
         val raw = value.removeSurrounding("\"")
-        val bytes = raw.toByteArray(StandardCharsets.ISO_8859_1)
+        val bytes = raw.toByteArray(Charsets.ISO_8859_1)
         require(bytes.none { it == 0.toByte() }) { "WSP Quoted-string cannot embed NUL bytes" }
         writeOctet(BoundedWspReader.WSP_DOUBLE_QUOTE)
         writeBytes(bytes)

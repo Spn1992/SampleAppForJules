@@ -295,11 +295,19 @@ class WaveN171OfferSuppressionGuardsTest {
                     SELECT eo.* FROM extracted_offers eo
                     WHERE eo.status != 'DISMISSED'
                       AND eo.expiry_epoch_millis IS NOT NULL
+                      AND (eo.status != 'ACTIVE' OR eo.expiry_epoch_millis > $nowMillis)
                       AND $suppressionPredicateSql
-                    ORDER BY
-                        CASE WHEN eo.status = 'ACTIVE' AND eo.expiry_epoch_millis <= $nowMillis THEN 1 ELSE 0 END ASC,
-                        eo.expiry_epoch_millis ASC,
-                        eo.received_at_epoch_millis DESC
+                    ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
+                    LIMIT 500
+                )
+                UNION ALL
+                SELECT * FROM (
+                    SELECT eo.* FROM extracted_offers eo
+                    WHERE eo.status = 'ACTIVE'
+                      AND eo.expiry_epoch_millis IS NOT NULL
+                      AND eo.expiry_epoch_millis <= $nowMillis
+                      AND $suppressionPredicateSql
+                    ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
                     LIMIT 500
                 )
                 UNION ALL
@@ -318,6 +326,14 @@ class WaveN171OfferSuppressionGuardsTest {
         assertTrue(
             "Expected expiry/received index on observeVisibleOffers, got: $observeVisiblePlan",
             observeVisiblePlan.contains("index_extracted_offers_expiry_epoch_millis_received_at_epoch_millis"),
+        )
+        assertFalse(
+            "Must not SCAN extracted_offers in observeVisibleOffers, got: $observeVisiblePlan",
+            observeVisiblePlan.contains("SCAN eo"),
+        )
+        assertFalse(
+            "Unexpected temp B-tree sort in observeVisibleOffers: $observeVisiblePlan",
+            observeVisiblePlan.contains("USE TEMP B-TREE FOR ORDER BY"),
         )
 
         val savedPlan =

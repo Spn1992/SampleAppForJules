@@ -5,10 +5,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
@@ -114,6 +116,9 @@ class BlockingScreenAndViewModelTest {
             }
         }
         composeRule.onNodeWithTag("blocking_rules_list").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("blocking_rules_list")
+            .performScrollToNode(hasText("VM-SPAMCO-P"))
         composeRule.onNodeWithText("VM-SPAMCO-P").assertIsDisplayed()
         composeRule.onNodeWithTag("remove_block_rule_r1").performClick()
         composeRule.onNodeWithTag("blocking_confirm_delete_rule_dialog").assertIsDisplayed()

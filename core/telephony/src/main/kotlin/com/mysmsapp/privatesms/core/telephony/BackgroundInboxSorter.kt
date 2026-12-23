@@ -24,7 +24,9 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
+import com.mysmsapp.privatesms.core.telephony.custody.OfflineUrlDetector
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
 import dagger.Lazy
@@ -493,7 +495,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private var cachedTriageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap()
 
     @Volatile
-    private var cachedQuarantineUnknownSenders: Boolean = false
+    private var cachedQuarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF
 
     @Volatile
     private var cachedRestoredOverrideMessageIds: Set<String> = emptySet()
@@ -521,32 +523,15 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
     override fun markThreadsReadInPlace(targets: List<ThreadReadTarget>): List<InboxThreadSummary>? {
         if (targets.isEmpty()) return null
-        val normalizedTargets =
-            targets.mapNotNull { target ->
-                val normalizedFallback = target.fallbackAddress?.trim().orEmpty()
-                if (target.threadId <= 0L && normalizedFallback.isEmpty()) {
-                    null
-                } else {
-                    val normalizedKey =
-                        normalizedFallback
-                            .takeIf { it.isNotEmpty() }
-                            ?.let { SenderAddressNormalizer.normalizeForGrouping(it) }
-                            .orEmpty()
-                    Triple(target.threadId, normalizedFallback, normalizedKey)
-                }
-            }
-        if (normalizedTargets.isEmpty()) return null
+        val targetIndex = buildMarkReadTargetIndex(targets)
+        if (targetIndex.isEmpty) return null
         val nowMs = clockMillisProvider()
         val hasContactsPermission = contactsResolver.hasReadContactsPermission()
-        val matchedThreadKeys = HashSet<String>(normalizedTargets.size)
+        val matchedThreadKeys = HashSet<String>(targets.size)
         val patchedSummaries: List<InboxThreadSummary>? =
             synchronized(threadCacheLock) {
                 for (acc in threadAccumulators.values) {
-                    val matched =
-                        normalizedTargets.any { (threadId, normalizedFallback, normalizedKey) ->
-                            acc.matchesThread(threadId, normalizedFallback, normalizedKey)
-                        }
-                    if (matched) {
+                    if (acc.matchesTargets(targetIndex)) {
                         acc.markReadInPlace()
                         pendingPersistThreadKeys += acc.threadKey
                         matchedThreadKeys += acc.threadKey
@@ -568,9 +553,39 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return snapshotSortedThreads(
             nowMs = nowMs,
             triageByThreadKey = cachedTriageByThreadKey,
-            quarantineUnknownSenders = cachedQuarantineUnknownSenders,
+            quarantineUnknownSendersMode = cachedQuarantineUnknownSendersMode,
             restoredOverrideMessageIds = cachedRestoredOverrideMessageIds,
             trustedSenders = cachedTrustedSenders,
+        )
+    }
+
+    private fun buildMarkReadTargetIndex(targets: List<ThreadReadTarget>): MarkReadTargetIndex {
+        val targetThreadKeys = HashSet<String>()
+        val targetThreadIds = HashSet<Long>()
+        val targetFallbackLower = HashSet<String>()
+        val targetNormalizedFallbackKeys = HashSet<String>()
+        for (target in targets) {
+            val normalizedFallback = target.fallbackAddress?.trim().orEmpty()
+            if (target.threadId <= 0L && normalizedFallback.isEmpty()) {
+                continue
+            }
+            if (target.threadId > 0L) {
+                targetThreadIds += target.threadId
+                targetThreadKeys += "thread:${target.threadId}"
+            }
+            if (normalizedFallback.isNotEmpty()) {
+                targetFallbackLower += normalizedFallback.lowercase(Locale.ROOT)
+                val normalizedKey = SenderAddressNormalizer.normalizeForGrouping(normalizedFallback)
+                if (normalizedKey.isNotEmpty()) {
+                    targetNormalizedFallbackKeys += normalizedKey
+                }
+            }
+        }
+        return MarkReadTargetIndex(
+            threadKeys = targetThreadKeys,
+            threadIds = targetThreadIds,
+            fallbackLower = targetFallbackLower,
+            normalizedFallbackKeys = targetNormalizedFallbackKeys,
         )
     }
 
@@ -828,10 +843,12 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 }.getOrDefault(emptyMap())
             cachedTriageByThreadKey = triageByThreadKey
 
-            val quarantineUnknownSenders =
-                runCatching { preferenceReader.isQuarantineUnknownSendersEnabledSuspend() }.getOrDefault(false)
+            val quarantineUnknownSendersMode =
+                runCatching { preferenceReader.getQuarantineUnknownSendersModeSuspend() }
+                    .getOrDefault(UnknownSenderQuarantineMode.OFF)
+            val quarantineEnabled = quarantineUnknownSendersMode.isEnabled
             val restoredOverrideMessageIds =
-                if (quarantineUnknownSenders) {
+                if (quarantineEnabled) {
                     runCatching {
                         singleMessageOverrideDaoLazy
                             .get()
@@ -843,7 +860,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     emptySet()
                 }
             val trustedSenders =
-                if (quarantineUnknownSenders) {
+                if (quarantineEnabled) {
                     runCatching {
                         trustedSenderDaoLazy
                             .get()
@@ -855,7 +872,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 } else {
                     emptySet()
                 }
-            cachedQuarantineUnknownSenders = quarantineUnknownSenders
+            cachedQuarantineUnknownSendersMode = quarantineUnknownSendersMode
             cachedRestoredOverrideMessageIds = restoredOverrideMessageIds
             cachedTrustedSenders = trustedSenders
 
@@ -865,7 +882,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 passResolvedContacts = passResolvedContacts,
                 dirtyThreadKeys = dirtyThreadKeys,
                 forceFullRebuild = hydrationState.wasFullScan || prunedCount > 0 || rulesReconciled,
-                quarantineUnknownSenders = quarantineUnknownSenders,
+                quarantineUnknownSendersMode = quarantineUnknownSendersMode,
                 restoredOverrideMessageIds = restoredOverrideMessageIds,
                 trustedSenders = trustedSenders,
             )
@@ -1660,7 +1677,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val contactCacheGeneration: Long?,
         val activeSims: List<ActiveSimSlot>,
         val triageByThreadKey: Map<String, ThreadTriageStateEntity>,
-        val quarantineUnknownSenders: Boolean = false,
+        val quarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF,
         val restoredOverrideMessageIds: Set<String> = emptySet(),
         val trustedSenders: Set<String> = emptySet(),
     )
@@ -1680,7 +1697,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         passResolvedContacts: Map<String, ContactSummary?> = emptyMap(),
         dirtyThreadKeys: Set<String>? = null,
         forceFullRebuild: Boolean = true,
-        quarantineUnknownSenders: Boolean = false,
+        quarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF,
         restoredOverrideMessageIds: Set<String> = emptySet(),
         trustedSenders: Set<String> = emptySet(),
     ): List<InboxThreadSummary> {
@@ -1688,7 +1705,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             buildCurrentSnapshotMeta(
                 nowMs = nowMs,
                 triageByThreadKey = triageByThreadKey,
-                quarantineUnknownSenders = quarantineUnknownSenders,
+                quarantineUnknownSendersMode = quarantineUnknownSendersMode,
                 restoredOverrideMessageIds = restoredOverrideMessageIds,
                 trustedSenders = trustedSenders,
             )
@@ -1704,7 +1721,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun buildCurrentSnapshotMeta(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity>,
-        quarantineUnknownSenders: Boolean,
+        quarantineUnknownSendersMode: UnknownSenderQuarantineMode,
         restoredOverrideMessageIds: Set<String>,
         trustedSenders: Set<String>,
     ): SummarySnapshotMeta {
@@ -1724,7 +1741,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             contactCacheGeneration = cacheGenerationBefore,
             activeSims = activeSims,
             triageByThreadKey = triageByThreadKey,
-            quarantineUnknownSenders = quarantineUnknownSenders,
+            quarantineUnknownSendersMode = quarantineUnknownSendersMode,
             restoredOverrideMessageIds = restoredOverrideMessageIds,
             trustedSenders = trustedSenders,
         )
@@ -1773,7 +1790,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         currentMeta: SummarySnapshotMeta,
         resolvedBySender: Map<String, ContactSummary?>,
     ): Pair<List<ThreadSnapshotInput>, Set<String>> {
-        if (!currentMeta.quarantineUnknownSenders || !currentMeta.hasContactsPermission) {
+        if (!currentMeta.quarantineUnknownSendersMode.isEnabled || !currentMeta.hasContactsPermission) {
             return inputs to emptySet()
         }
         val visible = ArrayList<ThreadSnapshotInput>(inputs.size)
@@ -1788,11 +1805,21 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return visible to quarantined
     }
 
+    @Suppress("ReturnCount")
     private fun shouldQuarantineUnknownSenderInput(
         input: ThreadSnapshotInput,
         currentMeta: SummarySnapshotMeta,
         resolvedBySender: Map<String, ContactSummary?>,
     ): Boolean {
+        if (!currentMeta.quarantineUnknownSendersMode.isEnabled) {
+            return false
+        }
+        if (
+            currentMeta.quarantineUnknownSendersMode == UnknownSenderQuarantineMode.LINKS_ONLY &&
+            !OfflineUrlDetector.containsUrl(input.snippet)
+        ) {
+            return false
+        }
         if (input.isLatestMessageOutbound == true || input.hasOutboundMessage == true) {
             return false
         }
@@ -1884,7 +1911,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         previousSortedSize: Int,
     ): Boolean {
         if (cachedSummariesByThreadKey.size != previousSortedSize) return false
-        if (previousMeta.quarantineUnknownSenders != currentMeta.quarantineUnknownSenders) return false
+        if (previousMeta.quarantineUnknownSendersMode != currentMeta.quarantineUnknownSendersMode) return false
         if (previousMeta.restoredOverrideMessageIds != currentMeta.restoredOverrideMessageIds) return false
         if (previousMeta.trustedSenders != currentMeta.trustedSenders) return false
         if (previousMeta.hasContactsPermission != currentMeta.hasContactsPermission) return false
@@ -2776,6 +2803,20 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val summary: ContactSummary?,
     )
 
+    private class MarkReadTargetIndex(
+        val threadKeys: Set<String>,
+        val threadIds: Set<Long>,
+        val fallbackLower: Set<String>,
+        val normalizedFallbackKeys: Set<String>,
+    ) {
+        val isEmpty: Boolean
+            get() =
+                threadKeys.isEmpty() &&
+                    threadIds.isEmpty() &&
+                    fallbackLower.isEmpty() &&
+                    normalizedFallbackKeys.isEmpty()
+    }
+
     private class ThreadAccumulator(
         val threadKey: String,
     ) {
@@ -2786,6 +2827,8 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         private var otpDetected: Boolean = false
         private var hasAutoPay: Boolean = false
         private var hasOutboundMessage: Boolean? = null
+        private var cachedSenderLower: String? = null
+        private var cachedNormalizedSenderKey: String? = null
         var cachedContact: CachedThreadContact? = null
 
         fun currentUnreadCount(): Int = unreadCount
@@ -2814,6 +2857,8 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     mmsDownloadState = parseMmsDownloadState(entity.mmsDownloadState, entity.latestMessageIsMms),
                     isOutbound = entity.latestMessageIsOutbound,
                 )
+            cachedSenderLower = null
+            cachedNormalizedSenderKey = null
             persistedCategory = parseSmsCategory(entity.category)
             unreadCount = entity.unreadCount.coerceAtLeast(0)
             otpDetected = entity.isOtp
@@ -2879,7 +2924,12 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 msg.timestampEpochMs > currentLatest.timestampEpochMs ||
                 (msg.timestampEpochMs == currentLatest.timestampEpochMs && msg.rowId >= currentLatest.rowId)
             ) {
+                val previousSender = currentLatest?.sender
                 latestMessage = msg
+                if (previousSender != msg.sender) {
+                    cachedSenderLower = null
+                    cachedNormalizedSenderKey = null
+                }
                 latestDecision = decision
                 persistedCategory = decision?.category ?: persistedCategory
             }
@@ -2913,25 +2963,28 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             )
         }
 
-        fun matchesThread(
-            threadId: Long,
-            fallbackAddress: String,
-            normalizedFallbackKey: String,
-        ): Boolean {
-            if (threadId > 0L && threadKey == "thread:$threadId") {
+        fun matchesTargets(targetIndex: MarkReadTargetIndex): Boolean {
+            if (threadKey in targetIndex.threadKeys) {
                 return true
             }
             val latest = latestMessage ?: return false
-            if (threadId > 0L && latest.threadId == threadId) {
+            if (latest.threadId in targetIndex.threadIds) {
                 return true
             }
-            if (fallbackAddress.isNotEmpty()) {
-                if (latest.sender.equals(fallbackAddress, ignoreCase = true)) {
+            if (targetIndex.fallbackLower.isNotEmpty()) {
+                val senderLower =
+                    cachedSenderLower ?: latest.sender.lowercase(Locale.ROOT).also { cachedSenderLower = it }
+                if (senderLower in targetIndex.fallbackLower) {
                     return true
                 }
-                if (normalizedFallbackKey.isNotEmpty() &&
-                    SenderAddressNormalizer.normalizeForGrouping(latest.sender) == normalizedFallbackKey
-                ) {
+            }
+            if (targetIndex.normalizedFallbackKeys.isNotEmpty()) {
+                val normalizedKey =
+                    cachedNormalizedSenderKey
+                        ?: SenderAddressNormalizer.normalizeForGrouping(latest.sender).also {
+                            cachedNormalizedSenderKey = it
+                        }
+                if (normalizedKey in targetIndex.normalizedFallbackKeys) {
                     return true
                 }
             }
@@ -3478,23 +3531,34 @@ class DefaultBackgroundInboxSorter(
             }
             return
         }
-        val normalizedTargets =
-            targets.map { target ->
-                target.threadId to target.fallbackAddress?.trim().orEmpty()
+        applyFallbackMarkThreadsRead(targets)
+    }
+
+    private fun applyFallbackMarkThreadsRead(targets: List<ThreadReadTarget>) {
+        val targetThreadIds = HashSet<Long>()
+        val targetFallbackLower = HashSet<String>()
+        for (target in targets) {
+            if (target.threadId > 0L) {
+                targetThreadIds += target.threadId
             }
+            val normalizedFallback = target.fallbackAddress?.trim().orEmpty()
+            if (normalizedFallback.isNotEmpty()) {
+                targetFallbackLower += normalizedFallback.lowercase(Locale.ROOT)
+            }
+        }
         val currentThreads = _threads.value
+        if (targetThreadIds.isEmpty() && targetFallbackLower.isEmpty()) {
+            if (currentThreads.isEmpty()) {
+                requestDebouncedRefreshIfAuthorized()
+            }
+            return
+        }
         var changed = false
         val updated =
             currentThreads.map { thread ->
-                val matches =
-                    normalizedTargets.any { (threadId, normalizedFallback) ->
-                        (threadId > 0L && thread.threadId == threadId) ||
-                            (
-                                normalizedFallback.isNotEmpty() &&
-                                    thread.senderAddress.equals(normalizedFallback, ignoreCase = true)
-                            )
-                    }
-                if (matches && thread.unreadCount > 0) {
+                if (thread.unreadCount > 0 &&
+                    matchesFallbackReadTarget(thread, targetThreadIds, targetFallbackLower)
+                ) {
                     changed = true
                     thread.copy(unreadCount = 0)
                 } else {
@@ -3507,6 +3571,14 @@ class DefaultBackgroundInboxSorter(
             requestDebouncedRefreshIfAuthorized()
         }
     }
+
+    private fun matchesFallbackReadTarget(
+        thread: InboxThreadSummary,
+        targetThreadIds: Set<Long>,
+        targetFallbackLower: Set<String>,
+    ): Boolean =
+        (targetThreadIds.isNotEmpty() && thread.threadId > 0L && thread.threadId in targetThreadIds) ||
+            (targetFallbackLower.isNotEmpty() && thread.senderAddress.lowercase(Locale.ROOT) in targetFallbackLower)
 
     override fun refreshInboxIfAuthorized() {
         if (!accessGuard.canReadHistoricalTelephony()) {

@@ -2,7 +2,10 @@ package com.mysmsapp.privatesms.core.telephony.mms.carrier
 
 import android.os.Bundle
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -102,13 +105,86 @@ interface MmsCarrierConfigResolver {
 }
 
 @Singleton
-class AndroidMmsCarrierConfigResolver
+class AndroidMmsCarrierConfigResolver(
+    private val smsManagerGateway: MmsSmsManagerGateway,
+    private val cacheTtlNanos: Long = DEFAULT_CACHE_TTL_NANOS,
+    private val nanoTimeProvider: () -> Long = System::nanoTime,
+) : MmsCarrierConfigResolver {
     @Inject
     constructor(
-        private val smsManagerGateway: MmsSmsManagerGateway,
-    ) : MmsCarrierConfigResolver {
-        override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig {
-            val bundle = smsManagerGateway.getCarrierConfigValues(subscriptionId)
-            return MmsCarrierConfig.fromCarrierBundle(subscriptionId, bundle)
+        smsManagerGateway: MmsSmsManagerGateway,
+    ) : this(
+        smsManagerGateway = smsManagerGateway,
+        cacheTtlNanos = DEFAULT_CACHE_TTL_NANOS,
+        nanoTimeProvider = System::nanoTime,
+    )
+
+    private data class CachedConfigEntry(
+        val config: MmsCarrierConfig,
+        val cachedAtNanos: Long,
+    )
+
+    private val cache = ConcurrentHashMap<Int, CachedConfigEntry>()
+
+    override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig {
+        val normalizedSubId = normalizeSubscriptionId(subscriptionId)
+        val nowNanos = nanoTimeProvider()
+        val cached = cache[normalizedSubId]
+        if (cached != null && isFresh(cached, nowNanos)) {
+            return cached.config
+        }
+        val bundle = smsManagerGateway.getCarrierConfigValues(normalizedSubId)
+        val resolved = MmsCarrierConfig.fromCarrierBundle(normalizedSubId, bundle)
+        if (bundle == null || cacheTtlNanos <= 0L) {
+            cache.remove(normalizedSubId)
+            return resolved
+        }
+        if (cache.size >= MAX_CACHE_ENTRIES && !cache.containsKey(normalizedSubId)) {
+            evictExpiredEntries(nowNanos)
+            if (cache.size >= MAX_CACHE_ENTRIES) {
+                cache.clear()
+            }
+        }
+        cache[normalizedSubId] = CachedConfigEntry(config = resolved, cachedAtNanos = nanoTimeProvider())
+        return resolved
+    }
+
+    fun invalidate(subscriptionId: Int? = null) {
+        if (subscriptionId == null) {
+            cache.clear()
+        } else {
+            cache.remove(normalizeSubscriptionId(subscriptionId))
         }
     }
+
+    private fun isFresh(
+        entry: CachedConfigEntry,
+        nowNanos: Long,
+    ): Boolean {
+        if (cacheTtlNanos <= 0L) return false
+        val elapsedNanos = nowNanos - entry.cachedAtNanos
+        return elapsedNanos >= 0L && elapsedNanos < cacheTtlNanos
+    }
+
+    private fun evictExpiredEntries(nowNanos: Long) {
+        val iterator = cache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (!isFresh(entry.value, nowNanos)) {
+                iterator.remove()
+            }
+        }
+    }
+
+    companion object {
+        val DEFAULT_CACHE_TTL_NANOS: Long = TimeUnit.MINUTES.toNanos(5L)
+        private const val MAX_CACHE_ENTRIES: Int = 32
+
+        private fun normalizeSubscriptionId(subscriptionId: Int): Int =
+            if (subscriptionId >= 0) {
+                subscriptionId
+            } else {
+                SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+            }
+    }
+}
