@@ -175,9 +175,9 @@ class InMemorySmsRestoreStore(
                     ?.lowercase()
                     ?.takeIf { it.isNotEmpty() } ?: continue
             val blobRef = blobTable[sha]
-            if (blobRef != null && blobSource != null && blobSource.blobExistsSuspend(sha)) {
+            if (blobRef != null && blobSource != null && blobSource.blobExistsSuspend(blobRef)) {
                 val originUuid = UUID.fromString(blobRef.originBackupId)
-                blobSource.openBlobInputStreamSuspend(sha).use { encIn ->
+                blobSource.openBlobInputStreamSuspend(blobRef).use { encIn ->
                     writeRestoredAttachment(sha, part.contentType, part.fileName.orEmpty()) { out ->
                         SidecarBlobCipher.decryptBlob(encIn, out, blobRef.keyBase64, sha, originUuid)
                     }

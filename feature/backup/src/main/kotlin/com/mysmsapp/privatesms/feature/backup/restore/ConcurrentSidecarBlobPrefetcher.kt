@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.restore
 
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
+import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -13,6 +14,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.file.Files
+import java.util.Locale
 
 internal const val DEFAULT_MAX_CONCURRENT_BLOB_DOWNLOADS = 4
 internal const val MMS_CONCURRENT_RESTORE_BATCH_SIZE = 16
@@ -30,17 +32,17 @@ internal class PrefetchedSidecarBlobSource(
 ) : SidecarBlobSource,
     AutoCloseable {
     override fun blobExists(sha256Hex: String): Boolean {
-        val normalized = sha256Hex.lowercase()
+        val normalized = sha256Hex.trim().lowercase(Locale.ROOT)
         return normalized in filesBySha || delegate.blobExists(normalized)
     }
 
     override suspend fun blobExistsSuspend(sha256Hex: String): Boolean {
-        val normalized = sha256Hex.lowercase()
+        val normalized = sha256Hex.trim().lowercase(Locale.ROOT)
         return normalized in filesBySha || delegate.blobExistsSuspend(normalized)
     }
 
     override fun openBlobInputStream(sha256Hex: String): InputStream {
-        val normalized = sha256Hex.lowercase()
+        val normalized = sha256Hex.trim().lowercase(Locale.ROOT)
         val cached = filesBySha[normalized]
         if (cached != null && cached.isFile) {
             return FileInputStream(cached)
@@ -49,12 +51,28 @@ internal class PrefetchedSidecarBlobSource(
     }
 
     override suspend fun openBlobInputStreamSuspend(sha256Hex: String): InputStream {
-        val normalized = sha256Hex.lowercase()
+        val normalized = sha256Hex.trim().lowercase(Locale.ROOT)
         val cached = filesBySha[normalized]
         if (cached != null && cached.isFile) {
             return FileInputStream(cached)
         }
         return delegate.openBlobInputStreamSuspend(normalized)
+    }
+
+    override fun resolveBlobId(blobRef: SidecarBlobReference): String? {
+        val storageId = blobRef.storageIdOrNull()
+        if (storageId != null && storageId in filesBySha) return storageId
+        val legacySha = blobRef.sha256Hex.trim().lowercase(Locale.ROOT)
+        if (legacySha.isNotEmpty() && legacySha in filesBySha) return legacySha
+        return delegate.resolveBlobId(blobRef)
+    }
+
+    override suspend fun resolveBlobIdSuspend(blobRef: SidecarBlobReference): String? {
+        val storageId = blobRef.storageIdOrNull()
+        if (storageId != null && storageId in filesBySha) return storageId
+        val legacySha = blobRef.sha256Hex.trim().lowercase(Locale.ROOT)
+        if (legacySha.isNotEmpty() && legacySha in filesBySha) return legacySha
+        return delegate.resolveBlobIdSuspend(blobRef)
     }
 
     override fun close() {
@@ -71,33 +89,37 @@ internal suspend fun prefetchSidecarBlobs(
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): PrefetchedSidecarBlobSource {
     val seen = LinkedHashSet<String>()
-    val shasToFetch = ArrayList<String>()
+    val blobIdsToFetch = ArrayList<String>()
     for (rawSha in requestedShas) {
-        val normalized = rawSha.trim().lowercase()
-        val shouldCheck = normalized.isNotEmpty() && normalized in blobTable && seen.add(normalized)
-        if (shouldCheck && blobSource.blobExistsSuspend(normalized)) {
-            shasToFetch.add(normalized)
+        val normalized = rawSha.trim().lowercase(Locale.ROOT)
+        val blobRef = blobTable[normalized]
+        val shouldCheck = normalized.isNotEmpty() && blobRef != null && seen.add(normalized)
+        if (shouldCheck) {
+            val resolvedId = blobSource.resolveBlobIdSuspend(blobRef)
+            if (resolvedId != null) {
+                blobIdsToFetch.add(resolvedId)
+            }
         }
     }
     val tempDir = Files.createTempDirectory("psms-blob-prefetch-").toFile()
-    if (shasToFetch.isEmpty()) {
+    if (blobIdsToFetch.isEmpty()) {
         return PrefetchedSidecarBlobSource(tempDir, emptyMap(), blobSource)
     }
     val semaphore = Semaphore(maxConcurrentDownloads.coerceAtLeast(1))
     try {
         val downloaded =
             coroutineScope {
-                shasToFetch
-                    .map { sha ->
+                blobIdsToFetch
+                    .map { blobId ->
                         async(ioDispatcher) {
                             semaphore.withPermit {
-                                val targetFile = File(tempDir, "$sha.psmsblob")
-                                blobSource.openBlobInputStreamSuspend(sha).use { remoteIn ->
+                                val targetFile = File(tempDir, "$blobId.psmsblob")
+                                blobSource.openBlobInputStreamSuspend(blobId).use { remoteIn ->
                                     FileOutputStream(targetFile).use { localOut ->
                                         remoteIn.copyTo(localOut)
                                     }
                                 }
-                                sha to targetFile
+                                blobId to targetFile
                             }
                         }
                     }.awaitAll()

@@ -128,9 +128,8 @@ internal class PersistentMmsAndVaultRestoreHelper(
         if (blobSource == null) return
         for (partEntry in envelope.parts) {
             val sha = partEntry.encryptedAttachment?.plaintextSha256 ?: continue
-            if (blobTable.containsKey(sha)) {
-                preOpenedStreams[partEntry.seqOrder] = blobSource.openBlobInputStreamSuspend(sha)
-            }
+            val blobRef = blobTable[sha] ?: continue
+            preOpenedStreams[partEntry.seqOrder] = blobSource.openBlobInputStreamSuspend(blobRef)
         }
     }
 
@@ -145,7 +144,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
         if (blobRef != null) {
             val encryptedIn =
                 preOpenedStreams.remove(partEntry.seqOrder)
-                    ?: sources.blobSource?.openBlobInputStream(sha)
+                    ?: sources.blobSource?.openBlobInputStream(blobRef)
             if (encryptedIn != null) {
                 encryptedIn.use { stream ->
                     SidecarBlobCipher.decryptBlob(
@@ -692,7 +691,7 @@ private suspend fun tryBackfillSinglePart(
             ?.lowercase()
             .orEmpty()
     val blobRef = blobTable[sha]
-    if (blobRef == null || !blobSource.blobExistsSuspend(sha)) {
+    if (blobRef == null || !blobSource.blobExistsSuspend(blobRef)) {
         warnings.add(formatMissingAttachmentWarning(part.fileName, sha, blobRef == null))
         return null
     }

@@ -101,17 +101,29 @@ interface DriveSyncClient {
         fileId: String,
     ): InputStream = throw UnsupportedOperationException("Remote archive download is not supported in this client")
 
+    /**
+     * Lists parsed remote blob storage identifiers (both key-bound `<sha256>-<keyTag>` and legacy
+     * `<sha256>`) present in the remote `blobs/` folder.
+     */
     suspend fun listRemoteBlobs(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
     ): Set<String> = emptySet()
 
+    /**
+     * Checks whether a remote blob identified by [sha256Hex] (either a key-bound `<sha256>-<keyTag>`
+     * storage ID or a legacy `<sha256>` digest) exists in the remote `blobs/` folder.
+     */
     suspend fun blobExists(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         sha256Hex: String,
     ): Boolean = false
 
+    /**
+     * Uploads an encrypted sidecar blob under the storage identifier [sha256Hex] (key-bound
+     * `<sha256>-<keyTag>` or legacy `<sha256>`).
+     */
     suspend fun uploadEncryptedBlobStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
@@ -124,12 +136,20 @@ interface DriveSyncClient {
             diagnosticCode = "blob_upload_not_supported",
         )
 
+    /**
+     * Opens a streaming download for a remote sidecar blob identified by [sha256Hex] (key-bound
+     * `<sha256>-<keyTag>` or legacy `<sha256>`).
+     */
     suspend fun openRemoteBlobInputStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         sha256Hex: String,
     ): InputStream = throw UnsupportedOperationException("Remote blob download is not supported in this client")
 
+    /**
+     * Deletes remote blobs whose parsed storage IDs are not present in [referencedBlobShas]
+     * (which includes both key-bound `<sha256>-<keyTag>` IDs and legacy `<sha256>` stems).
+     */
     suspend fun pruneUnreferencedBlobs(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,

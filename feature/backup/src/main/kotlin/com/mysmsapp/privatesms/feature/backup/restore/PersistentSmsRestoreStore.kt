@@ -1190,7 +1190,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 ?.takeIf { it.length == SHA256_HEX_LEN }
                 ?: return null
         val blobRef = blobTable[sha] ?: return null
-        if (!blobSource.blobExistsSuspend(sha)) return null
+        if (!blobSource.blobExistsSuspend(blobRef)) return null
 
         val attachmentUuid = UUID.randomUUID().toString().lowercase(Locale.ROOT)
         val aad = "$SCHEDULED_MMS_AAD_PREFIX$canonicalScheduleUuid:$attachmentUuid"

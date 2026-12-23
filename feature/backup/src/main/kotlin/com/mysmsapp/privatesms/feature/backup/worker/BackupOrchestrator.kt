@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.buildReferencedBlobStorageIds
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -32,6 +33,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveVerificationResult
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
+import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
@@ -250,7 +252,9 @@ class BackupOrchestrator
                                 nowEpochMs = nowEpochMs,
                                 blobIndex = blobIndex,
                                 preScannedArchiveBlobs = preScannedArchiveBlobs,
-                                newArchiveReferencedBlobShasProvider = { referencedBlobTable.keys.toSet() },
+                                newArchiveReferencedBlobShasProvider = {
+                                    buildReferencedBlobStorageIds(referencedBlobTable)
+                                },
                             ) { plaintextOut ->
                                 val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
                                 val allowedSettings = filterSettingsForBackup(dataSource, contentSelection)
@@ -1141,14 +1145,12 @@ private fun resolveScheduledMmsAttachmentForBackup(
     val streamOpener = attachmentOpener?.openScheduledMmsAttachmentStream(scheduleUuid, att.sortOrder)
     if (streamOpener == null) {
         val reused =
-            if (knownSha != null && blobIndex.contains(knownSha) && !referencedBlobTable.containsKey(knownSha)) {
-                existingBlobRefs[knownSha]?.let { ref ->
-                    referencedBlobTable[knownSha] = ref
-                    1
-                } ?: 0
-            } else {
-                0
-            }
+            reuseExistingScheduledBlob(
+                knownSha = knownSha,
+                blobIndex = blobIndex,
+                existingBlobRefs = existingBlobRefs,
+                referencedBlobTable = referencedBlobTable,
+            )
         return att.copy(blobSha256 = knownSha) to SidecarBlobCountsDelta(existingSkipped = reused)
     }
     val knownSize = att.plaintextByteSize.takeIf { it >= 0L }
@@ -1170,6 +1172,21 @@ private fun resolveScheduledMmsAttachmentForBackup(
             backupId = backupId,
         )
     return att.copy(blobSha256 = sha256Hex, plaintextByteSize = byteSize) to delta
+}
+
+private fun reuseExistingScheduledBlob(
+    knownSha: String?,
+    blobIndex: com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex,
+    existingBlobRefs: Map<String, SidecarBlobReference>,
+    referencedBlobTable: MutableMap<String, SidecarBlobReference>,
+): Int {
+    if (knownSha == null || referencedBlobTable.containsKey(knownSha)) return 0
+    val ref = existingBlobRefs[knownSha] ?: return 0
+    val storageId = ref.storageIdOrNull()
+    val existsLocally = (storageId != null && blobIndex.contains(storageId)) || blobIndex.contains(knownSha)
+    if (!existsLocally) return 0
+    referencedBlobTable[knownSha] = ref
+    return 1
 }
 
 private suspend fun filterSettingsForBackup(

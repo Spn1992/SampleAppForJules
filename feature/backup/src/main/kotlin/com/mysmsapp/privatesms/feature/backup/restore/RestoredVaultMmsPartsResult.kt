@@ -312,7 +312,7 @@ private suspend fun buildProviderMmsPartEntry(
         ) to false
     }
     val blobRef = blobTable[sha]
-    val encryptedAvailable = blobRef != null && blobSource != null && blobSource.blobExistsSuspend(sha)
+    val encryptedAvailable = blobRef != null && blobSource != null && blobSource.blobExistsSuspend(blobRef)
     val plaintextAvailable = !encryptedAvailable && plaintextAttachmentSource?.attachmentExists(sha) == true
     if (encryptedAvailable || plaintextAvailable) {
         return MmsPartEntry(
@@ -365,7 +365,7 @@ internal suspend fun restoreVaultTrashMmsParts(
                 } else {
                     val blobRef = blobTable[sha]
                     val canDecrypt = blobRef != null && blobSource != null && attachmentCrypto != null
-                    if (canDecrypt && blobSource.blobExistsSuspend(sha)) {
+                    if (canDecrypt && blobSource.blobExistsSuspend(blobRef)) {
                         val aad = part.associatedData?.takeIf { it.isNotBlank() } ?: "restored:vault-mms:$sha:${part.seqOrder}"
                         val encryptedMeta =
                             streamSidecarBlobToTinkAttachment(
@@ -549,7 +549,7 @@ private fun CoroutineScope.launchSidecarDecryptProducer(
 ): Job =
     launch(dispatcher) {
         try {
-            blobSource.openBlobInputStreamSuspend(blobSha256).use { encryptedIn ->
+            blobSource.openBlobInputStreamSuspend(blobRef).use { encryptedIn ->
                 activeEncryptedIn.set(encryptedIn)
                 if (!isActive) {
                     runCatching { activeEncryptedIn.getAndSet(null)?.close() }
