@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -25,6 +26,7 @@ import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.OfferCleanupHook
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
+import com.mysmsapp.privatesms.core.telephony.PinnedMessageCleanupHook
 import com.mysmsapp.privatesms.core.telephony.ReminderCleanupHook
 import com.mysmsapp.privatesms.core.telephony.ScheduledMessageCleanupHook
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
@@ -185,6 +187,7 @@ abstract class TelephonyModule {
             attachmentCrypto: TinkStreamingAttachmentCrypto,
             offlinePassbookRepository: OfflinePassbookRepository,
             extractedOfferDao: ExtractedOfferDao,
+            pinnedMessageDao: PinnedMessageDao,
             scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
             radioDispatcher: Lazy<ScheduledSmsRadioDispatcher>,
         ): VaultTrashStateMachine =
@@ -211,6 +214,10 @@ abstract class TelephonyModule {
                 offerCleanupHook =
                     OfferCleanupHook { sourceSmsIds ->
                         extractedOfferDao.deleteBySourceSmsIdsChunked(sourceSmsIds)
+                    },
+                pinnedMessageCleanupHook =
+                    PinnedMessageCleanupHook { messageIds ->
+                        pinnedMessageDao.unpinByMessageIds(messageIds)
                     },
             )
 

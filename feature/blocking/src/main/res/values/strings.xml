@@ -44,9 +44,11 @@
     <string name="blocking_placeholder_keyword">e.g., instant loan</string>
     <string name="blocking_placeholder_wildcard">e.g., +1800* or 98765????0</string>
     <string name="blocking_placeholder_intl_prefix">e.g., +44, +234, or *</string>
+    <string name="blocking_placeholder_regex">e.g., urgent.*verify\\s+kyc</string>
     <string name="blocking_hint_wildcard">Use * for any characters and ? for a single character to block rotating spam numbers.</string>
     <string name="blocking_hint_non_numeric">Quarantines all alphanumeric or non-numeric sender IDs (such as PROMO or VM-SPAMCO-P). Normal phone numbers and trusted senders are not affected.</string>
     <string name="blocking_hint_intl_prefix">Enter a country code like +44 or +234, or use * to block all non-local international senders.</string>
+    <string name="blocking_hint_regex">Matches sender or message text (case-insensitive, max 120 chars). Nested quantifiers, backreferences, and lookarounds are disallowed for safety.</string>
     <string name="blocking_intl_non_local_quick_cta">All non-local international (*)</string>
     <string name="blocking_non_numeric_rule_summary">All non-numeric / alphanumeric senders</string>
     <string name="blocking_intl_non_local_rule_summary">All non-local international senders</string>
@@ -61,6 +63,12 @@
     <string name="blocking_report_1909_send_cta">Send SMS to 1909</string>
     <string name="blocking_quarantine_unknown_title">Quarantine unknown senders</string>
     <string name="blocking_quarantine_unknown_subtitle">Hold messages from numbers not saved in your contacts for review in the Quarantined tab.</string>
+    <string name="blocking_quarantine_unknown_subtitle_off">Allow messages from numbers not saved in your contacts in your inbox.</string>
+    <string name="blocking_quarantine_unknown_subtitle_links_only">Hold messages from unknown numbers only when they contain a web link (detected 100% offline).</string>
+    <string name="blocking_quarantine_unknown_subtitle_all">Hold all messages from numbers not saved in your contacts for review in the Quarantined tab.</string>
+    <string name="blocking_quarantine_unknown_mode_off">Off</string>
+    <string name="blocking_quarantine_unknown_mode_links_only">Links only</string>
+    <string name="blocking_quarantine_unknown_mode_all">All</string>
     <string name="blocking_confirm_delete_rule_title">Remove block rule?</string>
     <string name="blocking_confirm_delete_rule_body">Messages matching %1$s (%2$s) will no longer be quarantined automatically.</string>
     <string name="blocking_confirm_delete_rule_cta">Remove rule</string>
@@ -91,6 +99,7 @@
     <string name="blocking_rule_type_wildcard">Wildcard</string>
     <string name="blocking_rule_type_non_numeric">Non-numeric</string>
     <string name="blocking_rule_type_intl_prefix">Intl prefix</string>
+    <string name="blocking_rule_type_regex">Regex</string>
     <string name="blocking_review_meta_format">%1$s · %2$s</string>
     <string name="blocking_error_invalid_trusted_sender">Enter a valid phone number or sender ID.</string>
     <string name="blocking_status_trusted_sender_added">Added %1$s to trusted senders.</string>
@@ -101,6 +110,7 @@
     <string name="blocking_status_trusted_sender_removed">Removed %1$s from trusted senders.</string>
     <string name="blocking_status_quarantine_unknown_off">Unknown-sender quarantine turned off.</string>
     <string name="blocking_status_quarantine_unknown_contacts_needed">Contacts permission is required before unknown senders can be quarantined.</string>
+    <string name="blocking_status_quarantine_unknown_links_only">Unknown-sender messages containing links will be quarantined for review.</string>
     <string name="blocking_status_quarantine_unknown_on">Unknown senders will be quarantined for review.</string>
     <string name="blocking_error_quarantine_unknown_update">Could not update unknown-sender quarantine setting. Please try again.</string>
     <string name="blocking_error_load_rules">Could not load your local block rules. Tap Retry to try again.</string>
@@ -113,6 +123,9 @@
     <string name="blocking_error_keyword_min_length">Keyword must be at least 2 characters.</string>
     <string name="blocking_error_wildcard_invalid">Include * or ? with at least 2 characters (e.g., +1800* or 98765????0).</string>
     <string name="blocking_error_intl_prefix_invalid">Enter an international prefix (e.g., +44) or * for all non-local senders.</string>
+    <string name="blocking_error_regex_too_long">Regex pattern must be 120 characters or fewer.</string>
+    <string name="blocking_error_regex_unsafe">Unsafe regex pattern: nested quantifiers, backreferences, and lookarounds are not allowed.</string>
+    <string name="blocking_error_regex_syntax">Enter a valid regular expression.</string>
     <string name="blocking_status_rule_saved">Rule saved on this device.</string>
     <string name="blocking_error_save_rule">Could not save rule. Please try again.</string>
     <string name="blocking_status_rule_removed">Block rule removed.</string>

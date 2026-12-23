@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
 
@@ -92,6 +93,7 @@ class ScopedInboxRepository(
             scamDetector = scamDetector,
             otpExtractor = otpExtractor,
         ),
+    private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) {
     @Suppress("LongParameterList")
     suspend fun evaluateAndPersistBatch(
@@ -320,6 +322,7 @@ class ScopedInboxRepository(
                         body = sms.body,
                         timestampEpochMillis = sms.timestampEpochMs,
                         phishingFlagged = false,
+                        zoneId = zoneIdProvider(),
                     ),
                 )
             if (extracted != null) {
@@ -1056,6 +1059,7 @@ class ScopedInboxRepository(
         passbookRepository.pruneHiddenSuppressedMessages()
         val financialMessages = passbookRepository.getFinancialEligibleMessagesSnapshot()
         val overrides = passbookRepository.getUserOverridesSnapshot()
+        val persistedAccounts = passbookRepository.getAccountsSnapshot()
         val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowEpochMs
         val summary =
             passbookLedgerEngine.processCorpus(
@@ -1063,6 +1067,7 @@ class ScopedInboxRepository(
                 userOverrides = overrides,
                 referenceTimeEpochMillis = referenceTime,
                 alreadyGated = true,
+                persistedAccounts = persistedAccounts,
             )
         passbookRepository.persistDerivedLedgerOnly(
             summary = summary,

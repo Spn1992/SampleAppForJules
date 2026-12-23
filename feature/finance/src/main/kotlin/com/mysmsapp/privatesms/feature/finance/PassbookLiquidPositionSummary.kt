@@ -1,0 +1,280 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+
+/**
+ * Offline, read-only aggregate summary of visible liquid balances (bank accounts + wallets),
+ * visible credit card bill dues, and derived net liquid position.
+ */
+data class PassbookLiquidPositionSummary(
+    val totalLiquidBalancePaise: Long?,
+    val totalCardDuesPaise: Long,
+    val netLiquidPositionPaise: Long?,
+    val reportingLiquidAccountCount: Int,
+    val totalLiquidAccountCount: Int,
+    val reportingCardDueCount: Int,
+    val oldestBalanceSmsTimestampMillis: Long?,
+) {
+    val hasLiquidBalance: Boolean
+        get() = reportingLiquidAccountCount > 0 && totalLiquidBalancePaise != null
+
+    val hasCardDues: Boolean
+        get() = reportingCardDueCount > 0
+
+    val shouldDisplay: Boolean
+        get() = hasLiquidBalance || hasCardDues
+
+    companion object {
+        val EMPTY =
+            PassbookLiquidPositionSummary(
+                totalLiquidBalancePaise = null,
+                totalCardDuesPaise = 0L,
+                netLiquidPositionPaise = null,
+                reportingLiquidAccountCount = 0,
+                totalLiquidAccountCount = 0,
+                reportingCardDueCount = 0,
+                oldestBalanceSmsTimestampMillis = null,
+            )
+    }
+}
+
+internal object PassbookLiquidPositionTestTags {
+    const val CARD = "liquid_position_summary_card"
+    const val NET_POSITION_VALUE = "liquid_position_net_value"
+    const val TOTAL_LIQUID_VALUE = "liquid_position_total_liquid_value"
+    const val TOTAL_CARD_DUES_VALUE = "liquid_position_total_card_dues_value"
+    const val COVERAGE_SUBTITLE = "liquid_position_coverage_subtitle"
+}
+
+internal fun computeLiquidPositionSummary(
+    accounts: List<FinancialAccountRef>,
+    hiddenAccountIds: Set<String>,
+    cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+): PassbookLiquidPositionSummary {
+    val visibleAccounts = accounts.filterNot { it.accountId in hiddenAccountIds }
+    val liquidAccounts =
+        visibleAccounts.filter {
+            it.accountKind == AccountKind.BANK_ACCOUNT || it.accountKind == AccountKind.WALLET
+        }
+    val reportingLiquidAccounts = liquidAccounts.filter { it.reportedBalancePaise != null }
+    val totalLiquidBalance =
+        if (reportingLiquidAccounts.isNotEmpty()) {
+            reportingLiquidAccounts.sumOf { it.reportedBalancePaise ?: 0L }
+        } else {
+            null
+        }
+    val oldestBalanceTimestamp =
+        reportingLiquidAccounts
+            .asSequence()
+            .map { it.lastSmsTimestampMillis }
+            .filter { it > 0L }
+            .minOrNull()
+
+    val cardDues =
+        visibleAccounts
+            .asSequence()
+            .filter { it.accountKind.isCreditCard }
+            .mapNotNull { cardBillDueByAccountId[it.accountId]?.totalDuePaise }
+            .toList()
+    val totalCardDues = cardDues.sum()
+    val netPositionOrNull = totalLiquidBalance?.let { it - totalCardDues }
+
+    return PassbookLiquidPositionSummary(
+        totalLiquidBalancePaise = totalLiquidBalance,
+        totalCardDuesPaise = totalCardDues,
+        netLiquidPositionPaise = netPositionOrNull,
+        reportingLiquidAccountCount = reportingLiquidAccounts.size,
+        totalLiquidAccountCount = liquidAccounts.size,
+        reportingCardDueCount = cardDues.size,
+        oldestBalanceSmsTimestampMillis = oldestBalanceTimestamp,
+    )
+}
+
+@Composable
+internal fun LiquidPositionSummaryCard(
+    summary: PassbookLiquidPositionSummary,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (!summary.shouldDisplay) return
+
+    val netPositionPaise = summary.netLiquidPositionPaise
+    val netPositionColor =
+        when {
+            hideBalances || netPositionPaise == null -> MaterialTheme.colorScheme.onSurface
+            netPositionPaise < 0L -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onSurface
+        }
+    val coverageSubtitle = formatLiquidPositionCoverageSubtitle(summary)
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookLiquidPositionTestTags.CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.passbook_liquid_position_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.passbook_liquid_position_net_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (netPositionPaise != null) {
+                    PassbookMaskedAmountText(
+                        paise = netPositionPaise,
+                        hideBalances = hideBalances,
+                        style = TabularDisplayStyle,
+                        color = netPositionColor,
+                        modifier = Modifier.testTag(PassbookLiquidPositionTestTags.NET_POSITION_VALUE),
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.passbook_account_balance_unavailable),
+                        style = TabularDisplayStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag(PassbookLiquidPositionTestTags.NET_POSITION_VALUE),
+                    )
+                }
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                FlowRow(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LiquidPositionMetricColumn(
+                        label = stringResource(R.string.passbook_liquid_position_total_liquid_label),
+                        amountPaise = summary.totalLiquidBalancePaise,
+                        hideBalances = hideBalances,
+                        valueColor =
+                            if (hideBalances) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        valueTestTag = PassbookLiquidPositionTestTags.TOTAL_LIQUID_VALUE,
+                    )
+                    LiquidPositionMetricColumn(
+                        label = stringResource(R.string.passbook_liquid_position_card_dues_label),
+                        amountPaise = summary.totalCardDuesPaise,
+                        hideBalances = hideBalances,
+                        valueColor =
+                            if (!hideBalances && summary.totalCardDuesPaise > 0L) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        valueTestTag = PassbookLiquidPositionTestTags.TOTAL_CARD_DUES_VALUE,
+                    )
+                }
+            }
+
+            Text(
+                text = coverageSubtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(PassbookLiquidPositionTestTags.COVERAGE_SUBTITLE),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiquidPositionMetricColumn(
+    label: String,
+    amountPaise: Long?,
+    hideBalances: Boolean,
+    valueColor: Color,
+    valueTestTag: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (amountPaise != null) {
+            PassbookMaskedAmountText(
+                paise = amountPaise,
+                hideBalances = hideBalances,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = valueColor,
+                modifier = Modifier.testTag(valueTestTag),
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.passbook_account_balance_unavailable),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(valueTestTag),
+            )
+        }
+    }
+}
+
+@Composable
+private fun formatLiquidPositionCoverageSubtitle(summary: PassbookLiquidPositionSummary): String {
+    if (!summary.hasLiquidBalance) {
+        return pluralStringResource(
+            id = R.plurals.passbook_liquid_position_card_dues_only_coverage,
+            count = summary.reportingCardDueCount,
+            summary.reportingCardDueCount,
+        )
+    }
+    val coverageText =
+        pluralStringResource(
+            id = R.plurals.passbook_liquid_position_coverage,
+            count = summary.totalLiquidAccountCount,
+            summary.reportingLiquidAccountCount,
+            summary.totalLiquidAccountCount,
+        )
+    val oldestTimestamp = summary.oldestBalanceSmsTimestampMillis ?: return coverageText
+    val oldestDate = PassbookDateFormatters.formatDayMonth(oldestTimestamp)
+    return stringResource(
+        R.string.passbook_liquid_position_coverage_with_date,
+        coverageText,
+        oldestDate,
+    )
+}

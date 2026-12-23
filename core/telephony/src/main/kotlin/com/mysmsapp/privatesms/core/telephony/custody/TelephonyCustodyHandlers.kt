@@ -16,6 +16,7 @@ import android.telephony.SmsManager
 import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
+import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -38,6 +39,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
@@ -583,12 +585,12 @@ class InboundMmsPersistenceHandler
 
             if (mmsId > 0L && !parsed.fromAddress.isNullOrBlank()) {
                 val addrValues =
-                    ContentValues().apply {
-                        put(Telephony.Mms.Addr.MSG_ID, mmsId)
-                        put(Telephony.Mms.Addr.ADDRESS, parsed.fromAddress)
-                        put(Telephony.Mms.Addr.TYPE, TelephonyCustodyContract.MMS_ADDR_TYPE_FROM)
-                        put(Telephony.Mms.Addr.CHARSET, TelephonyCustodyContract.MMS_CHARSET_UTF8)
-                    }
+                    contentValuesOf(
+                        Telephony.Mms.Addr.MSG_ID to mmsId,
+                        Telephony.Mms.Addr.ADDRESS to parsed.fromAddress,
+                        Telephony.Mms.Addr.TYPE to TelephonyCustodyContract.MMS_ADDR_TYPE_FROM,
+                        Telephony.Mms.Addr.CHARSET to TelephonyCustodyContract.MMS_CHARSET_UTF8,
+                    )
                 runCatching {
                     context.contentResolver.insert(MmsUris.addrUriForMessage(mmsId), addrValues)
                 }
@@ -662,9 +664,9 @@ class InboundMmsPersistenceHandler
             if (mmsId <= 0L) return
             val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
             val update =
-                ContentValues().apply {
-                    put(Telephony.Mms.STATUS, TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE)
-                }
+                contentValuesOf(
+                    Telephony.Mms.STATUS to TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE,
+                )
             runCatching { context.contentResolver.update(rowUri, update, null, null) }
         }
 
@@ -2071,9 +2073,15 @@ internal suspend fun shouldQuarantineUnknownSenderSuspend(
     vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
     threadId: Long? = null,
     messageUri: Uri? = null,
+    messageBody: String? = null,
     isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
 ): Boolean {
-    if (!preferenceReader.isQuarantineUnknownSendersEnabledSuspend()) return false
+    val quarantineMode = preferenceReader.getQuarantineUnknownSendersModeSuspend()
+    if (!quarantineMode.isEnabled) return false
+    if (quarantineMode == UnknownSenderQuarantineMode.LINKS_ONLY && !OfflineUrlDetector.containsUrl(messageBody)) {
+        return false
+    }
+    if (!AndroidContactsResolver.isPhoneLookupCandidate(senderAddress.orEmpty())) return false
     if (!runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false)) return false
     if (!runCatchingNonCancellation { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)) return false
     val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)

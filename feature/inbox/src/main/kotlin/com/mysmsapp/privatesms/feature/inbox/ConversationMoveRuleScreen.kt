@@ -547,14 +547,8 @@ data class ConversationMoveUiState(
     val selectedSimChipLabel: String
         get() = toDualSimSelectionState().selectedSimChipLabel
 
-    val activeThreadSearchMatchId: String?
-        get() = threadSearchMatchIds.getOrNull(activeThreadSearchMatchIndex)
-
     val isMmsReply: Boolean
         get() = pendingAttachments.isNotEmpty() || isGroupMmsThread
-
-    val canSendReply: Boolean
-        get() = isSmsRoleHeld && !isSendingReply && (replyDraft.isNotBlank() || pendingAttachments.isNotEmpty())
 
     val canScheduleReply: Boolean
         get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank() && pendingAttachments.isEmpty() && !isGroupMmsThread
@@ -795,7 +789,8 @@ fun ConversationMoveRuleScreen(
         }
     val effectivePinnedMessage =
         rawEffectivePinnedMessage?.takeIf { pin ->
-            state.hasMoreOlderMessages || state.messages.any { it.sms.messageId == pin.messageId }
+            state.messages.any { it.sms.messageId == pin.messageId } ||
+                (state.hasMoreOlderMessages && state.messages.isNotEmpty() && pin.isVerifiedProviderBacked)
         }
     val effectiveDateJumpStatusMessage = state.dateJumpStatusMessage ?: localDateJumpStatusMessage
     val effectiveHighlightJumpNonce = highlightJumpNonce + state.highlightJumpNonce
@@ -6552,19 +6547,21 @@ private fun ConversationSimpleCharactersChip(
     quotedReplyTarget: QuotedReplyTarget? = null,
 ) {
     if (isMms || onToggleSimpleCharacters == null) return
-    val hasConvertibleChars =
-        remember(draft, quotedReplyTarget, activeSignature) {
-            val combined =
-                SmsInlineQuoteSupport.composeOutboundReplyBody(
-                    draft = draft,
-                    quotedReplyTarget = quotedReplyTarget,
-                    activeSignature = activeSignature,
-                    simpleCharactersEnabled = false,
-                    isMms = false,
-                )
-            SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combined)
-        }
-    if (!simpleCharactersEnabled && !hasConvertibleChars) return
+    if (!simpleCharactersEnabled) {
+        val hasConvertibleChars =
+            remember(draft, quotedReplyTarget, activeSignature) {
+                val combined =
+                    SmsInlineQuoteSupport.composeOutboundReplyBody(
+                        draft = draft,
+                        quotedReplyTarget = quotedReplyTarget,
+                        activeSignature = activeSignature,
+                        simpleCharactersEnabled = false,
+                        isMms = false,
+                    )
+                SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combined)
+            }
+        if (!hasConvertibleChars) return
+    }
     PrivateSmsFilterChip(
         selected = simpleCharactersEnabled,
         onClick = { onToggleSimpleCharacters(!simpleCharactersEnabled) },

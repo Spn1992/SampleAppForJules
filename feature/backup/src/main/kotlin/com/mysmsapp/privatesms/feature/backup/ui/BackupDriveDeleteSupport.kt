@@ -195,10 +195,19 @@ internal suspend fun deleteAllDriveBackupsForActiveScope(
                     deletedArchiveCount = outcome.deletedArchiveCount,
                     deletedBlobCount = outcome.deletedBlobCount,
                 )
-            is DriveDeleteAllOutcome.Failure ->
-                DriveDeleteAllResult.Failed(
-                    resources?.getString(R.string.backup_drive_delete_all_error)
-                        ?: "Could not delete cloud backups from Google Drive. Please try again.",
-                )
+            is DriveDeleteAllOutcome.Failure -> {
+                val message =
+                    if (hasBlockingDriveAuthError(outcome.errorType)) {
+                        formatDriveAuthErrorMessage(
+                            errorType = outcome.errorType,
+                            diagnosticCode = outcome.diagnosticCode,
+                            resources = resources,
+                        )
+                    } else {
+                        resources?.getString(R.string.backup_drive_delete_all_error)
+                            ?: "Could not delete cloud backups from Google Drive. Please try again."
+                    }
+                DriveDeleteAllResult.Failed(message)
+            }
         }
     }

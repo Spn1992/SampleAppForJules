@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -32,7 +31,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -89,7 +87,6 @@ internal fun PassbookRefundLinkingSection(
         }
     if (!isCredit && !isDebit && currentLinks.isEmpty()) return
 
-    val resources = LocalResources.current
     val txnsById = remember(allTransactions) { allTransactions.associateBy { it.id } }
     var statusAnnouncement by remember(transaction.id) { mutableStateOf<RefundStatusAnnouncement?>(null) }
     var showManualPicker by remember(transaction.id) { mutableStateOf(false) }
@@ -139,29 +136,11 @@ internal fun PassbookRefundLinkingSection(
         val refundId = if (isCredit) transaction.id else candidate.transaction.id
         val debitId = if (isCredit) candidate.transaction.id else transaction.id
         onLinkRefund(refundId, debitId, candidate.suggestedApplyAmountPaise)
-        val hiddenAmountLabel = resources.getString(R.string.passbook_amount_hidden_cd)
-        val amountDisplay =
-            InrCurrencyFormatter.formatMaskedAmountDisplay(
-                paise = candidate.suggestedApplyAmountPaise,
-                hideBalances = isEffectivelyMasked,
-                hiddenAmountLabel = hiddenAmountLabel,
-                currencyCode = transaction.currencyCode,
-            )
         statusAnnouncement =
-            RefundStatusAnnouncement(
-                visualText =
-                    resources.getString(
-                        R.string.passbook_refund_status_linked,
-                        amountDisplay.visualText,
-                        candidate.transaction.merchantDisplayName,
-                    ),
-                spokenText =
-                    resources.getString(
-                        R.string.passbook_refund_status_linked,
-                        amountDisplay.spokenText,
-                        candidate.transaction.merchantDisplayName,
-                    ),
-                isMasked = isEffectivelyMasked,
+            RefundStatusAnnouncement.Linked(
+                appliedAmountPaise = candidate.suggestedApplyAmountPaise,
+                currencyCode = transaction.currencyCode,
+                pairedMerchantName = candidate.transaction.merchantDisplayName,
             )
         showManualPicker = false
         pickerQuery = ""
@@ -169,15 +148,9 @@ internal fun PassbookRefundLinkingSection(
 
     val handleUnlink: (RefundLink, FinancialTransaction?) -> Unit = { link, pairedTxn ->
         onUnlinkRefund(link.refundTransactionId, link.debitTransactionId)
-        val pairedLabel =
-            pairedTxn?.merchantDisplayName
-                ?: resources.getString(R.string.passbook_refund_paired_fallback)
-        val unlinkedText = resources.getString(R.string.passbook_refund_status_unlinked, pairedLabel)
         statusAnnouncement =
-            RefundStatusAnnouncement(
-                visualText = unlinkedText,
-                spokenText = unlinkedText,
-                isMasked = false,
+            RefundStatusAnnouncement.Unlinked(
+                pairedMerchantName = pairedTxn?.merchantDisplayName,
             )
     }
 
@@ -210,16 +183,9 @@ internal fun PassbookRefundLinkingSection(
             }
 
             statusAnnouncement?.let { announcement ->
-                PassbookMaskedText(
-                    visualText = announcement.visualText,
-                    spokenText = announcement.spokenText,
-                    isMasked = announcement.isMasked,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag(PassbookRefundLinkingTestTags.STATUS_ANNOUNCEMENT),
+                RefundStatusAnnouncementText(
+                    announcement = announcement,
+                    isEffectivelyMasked = isEffectivelyMasked,
                 )
             }
 
@@ -621,11 +587,70 @@ private fun RefundCandidateRowCard(
     }
 }
 
-private data class RefundStatusAnnouncement(
-    val visualText: String,
-    val spokenText: String,
-    val isMasked: Boolean,
-)
+@Composable
+private fun RefundStatusAnnouncementText(
+    announcement: RefundStatusAnnouncement,
+    isEffectivelyMasked: Boolean,
+) {
+    val visualText: String
+    val spokenText: String
+    val isMasked: Boolean
+    when (announcement) {
+        is RefundStatusAnnouncement.Linked -> {
+            val amountDisplay =
+                passbookMaskedAmountDisplay(
+                    paise = announcement.appliedAmountPaise,
+                    hideBalances = isEffectivelyMasked,
+                    currencyCode = announcement.currencyCode,
+                )
+            visualText =
+                stringResource(
+                    R.string.passbook_refund_status_linked,
+                    amountDisplay.visualText,
+                    announcement.pairedMerchantName,
+                )
+            spokenText =
+                stringResource(
+                    R.string.passbook_refund_status_linked,
+                    amountDisplay.spokenText,
+                    announcement.pairedMerchantName,
+                )
+            isMasked = isEffectivelyMasked
+        }
+        is RefundStatusAnnouncement.Unlinked -> {
+            val pairedLabel =
+                announcement.pairedMerchantName
+                    ?: stringResource(R.string.passbook_refund_paired_fallback)
+            val unlinkedText = stringResource(R.string.passbook_refund_status_unlinked, pairedLabel)
+            visualText = unlinkedText
+            spokenText = unlinkedText
+            isMasked = false
+        }
+    }
+    PassbookMaskedText(
+        visualText = visualText,
+        spokenText = spokenText,
+        isMasked = isMasked,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier =
+            Modifier
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag(PassbookRefundLinkingTestTags.STATUS_ANNOUNCEMENT),
+    )
+}
+
+private sealed interface RefundStatusAnnouncement {
+    data class Linked(
+        val appliedAmountPaise: Long,
+        val currencyCode: String,
+        val pairedMerchantName: String,
+    ) : RefundStatusAnnouncement
+
+    data class Unlinked(
+        val pairedMerchantName: String?,
+    ) : RefundStatusAnnouncement
+}
 
 @Composable
 private fun formatRefundCandidateMeta(txn: FinancialTransaction): String {

@@ -59,10 +59,7 @@ data class BlocklistImportModeCounts(
     val newTrustedSendersCount: Int,
     val duplicateCount: Int,
     val skippedInvalidCount: Int,
-) {
-    val totalToApply: Int
-        get() = newRulesCount + newTrustedSendersCount
-}
+)
 
 data class BlocklistImportPreviewData(
     val parsed: ParsedBlocklistImport,

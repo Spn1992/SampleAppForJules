@@ -6,7 +6,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.SecretKey
@@ -127,7 +126,7 @@ internal class EncryptedJsonFileStore<T>(
         return try {
             DEFAULT_JSON.decodeFromString(
                 serializer,
-                String(plaintext, StandardCharsets.UTF_8),
+                String(plaintext, Charsets.UTF_8),
             )
         } finally {
             SecretMemory.zeroize(plaintext)
@@ -136,7 +135,7 @@ internal class EncryptedJsonFileStore<T>(
 
     private fun writeLocked(value: T) {
         val aead = keysetStore.getOrCreateAead()
-        val plaintext = DEFAULT_JSON.encodeToString(serializer, value).toByteArray(StandardCharsets.UTF_8)
+        val plaintext = DEFAULT_JSON.encodeToString(serializer, value).toByteArray(Charsets.UTF_8)
         val ciphertext =
             try {
                 aead.encrypt(plaintext, aadBytes)

@@ -1,7 +1,5 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,11 +22,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 
 internal enum class SettingsSubScreen {
@@ -94,20 +93,16 @@ internal fun SettingsHubCategoryCard(
     modifier: Modifier = Modifier,
 ) {
     val openCd = stringResource(R.string.settings_hub_open_chevron_cd, title)
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
+    PrivateSmsInteractiveRowSurface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag(cardTestTag)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = openCd,
-                    onClick = onClick,
-                ),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, extended.cardBorder),
+                .semantics {
+                    role = Role.Button
+                    onClick(label = openCd, action = null)
+                }.testTag(cardTestTag),
     ) {
         Row(
             modifier =
@@ -162,21 +157,17 @@ internal fun SettingsSubScreenDrillDownCard(
 ) {
     val openCd = stringResource(R.string.settings_hub_open_chevron_cd, title)
     val cardCd = stringResource(R.string.settings_subscreen_drilldown_cd_format, title, summary)
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
+    PrivateSmsInteractiveRowSurface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag(testTag)
-                .semantics { contentDescription = cardCd }
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = openCd,
-                    onClick = onClick,
-                ),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, extended.cardBorder),
+                .semantics {
+                    role = Role.Button
+                    contentDescription = cardCd
+                    onClick(label = openCd, action = null)
+                }.testTag(testTag),
     ) {
         Row(
             modifier =

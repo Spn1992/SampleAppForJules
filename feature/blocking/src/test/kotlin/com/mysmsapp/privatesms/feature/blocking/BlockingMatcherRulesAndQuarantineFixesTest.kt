@@ -11,8 +11,8 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOff
-import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -567,19 +568,23 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
         composeRule.setContent {
             MySmsTheme {
                 UnknownSenderQuarantineCard(
-                    enabled = true,
-                    onToggle = {},
+                    mode = UnknownSenderQuarantineMode.ALL,
+                    onSelectMode = {},
                     isContactsPermissionGranted = false,
                     onRequestContactsPermission = { actionClicks++ },
                 )
             }
         }
 
-        // Switch must reflect effective (inactive) state even if persisted enabled=true
+        // Mode chips must reflect effective (OFF) state even if persisted mode=ALL
         composeRule
-            .onNodeWithTag("blocking_unknown_sender_quarantine_switch")
+            .onNodeWithTag("blocking_unknown_sender_mode_OFF")
             .assertIsDisplayed()
-            .assertIsOff()
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag("blocking_unknown_sender_mode_ALL")
+            .assertIsDisplayed()
+            .assertIsNotSelected()
         composeRule.onNodeWithTag("blocking_unknown_sender_contacts_warning").assertIsDisplayed()
         composeRule
             .onNodeWithTag("blocking_unknown_sender_grant_contacts_button")
@@ -616,12 +621,12 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
             }
             composeRule.waitForIdle()
 
-            // Tapping warning button requests READ_CONTACTS directly; denial keeps switch OFF
+            // Tapping warning button requests READ_CONTACTS directly; denial keeps mode OFF
             composeRule.onNodeWithTag("blocking_unknown_sender_grant_contacts_button").performClick()
             composeRule.waitForIdle()
             assertEquals(listOf(Manifest.permission.READ_CONTACTS), requestedPermissions)
             assertFalse(viewModel.uiState.value.quarantineUnknownSenders)
-            composeRule.onNodeWithTag("blocking_unknown_sender_quarantine_switch").assertIsOff()
+            composeRule.onNodeWithTag("blocking_unknown_sender_mode_OFF").assertIsSelected()
 
             // Permanent denial fallback: next tap opens App Settings
             composeRule.onNodeWithText("Open App Settings").assertIsDisplayed()
@@ -641,11 +646,12 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
             assertTrue(viewModel.uiState.value.isContactsPermissionGranted)
             composeRule.onNodeWithTag("blocking_unknown_sender_contacts_warning").assertDoesNotExist()
 
-            // Now toggling switch ON enables and persists quarantine
-            composeRule.onNodeWithTag("blocking_unknown_sender_quarantine_switch").performClick()
+            // Now selecting ALL enables and persists quarantine
+            composeRule.onNodeWithTag("blocking_unknown_sender_mode_ALL").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("blocking_unknown_sender_quarantine_switch").assertIsOn()
+            composeRule.onNodeWithTag("blocking_unknown_sender_mode_ALL").assertIsSelected()
             assertTrue(viewModel.uiState.value.quarantineUnknownSenders)
+            assertEquals(UnknownSenderQuarantineMode.ALL, viewModel.uiState.value.unknownSenderQuarantineMode)
         } finally {
             Dispatchers.setMain(testDispatcher)
         }

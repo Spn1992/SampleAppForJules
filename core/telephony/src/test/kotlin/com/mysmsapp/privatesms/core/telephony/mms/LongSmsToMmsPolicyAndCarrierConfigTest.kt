@@ -264,6 +264,146 @@ class LongSmsToMmsPolicyAndCarrierConfigTest {
         assertEquals(LongSmsToMmsConversionReason.NONE, sim202Decision.reason)
     }
 
+    @Test
+    fun `AndroidMmsCarrierConfigResolver caches per subscription within TTL and refreshes after expiration or invalidate`() {
+        var nowNanos = 1_000L
+        var sim1Threshold = 3
+        var sim2Threshold = 6
+        val gateway =
+            CountingCarrierBundleGateway { subId ->
+                when (subId) {
+                    11 ->
+                        Bundle().apply {
+                            putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD, sim1Threshold)
+                            putBoolean(SmsManager.MMS_CONFIG_GROUP_MMS_ENABLED, true)
+                        }
+                    22 ->
+                        Bundle().apply {
+                            putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD, sim2Threshold)
+                            putBoolean(SmsManager.MMS_CONFIG_GROUP_MMS_ENABLED, false)
+                        }
+                    else -> null
+                }
+            }
+        val ttlNanos = 5_000L
+        val resolver =
+            AndroidMmsCarrierConfigResolver(
+                smsManagerGateway = gateway,
+                cacheTtlNanos = ttlNanos,
+                nanoTimeProvider = { nowNanos },
+            )
+
+        val firstSim1 = resolver.resolveForSubscription(11)
+        nowNanos += 1_000L
+        val secondSim1 = resolver.resolveForSubscription(11)
+        val firstSim2 = resolver.resolveForSubscription(22)
+        val secondSim2 = resolver.resolveForSubscription(22)
+
+        assertEquals(3, firstSim1.smsToMmsTextThreshold)
+        assertEquals(firstSim1, secondSim1)
+        assertEquals(6, firstSim2.smsToMmsTextThreshold)
+        assertFalse(firstSim2.groupMmsEnabled)
+        assertEquals(firstSim2, secondSim2)
+        assertEquals(1, gateway.callCountFor(11))
+        assertEquals(1, gateway.callCountFor(22))
+
+        // Selective invalidation refreshes only the invalidated subscription
+        sim1Threshold = 8
+        resolver.invalidate(11)
+        val refreshedSim1 = resolver.resolveForSubscription(11)
+        val stillCachedSim2 = resolver.resolveForSubscription(22)
+        assertEquals(8, refreshedSim1.smsToMmsTextThreshold)
+        assertEquals(6, stillCachedSim2.smsToMmsTextThreshold)
+        assertEquals(2, gateway.callCountFor(11))
+        assertEquals(1, gateway.callCountFor(22))
+
+        // Advancing clock past TTL refreshes cached entries
+        sim2Threshold = 9
+        nowNanos += ttlNanos
+        val expiredSim2 = resolver.resolveForSubscription(22)
+        assertEquals(9, expiredSim2.smsToMmsTextThreshold)
+        assertEquals(2, gateway.callCountFor(22))
+
+        // Global invalidation clears all cached subscriptions
+        resolver.invalidate()
+        resolver.resolveForSubscription(11)
+        resolver.resolveForSubscription(22)
+        assertEquals(3, gateway.callCountFor(11))
+        assertEquals(3, gateway.callCountFor(22))
+    }
+
+    @Test
+    fun `AndroidMmsCarrierConfigResolver does not cache null bundles or gateway exceptions`() {
+        var nowNanos = 10_000L
+        var attempt = 0
+        val gateway =
+            CountingCarrierBundleGateway { _ ->
+                attempt += 1
+                when (attempt) {
+                    1 -> null
+                    2 -> throw IllegalStateException("Transient telephony Binder failure")
+                    else ->
+                        Bundle().apply {
+                            putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD, 5)
+                            putBoolean(SmsManager.MMS_CONFIG_GROUP_MMS_ENABLED, false)
+                        }
+                }
+            }
+        val resolver =
+            AndroidMmsCarrierConfigResolver(
+                smsManagerGateway = gateway,
+                cacheTtlNanos = 60_000L,
+                nanoTimeProvider = { nowNanos },
+            )
+
+        // Attempt 1: null bundle returns default fallback and must NOT be cached
+        val fallback = resolver.resolveForSubscription(42)
+        assertEquals(MmsCarrierConfig.DISABLED_SMS_TO_MMS_THRESHOLD, fallback.smsToMmsTextThreshold)
+        assertEquals(1, gateway.callCountFor(42))
+
+        // Attempt 2: exception propagates and must NOT be cached
+        val thrown = runCatching { resolver.resolveForSubscription(42) }.exceptionOrNull()
+        assertTrue(thrown is IllegalStateException)
+        assertEquals(2, gateway.callCountFor(42))
+
+        // Attempt 3: valid bundle resolves and IS cached on subsequent calls within TTL
+        val resolved = resolver.resolveForSubscription(42)
+        val cached = resolver.resolveForSubscription(42)
+        assertEquals(5, resolved.smsToMmsTextThreshold)
+        assertFalse(resolved.groupMmsEnabled)
+        assertEquals(resolved, cached)
+        assertEquals(3, gateway.callCountFor(42))
+    }
+
+    private class CountingCarrierBundleGateway(
+        private val provider: (Int) -> Bundle?,
+    ) : MmsSmsManagerGateway {
+        private val countsBySubId = mutableMapOf<Int, Int>()
+
+        fun callCountFor(subscriptionId: Int): Int = countsBySubId[subscriptionId] ?: 0
+
+        override fun getCarrierConfigValues(subscriptionId: Int): Bundle? {
+            countsBySubId[subscriptionId] = (countsBySubId[subscriptionId] ?: 0) + 1
+            return provider(subscriptionId)
+        }
+
+        override fun sendMultimediaMessage(
+            subscriptionId: Int,
+            contentUri: Uri,
+            locationUrl: String?,
+            configOverrides: Bundle?,
+            sentIntent: PendingIntent?,
+        ) = Unit
+
+        override fun downloadMultimediaMessage(
+            subscriptionId: Int,
+            locationUrl: String,
+            contentUri: Uri,
+            configOverrides: Bundle?,
+            downloadedIntent: PendingIntent?,
+        ) = Unit
+    }
+
     private class FakeCarrierBundleGateway(
         private val bundlesBySubId: Map<Int, Bundle>,
     ) : MmsSmsManagerGateway {
