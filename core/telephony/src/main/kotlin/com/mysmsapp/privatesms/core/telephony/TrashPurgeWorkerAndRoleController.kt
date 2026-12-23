@@ -93,11 +93,12 @@ class TrashPurgeWorkerFactory
     constructor(
         private val database: Lazy<PrivateSmsDatabase>,
         private val attachmentCrypto: Lazy<TinkStreamingAttachmentCrypto>,
-        private val scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
+        private val deletionCleanupCoordinator: Lazy<MessageDeletionCleanupCoordinator>,
     ) : WorkerFactory() {
         private var clockMillis: () -> Long = { System.currentTimeMillis() }
         private var testScheduleCoordinatorOverride: DirectBootScheduleCoordinator? = null
-        private var useScheduleCoordinator: Boolean = true
+        private var testDeletionCleanupCoordinatorOverride: MessageDeletionCleanupCoordinator? = null
+        private var useInjectedDeletionCleanupCoordinator: Boolean = true
 
         internal constructor(
             database: Lazy<PrivateSmsDatabase>,
@@ -105,12 +106,12 @@ class TrashPurgeWorkerFactory
         ) : this(
             database = database,
             attachmentCrypto = attachmentCrypto,
-            scheduleCoordinator =
+            deletionCleanupCoordinator =
                 Lazy {
-                    error("DirectBootScheduleCoordinator was not supplied to test TrashPurgeWorkerFactory")
+                    error("MessageDeletionCleanupCoordinator was not supplied to test TrashPurgeWorkerFactory")
                 },
         ) {
-            this.useScheduleCoordinator = false
+            this.useInjectedDeletionCleanupCoordinator = false
         }
 
         internal constructor(
@@ -118,19 +119,21 @@ class TrashPurgeWorkerFactory
             attachmentCrypto: TinkStreamingAttachmentCrypto,
             clockMillis: () -> Long = { System.currentTimeMillis() },
             scheduleCoordinator: DirectBootScheduleCoordinator? = null,
+            deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
         ) : this(
             database = Lazy { database },
             attachmentCrypto = Lazy { attachmentCrypto },
-            scheduleCoordinator =
+            deletionCleanupCoordinator =
                 Lazy {
-                    checkNotNull(scheduleCoordinator) {
-                        "DirectBootScheduleCoordinator was not supplied to test TrashPurgeWorkerFactory"
+                    checkNotNull(deletionCleanupCoordinator) {
+                        "MessageDeletionCleanupCoordinator was not supplied to test TrashPurgeWorkerFactory"
                     }
                 },
         ) {
             this.clockMillis = clockMillis
             this.testScheduleCoordinatorOverride = scheduleCoordinator
-            this.useScheduleCoordinator = scheduleCoordinator != null
+            this.testDeletionCleanupCoordinatorOverride = deletionCleanupCoordinator
+            this.useInjectedDeletionCleanupCoordinator = deletionCleanupCoordinator != null
         }
 
         override fun createWorker(
@@ -142,50 +145,64 @@ class TrashPurgeWorkerFactory
                 return null
             }
             val db = database.get()
+            val cleanupCoordinator =
+                when {
+                    testDeletionCleanupCoordinatorOverride != null -> testDeletionCleanupCoordinatorOverride!!
+                    useInjectedDeletionCleanupCoordinator -> deletionCleanupCoordinator.get()
+                    else -> buildFallbackCleanupCoordinator(appContext = appContext, db = db)
+                }
             val stateMachine =
                 VaultTrashStateMachine(
                     dao = db.vaultTrashDao(),
                     providerGateway = NoOpReadOnlyProviderGuardGateway(),
                     attachmentCrypto = attachmentCrypto.get(),
                     clockMillis = clockMillis,
-                    passbookCleanupHook =
-                        PassbookCleanupHook { passbookSmsIds ->
-                            db.passbookDao().deleteMessagesAndDerivedByIds(passbookSmsIds)
-                        },
-                    offerCleanupHook =
-                        OfferCleanupHook { sourceSmsIds ->
-                            db.extractedOfferDao().deleteBySourceSmsIdsChunked(sourceSmsIds)
-                        },
-                    reminderCleanupHook =
-                        ReminderCleanupHook { smsRowIds ->
-                            if (smsRowIds.isNotEmpty()) {
-                                val coordinator =
-                                    if (useScheduleCoordinator) {
-                                        testScheduleCoordinatorOverride ?: scheduleCoordinator.get()
-                                    } else {
-                                        null
-                                    }
-                                if (coordinator != null) {
-                                    coordinator.purgeRemindersForSourceMessageIds(smsRowIds)
-                                } else {
-                                    val reminderDao = db.reminderScheduleDao()
-                                    val affected = reminderDao.getRemindersWithSchedulesBySourceMessageIds(smsRowIds)
-                                    val scheduleIds = affected.flatMap { it.schedules }.map { it.scheduleId }
-                                    if (scheduleIds.isNotEmpty()) {
-                                        com.mysmsapp.privatesms.core.notifications
-                                            .ScheduleNotificationHelper(appContext)
-                                            .cancelReminderNotifications(scheduleIds)
-                                    }
-                                    reminderDao.deleteRemindersBySourceMessageIds(smsRowIds)
-                                }
-                            }
-                        },
+                    deletionCleanupCoordinator = cleanupCoordinator,
                 )
             return TrashPurgeWorker(
                 appContext = appContext,
                 params = workerParameters,
                 injectedStateMachine = stateMachine,
             )
+        }
+
+        private fun buildFallbackCleanupCoordinator(
+            appContext: Context,
+            db: PrivateSmsDatabase,
+        ): MessageDeletionCleanupCoordinator {
+            val scheduleOverride = testScheduleCoordinatorOverride
+            return MessageDeletionCleanupCoordinator(
+                pinnedMessageDao = db.pinnedMessageDao(),
+                starredMessageDao = db.starredMessageDao(),
+                passbookPurger = { passbookSmsIds ->
+                    db.passbookDao().deleteMessagesAndDerivedByIds(passbookSmsIds)
+                },
+                offerPurger = { sourceSmsIds ->
+                    db.extractedOfferDao().deleteBySourceSmsIdsChunked(sourceSmsIds)
+                },
+                reminderPurger = { smsRowIds ->
+                    if (scheduleOverride != null) {
+                        scheduleOverride.purgeRemindersForSourceMessageIds(smsRowIds)
+                    } else {
+                        val reminderDao = db.reminderScheduleDao()
+                        val scheduleIds = mutableListOf<String>()
+                        for (chunk in smsRowIds.chunked(FALLBACK_REMINDER_CHUNK_SIZE)) {
+                            val affected = reminderDao.getRemindersWithSchedulesBySourceMessageIds(chunk)
+                            scheduleIds += affected.flatMap { it.schedules }.map { it.scheduleId }
+                            reminderDao.deleteRemindersBySourceMessageIds(chunk)
+                        }
+                        if (scheduleIds.isNotEmpty()) {
+                            com.mysmsapp.privatesms.core.notifications
+                                .ScheduleNotificationHelper(appContext)
+                                .cancelReminderNotifications(scheduleIds)
+                        }
+                    }
+                },
+            )
+        }
+
+        private companion object {
+            const val FALLBACK_REMINDER_CHUNK_SIZE = 500
         }
     }
 
