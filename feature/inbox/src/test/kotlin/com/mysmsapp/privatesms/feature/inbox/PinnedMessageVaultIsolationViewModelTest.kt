@@ -101,6 +101,10 @@ class PinnedMessageVaultIsolationViewModelTest {
                     pinnedAtEpochMillis = now,
                 ),
             )
+            assertEquals(
+                "sms:$providerId",
+                db.pinnedMessageDao().getPinnedMessage(threadId)?.messageId,
+            )
             val meta = insertMeta(threadId, providerId, MessageProtocol.SMS, now)
             val emptyRepo = FakeMultiPagePinRepo(threadId = threadId, newerPage = emptyList(), olderPage = emptyList())
             val vm = createViewModel(emptyRepo)
@@ -109,11 +113,9 @@ class PinnedMessageVaultIsolationViewModelTest {
                 vm.uiState.value.messages
                     .isEmpty(),
             )
-            assertEquals(
-                "sms:$providerId",
-                vm.uiState.value.pinnedMessage
-                    ?.messageId,
-            )
+            // Empty loaded thread fails closed and clears orphaned pin immediately on bind
+            assertNull(vm.uiState.value.pinnedMessage)
+            assertNull(db.pinnedMessageDao().getPinnedMessage(threadId))
 
             db.vaultTrashDao().commitSmsSnapshotAndSuppressBeforeProviderDelete(
                 updatedMeta = meta.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
