@@ -6494,19 +6494,21 @@ private fun ConversationSimpleCharactersChip(
     quotedReplyTarget: QuotedReplyTarget? = null,
 ) {
     if (isMms || onToggleSimpleCharacters == null) return
-    val hasConvertibleChars =
-        remember(draft, quotedReplyTarget, activeSignature) {
-            val combined =
-                SmsInlineQuoteSupport.composeOutboundReplyBody(
-                    draft = draft,
-                    quotedReplyTarget = quotedReplyTarget,
-                    activeSignature = activeSignature,
-                    simpleCharactersEnabled = false,
-                    isMms = false,
-                )
-            SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combined)
-        }
-    if (!simpleCharactersEnabled && !hasConvertibleChars) return
+    if (!simpleCharactersEnabled) {
+        val hasConvertibleChars =
+            remember(draft, quotedReplyTarget, activeSignature) {
+                val combined =
+                    SmsInlineQuoteSupport.composeOutboundReplyBody(
+                        draft = draft,
+                        quotedReplyTarget = quotedReplyTarget,
+                        activeSignature = activeSignature,
+                        simpleCharactersEnabled = false,
+                        isMms = false,
+                    )
+                SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combined)
+            }
+        if (!hasConvertibleChars) return
+    }
     PrivateSmsFilterChip(
         selected = simpleCharactersEnabled,
         onClick = { onToggleSimpleCharacters(!simpleCharactersEnabled) },

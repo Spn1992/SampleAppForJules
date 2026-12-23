@@ -96,20 +96,23 @@ internal fun ComposeControlsAndCounterRow(
             uiState.availableSims.map { SimSelectorOption(it.subscriptionId, it.chipLabel) }
         }
     val simChipColors = rememberComposeSimChipColors(uiState)
-    val combinedBodyWithSignature =
-        remember(uiState.body, uiState.activeSignature) {
-            SmsSignatureResolver.applySignatureToBody(
-                body = uiState.body,
-                activeSignature = uiState.activeSignature,
-            )
-        }
     val showSimpleCharsChip =
-        onToggleSimpleCharacters != null &&
-            !uiState.isMmsMode &&
-            (
-                uiState.simpleCharactersEnabled ||
-                    SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combinedBodyWithSignature)
-            )
+        if (onToggleSimpleCharacters == null || uiState.isMmsMode) {
+            false
+        } else if (uiState.simpleCharactersEnabled) {
+            true
+        } else {
+            val combinedBodyWithSignature =
+                remember(uiState.body, uiState.activeSignature) {
+                    SmsSignatureResolver.applySignatureToBody(
+                        body = uiState.body,
+                        activeSignature = uiState.activeSignature,
+                    )
+                }
+            remember(combinedBodyWithSignature) {
+                SmsSimpleCharacterTransliterator.hasConvertibleCharacters(combinedBodyWithSignature)
+            }
+        }
 
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -176,7 +179,7 @@ internal fun ComposeControlsAndCounterRow(
                 PrivateSmsFilterChip(
                     selected = uiState.simpleCharactersEnabled,
                     enabled = !controlsLocked,
-                    onClick = { onToggleSimpleCharacters.invoke(!uiState.simpleCharactersEnabled) },
+                    onClick = { onToggleSimpleCharacters?.invoke(!uiState.simpleCharactersEnabled) },
                     label = {
                         Text(
                             text = stringResource(R.string.compose_simple_chars_label),
