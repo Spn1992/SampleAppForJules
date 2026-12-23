@@ -377,6 +377,7 @@ internal fun FinancePassbookSection(
             onToggleCategoryFilter = passbookViewModel::toggleCategoryFilter,
             onToggleCategoryKeyFilter = passbookViewModel::toggleCategoryKeyFilter,
             onToggleCurrencyFilter = passbookViewModel::toggleCurrencyFilter,
+            onToggleTagFilter = passbookViewModel::toggleTagFilter,
             onToggleMerchantFilter = passbookViewModel::toggleMerchantFilter,
             onToggleTrendMonthFilter = passbookViewModel::toggleTrendMonthFilter,
             onToggleRecurringBillFilter = passbookViewModel::toggleRecurringBillFilter,

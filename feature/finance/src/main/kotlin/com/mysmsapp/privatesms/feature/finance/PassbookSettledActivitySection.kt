@@ -65,6 +65,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import java.time.YearMonth
+import java.util.Locale
 
 @Suppress("LongMethod", "LongParameterList")
 internal fun LazyListScope.settledActivityItems(
@@ -77,6 +78,8 @@ internal fun LazyListScope.settledActivityItems(
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     availableCurrencyCodes: List<String> = emptyList(),
     selectedCurrencyCode: String? = null,
+    availableTags: List<String> = emptyList(),
+    selectedTag: String? = null,
     selectedCategory: PassbookExpenseCategory? = null,
     selectedCategoryKey: PassbookCategoryKey? = selectedCategory?.let(PassbookCategoryKey::of),
     selectedMerchantKey: String? = null,
@@ -99,6 +102,8 @@ internal fun LazyListScope.settledActivityItems(
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
     onToggleCurrencyFilter: (String) -> Unit = {},
     onClearCurrencyFilter: () -> Unit = {},
+    onToggleTagFilter: (String) -> Unit = {},
+    onClearTagFilter: () -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
     onClearMerchantFilter: () -> Unit = {},
@@ -143,6 +148,7 @@ internal fun LazyListScope.settledActivityItems(
                 searchQuery = searchQuery,
                 directionFilter = directionFilter,
                 selectedCurrencyCode = selectedCurrencyCode,
+                selectedTag = selectedTag,
                 minAmountPaise = minAmountPaise,
                 maxAmountPaise = maxAmountPaise,
                 periodScope = periodScope,
@@ -155,6 +161,7 @@ internal fun LazyListScope.settledActivityItems(
                 onClearSearchQuery = { onSearchQueryChange("") },
                 onClearDirectionFilter = { onSelectDirectionFilter(PassbookDirectionFilter.ALL) },
                 onClearCurrencyFilter = onClearCurrencyFilter,
+                onClearTagFilter = onClearTagFilter,
                 onClearAmountFilter = onClearAmountFilter,
                 onClearDateRangeFilter = onClearDateRangeFilter,
                 onClearAllFilters = onClearAllFilters,
@@ -168,6 +175,8 @@ internal fun LazyListScope.settledActivityItems(
             directionFilter = directionFilter,
             availableCurrencyCodes = availableCurrencyCodes,
             selectedCurrencyCode = selectedCurrencyCode,
+            availableTags = availableTags,
+            selectedTag = selectedTag,
             selectedCategoryKey = selectedCategoryKey,
             customCategories = customCategories,
             minAmountPaise = minAmountPaise,
@@ -176,6 +185,7 @@ internal fun LazyListScope.settledActivityItems(
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
             onToggleCurrencyFilter = onToggleCurrencyFilter,
+            onToggleTagFilter = onToggleTagFilter,
             onToggleCategoryKeyFilter = toggleCategoryKey,
             onOpenAmountFilterClick = onOpenAmountFilterClick,
         )
@@ -222,13 +232,15 @@ internal fun LazyListScope.settledActivityItems(
     }
 }
 
-@Suppress("LongParameterList", "CyclomaticComplexMethod")
+@Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")
 @Composable
 private fun PassbookActivityFiltersBar(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
     availableCurrencyCodes: List<String>,
     selectedCurrencyCode: String?,
+    availableTags: List<String>,
+    selectedTag: String?,
     selectedCategoryKey: PassbookCategoryKey?,
     customCategories: List<PassbookCustomCategory>,
     minAmountPaise: Long?,
@@ -237,6 +249,7 @@ private fun PassbookActivityFiltersBar(
     onSearchQueryChange: (String) -> Unit,
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
     onToggleCurrencyFilter: (String) -> Unit,
+    onToggleTagFilter: (String) -> Unit,
     onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
     onOpenAmountFilterClick: (() -> Unit)?,
 ) {
@@ -380,6 +393,34 @@ private fun PassbookActivityFiltersBar(
                     label = { Text(custom.label) },
                     modifier = Modifier.testTag("passbook_category_${custom.key.rawKey}"),
                 )
+            }
+        }
+        if (availableTags.isNotEmpty()) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .testTag("passbook_tag_filter_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                availableTags.forEach { tag ->
+                    val isSelected = selectedTag.equals(tag, ignoreCase = true)
+                    val chipCd = stringResource(R.string.passbook_tag_filter_chip_cd, tag)
+                    PrivateSmsFilterChip(
+                        selected = isSelected,
+                        onClick = { onToggleTagFilter(tag) },
+                        label = { Text("#$tag") },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = chipCd
+                                }.testTag("passbook_tag_filter_${tag.lowercase(Locale.ROOT)}"),
+                    )
+                }
             }
         }
     }
