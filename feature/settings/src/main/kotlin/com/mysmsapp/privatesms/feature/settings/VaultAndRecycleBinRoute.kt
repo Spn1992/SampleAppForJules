@@ -27,6 +27,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -34,6 +35,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferences
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferencesStore
@@ -93,6 +95,7 @@ fun VaultAndRecycleBinStatefulRoute(
     modifier: Modifier = Modifier,
     discreetVaultNotificationStore: DiscreetVaultNotificationPreferencesStore? = null,
     onClearDiscreetVaultNotification: (() -> Unit)? = null,
+    retentionPreferencesStore: RetentionPreferencesStore? = null,
 ) {
     val context = LocalContext.current
     val accessibilityManager = LocalAccessibilityManager.current
@@ -101,6 +104,7 @@ fun VaultAndRecycleBinStatefulRoute(
     val discreetEnabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_enabled)
     val discreetDisabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_disabled)
     val discreetLabelSavedStatusMsg = stringResource(R.string.vault_discreet_alerts_status_label_saved)
+    val recycleBinRetentionSaveErrorMsg = stringResource(R.string.recycle_bin_retention_save_error)
     val feedback =
         remember(scope, accessibilityManager) {
             VaultRouteFeedbackCoordinator(
@@ -164,6 +168,12 @@ fun VaultAndRecycleBinStatefulRoute(
     val effectiveDiscreetStore = discreetControls.store
     val discreetPreferences = discreetControls.preferences
     val clearDiscreetNotificationAction = discreetControls.clearNotificationAction
+    val retentionControls =
+        rememberRecycleBinRetentionControls(
+            retentionPreferencesStore = retentionPreferencesStore,
+        )
+    val effectiveRetentionStore = retentionControls.store
+    val recycleBinRetentionWindow = retentionControls.selectedWindow
 
     val biometricAvailability by rememberBiometricAvailability(
         biometricAuthenticator = biometricAuthenticator,
@@ -336,6 +346,22 @@ fun VaultAndRecycleBinStatefulRoute(
         onClearIntrusionHistory = {
             authSessionManager.runIfRealVaultUnlocked { clearIntrusionAuditLog() }
         },
+        recycleBinRetentionWindow = recycleBinRetentionWindow,
+        onSelectRecycleBinRetention =
+            buildRecycleBinRetentionSelectionCallback(
+                store = effectiveRetentionStore,
+                scope = scope,
+                feedback = feedback,
+                formatUpdatedStatusMessage = { selectedWindow ->
+                    context.getString(
+                        R.string.recycle_bin_retention_updated_status_format,
+                        selectedWindow.days,
+                    )
+                },
+                saveErrorMessage = recycleBinRetentionSaveErrorMsg,
+                retryLabel = strings.retryActionLabel,
+                onUserInteraction = authSessionManager::onVaultUserInteraction,
+            ),
         modifier = modifier,
     )
 
@@ -608,6 +634,8 @@ private fun VaultDestinationContent(
     intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
     onDismissIntrusionAlert: () -> Unit = {},
     onClearIntrusionHistory: () -> Unit = {},
+    recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
+    onSelectRecycleBinRetention: ((RecycleBinRetentionWindow) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -710,6 +738,8 @@ private fun VaultDestinationContent(
                 intrusionAuditEntries = if (authUi.isVaultUnlocked) intrusionAuditEntries else emptyList(),
                 onDismissIntrusionAlert = onDismissIntrusionAlert,
                 onClearIntrusionHistory = onClearIntrusionHistory,
+                recycleBinRetentionWindow = recycleBinRetentionWindow,
+                onSelectRecycleBinRetention = onSelectRecycleBinRetention,
                 modifier = modifier,
             )
         }
@@ -1068,6 +1098,7 @@ private fun VaultDestinationContent(
                 onSubmitPinForUnlock = onSubmitPinForUnlock,
                 onConfigureNewPin = onConfigureNewPin,
                 snackbarHostState = feedback.snackbarHostState,
+                recycleBinRetentionWindow = recycleBinRetentionWindow,
                 modifier = modifier,
             )
         }

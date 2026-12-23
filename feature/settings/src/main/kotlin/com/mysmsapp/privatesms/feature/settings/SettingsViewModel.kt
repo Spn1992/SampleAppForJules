@@ -2344,7 +2344,12 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 snackbarEvent =
-                    newSnackbarEvent(context.getString(R.string.settings_status_retention_cleanup_scheduled)),
+                    newSnackbarEvent(
+                        context.getString(
+                            R.string.settings_status_retention_cleanup_scheduled,
+                            it.retentionPreferences.recycleBin.days,
+                        ),
+                    ),
             )
         }
     }

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.database
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -80,6 +81,7 @@ class RetentionPreferencesStore
                 blocked = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_BLOCKED]),
                 spam = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_SPAM]),
                 keepUnread = keepUnread,
+                recycleBin = RecycleBinRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_RECYCLE_BIN]),
             )
         }
 
@@ -128,12 +130,22 @@ class RetentionPreferencesStore
             nowMillis = nowMillis,
         )
 
+        suspend fun setRecycleBinRetention(
+            window: RecycleBinRetentionWindow,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) = appMetadataDao.upsertValue(
+            key = KEY_RETENTION_RECYCLE_BIN,
+            value = window.name,
+            nowMillis = nowMillis,
+        )
+
         companion object {
             const val KEY_RETENTION_OTP = "retention_otp_window"
             const val KEY_RETENTION_PROMOTIONS = "retention_promotions_window"
             const val KEY_RETENTION_BLOCKED = "retention_blocked_window"
             const val KEY_RETENTION_SPAM = "retention_spam_window"
             const val KEY_RETENTION_KEEP_UNREAD = "retention_keep_unread"
+            const val KEY_RETENTION_RECYCLE_BIN = "retention_recycle_bin_window"
             private val ALL_KEYS =
                 listOf(
                     KEY_RETENTION_OTP,
@@ -141,6 +153,7 @@ class RetentionPreferencesStore
                     KEY_RETENTION_BLOCKED,
                     KEY_RETENTION_SPAM,
                     KEY_RETENTION_KEEP_UNREAD,
+                    KEY_RETENTION_RECYCLE_BIN,
                 )
         }
     }

@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -214,6 +215,7 @@ abstract class TelephonyModule {
             attachmentCrypto: TinkStreamingAttachmentCrypto,
             deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
             radioDispatcher: Lazy<ScheduledSmsRadioDispatcher>,
+            retentionPreferencesStore: RetentionPreferencesStore,
         ): VaultTrashStateMachine =
             VaultTrashStateMachine(
                 dao = dao,
@@ -228,6 +230,9 @@ abstract class TelephonyModule {
                         )
                     },
                 deletionCleanupCoordinator = deletionCleanupCoordinator,
+                recycleBinRetentionMillisProvider = {
+                    retentionPreferencesStore.getPreferences().recycleBin.retentionMillis
+                },
             )
 
         @Provides
