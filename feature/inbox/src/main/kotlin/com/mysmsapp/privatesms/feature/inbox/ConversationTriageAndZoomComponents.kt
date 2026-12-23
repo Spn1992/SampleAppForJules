@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Remove
@@ -24,10 +26,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -361,12 +368,20 @@ internal fun ChatSnoozeBottomSheet(
 @Composable
 internal fun RemindMeBottomSheet(
     previewText: String?,
-    onSelectPreset: (RemindMePreset) -> Unit,
+    onSchedule: (RemindMeScheduleRequest) -> Unit,
     onDismiss: () -> Unit,
+    defaultNotePlaceholder: String = "",
     showNotificationPermissionBlockedBanner: Boolean = false,
     onOpenNotificationSettings: () -> Unit = {},
+    nowProvider: () -> Long = System::currentTimeMillis,
 ) {
     val colors = MaterialTheme.colorScheme
+    var noteInput by rememberSaveable { mutableStateOf("") }
+    var showCustomPicker by rememberSaveable { mutableStateOf(false) }
+    val resolvedNotePlaceholder =
+        defaultNotePlaceholder.ifBlank {
+            stringResource(R.string.inbox_remind_me_note_placeholder_fallback)
+        }
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         allowScrimDismiss = true,
@@ -378,6 +393,7 @@ internal fun RemindMeBottomSheet(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp),
@@ -397,6 +413,24 @@ internal fun RemindMeBottomSheet(
                 color = colors.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+            )
+            OutlinedTextField(
+                value = noteInput,
+                onValueChange = { noteInput = it.take(REMIND_ME_NOTE_MAX_LENGTH) },
+                label = { Text(text = stringResource(R.string.inbox_remind_me_note_label)) },
+                placeholder = {
+                    Text(
+                        text = resolvedNotePlaceholder,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                maxLines = 2,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("remind_me_note_input"),
             )
             if (showNotificationPermissionBlockedBanner) {
                 NotificationPermissionBlockedBanner(
@@ -418,7 +452,33 @@ internal fun RemindMeBottomSheet(
                     label = stringResource(labelRes),
                     icon = Icons.Outlined.NotificationsActive,
                     testTag = "remind_me_preset_${preset.name}",
-                    onClick = { onSelectPreset(preset) },
+                    onClick = {
+                        onSchedule(
+                            RemindMeScheduleRequest.forPreset(
+                                preset = preset,
+                                customNote = sanitizeRemindMeNote(noteInput),
+                            ),
+                        )
+                    },
+                )
+            }
+            TriagePresetOptionRow(
+                label = stringResource(R.string.inbox_remind_me_pick_date_time),
+                icon = Icons.Outlined.DateRange,
+                testTag = "remind_me_custom_date_time_option",
+                onClick = { showCustomPicker = !showCustomPicker },
+            )
+            if (showCustomPicker) {
+                RemindMeCustomPickerSection(
+                    nowProvider = nowProvider,
+                    onConfirmEpochMillis = { targetEpochMillis ->
+                        onSchedule(
+                            RemindMeScheduleRequest.forCustomTime(
+                                targetEpochMillis = targetEpochMillis,
+                                customNote = sanitizeRemindMeNote(noteInput),
+                            ),
+                        )
+                    },
                 )
             }
         }

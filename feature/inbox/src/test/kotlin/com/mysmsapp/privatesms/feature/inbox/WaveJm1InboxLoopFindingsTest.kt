@@ -304,7 +304,7 @@ class WaveJm1InboxLoopFindingsTest {
             MySmsTheme {
                 ConversationMoveRuleScreen(
                     state = sampleState(),
-                    onScheduleRemindMe = { _, preset -> selectedReminderPreset = preset },
+                    onScheduleRemindMe = { _, request -> selectedReminderPreset = request.preset },
                 )
             }
         }

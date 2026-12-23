@@ -396,7 +396,7 @@ class LiveConversationViewModel(
             onSelectNotificationMode = { mode -> setChatNotificationMode(mode) },
             onSnoozeChat = { preset -> snoozeChat(preset) },
             onClearChatSnooze = { clearChatSnooze() },
-            onScheduleRemindMe = { message, preset -> scheduleRemindMe(message, preset) },
+            onScheduleRemindMe = { message, request -> scheduleRemindMe(message, request) },
             onReportNotSpam = { reportNotSpam() },
             onEmptySpam = { emptySpamMessages() },
             onSetCustomScheduleEpochMillis = { epochMillis -> onSetCustomScheduleEpochMillis(epochMillis) },
@@ -6913,36 +6913,42 @@ class LiveConversationViewModel(
         message: EvaluatedSmsMessage?,
         preset: RemindMePreset,
         nowMillis: Long = System.currentTimeMillis(),
+        customNote: String? = null,
     ) {
-        val targetEpochMillis = computeRemindMeEpochMillis(preset = preset, nowMillis = nowMillis)
+        scheduleRemindMe(
+            message = message,
+            request = RemindMeScheduleRequest.forPreset(preset = preset, customNote = customNote),
+            nowMillis = nowMillis,
+        )
+    }
+
+    fun scheduleRemindMe(
+        message: EvaluatedSmsMessage?,
+        request: RemindMeScheduleRequest,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val targetEpochMillis = resolveRemindMeTargetEpochMillis(request = request, nowMillis = nowMillis)
+        if (targetEpochMillis == null || targetEpochMillis <= nowMillis) {
+            _uiState.update {
+                it.copy(
+                    actionFeedbackMessage =
+                        resolveText(
+                            R.string.inbox_remind_me_past_time_error,
+                            "Choose a future date and time.",
+                        ),
+                )
+            }
+            return
+        }
         val formatted = formatScheduleTargetTime(targetEpochMillis)
         val sender =
             boundSenderAddress?.trim().orEmpty().ifEmpty {
                 _uiState.value.threadHeader.rawSender
                     .trim()
             }
-        val snippet =
-            message
-                ?.sms
-                ?.body
-                ?.trim()
-                ?.take(80)
-                .orEmpty()
         val title =
-            if (snippet.isNotEmpty()) {
-                resolveText(
-                    R.string.inbox_reminder_follow_up_with_snippet_format,
-                    "Follow up with $sender: $snippet",
-                    sender,
-                    snippet,
-                )
-            } else {
-                resolveText(
-                    R.string.inbox_reminder_follow_up_format,
-                    "Follow up with $sender",
-                    sender,
-                )
-            }
+            sanitizeRemindMeNote(request.customNote)
+                ?: buildDefaultRemindMeTitle(sender = sender, message = message)
         val canPostNotifications =
             appContext?.let(NotificationPermissionGuard::canPostNotifications) ?: true
         _uiState.update {
@@ -6970,6 +6976,33 @@ class LiveConversationViewModel(
             targetEpochMillis = targetEpochMillis,
             nowMillis = nowMillis,
         )
+    }
+
+    private fun buildDefaultRemindMeTitle(
+        sender: String,
+        message: EvaluatedSmsMessage?,
+    ): String {
+        val snippet =
+            message
+                ?.sms
+                ?.body
+                ?.trim()
+                ?.take(80)
+                .orEmpty()
+        return if (snippet.isNotEmpty()) {
+            resolveText(
+                R.string.inbox_reminder_follow_up_with_snippet_format,
+                "Follow up with $sender: $snippet",
+                sender,
+                snippet,
+            )
+        } else {
+            resolveText(
+                R.string.inbox_reminder_follow_up_format,
+                "Follow up with $sender",
+                sender,
+            )
+        }
     }
 
     private fun persistRemindMeEntry(
