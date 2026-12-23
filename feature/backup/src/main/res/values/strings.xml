@@ -26,7 +26,6 @@
     <string name="backup_drive_scope_visible_subtitle">Encrypted backups you can see and download in Google Drive</string>
     <string name="backup_drive_scope_hidden_title">Hidden app storage</string>
     <string name="backup_drive_scope_hidden_subtitle">Private app-only storage hidden from your Drive file list</string>
-    <string name="backup_schedule_encryption_header">Schedule &amp; Encryption</string>
     <string name="backup_retention_keep_last">Keep last %1$d encrypted backups</string>
     <string name="backup_set_passphrase_row">Set backup passphrase</string>
     <string name="backup_view_recovery_key_row">View printable recovery key</string>
@@ -336,17 +335,9 @@
     <string name="backup_drive_signin_failed">Google Drive sign-in could not be completed. Please try again.</string>
     <string name="backup_drive_signin_invalid_link">Google Drive sign-in link was invalid. Please try connecting again.</string>
     <string name="backup_drive_signin_unverified">Google Drive sign-in could not be verified. Please try connecting again.</string>
-    <string name="backup_drive_signin_incomplete">Google Drive sign-in did not finish. Please try connecting again.</string>
-    <string name="backup_drive_signin_network_unavailable">Network unavailable during Google Drive sign-in</string>
-    <string name="backup_drive_signin_expired_reconnect">Google Drive sign-in expired. Please reconnect Google Drive.</string>
-    <string name="backup_drive_signin_revoked_reconnect">Google Drive sign-in expired or was revoked. Tap Reconnect to sign in again.</string>
-    <string name="backup_drive_signin_mismatch_reconnect">Google Drive connection does not match this app. Tap Reconnect to sign in again.</string>
-    <string name="backup_drive_signin_scope_reconnect">Google Drive is missing folder permissions. Tap Reconnect to sign in again.</string>
     <string name="backup_drive_connected">Google Drive connected</string>
     <string name="backup_drive_offline_oauth_disabled">Google Drive backup is not available in this version of the app.</string>
     <string name="backup_drive_client_id_missing">Google Drive sign-in is not available in this app build.</string>
-    <string name="backup_drive_signin_unavailable_build">Google Drive sign-in is not available in this build.</string>
-    <string name="backup_drive_unsupported_folder_option">Unsupported Google Drive folder option selected.</string>
     <string name="backup_content_updated">Backup content updated: %1$s</string>
     <string name="backup_content_sms">SMS</string>
     <string name="backup_content_mms_attachments">MMS attachments</string>
@@ -489,8 +480,6 @@
     <string name="backup_scope_custom_date_summary">Custom range: %1$s – %2$s</string>
     <string name="backup_scope_custom_date_open_bound">Any</string>
     <string name="backup_scope_custom_date_dialog_title">Custom date range</string>
-    <string name="backup_scope_custom_date_start_label">Start date (YYYY-MM-DD)</string>
-    <string name="backup_scope_custom_date_end_label">End date (YYYY-MM-DD)</string>
     <string name="backup_scope_custom_date_start_chip">Start: %1$s</string>
     <string name="backup_scope_custom_date_end_chip">End: %1$s</string>
     <string name="backup_scope_custom_date_clear_start">Clear start date</string>
@@ -498,7 +487,6 @@
     <string name="backup_scope_custom_date_hint">Clear either date for an open-ended range.</string>
     <string name="backup_scope_custom_date_empty_hint">Pick a start date, an end date, or choose All time.</string>
     <string name="backup_scope_custom_date_inverted_error">Start date must be on or before end date.</string>
-    <string name="backup_scope_custom_date_invalid">Enter valid dates in YYYY-MM-DD format.</string>
     <string name="backup_scope_custom_date_apply">Apply</string>
     <string name="backup_scope_conversations_title">Conversations</string>
     <string name="backup_scope_conversations_all">All conversations</string>
@@ -567,8 +555,6 @@
 
     <string name="backup_history_title">Recent Backup History</string>
     <string name="backup_history_empty">No backup runs recorded yet.</string>
-    <string name="backup_history_expand_cd">Expand recent backup history</string>
-    <string name="backup_history_collapse_cd">Collapse recent backup history</string>
     <plurals name="backup_history_count_summary">
         <item quantity="one">%1$d recent run</item>
         <item quantity="other">%1$d recent runs</item>

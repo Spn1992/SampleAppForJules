@@ -1432,6 +1432,14 @@ data class PassbookUiState(
         }
     }
 
+    val liquidPositionSummary: PassbookLiquidPositionSummary by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        computeLiquidPositionSummary(
+            accounts = summary.accounts,
+            hiddenAccountIds = hiddenAccountIds,
+            cardBillDueByAccountId = cardBillDueByAccountId,
+        )
+    }
+
     val selectedYearMonth: YearMonth?
         get() = derivedCache.monthMetadata(summary, persistedAvailableYearMonths, financialMonthStartDay).selectedYearMonth
 

@@ -27,7 +27,6 @@ import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
-import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -328,7 +327,7 @@ object StreamingPdfDocumentWriter : PlaintextPdfWriter {
                     pdfY,
                     PdfTextEncoder.encodeWinAnsiPdfLiteral(text),
                 )
-            pageBuffer.write(cmd.toByteArray(StandardCharsets.ISO_8859_1))
+            pageBuffer.write(cmd.toByteArray(Charsets.ISO_8859_1))
         }
 
         private fun writeObject(
@@ -351,7 +350,7 @@ object StreamingPdfDocumentWriter : PlaintextPdfWriter {
         }
 
         private fun writeAscii(text: String) {
-            out.write(text.toByteArray(StandardCharsets.ISO_8859_1))
+            out.write(text.toByteArray(Charsets.ISO_8859_1))
         }
     }
 }
@@ -570,7 +569,7 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
+        BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8)).use { writer ->
             writer.write("MySMSApp Plaintext Message Export (OTPs Redacted)\n")
             writer.write("=================================================\n\n")
             messages.collect { msg ->
@@ -598,7 +597,7 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
+        BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8)).use { writer ->
             writer.write("Timestamp,Direction,Sender,Category,Body\r\n")
             messages.collect { msg ->
                 currentCoroutineContext().ensureActive()
@@ -631,7 +630,7 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
+        BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8)).use { writer ->
             writer.write("{\"format\":\"mysmsapp_plaintext_v1\",\"otpRedacted\":true,\"messages\":[")
             var first = true
             messages.collect { msg ->
@@ -702,8 +701,8 @@ class PlaintextMessageExporter(
         var count = 0
         val bufferedOut = BufferedOutputStream(outputStream, XML_STREAM_BUFFER_BYTES)
         val serializer = XmlExportSupport.createXmlSerializer()
-        serializer.setOutput(bufferedOut, StandardCharsets.UTF_8.name())
-        serializer.startDocument(StandardCharsets.UTF_8.name(), true)
+        serializer.setOutput(bufferedOut, Charsets.UTF_8.name())
+        serializer.startDocument(Charsets.UTF_8.name(), true)
         serializer.text("\n")
         serializer.startTag(null, "smses")
         serializer.attribute(null, "backup_date", dataSource.createdAtEpochMs.toString())

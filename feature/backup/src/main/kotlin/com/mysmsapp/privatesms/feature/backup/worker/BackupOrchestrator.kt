@@ -37,7 +37,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.IOException
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.util.UUID
 
@@ -460,7 +459,7 @@ class BackupOrchestrator
                                         } else if (streamOpener == null) {
                                             val textBytes =
                                                 part.inlineText
-                                                    ?.toByteArray(StandardCharsets.UTF_8)
+                                                    ?.toByteArray(Charsets.UTF_8)
                                                     ?.size
                                                     ?.toLong() ?: 0L
                                             resolvedParts.add(

@@ -132,12 +132,6 @@
         <item quantity="one">%1$d day left</item>
         <item quantity="other">%1$d days left</item>
     </plurals>
-    <plurals name="bin_locked_vault_title">
-        <item quantity="one">%1$d locked Private Vault item</item>
-        <item quantity="other">%1$d locked Private Vault items</item>
-    </plurals>
-    <string name="bin_locked_vault_body">Authenticate with biometrics or Vault PIN to view, restore, or purge private trash.</string>
-    <string name="bin_locked_vault_unlock_cta">Unlock Vault</string>
     <plurals name="bin_standard_section_header">
         <item quantity="one">Standard Recycle Bin (%1$d message)</item>
         <item quantity="other">Standard Recycle Bin (%1$d messages)</item>
@@ -148,15 +142,6 @@
     <plurals name="recycle_bin_empty_confirm_body">
         <item quantity="one">Permanently delete %1$d trashed message? This action cannot be undone.</item>
         <item quantity="other">Permanently delete %1$d trashed messages? This action cannot be undone.</item>
-    </plurals>
-    <string name="recycle_bin_empty_confirm_body_locked_partial_format">Permanently delete %1$s? This cannot be undone. %2$s will remain until Private Vault is unlocked.</string>
-    <plurals name="recycle_bin_standard_trashed_messages_count">
-        <item quantity="one">%1$d standard trashed message</item>
-        <item quantity="other">%1$d standard trashed messages</item>
-    </plurals>
-    <plurals name="recycle_bin_locked_private_items_count">
-        <item quantity="one">%1$d locked Private Vault item</item>
-        <item quantity="other">%1$d locked Private Vault items</item>
     </plurals>
     <string name="recycle_bin_empty_confirm_cta">Empty bin</string>
     <string name="recycle_bin_empty_cancel_cta">Cancel</string>
@@ -179,15 +164,6 @@
     <plurals name="bin_status_purged_items">
         <item quantity="one">Permanently deleted %1$d Recycle Bin item.</item>
         <item quantity="other">Permanently deleted %1$d Recycle Bin items.</item>
-    </plurals>
-    <string name="bin_status_purged_partial_format">%1$s Unlock Private Vault to delete %2$s.</string>
-    <plurals name="bin_status_purged_standard_items">
-        <item quantity="one">Permanently deleted %1$d standard Recycle Bin item.</item>
-        <item quantity="other">Permanently deleted %1$d standard Recycle Bin items.</item>
-    </plurals>
-    <plurals name="bin_status_remaining_private_items">
-        <item quantity="one">%1$d private item</item>
-        <item quantity="other">%1$d private items</item>
     </plurals>
 
     <string name="settings_appearance_title">Appearance</string>

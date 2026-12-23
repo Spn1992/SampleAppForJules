@@ -283,6 +283,15 @@ interface VaultTrashDao {
 
     @Query(
         """
+        SELECT DISTINCT thread_id, address
+        FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+        """,
+    )
+    suspend fun getDistinctTrashedThreadAddresses(): List<TrashedThreadAddressProjection>
+
+    @Query(
+        """
         SELECT EXISTS(
             SELECT 1 FROM message_meta
             WHERE thread_id = :threadId
@@ -762,25 +771,6 @@ interface VaultTrashDao {
         threadId: Long,
         normalizedAddressKeys: List<String>,
     ): Boolean
-
-    suspend fun existsVaultedThreadByNormalizedAddresses(normalizedAddressKeys: Collection<String>): Boolean {
-        val distinctKeys =
-            normalizedAddressKeys
-                .asSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .toList()
-        return when {
-            distinctKeys.isEmpty() -> false
-            distinctKeys.size == 1 -> existsVaultedThreadByNormalizedAddress(distinctKeys[0])
-            distinctKeys.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE -> existsVaultedThreadByNormalizedAddressesChunk(distinctKeys)
-            else ->
-                distinctKeys.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).any { chunk ->
-                    existsVaultedThreadByNormalizedAddressesChunk(chunk)
-                }
-        }
-    }
 
     suspend fun isThreadOrNormalizedAddressVaulted(
         threadId: Long?,
@@ -1378,6 +1368,13 @@ data class ArchivedMmsTextPartProjection(
     val messageMetaId: Long,
     @ColumnInfo(name = "text_content")
     val textContent: String,
+)
+
+data class TrashedThreadAddressProjection(
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "address")
+    val address: String,
 )
 
 data class HiddenMessageInventoryProjection(

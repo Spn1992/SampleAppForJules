@@ -21,7 +21,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 import javax.inject.Inject
 
@@ -1799,7 +1798,7 @@ class BlockingViewModel(
                     val json = BlocklistTransferCodec.encodeToJson(rules = rules, trustedSenders = trustedSenders)
                     val stream = checkNotNull(openOutputStream()) { "Output stream unavailable" }
                     stream.use { output ->
-                        output.write(json.toByteArray(StandardCharsets.UTF_8))
+                        output.write(json.toByteArray(Charsets.UTF_8))
                         output.flush()
                     }
                     rules.size to trustedSenders.size

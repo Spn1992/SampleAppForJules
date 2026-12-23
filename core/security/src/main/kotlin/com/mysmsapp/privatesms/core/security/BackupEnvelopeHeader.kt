@@ -7,7 +7,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.util.UUID
 
@@ -59,7 +58,7 @@ class BackupEnvelopeHeader internal constructor(
 
     companion object {
         const val MAGIC_STRING = "PSMSBK01"
-        val MAGIC_BYTES: ByteArray = MAGIC_STRING.toByteArray(StandardCharsets.US_ASCII)
+        val MAGIC_BYTES: ByteArray = MAGIC_STRING.toByteArray(Charsets.US_ASCII)
         const val CURRENT_FORMAT_VERSION = 1
 
         private const val PREAMBLE_LENGTH = 14 // 8B magic + 2B version + 4B total length

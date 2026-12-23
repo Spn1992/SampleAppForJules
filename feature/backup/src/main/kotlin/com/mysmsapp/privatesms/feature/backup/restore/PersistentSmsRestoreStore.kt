@@ -113,7 +113,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
@@ -3244,7 +3243,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
         return UUID
             .nameUUIDFromBytes(
-                "restored-schedule:$reminderId:$rawScheduleId".toByteArray(StandardCharsets.UTF_8),
+                "restored-schedule:$reminderId:$rawScheduleId".toByteArray(Charsets.UTF_8),
             ).toString()
             .lowercase(Locale.ROOT)
     }
@@ -3255,7 +3254,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): String =
         UUID
             .nameUUIDFromBytes(
-                "legacy-reminder-schedule:$reminderId:$dueEpochMs".toByteArray(StandardCharsets.UTF_8),
+                "legacy-reminder-schedule:$reminderId:$dueEpochMs".toByteArray(Charsets.UTF_8),
             ).toString()
             .lowercase(Locale.ROOT)
 
