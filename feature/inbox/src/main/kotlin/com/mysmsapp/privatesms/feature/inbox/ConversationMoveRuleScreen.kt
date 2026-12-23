@@ -378,7 +378,12 @@ class ConversationActionBridge(
     val onSetQuotedReply: ((QuotedReplyTarget) -> Unit)? = null,
     val onClearQuotedReply: (() -> Unit)? = null,
     val onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
+    val onSelectScheduleRecurrenceEndEpochMillis: ((Long?) -> Unit)? = null,
+    val onSelectScheduleRecurrenceMaxOccurrences: ((Int?) -> Unit)? = null,
     val onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)? = null,
+    val onEditScheduledMessageWithRecurrenceEndRules: (
+        (String, String, Long, String?, Boolean, Long?, Int?, Boolean) -> Unit
+    )? = null,
     val onTogglePinMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
     val onUnpinMessage: (() -> Unit)? = null,
     val onJumpToPinnedMessage: (() -> Unit)? = null,
@@ -434,6 +439,8 @@ data class ConversationMoveUiState(
     val canScheduleExactAlarms: Boolean = true,
     val selectedSchedulePreset: ScheduleSendPreset = ScheduleSendPreset.TOMORROW_MORNING,
     val selectedScheduleRecurrenceRule: String? = null,
+    val selectedScheduleRecurrenceEndEpochMillis: Long? = null,
+    val selectedScheduleRecurrenceMaxOccurrences: Int? = null,
     val customScheduledEpochMillis: Long? = null,
     val scheduleValidationError: String? = null,
     val scheduleConfirmationMessage: String? = null,
@@ -1105,9 +1112,15 @@ fun ConversationMoveRuleScreen(
         onSetCustomScheduleEpochMillis ?: bridge?.onSetCustomScheduleEpochMillis
     val resolvedOnSelectScheduleRecurrenceRule =
         onSelectScheduleRecurrenceRule ?: bridge?.onSelectScheduleRecurrenceRule
+    val resolvedOnSelectScheduleRecurrenceEndEpochMillis =
+        bridge?.onSelectScheduleRecurrenceEndEpochMillis
+    val resolvedOnSelectScheduleRecurrenceMaxOccurrences =
+        bridge?.onSelectScheduleRecurrenceMaxOccurrences
     val resolvedOnEditScheduledMessage = onEditScheduledMessage ?: bridge?.onEditScheduledMessage
     val resolvedOnEditScheduledMessageWithRecurrence =
         onEditScheduledMessageWithRecurrence ?: bridge?.onEditScheduledMessageWithRecurrence
+    val resolvedOnEditScheduledMessageWithRecurrenceEndRules =
+        bridge?.onEditScheduledMessageWithRecurrenceEndRules
     val resolvedOnSendScheduledMessageNow = onSendScheduledMessageNow ?: bridge?.onSendScheduledMessageNow
     val resolvedOnCancelScheduledMessage = onCancelScheduledMessage ?: bridge?.onCancelScheduledMessage
     val resolvedOnOpenSystemNotificationSettings =
@@ -2220,6 +2233,30 @@ fun ConversationMoveRuleScreen(
                         )
                     }
                 },
+            onConfirmEditWithRecurrenceEndRules =
+                resolvedOnEditScheduledMessageWithRecurrenceEndRules?.let { editWithEndRules ->
+                    {
+                        updatedBody,
+                        updatedEpochMillis,
+                        recurrenceRule,
+                        updateRecurrenceRule,
+                        recurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences,
+                        updateRecurrenceEndRules,
+                        ->
+                        editingScheduledMessage = null
+                        editWithEndRules(
+                            targetScheduled.scheduleUuid,
+                            updatedBody,
+                            updatedEpochMillis,
+                            recurrenceRule,
+                            updateRecurrenceRule,
+                            recurrenceEndEpochMillis,
+                            recurrenceMaxOccurrences,
+                            updateRecurrenceEndRules,
+                        )
+                    }
+                },
             onDismiss = { editingScheduledMessage = null },
         )
     }
@@ -3125,6 +3162,10 @@ fun ConversationMoveRuleScreen(
                 modalTestTag = "conversation_schedule_scrim",
                 selectedRecurrenceRule = state.selectedScheduleRecurrenceRule,
                 onSelectRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule ?: {},
+                selectedRecurrenceEndEpochMillis = state.selectedScheduleRecurrenceEndEpochMillis,
+                onSelectRecurrenceEndEpochMillis = resolvedOnSelectScheduleRecurrenceEndEpochMillis ?: {},
+                selectedRecurrenceMaxOccurrences = state.selectedScheduleRecurrenceMaxOccurrences,
+                onSelectRecurrenceMaxOccurrences = resolvedOnSelectScheduleRecurrenceMaxOccurrences ?: {},
             )
         } else {
             ConversationModalSheetOverlay(

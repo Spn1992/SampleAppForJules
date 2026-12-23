@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageInput
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartStatusInput
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
@@ -326,6 +327,80 @@ class SchedulerViewModel(
         }
     }
 
+    fun onSendScheduledMessageNow(scheduleUuid: String) {
+        runAction(
+            errorMessageRes = R.string.scheduler_error_send_now,
+            retry = { onSendScheduledMessageNow(scheduleUuid) },
+        ) {
+            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
+            radioDispatcher.dispatchDueMessage(scheduleUuid)
+            transientStatusMessage.value =
+                SchedulerStatusBannerState(
+                    fallbackMessage = appContext.getString(R.string.scheduler_status_sending_now),
+                    statusDisplay = SchedulerStatusMessage.SendingNow,
+                )
+        }
+    }
+
+    fun onSkipNextOccurrence(scheduleUuid: String) {
+        runAction(
+            errorMessageRes = R.string.scheduler_error_skip_next,
+            retry = { onSkipNextOccurrence(scheduleUuid) },
+        ) {
+            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
+            val updated = radioDispatcher.skipNextRecurringOccurrence(scheduleUuid)
+            if (updated != null) {
+                val formattedTime = TelephonyTimeFormatters.formatDateTime(updated.message.scheduledForEpochMillis)
+                transientStatusMessage.value =
+                    SchedulerStatusBannerState(
+                        fallbackMessage =
+                            appContext.getString(R.string.scheduler_status_skipped_next_format, formattedTime),
+                        statusDisplay = SchedulerStatusMessage.SkippedNext(formattedTime),
+                    )
+            } else {
+                transientStatusMessage.value =
+                    SchedulerStatusBannerState(
+                        fallbackMessage = appContext.getString(R.string.scheduler_status_skip_blocked_end),
+                        statusDisplay = SchedulerStatusMessage.SkipBlockedByEndRule,
+                    )
+            }
+        }
+    }
+
+    fun onTogglePauseScheduledMessage(
+        scheduleUuid: String,
+        pause: Boolean,
+    ) {
+        runAction(
+            errorMessageRes = R.string.scheduler_error_pause_resume,
+            retry = { onTogglePauseScheduledMessage(scheduleUuid, pause) },
+        ) {
+            if (vaultGuard.isVaultLocked() && vaultGuard.isScheduleUuidVaulted(scheduleUuid)) return@runAction
+            if (pause) {
+                val paused = radioDispatcher.pauseScheduledMessage(scheduleUuid)
+                if (paused != null) {
+                    transientStatusMessage.value =
+                        SchedulerStatusBannerState(
+                            fallbackMessage = appContext.getString(R.string.scheduler_status_paused),
+                            statusDisplay = SchedulerStatusMessage.Paused,
+                        )
+                }
+            } else {
+                val resumed = radioDispatcher.resumeScheduledMessage(scheduleUuid)
+                if (resumed != null) {
+                    val formattedTime =
+                        TelephonyTimeFormatters.formatDateTime(resumed.message.scheduledForEpochMillis)
+                    transientStatusMessage.value =
+                        SchedulerStatusBannerState(
+                            fallbackMessage =
+                                appContext.getString(R.string.scheduler_status_resumed_format, formattedTime),
+                            statusDisplay = SchedulerStatusMessage.ResumedFor(formattedTime),
+                        )
+                }
+            }
+        }
+    }
+
     @Suppress("LongParameterList", "LongMethod")
     fun onEditScheduledMessage(
         scheduleUuid: String,
@@ -337,6 +412,9 @@ class SchedulerViewModel(
         nowEpochMillis: Long = System.currentTimeMillis(),
         recurrenceRule: String? = null,
         updateRecurrenceRule: Boolean = false,
+        recurrenceEndEpochMillis: Long? = null,
+        recurrenceMaxOccurrences: Int? = null,
+        updateRecurrenceEndRules: Boolean = false,
     ) {
         if (scheduledForEpochMillis <= nowEpochMillis) {
             transientStatusMessage.value =
@@ -357,6 +435,9 @@ class SchedulerViewModel(
                 nowEpochMillis = System.currentTimeMillis(),
                 recurrenceRule = recurrenceRule,
                 updateRecurrenceRule = updateRecurrenceRule,
+                recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                updateRecurrenceEndRules = updateRecurrenceEndRules,
             )
         }
         viewModelScope.launch {
@@ -388,6 +469,9 @@ class SchedulerViewModel(
                         nowEpochMillis = nowEpochMillis,
                         recurrenceRule = recurrenceRule,
                         updateRecurrenceRule = updateRecurrenceRule,
+                        recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                        updateRecurrenceEndRules = updateRecurrenceEndRules,
                     )
                 }
             result
@@ -569,6 +653,14 @@ private fun buildSchedulerUiState(
         val normalizedRecurrenceRule =
             ReminderRecurrenceCalculator.normalizeSupportedRule(bundle.message.recurrenceRule)
         val recurrenceBadgeLabel = formatRecurrenceBadgeLabel(normalizedRecurrenceRule, resources)
+        val recurrenceProgressLabel =
+            formatRecurrenceProgressLabel(
+                normalizedRule = normalizedRecurrenceRule,
+                completedCount = bundle.message.recurrenceCompletedCount ?: 0,
+                maxOccurrences = bundle.message.recurrenceMaxOccurrences,
+                endEpochMillis = bundle.message.recurrenceEndEpochMillis,
+                resources = resources,
+            )
 
         when (state) {
             ScheduledMessageState.NEEDS_ATTENTION,
@@ -626,26 +718,35 @@ private fun buildSchedulerUiState(
                         mmsSubject = bundle.message.mmsSubject,
                         attachmentCount = attachmentCount,
                         groupRecipientCount = groupRecipientCount,
+                        recurrenceEndEpochMillis = bundle.message.recurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences = bundle.message.recurrenceMaxOccurrences,
+                        recurrenceCompletedCount = bundle.message.recurrenceCompletedCount ?: 0,
+                        isPaused = false,
+                        isPending = false,
                     )
             }
 
             ScheduledMessageState.SCHEDULED,
+            ScheduledMessageState.PAUSED,
             ScheduledMessageState.SENDING,
             -> {
                 val formattedTime = TelephonyTimeFormatters.formatDateTime(bundle.message.scheduledForEpochMillis)
                 val bodyPreview = normalizeBodyPreview(bundle.message.bodyText)
+                val isPaused = state == ScheduledMessageState.PAUSED
                 val timingDisplay =
-                    if (state == ScheduledMessageState.SENDING) {
-                        ScheduledTimingDisplay.Sending(formattedTime)
-                    } else if (!canScheduleExactAlarms || !bundle.message.exactAlarmGranted) {
-                        ScheduledTimingDisplay.ApproximateWindow(formattedTime)
-                    } else {
-                        ScheduledTimingDisplay.ExactTime(formattedTime)
+                    when {
+                        state == ScheduledMessageState.SENDING -> ScheduledTimingDisplay.Sending(formattedTime)
+                        isPaused -> ScheduledTimingDisplay.Paused(formattedTime)
+                        !canScheduleExactAlarms || !bundle.message.exactAlarmGranted ->
+                            ScheduledTimingDisplay.ApproximateWindow(formattedTime)
+                        else -> ScheduledTimingDisplay.ExactTime(formattedTime)
                     }
                 val timingLabel =
                     when (timingDisplay) {
                         is ScheduledTimingDisplay.Sending ->
                             resources.getString(R.string.scheduler_timing_sending_format, formattedTime)
+                        is ScheduledTimingDisplay.Paused ->
+                            resources.getString(R.string.scheduler_timing_paused_format, formattedTime)
                         is ScheduledTimingDisplay.ApproximateWindow ->
                             resources.getString(R.string.scheduler_timing_approximate_format, formattedTime)
                         is ScheduledTimingDisplay.ExactTime ->
@@ -660,6 +761,8 @@ private fun buildSchedulerUiState(
                         is ScheduledTimingDisplay.SentMms ->
                             resources.getString(R.string.scheduler_sent_mms_format, formattedTime)
                     }
+                val canEditOrManage =
+                    state == ScheduledMessageState.SCHEDULED || state == ScheduledMessageState.PAUSED
                 scheduled +=
                     ScheduledQueueItemUiModel(
                         scheduleUuid = bundle.message.scheduleUuid,
@@ -668,14 +771,16 @@ private fun buildSchedulerUiState(
                         bodyPreview = bodyPreview,
                         simBadgeLabel = bundle.message.simLabel,
                         recurrenceBadgeLabel = recurrenceBadgeLabel,
-                        isEditable = state == ScheduledMessageState.SCHEDULED,
+                        isEditable = canEditOrManage,
                         timingDisplay = timingDisplay,
                         isMms = bundle.message.isMms,
                         mmsSubject = bundle.message.mmsSubject,
                         attachmentCount = attachmentCount,
                         groupRecipientCount = groupRecipientCount,
+                        recurrenceProgressLabel = recurrenceProgressLabel,
+                        isPaused = isPaused,
                     )
-                if (state == ScheduledMessageState.SCHEDULED) {
+                if (canEditOrManage) {
                     editableMeta[bundle.message.scheduleUuid] =
                         EditableScheduledMessageMeta(
                             scheduleUuid = bundle.message.scheduleUuid,
@@ -704,6 +809,11 @@ private fun buildSchedulerUiState(
                         mmsSubject = bundle.message.mmsSubject,
                         attachmentCount = attachmentCount,
                         groupRecipientCount = groupRecipientCount,
+                        recurrenceEndEpochMillis = bundle.message.recurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences = bundle.message.recurrenceMaxOccurrences,
+                        recurrenceCompletedCount = bundle.message.recurrenceCompletedCount ?: 0,
+                        isPaused = isPaused,
+                        isPending = canEditOrManage,
                     )
             }
 
@@ -785,3 +895,37 @@ private fun formatRecurrenceBadgeLabel(
             }
         }
     }
+
+private fun formatRecurrenceProgressLabel(
+    normalizedRule: String?,
+    completedCount: Int,
+    maxOccurrences: Int?,
+    endEpochMillis: Long?,
+    resources: Resources,
+): String? {
+    if (normalizedRule == null) return null
+    val hasMax = maxOccurrences != null && maxOccurrences > 0
+    val hasEndDate = endEpochMillis != null && endEpochMillis > 0L
+    return when {
+        hasMax && hasEndDate -> {
+            val formattedDate = ScheduleSendTimeCalculator.formatDateOnly(endEpochMillis)
+            resources.getString(
+                R.string.scheduler_recurrence_progress_and_end_format,
+                completedCount,
+                maxOccurrences,
+                formattedDate,
+            )
+        }
+        hasMax ->
+            resources.getString(
+                R.string.scheduler_recurrence_progress_count_format,
+                completedCount,
+                maxOccurrences,
+            )
+        hasEndDate -> {
+            val formattedDate = ScheduleSendTimeCalculator.formatDateOnly(endEpochMillis)
+            resources.getString(R.string.scheduler_recurrence_ends_on_format, formattedDate)
+        }
+        else -> null
+    }
+}

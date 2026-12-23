@@ -1366,10 +1366,7 @@ private object NonTextContrastDetectors {
     private val borderParamRegex = Regex("""\bborder\s*=""")
     private val primaryContainerRegex = Regex("""\bprimaryContainer\b""")
 
-    val LEGACY_INTERACTIVE_CARD_BORDER_COUNTS: Map<String, Int> =
-        mapOf(
-            "feature/backup/src/main/kotlin/com/mysmsapp/privatesms/feature/backup/ui/BackupHubNavigation.kt" to 1,
-        )
+    val LEGACY_INTERACTIVE_CARD_BORDER_COUNTS: Map<String, Int> = emptyMap()
 
     val LEGACY_BORDERLESS_FILLED_TONAL_BUTTON_COUNTS: Map<String, Int> =
         mapOf(

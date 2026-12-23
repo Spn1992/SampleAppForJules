@@ -17,6 +17,7 @@ import android.telephony.SmsMessage
 import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
 import androidx.core.content.contentValuesOf
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -39,7 +40,6 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
-import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
@@ -54,6 +54,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantinePolicy
 import com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
@@ -337,6 +338,7 @@ class InboundSmsPersistenceHandler
             keywordSortingRuleDao: KeywordSortingRuleDao? = null,
             trustedSenderDao: TrustedSenderDao? = null,
             singleMessageOverrideDao: SingleMessageOverrideDao? = null,
+            inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
             isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
         ) : this(
             context = context,
@@ -358,6 +360,7 @@ class InboundSmsPersistenceHandler
                     keywordSortingRuleDao = keywordSortingRuleDao,
                     trustedSenderDao = trustedSenderDao,
                     singleMessageOverrideDao = singleMessageOverrideDao,
+                    inboxThreadSummaryDao = inboxThreadSummaryDao,
                     isUserUnlocked = isUserUnlocked,
                 ),
         )
@@ -2063,7 +2066,7 @@ private fun resolveContactDisplayNameSafely(
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )?.displayName?.trim()?.takeIf { it.isNotEmpty() }
 
-@Suppress("LongParameterList", "ReturnCount")
+@Suppress("LongParameterList")
 internal suspend fun shouldQuarantineUnknownSenderSuspend(
     context: Context?,
     preferenceReader: TelephonyMetadataPreferenceReader,
@@ -2071,43 +2074,103 @@ internal suspend fun shouldQuarantineUnknownSenderSuspend(
     senderAddress: String?,
     trustedSenderDaoProvider: (() -> TrustedSenderDao?)? = null,
     vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+    inboxThreadSummaryDaoProvider: (() -> InboxThreadSummaryDao?)? = null,
+    singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)? = null,
+    quarantineMessageId: String? = null,
     threadId: Long? = null,
     messageUri: Uri? = null,
     messageBody: String? = null,
     isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
 ): Boolean {
-    val quarantineMode = preferenceReader.getQuarantineUnknownSendersModeSuspend()
-    if (!quarantineMode.isEnabled) return false
-    if (quarantineMode == UnknownSenderQuarantineMode.LINKS_ONLY && !OfflineUrlDetector.containsUrl(messageBody)) {
-        return false
-    }
-    if (!AndroidContactsResolver.isPhoneLookupCandidate(senderAddress.orEmpty())) return false
-    if (!runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false)) return false
-    if (!runCatchingNonCancellation { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)) return false
     val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
-    if (
-        isVaultedOrSuppressedForQuarantineSuspend(
-            vaultTrashDaoProvider = vaultTrashDaoProvider,
-            threadId = threadId,
-            normalizedSender = normalizedSender,
-            messageUri = messageUri,
-        )
-    ) {
-        return false
-    }
-    if (normalizedSender.isNotEmpty() && trustedSenderDaoProvider != null) {
-        val isTrusted =
+    return UnknownSenderQuarantinePolicy.evaluateSuspend(
+        senderAddress = senderAddress,
+        messageBody = messageBody,
+        quarantineMode = { preferenceReader.getQuarantineUnknownSendersModeSuspend() },
+        isUserUnlocked = { runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false) },
+        hasReadContactsPermission = {
+            runCatchingNonCancellation { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+        },
+        isVaultSuppressed = {
+            isVaultedOrSuppressedForQuarantineSuspend(
+                vaultTrashDaoProvider = vaultTrashDaoProvider,
+                threadId = threadId,
+                normalizedSender = normalizedSender,
+                messageUri = messageUri,
+            )
+        },
+        hasRestoredOverride = {
+            hasRestoredNonSpamOverrideForQuarantineSuspend(
+                singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
+                quarantineMessageId = quarantineMessageId,
+            )
+        },
+        isTrustedSender = {
+            isTrustedSenderForQuarantineSuspend(
+                trustedSenderDaoProvider = trustedSenderDaoProvider,
+                normalizedSender = normalizedSender,
+            )
+        },
+        hasOutboundParticipation = {
+            hasOutboundParticipationForQuarantineSuspend(
+                inboxThreadSummaryDaoProvider = inboxThreadSummaryDaoProvider,
+                threadId = threadId,
+                senderAddress = senderAddress,
+                normalizedSender = normalizedSender,
+            )
+        },
+        isSavedContact = {
             runCatchingNonCancellation {
-                val dao = trustedSenderDaoProvider.invoke() ?: return@runCatchingNonCancellation false
-                dao.existsByNormalizedAddress(normalizedSender)
-            }.getOrDefault(false)
-        if (isTrusted) return false
-    }
-    val isSaved =
-        runCatchingNonCancellation {
-            contactsResolver.isSavedContact(senderAddress.orEmpty())
-        }.getOrDefault(true)
-    return !isSaved
+                contactsResolver.isSavedContact(senderAddress.orEmpty())
+            }.getOrDefault(true)
+        },
+    )
+}
+
+private suspend fun hasRestoredNonSpamOverrideForQuarantineSuspend(
+    singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
+    quarantineMessageId: String?,
+): Boolean {
+    val messageId = quarantineMessageId?.trim().orEmpty()
+    if (singleMessageOverrideDaoProvider == null || messageId.isEmpty()) return false
+    return runCatchingNonCancellation {
+        val dao = singleMessageOverrideDaoProvider.invoke() ?: return@runCatchingNonCancellation false
+        val override = dao.getByMessageId(messageId) ?: return@runCatchingNonCancellation false
+        !override.targetCategory.equals(SmsCategory.SPAM.name, ignoreCase = true)
+    }.getOrDefault(true)
+}
+
+private suspend fun isTrustedSenderForQuarantineSuspend(
+    trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
+    normalizedSender: String,
+): Boolean {
+    if (normalizedSender.isEmpty() || trustedSenderDaoProvider == null) return false
+    return runCatchingNonCancellation {
+        val dao = trustedSenderDaoProvider.invoke() ?: return@runCatchingNonCancellation false
+        dao.existsByNormalizedAddress(normalizedSender)
+    }.getOrDefault(false)
+}
+
+/**
+ * Queries indexed outbound-participation metadata in [InboxThreadSummaryDao].
+ * Fails open (returns `true`) on DB lookup errors so transient database failures never silently
+ * hide legitimate OTPs or active replied conversations.
+ */
+private suspend fun hasOutboundParticipationForQuarantineSuspend(
+    inboxThreadSummaryDaoProvider: (() -> InboxThreadSummaryDao?)?,
+    threadId: Long?,
+    senderAddress: String?,
+    normalizedSender: String,
+): Boolean {
+    if (inboxThreadSummaryDaoProvider == null) return false
+    return runCatchingNonCancellation {
+        val dao = inboxThreadSummaryDaoProvider.invoke() ?: return@runCatchingNonCancellation false
+        dao.hasOutboundParticipation(
+            threadId = threadId,
+            senderAddress = senderAddress,
+            normalizedSender = normalizedSender.takeIf { it.isNotEmpty() },
+        )
+    }.getOrDefault(true)
 }
 
 @Suppress("ReturnCount")

@@ -114,6 +114,10 @@ sealed interface ScheduledTimingDisplay {
         val formattedTime: String,
     ) : ScheduledTimingDisplay
 
+    data class Paused(
+        val formattedTime: String,
+    ) : ScheduledTimingDisplay
+
     data class ApproximateWindow(
         val formattedTime: String,
     ) : ScheduledTimingDisplay
@@ -142,6 +146,20 @@ sealed interface SchedulerStatusMessage {
     data class UpdatedFor(
         val formattedTime: String,
     ) : SchedulerStatusMessage
+
+    data object SendingNow : SchedulerStatusMessage
+
+    data class SkippedNext(
+        val formattedTime: String,
+    ) : SchedulerStatusMessage
+
+    data object SkipBlockedByEndRule : SchedulerStatusMessage
+
+    data object Paused : SchedulerStatusMessage
+
+    data class ResumedFor(
+        val formattedTime: String,
+    ) : SchedulerStatusMessage
 }
 
 data class ScheduledQueueItemUiModel(
@@ -157,6 +175,8 @@ data class ScheduledQueueItemUiModel(
     val mmsSubject: String? = null,
     val attachmentCount: Int = 0,
     val groupRecipientCount: Int = 1,
+    val recurrenceProgressLabel: String? = null,
+    val isPaused: Boolean = false,
 )
 
 data class EditableScheduledMessageMeta(
@@ -262,6 +282,36 @@ fun SchedulerRoute(
                     updateRecurrenceRule = updateRecurrenceRule,
                 )
             },
+            onSaveScheduledSmsEditWithRecurrenceEndRules = {
+                uuid,
+                bodyText,
+                scheduledFor,
+                subId,
+                updateSubId,
+                simLabel,
+                recurrenceRule,
+                updateRecurrenceRule,
+                recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences,
+                updateRecurrenceEndRules,
+                ->
+                viewModel.onEditScheduledMessage(
+                    scheduleUuid = uuid,
+                    scheduledForEpochMillis = scheduledFor,
+                    bodyText = bodyText,
+                    subId = subId,
+                    updateSubId = updateSubId,
+                    simLabel = simLabel,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules = updateRecurrenceEndRules,
+                )
+            },
+            onSendNowScheduledSmsClick = viewModel::onSendScheduledMessageNow,
+            onSkipNextScheduledSmsClick = viewModel::onSkipNextOccurrence,
+            onTogglePauseScheduledSmsClick = viewModel::onTogglePauseScheduledMessage,
             onCancelScheduledSmsClick = { uuid -> pendingCancelUuid = uuid },
             onAllowExactTimingClick = {
                 launchExactAlarmSettings(
@@ -340,6 +390,34 @@ fun SchedulerRoute(
                         simLabel = simLabel,
                         recurrenceRule = recurrenceRule,
                         updateRecurrenceRule = updateRecurrenceRule,
+                    )
+                    editingUuid = null
+                },
+                onSaveEditWithRecurrenceEndRules = {
+                    uuid,
+                    bodyText,
+                    scheduledFor,
+                    subId,
+                    updateSubId,
+                    simLabel,
+                    recurrenceRule,
+                    updateRecurrenceRule,
+                    recurrenceEndEpochMillis,
+                    recurrenceMaxOccurrences,
+                    updateRecurrenceEndRules,
+                    ->
+                    viewModel.onEditScheduledMessage(
+                        scheduleUuid = uuid,
+                        scheduledForEpochMillis = scheduledFor,
+                        bodyText = bodyText,
+                        subId = subId,
+                        updateSubId = updateSubId,
+                        simLabel = simLabel,
+                        recurrenceRule = recurrenceRule,
+                        updateRecurrenceRule = updateRecurrenceRule,
+                        recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                        recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                        updateRecurrenceEndRules = updateRecurrenceEndRules,
                     )
                     editingUuid = null
                 },
@@ -517,6 +595,24 @@ fun SchedulerScreen(
     )? = null,
     onRetryErrorClick: () -> Unit = {},
     onDismissErrorClick: () -> Unit = {},
+    onSendNowScheduledSmsClick: ((String) -> Unit)? = null,
+    onSkipNextScheduledSmsClick: ((String) -> Unit)? = null,
+    onTogglePauseScheduledSmsClick: ((scheduleUuid: String, pause: Boolean) -> Unit)? = null,
+    onSaveScheduledSmsEditWithRecurrenceEndRules: (
+        (
+            scheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+            recurrenceEndEpochMillis: Long?,
+            recurrenceMaxOccurrences: Int?,
+            updateRecurrenceEndRules: Boolean,
+        ) -> Unit
+    )? = null,
 ) {
     var activeSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
 
@@ -729,10 +825,14 @@ fun SchedulerScreen(
                         items = state.scheduledItems,
                         key = { "scheduled_${it.scheduleUuid}" },
                     ) { scheduled ->
+                        val hasHubScheduleActions =
+                            onSendNowScheduledSmsClick != null ||
+                                onSkipNextScheduledSmsClick != null ||
+                                onTogglePauseScheduledSmsClick != null
                         ScheduledQueueCard(
                             item = scheduled,
                             onClick =
-                                if (useInternalActionSheetOnCardTap) {
+                                if (useInternalActionSheetOnCardTap || hasHubScheduleActions) {
                                     { activeSheetUuid = scheduled.scheduleUuid }
                                 } else {
                                     null
@@ -832,6 +932,10 @@ fun SchedulerScreen(
                 onSaveEdit = onSaveScheduledSmsEdit,
                 onSaveEditWithDetails = onSaveScheduledSmsEditWithDetails,
                 onSaveEditWithRecurrence = onSaveScheduledSmsEditWithRecurrence,
+                onSendNow = onSendNowScheduledSmsClick,
+                onSkipNext = onSkipNextScheduledSmsClick,
+                onTogglePause = onTogglePauseScheduledSmsClick,
+                onSaveEditWithRecurrenceEndRules = onSaveScheduledSmsEditWithRecurrenceEndRules,
             )
         }
     }
@@ -872,6 +976,16 @@ internal fun resolveSchedulerStatusMessage(
         SchedulerStatusMessage.RetryingFailedParts -> stringResource(R.string.scheduler_status_retrying_failed_parts)
         is SchedulerStatusMessage.UpdatedFor ->
             stringResource(R.string.scheduler_status_updated_format, display.formattedTime)
+        SchedulerStatusMessage.SendingNow ->
+            stringResource(R.string.scheduler_status_sending_now)
+        is SchedulerStatusMessage.SkippedNext ->
+            stringResource(R.string.scheduler_status_skipped_next_format, display.formattedTime)
+        SchedulerStatusMessage.SkipBlockedByEndRule ->
+            stringResource(R.string.scheduler_status_skip_blocked_end)
+        SchedulerStatusMessage.Paused ->
+            stringResource(R.string.scheduler_status_paused)
+        is SchedulerStatusMessage.ResumedFor ->
+            stringResource(R.string.scheduler_status_resumed_format, display.formattedTime)
     }
 
 @Composable
@@ -880,6 +994,8 @@ internal fun resolveScheduledTimingSubtitle(item: ScheduledQueueItemUiModel): St
         null -> item.timingSubtitle
         is ScheduledTimingDisplay.Sending ->
             stringResource(R.string.scheduler_timing_sending_format, display.formattedTime)
+        is ScheduledTimingDisplay.Paused ->
+            stringResource(R.string.scheduler_timing_paused_format, display.formattedTime)
         is ScheduledTimingDisplay.ApproximateWindow ->
             stringResource(R.string.scheduler_timing_approximate_format, display.formattedTime)
         is ScheduledTimingDisplay.ExactTime ->
@@ -1104,12 +1220,34 @@ private fun ScheduledQueueCardContent(
                         }
                     }
                 }
+                if (item.isPaused) {
+                    Surface(
+                        modifier = Modifier.testTag("scheduled_paused_badge_${item.scheduleUuid}"),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.scheduler_paused_badge),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
             Text(
                 text = resolveScheduledTimingSubtitle(item),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!item.recurrenceProgressLabel.isNullOrBlank()) {
+                Text(
+                    text = item.recurrenceProgressLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("scheduled_recurrence_progress_${item.scheduleUuid}"),
+                )
+            }
             if (!item.mmsSubject.isNullOrBlank()) {
                 Text(
                     text = stringResource(R.string.scheduler_mms_subject_format, item.mmsSubject),
