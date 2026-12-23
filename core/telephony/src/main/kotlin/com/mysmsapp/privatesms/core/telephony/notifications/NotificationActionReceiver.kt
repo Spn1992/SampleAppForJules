@@ -297,74 +297,67 @@ class NotificationActionReceiver(
                 NotificationActionContract.EXTRA_SUB_ID,
                 SubscriptionManager.INVALID_SUBSCRIPTION_ID,
             )
-        val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    if (isGroupThreadExtra || replyText.isEmpty() || sender.isEmpty()) {
-                        if (notificationId > 0) {
-                            val dispatcher =
-                                notificationDispatcherOverride
-                                    ?: NotificationActionDependencyResolver.resolve(context).notificationDispatcher
-                            dispatcher.cancelThreadNotification(notificationId)
-                        }
-                        return@launch
-                    }
-                    val resolved =
-                        if (
-                            outboundSmsHandlerOverride != null &&
-                            notificationDispatcherOverride != null &&
-                            contactsResolverOverride != null
-                        ) {
-                            null
-                        } else {
-                            NotificationActionDependencyResolver.resolve(context)
-                        }
-                    val outboundHandler = outboundSmsHandlerOverride ?: resolved!!.outboundSmsHandler
-                    val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
-                    val contactsResolver = contactsResolverOverride ?: resolved!!.contactsResolver
-                    val threadRepo = threadRepositoryOverride ?: resolved?.threadRepository
-                    val activeSimProvider = activeSimProviderOverride ?: resolved?.activeSimProvider
-                    if (threadId > 0L && threadRepo != null && isGroupMmsThread(threadRepo, threadId, activeSimProvider)) {
-                        if (notificationId > 0) {
-                            dispatcher.cancelThreadNotification(notificationId)
-                        }
-                        return@launch
-                    }
-                    val result =
-                        outboundHandler.sendAndPersistSmsSuspend(
-                            recipients = listOf(sender),
-                            body = replyText,
-                            subId = subId,
-                        )
-                    if (notificationId > 0) {
-                        if (result is OutboundSmsResult.Sent) {
-                            val senderDisplayName =
-                                runCatching {
-                                    contactsResolver
-                                        .lookupByPhoneNumber(sender)
-                                        ?.displayName
-                                        ?.trim()
-                                        ?.takeIf { it.isNotEmpty() }
-                                }.getOrNull()
-                            dispatcher.appendInlineReplySuspend(
-                                notificationId = notificationId,
-                                sender = sender,
-                                replyText = replyText,
-                                threadId = threadId.takeIf { it > 0L },
-                                subId = result.resolvedSubId,
-                                senderDisplayName = senderDisplayName,
-                            )
-                        } else {
-                            dispatcher.cancelThreadNotification(notificationId)
-                        }
-                    }
-                } finally {
-                    pendingResult?.finish()
+        launchUnlockedAsync(context) {
+            if (isGroupThreadExtra || replyText.isEmpty() || sender.isEmpty()) {
+                if (notificationId > 0) {
+                    val dispatcher =
+                        notificationDispatcherOverride
+                            ?: NotificationActionDependencyResolver.resolve(context).notificationDispatcher
+                    dispatcher.cancelThreadNotification(notificationId)
+                }
+                return@launchUnlockedAsync
+            }
+            val resolved =
+                if (
+                    outboundSmsHandlerOverride != null &&
+                    notificationDispatcherOverride != null &&
+                    contactsResolverOverride != null
+                ) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(context)
+                }
+            val outboundHandler = outboundSmsHandlerOverride ?: resolved!!.outboundSmsHandler
+            val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+            val contactsResolver = contactsResolverOverride ?: resolved!!.contactsResolver
+            val threadRepo = threadRepositoryOverride ?: resolved?.threadRepository
+            val activeSimProvider = activeSimProviderOverride ?: resolved?.activeSimProvider
+            if (threadId > 0L && threadRepo != null && isGroupMmsThread(threadRepo, threadId, activeSimProvider)) {
+                if (notificationId > 0) {
+                    dispatcher.cancelThreadNotification(notificationId)
+                }
+                return@launchUnlockedAsync
+            }
+            val result =
+                outboundHandler.sendAndPersistSmsSuspend(
+                    recipients = listOf(sender),
+                    body = replyText,
+                    subId = subId,
+                )
+            if (notificationId > 0) {
+                if (result is OutboundSmsResult.Sent) {
+                    val senderDisplayName =
+                        runCatching {
+                            contactsResolver
+                                .lookupByPhoneNumber(sender)
+                                ?.displayName
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                        }.getOrNull()
+                    dispatcher.appendInlineReplySuspend(
+                        notificationId = notificationId,
+                        sender = sender,
+                        replyText = replyText,
+                        threadId = threadId.takeIf { it > 0L },
+                        subId = result.resolvedSubId,
+                        senderDisplayName = senderDisplayName,
+                    )
+                } else {
+                    dispatcher.cancelThreadNotification(notificationId)
                 }
             }
+        }
     }
 
     private fun handleMarkAsRead(
@@ -374,43 +367,15 @@ class NotificationActionReceiver(
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
-        val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    val resolved =
-                        if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
-                            null
-                        } else {
-                            NotificationActionDependencyResolver.resolve(
-                                context = context,
-                                fallbackVaultTrashDao = vaultTrashDaoOverride,
-                                isUserUnlocked = { isUserUnlocked(context) },
-                            )
-                        }
-                    val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
-                    val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
-                    val updated =
-                        threadRepo.markThreadAsRead(
-                            threadId = threadId,
-                            fallbackAddress = sender.ifBlank { null },
-                        )
-                    if (updated > 0 && isUserUnlocked(context)) {
-                        syncNotificationMarkReadToMessageMeta(
-                            dao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao,
-                            threadId = threadId,
-                            fallbackAddress = sender.ifBlank { null },
-                        )
-                    }
-                    if (notificationId > 0) {
-                        dispatcher.cancelThreadNotification(notificationId)
-                    }
-                } finally {
-                    pendingResult?.finish()
-                }
-            }
+        launchUnlockedAsync(context) {
+            executeMarkAsRead(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+                notificationId = notificationId,
+            )
+        }
     }
 
     private fun handleCopyOtp(
@@ -427,57 +392,78 @@ class NotificationActionReceiver(
         val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
-        val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    val resolved =
-                        if (threadRepositoryOverride != null && notificationDispatcherOverride != null) {
-                            null
-                        } else {
-                            NotificationActionDependencyResolver.resolve(
-                                context = context,
-                                fallbackVaultTrashDao = vaultTrashDaoOverride,
-                                isUserUnlocked = { isUserUnlocked(context) },
-                            )
-                        }
-                    val autoClearDelaySeconds =
-                        resolveClipboardAutoClearDelaySeconds(
-                            context = context,
-                            intent = intent,
-                            resolved = resolved,
-                        )
-                    copySensitiveCodeToClipboard(
+        launchUnlockedAsync(context) {
+            val resolved =
+                if (hasAllMarkReadOverrides()) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(
                         context = context,
-                        code = verificationCode,
-                        autoClearDelaySeconds = autoClearDelaySeconds,
+                        fallbackVaultTrashDao = vaultTrashDaoOverride,
+                        isUserUnlocked = { isUserUnlocked(context) },
                     )
-                    val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
-                    val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
-                    val updated =
-                        threadRepo.markThreadAsRead(
-                            threadId = threadId,
-                            fallbackAddress = sender.ifBlank { null },
-                        )
-                    if (updated > 0 && isUserUnlocked(context)) {
-                        syncNotificationMarkReadToMessageMeta(
-                            dao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao,
-                            threadId = threadId,
-                            fallbackAddress = sender.ifBlank { null },
-                        )
-                    }
-                    if (notificationId > 0) {
-                        dispatcher.cancelThreadNotification(notificationId)
-                    }
-                } finally {
-                    pendingResult?.finish()
                 }
-            }
+            val autoClearDelaySeconds =
+                resolveClipboardAutoClearDelaySeconds(
+                    context = context,
+                    intent = intent,
+                    resolved = resolved,
+                )
+            copySensitiveCodeToClipboard(
+                context = context,
+                code = verificationCode,
+                autoClearDelaySeconds = autoClearDelaySeconds,
+            )
+            executeMarkAsRead(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+                notificationId = notificationId,
+                preResolved = resolved,
+            )
+        }
     }
 
-    @Suppress("CyclomaticComplexMethod", "ComplexCondition", "LongMethod")
+    private fun hasAllMarkReadOverrides(): Boolean = threadRepositoryOverride != null && notificationDispatcherOverride != null
+
+    private suspend fun executeMarkAsRead(
+        context: Context,
+        threadId: Long,
+        sender: String,
+        notificationId: Int,
+        preResolved: ResolvedNotificationActionDependencies? = null,
+    ) {
+        val resolved =
+            preResolved
+                ?: if (hasAllMarkReadOverrides()) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(
+                        context = context,
+                        fallbackVaultTrashDao = vaultTrashDaoOverride,
+                        isUserUnlocked = { isUserUnlocked(context) },
+                    )
+                }
+        val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
+        val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+        val updated =
+            threadRepo.markThreadAsRead(
+                threadId = threadId,
+                fallbackAddress = sender.ifBlank { null },
+            )
+        if (updated > 0 && isUserUnlocked(context)) {
+            syncNotificationMarkReadToMessageMeta(
+                dao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao,
+                threadId = threadId,
+                fallbackAddress = sender.ifBlank { null },
+            )
+        }
+        if (notificationId > 0) {
+            dispatcher.cancelThreadNotification(notificationId)
+        }
+    }
+
     private fun handleCopyAndDeleteOtp(
         context: Context,
         intent: Intent,
@@ -493,59 +479,30 @@ class NotificationActionReceiver(
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         val messageUriString = intent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI)?.trim()
-        val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    val resolved =
-                        if (
-                            threadRepositoryOverride != null &&
-                            notificationDispatcherOverride != null &&
-                            vaultTrashDaoOverride != null &&
-                            vaultTrashStateMachineOverride != null
-                        ) {
-                            null
-                        } else {
-                            NotificationActionDependencyResolver.resolve(context)
-                        }
-                    val autoClearDelaySeconds =
-                        resolveClipboardAutoClearDelaySeconds(
-                            context = context,
-                            intent = intent,
-                            resolved = resolved,
-                        )
-                    copySensitiveCodeToClipboard(context, verificationCode, autoClearDelaySeconds)
-                    val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
-                    val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
-                    val vaultDao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao
-                    val stateMachine = vaultTrashStateMachineOverride ?: resolved?.vaultTrashStateMachine
-                    val reconciler = telephonySyncReconcilerOverride ?: resolved?.telephonySyncReconciler
-                    val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
-
-                    if (!messageUriString.isNullOrBlank() && vaultDao != null && stateMachine != null) {
-                        moveMessageUriToTrash(
-                            messageUriString = messageUriString,
-                            vaultDao = vaultDao,
-                            stateMachine = stateMachine,
-                            reconciler = reconciler,
-                        )
-                    }
-                    runCatching {
-                        threadRepo.markThreadAsRead(
-                            threadId = threadId,
-                            fallbackAddress = sender.ifBlank { null },
-                        )
-                    }
-                    if (notificationId > 0) {
-                        dispatcher.cancelThreadNotification(notificationId)
-                    }
-                    inboxSorter?.requestDebouncedRefreshIfAuthorized()
-                } finally {
-                    pendingResult?.finish()
+        launchUnlockedAsync(context) {
+            val resolved =
+                if (hasAllDeleteOverrides()) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(context)
                 }
-            }
+            val autoClearDelaySeconds =
+                resolveClipboardAutoClearDelaySeconds(
+                    context = context,
+                    intent = intent,
+                    resolved = resolved,
+                )
+            copySensitiveCodeToClipboard(context, verificationCode, autoClearDelaySeconds)
+            executeDeleteMessage(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+                notificationId = notificationId,
+                messageUriString = messageUriString,
+                preResolved = resolved,
+            )
+        }
     }
 
     private suspend fun isGroupMmsThread(
@@ -573,23 +530,16 @@ class NotificationActionReceiver(
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
         val messageUriString = intent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI)?.trim()
-        val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    executeDeleteMessage(
-                        context = context,
-                        threadId = threadId,
-                        sender = sender,
-                        notificationId = notificationId,
-                        messageUriString = messageUriString,
-                    )
-                } finally {
-                    pendingResult?.finish()
-                }
-            }
+        launchUnlockedAsync(context) {
+            executeDeleteMessage(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+                notificationId = notificationId,
+                messageUriString = messageUriString,
+            )
+        }
     }
 
     private fun hasAllDeleteOverrides(): Boolean =
@@ -604,8 +554,15 @@ class NotificationActionReceiver(
         sender: String,
         notificationId: Int,
         messageUriString: String?,
+        preResolved: ResolvedNotificationActionDependencies? = null,
     ) {
-        val resolved = if (hasAllDeleteOverrides()) null else NotificationActionDependencyResolver.resolve(context)
+        val resolved =
+            preResolved
+                ?: if (hasAllDeleteOverrides()) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(context)
+                }
         val threadRepo = threadRepositoryOverride ?: resolved!!.threadRepository
         val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
         val vaultDao = vaultTrashDaoOverride ?: resolved?.vaultTrashDao
@@ -668,48 +625,41 @@ class NotificationActionReceiver(
     ) {
         val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
         val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
-        val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    val resolved =
-                        if (blockRuleDaoOverride != null && notificationDispatcherOverride != null) {
-                            null
-                        } else {
-                            NotificationActionDependencyResolver.resolve(context)
-                        }
-                    val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
-                    val blockDao = blockRuleDaoOverride ?: resolved?.blockRuleDao
-                    val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
-
-                    if (sender.isNotEmpty() && blockDao != null) {
-                        val normalized = sender.replace(SENDER_NORMALIZE_REGEX, "").uppercase(Locale.ROOT)
-                        val now = System.currentTimeMillis()
-                        val existing =
-                            blockDao
-                                .getRulesByType(BlockRuleType.SENDER.name)
-                                .firstOrNull { it.normalizedPattern == normalized }
-                        blockDao.upsertRule(
-                            BlockRuleEntity(
-                                ruleId = existing?.ruleId ?: UUID.randomUUID().toString(),
-                                ruleType = BlockRuleType.SENDER.name,
-                                pattern = sender,
-                                normalizedPattern = normalized,
-                                createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
-                                updatedAtEpochMillis = now,
-                            ),
-                        )
-                    }
-                    if (notificationId > 0) {
-                        dispatcher.cancelThreadNotification(notificationId)
-                    }
-                    inboxSorter?.requestDebouncedRefreshIfAuthorized()
-                } finally {
-                    pendingResult?.finish()
+        launchUnlockedAsync(context) {
+            val resolved =
+                if (blockRuleDaoOverride != null && notificationDispatcherOverride != null) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(context)
                 }
+            val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+            val blockDao = blockRuleDaoOverride ?: resolved?.blockRuleDao
+            val inboxSorter = backgroundInboxSorterOverride ?: resolved?.backgroundInboxSorter
+
+            if (sender.isNotEmpty() && blockDao != null) {
+                val normalized = sender.replace(SENDER_NORMALIZE_REGEX, "").uppercase(Locale.ROOT)
+                val now = System.currentTimeMillis()
+                val existing =
+                    blockDao
+                        .getRulesByType(BlockRuleType.SENDER.name)
+                        .firstOrNull { it.normalizedPattern == normalized }
+                blockDao.upsertRule(
+                    BlockRuleEntity(
+                        ruleId = existing?.ruleId ?: UUID.randomUUID().toString(),
+                        ruleType = BlockRuleType.SENDER.name,
+                        pattern = sender,
+                        normalizedPattern = normalized,
+                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
             }
+            if (notificationId > 0) {
+                dispatcher.cancelThreadNotification(notificationId)
+            }
+            inboxSorter?.requestDebouncedRefreshIfAuthorized()
+        }
     }
 
     private fun handleSnoozeReminder(
@@ -719,7 +669,10 @@ class NotificationActionReceiver(
         val reminderId = intent.getStringExtra(NotificationActionContract.EXTRA_REMINDER_ID)?.trim().orEmpty()
         val scheduleId =
             intent.getStringExtra(NotificationActionContract.EXTRA_SCHEDULE_UUID)?.trim()?.takeIf { it.isNotEmpty() }
-        val snoozeDurationMillis = resolveValidatedSnoozeDurationMillis(intent)
+        val snoozeDurationMillis =
+            NotificationActionContract.resolveSnoozeDurationMillis(
+                intent.getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+            )
         launchUnlockedNotificationAction(context, intent) {
             val coordinator =
                 directBootScheduleCoordinatorOverride
@@ -779,39 +732,44 @@ class NotificationActionReceiver(
         context: Context,
         intent: Intent,
     ) {
-        val notificationId =
-            intent.getIntExtra(
-                NotificationActionContract.EXTRA_NOTIFICATION_ID,
-                AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID,
-            )
+        launchUnlockedNotificationAction(
+            context = context,
+            intent = intent,
+            defaultNotificationId = AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID,
+        ) {
+            val resolved =
+                if (awayModePreferencesStoreOverride != null && awayModeStatusNotifierOverride != null) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(context)
+                }
+            val store = awayModePreferencesStoreOverride ?: resolved?.awayModePreferencesStore
+            val notifier =
+                awayModeStatusNotifierOverride
+                    ?: resolved?.awayModeStatusNotifier
+                    ?: AndroidAwayModeStatusNotifier(
+                        context = context.applicationContext ?: context,
+                        vaultAuthSessionManager =
+                            vaultAuthSessionManagerOverride ?: resolved?.vaultAuthSessionManager,
+                    )
+            if (store != null) {
+                runCatching { store.deactivateAwayMode() }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
+            notifier.cancel()
+        }
+    }
+
+    private fun launchUnlockedAsync(
+        context: Context,
+        action: suspend () -> Unit,
+    ) {
         val pendingResult = goAsync()
         lastAsyncJob =
             receiverScope.launch {
                 try {
                     if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    val resolved =
-                        if (awayModePreferencesStoreOverride != null && awayModeStatusNotifierOverride != null) {
-                            null
-                        } else {
-                            NotificationActionDependencyResolver.resolve(context)
-                        }
-                    val store = awayModePreferencesStoreOverride ?: resolved?.awayModePreferencesStore
-                    val notifier =
-                        awayModeStatusNotifierOverride
-                            ?: resolved?.awayModeStatusNotifier
-                            ?: AndroidAwayModeStatusNotifier(
-                                context = context.applicationContext ?: context,
-                                vaultAuthSessionManager =
-                                    vaultAuthSessionManagerOverride ?: resolved?.vaultAuthSessionManager,
-                            )
-                    if (store != null) {
-                        runCatching { store.deactivateAwayMode() }
-                            .onFailure { if (it is CancellationException) throw it }
-                    }
-                    notifier.cancel()
-                    if (notificationId > 0) {
-                        runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
-                    }
+                    action()
                 } finally {
                     pendingResult?.finish()
                 }
@@ -821,22 +779,17 @@ class NotificationActionReceiver(
     private fun launchUnlockedNotificationAction(
         context: Context,
         intent: Intent,
+        defaultNotificationId: Int = -1,
         action: suspend () -> Unit,
     ) {
-        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
-        val pendingResult = goAsync()
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    if (!isUserUnlocked(context) || isAppLockedAfterHydration(context)) return@launch
-                    action()
-                    if (notificationId > 0) {
-                        runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
-                    }
-                } finally {
-                    pendingResult?.finish()
-                }
+        val notificationId =
+            intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, defaultNotificationId)
+        launchUnlockedAsync(context) {
+            action()
+            if (notificationId > 0) {
+                runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
             }
+        }
     }
 
     private suspend fun resolveClipboardAutoClearDelaySeconds(
@@ -888,23 +841,10 @@ class NotificationActionReceiver(
     }
 
     companion object {
-        const val DEFAULT_REMINDER_SNOOZE_MILLIS = 60L * 60L * 1000L
+        const val DEFAULT_REMINDER_SNOOZE_MILLIS = NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS
         const val ACTION_DELETE_MESSAGE = "com.mysmsapp.privatesms.action.NOTIFICATION_DELETE"
         const val EXTRA_IS_GROUP_THREAD = "com.mysmsapp.privatesms.extra.NOTIFICATION_IS_GROUP_THREAD"
         private val SENDER_NORMALIZE_REGEX = Regex("[\\s-]+")
-    }
-}
-
-private fun resolveValidatedSnoozeDurationMillis(intent: Intent): Long {
-    val requestedDurationMillis =
-        intent.getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L)
-    return if (
-        requestedDurationMillis in
-        NotificationActionContract.MIN_REMINDER_SNOOZE_MILLIS..NotificationActionContract.MAX_REMINDER_SNOOZE_MILLIS
-    ) {
-        requestedDurationMillis
-    } else {
-        NotificationActionReceiver.DEFAULT_REMINDER_SNOOZE_MILLIS
     }
 }
 
