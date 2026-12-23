@@ -111,6 +111,24 @@ internal fun fromUtcCashDatePickerSelectedMillis(utcMillis: Long): Long =
         .toInstant()
         .toEpochMilli()
 
+internal fun fromUtcCashDatePickerStartOfDayMillis(utcMillis: Long): Long =
+    Instant
+        .ofEpochMilli(utcMillis)
+        .atZone(ZoneOffset.UTC)
+        .toLocalDate()
+        .atStartOfDay(CASH_DATE_ZONE)
+        .toInstant()
+        .toEpochMilli()
+
+internal fun toCashDateStartOfDayMillis(epochMillis: Long): Long =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(CASH_DATE_ZONE)
+        .toLocalDate()
+        .atStartOfDay(CASH_DATE_ZONE)
+        .toInstant()
+        .toEpochMilli()
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 @Composable

@@ -525,11 +525,31 @@
         <item quantity="one">Based on %1$d of %2$d account</item>
         <item quantity="other">Based on %1$d of %2$d accounts</item>
     </plurals>
+    <string name="passbook_liquid_position_coverage_incl_cash">%1$s (incl. manual cash)</string>
     <string name="passbook_liquid_position_coverage_with_date">%1$s · Oldest SMS %2$s</string>
     <plurals name="passbook_liquid_position_card_dues_only_coverage">
         <item quantity="one">Based on %1$d card bill due · No liquid balances reported</item>
         <item quantity="other">Based on %1$d card bills due · No liquid balances reported</item>
     </plurals>
+
+    <!-- Cash wallet opening balance & manual balance disclosure -->
+    <string name="passbook_manual_balance_disclosure">Manual balance</string>
+    <string name="passbook_cash_wallet_set_opening_balance_prompt">Set opening balance</string>
+    <string name="passbook_accounts_cash_opening_balance_action">Opening balance</string>
+    <string name="passbook_accounts_cash_opening_balance_set_action">Set opening balance</string>
+    <string name="passbook_accounts_cash_opening_balance_summary">Opening %1$s · From %2$s</string>
+    <string name="passbook_accounts_cash_opening_balance_unset">Opening balance not set</string>
+    <string name="passbook_accounts_cash_opening_balance_label">Opening cash balance (₹)</string>
+    <string name="passbook_accounts_cash_opening_balance_placeholder">e.g. 5000</string>
+    <string name="passbook_accounts_cash_opening_balance_error">Enter a valid amount of ₹0 or more.</string>
+    <string name="passbook_accounts_cash_opening_balance_privacy_reveal_cd">Reveal hidden opening balance</string>
+    <string name="passbook_accounts_cash_opening_balance_privacy_hide_cd">Hide saved opening balance</string>
+    <string name="passbook_accounts_cash_opening_balance_privacy_hint">Saved opening balance hidden. Leave blank to keep existing balance.</string>
+    <string name="passbook_accounts_cash_effective_date_label">Effective from %1$s</string>
+    <string name="passbook_accounts_cash_effective_date_cd">Opening balance effective date %1$s. Tap to pick date.</string>
+    <string name="passbook_accounts_cash_opening_balance_clear_confirm_title">Clear cash opening balance?</string>
+    <string name="passbook_accounts_cash_opening_balance_clear_confirm_impact">This removes the opening balance for %1$s and excludes it from Net Liquid Position until set again. Manual cash entries are kept.</string>
+    <string name="passbook_accounts_cash_opening_balance_clear_confirm_action">Clear balance</string>
 
     <!-- Activity multi-select and bulk actions -->
     <string name="passbook_activity_select_button">Select</string>

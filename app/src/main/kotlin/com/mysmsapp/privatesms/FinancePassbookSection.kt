@@ -390,6 +390,8 @@ internal fun FinancePassbookSection(
             onDismissCsvExportFeedback = passbookViewModel::dismissCsvExportFeedback,
             onSetCategoryOverride = passbookViewModel::setCategoryOverride,
             onSetCreditCardConfig = passbookViewModel::setAccountCreditCardConfig,
+            onSetCashWalletOpeningBalance = passbookViewModel::setCashWalletOpeningBalance,
+            onClearCashWalletOpeningBalance = passbookViewModel::clearCashWalletOpeningBalance,
             onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
             selectedTab = passbookState.selectedTab,
             onSelectTab = passbookViewModel::selectTab,
