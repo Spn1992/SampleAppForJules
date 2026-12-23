@@ -38,6 +38,10 @@
     <string name="inbox_unread_filter_label_count">Unread (%1$d)</string>
     <string name="inbox_unread_filter_clear_action">Show all conversations</string>
     <string name="inbox_unread_filter_apply_action">Filter to unread conversations</string>
+    <string name="inbox_drafts_filter_label">Drafts</string>
+    <string name="inbox_drafts_filter_label_count">Drafts (%1$d)</string>
+    <string name="inbox_drafts_filter_clear_action">Show all conversations</string>
+    <string name="inbox_drafts_filter_apply_action">Filter to conversations with drafts</string>
     <string name="inbox_unread_badge_overflow">99+</string>
     <plurals name="inbox_unread_messages_cd">
         <item quantity="one">1 unread message</item>
@@ -78,13 +82,20 @@
 
     <!-- Inbox empty state -->
     <string name="inbox_empty_unread_title">No unread conversations in %1$s</string>
+    <string name="inbox_empty_drafts_title">No drafts in %1$s</string>
+    <string name="inbox_empty_unread_drafts_title">No unread drafts in %1$s</string>
     <string name="inbox_empty_title">No conversations in %1$s</string>
     <string name="inbox_empty_unread_sim_title">No unread conversations in %1$s on %2$s</string>
     <string name="inbox_empty_unread_selected_sim_title">No unread conversations in %1$s on selected SIM</string>
+    <string name="inbox_empty_drafts_sim_title">No drafts in %1$s on %2$s</string>
+    <string name="inbox_empty_drafts_selected_sim_title">No drafts in %1$s on selected SIM</string>
+    <string name="inbox_empty_unread_drafts_sim_title">No unread drafts in %1$s on %2$s</string>
+    <string name="inbox_empty_unread_drafts_selected_sim_title">No unread drafts in %1$s on selected SIM</string>
     <string name="inbox_empty_sim_title">No conversations in %1$s on %2$s</string>
     <string name="inbox_empty_selected_sim_title">No conversations in %1$s on selected SIM</string>
     <string name="inbox_empty_sim_subtitle">Showing conversations for %1$s only. View All Messages to see conversations from all SIMs.</string>
     <string name="inbox_empty_selected_sim_subtitle">Showing conversations for the selected SIM only. View All Messages to see conversations from all SIMs.</string>
+    <string name="inbox_empty_drafts_subtitle">Unsent replies you start in a conversation will appear here until you send or clear them.</string>
     <string name="inbox_empty_starred_subtitle">Star a conversation or long-press any message to keep it handy here.</string>
     <string name="inbox_empty_archived_subtitle">Conversations you archive appear here and automatically return when you reply or receive a new message.</string>
     <string name="inbox_empty_default_subtitle">Incoming SMS and MMS messages on this device appear here automatically.</string>

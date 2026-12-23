@@ -221,6 +221,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 put("attachmentsOnly", filters.attachmentsOnly)
                 put("amountOnly", filters.amountOnly)
                 put("unreadOnly", filters.unreadOnly)
+                put("draftsOnly", filters.draftsOnly)
                 put("linksOnly", filters.linksOnly)
                 put("mediaFilter", filters.mediaFilter.name)
                 put("contactFilter", filters.contactFilter)
@@ -280,6 +281,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 attachmentsOnly = obj.optBoolean("attachmentsOnly", false),
                 amountOnly = obj.optBoolean("amountOnly", false),
                 unreadOnly = obj.optBoolean("unreadOnly", false),
+                draftsOnly = obj.optBoolean("draftsOnly", false),
                 linksOnly = obj.optBoolean("linksOnly", false),
                 mediaFilter = mediaFilter,
                 contactFilter = obj.optString("contactFilter", ""),
@@ -348,6 +350,7 @@ private fun collectSavedSearchFilterTokens(
     val tokens = mutableListOf<String>()
     if (filters.starredOnly) tokens += resources.getString(R.string.offline_search_filter_starred)
     if (filters.unreadOnly) tokens += resources.getString(R.string.offline_search_filter_unread)
+    if (filters.draftsOnly) tokens += resources.getString(R.string.offline_search_filter_drafts)
     if (filters.linksOnly) tokens += resources.getString(R.string.offline_search_filter_links)
     resolveMediaFilterToken(resources, filters)?.let { tokens += it }
     when (filters.senderTypeFilter) {

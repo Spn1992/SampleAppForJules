@@ -139,6 +139,56 @@ internal fun InboxUnreadFilterChip(
                 R.string.inbox_unread_filter_apply_action
             },
         )
+    InboxQuickFilterToggleChip(
+        labelText = labelText,
+        toggleActionLabel = toggleActionLabel,
+        isActive = isActive,
+        onClick = onClick,
+        modifier = modifier,
+    )
+}
+
+/**
+ * Inline `Drafts (N)` filter toggle chip reusing the same compact styling as [InboxUnreadFilterChip].
+ */
+@Composable
+internal fun InboxDraftsFilterChip(
+    draftCount: Int,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val labelText =
+        if (draftCount > 0) {
+            stringResource(R.string.inbox_drafts_filter_label_count, draftCount)
+        } else {
+            stringResource(R.string.inbox_drafts_filter_label)
+        }
+    val toggleActionLabel =
+        stringResource(
+            if (isActive) {
+                R.string.inbox_drafts_filter_clear_action
+            } else {
+                R.string.inbox_drafts_filter_apply_action
+            },
+        )
+    InboxQuickFilterToggleChip(
+        labelText = labelText,
+        toggleActionLabel = toggleActionLabel,
+        isActive = isActive,
+        onClick = onClick,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun InboxQuickFilterToggleChip(
+    labelText: String,
+    toggleActionLabel: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         modifier =

@@ -205,6 +205,7 @@ fun OfflineSearchRoute(
         onCycleSimFilter = viewModel::cycleSimFilter,
         onToggleAmountOnly = viewModel::toggleAmountOnly,
         onToggleUnreadOnly = viewModel::toggleUnreadOnly,
+        onToggleDraftsOnly = viewModel::toggleDraftsOnly,
         onToggleLinksOnly = viewModel::toggleLinksOnly,
         onCycleMediaFilter = viewModel::cycleMediaFilter,
         onContactFilterChange = viewModel::setContactFilter,
@@ -275,6 +276,7 @@ fun OfflineSearchTab(
     hasMore: Boolean = false,
     isLoadingMore: Boolean = false,
     onLoadMore: (() -> Unit)? = null,
+    onToggleDraftsOnly: (() -> Unit)? = null,
 ) {
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
@@ -289,6 +291,7 @@ fun OfflineSearchTab(
             onCycleSimFilter = onCycleSimFilter,
             onToggleStarredOnly = onToggleStarredOnly,
             onToggleUnreadOnly = onToggleUnreadOnly,
+            onToggleDraftsOnly = onToggleDraftsOnly,
             onToggleLinksOnly = onToggleLinksOnly,
             onToggleAmountOnly = onToggleAmountOnly,
             onContactFilterChange = onContactFilterChange,
