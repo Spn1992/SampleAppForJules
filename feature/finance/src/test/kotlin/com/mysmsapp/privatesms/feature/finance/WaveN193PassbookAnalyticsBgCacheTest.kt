@@ -265,6 +265,7 @@ class WaveN193PassbookAnalyticsBgCacheTest {
                 ),
                 referenceTimeMillis = utcEpoch(2026, 3, 20),
             )
+            vm.selectTab(PassbookTab.BUDGETS_AND_BILLS)
             advanceUntilIdle()
 
             val cache = vm.uiState.value.derivedCache
@@ -355,8 +356,15 @@ class WaveN193PassbookAnalyticsBgCacheTest {
             assertEquals(finalState.categorySpendBreakdown, snapshot.categorySpendBreakdown)
             assertEquals(finalState.spendTrendComparison, snapshot.spendTrendComparison)
             assertEquals(finalState.cashflowTrendSummary, snapshot.cashflowTrendSummary)
-            assertEquals(finalState.recurringBillsSummary, snapshot.recurringBillsSummary)
-            // Reading all 5 getters after background precompute triggers zero recomputations
+            assertEquals(null, snapshot.recurringBillsSummary)
+            // Reading the 4 Overview getters after background precompute triggers zero recomputations
+            assertEquals(topMerchantsBefore + 1, cache.topMerchantSpendsComputeCount.get())
+
+            // Switching to Budgets & Bills precomputes recurringBillsSummary without recomputing Overview slices
+            vm.selectTab(PassbookTab.BUDGETS_AND_BILLS)
+            advanceUntilIdle()
+            val budgetsState = vm.uiState.value
+            assertEquals(budgetsState.recurringBillsSummary, budgetsState.precomputedAnalytics?.recurringBillsSummary)
             assertEquals(topMerchantsBefore + 1, cache.topMerchantSpendsComputeCount.get())
         }
 

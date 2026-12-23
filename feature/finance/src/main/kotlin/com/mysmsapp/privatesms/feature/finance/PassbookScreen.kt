@@ -454,7 +454,7 @@ fun PassbookScreen(
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
     var showFinancialMonthStartDayDialog by remember { mutableStateOf(false) }
     var managingRecurringCommitment by remember { mutableStateOf<PassbookRecurringBillItem?>(null) }
-    var localSelectedTab by rememberSaveable { mutableStateOf(PassbookTab.OVERVIEW) }
+    var localSelectedTab by rememberSaveable { mutableStateOf(state.selectedTab) }
     val effectiveSelectedTab = selectedTab ?: localSelectedTab
     val effectiveOnSelectTab: (PassbookTab) -> Unit = { tab ->
         if (onSelectTab != null) {
@@ -593,7 +593,6 @@ fun PassbookScreen(
     val summary = effectiveState.summary
     val hideBalances = effectiveState.hideBalances
     val selectedAccount = remember(summary, effectiveState.selectedAccountId) { effectiveState.selectedAccount }
-    val filteredSettledActivity = state.filteredSettledActivity
     val createCsvDocumentLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("text/csv"),
@@ -607,7 +606,7 @@ fun PassbookScreen(
                 } else {
                     val txns =
                         when (scope) {
-                            PassbookCsvExportScope.ACTIVE_FILTERED -> filteredSettledActivity
+                            PassbookCsvExportScope.ACTIVE_FILTERED -> state.filteredSettledActivity
                             PassbookCsvExportScope.FULL_SETTLED -> summary.settledActivity
                         }
                     coroutineScope.launch {
@@ -666,36 +665,6 @@ fun PassbookScreen(
         }
     val effectiveCsvFeedback = resolvedCsvFeedback ?: localCsvFeedback
     val showExportCsvDialog = state.showExportCsvDialog || showLocalExportDialog
-    val filteredMandateCaps =
-        remember(
-            summary,
-            effectiveState.periodScope,
-            effectiveState.minAmountPaise,
-            effectiveState.maxAmountPaise,
-            effectiveState.selectedAccountId,
-            effectiveState.searchQuery,
-            effectiveState.directionFilter,
-            effectiveState.selectedCurrencyCode,
-            effectiveState.selectedCategory,
-            effectiveState.selectedCategoryKey,
-            effectiveState.selectedMerchantKey,
-            effectiveState.selectedTrendYearMonth,
-            effectiveState.selectedRecurringMerchantKey,
-            effectiveState.categoryOverrides,
-            effectiveState.categoryKeyOverrides,
-            effectiveState.merchantCategoryRules,
-            effectiveState.customCategories,
-            effectiveState.manualCashExpenses,
-            effectiveState.transactionAnnotations,
-        ) { effectiveState.filteredMandateCaps }
-    val combinedSettledActivity =
-        remember(filteredSettledActivity, filteredMandateCaps) {
-            if (filteredMandateCaps.isEmpty()) {
-                filteredSettledActivity
-            } else {
-                filteredSettledActivity + filteredMandateCaps
-            }
-        }
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
     val canShowFinanceIntrusionAudit = state.isFinanceLockEnabled && !state.isFinanceLocked
     var showIntrusionLogSheet by rememberSaveable { mutableStateOf(false) }
@@ -792,7 +761,6 @@ fun PassbookScreen(
                 }
             val hasUpcomingMandates = activeUpcomingMandates.isNotEmpty()
             val listState = rememberLazyListState()
-            val budgetSummary = effectiveState.budgetSummary
             val navigateToActivityTab: () -> Unit = {
                 effectiveOnSelectTab(PassbookTab.ACTIVITY)
                 coroutineScope.launch {
@@ -1019,6 +987,7 @@ fun PassbookScreen(
 
                 when (effectiveSelectedTab) {
                     PassbookTab.OVERVIEW -> {
+                        val budgetSummary = effectiveState.budgetSummary
                         item(key = "net_spend_hero") {
                             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                                 NetSpendHeroCard(
@@ -1154,6 +1123,14 @@ fun PassbookScreen(
                     }
 
                     PassbookTab.ACTIVITY -> {
+                        val filteredSettledActivity = state.filteredSettledActivity
+                        val filteredMandateCaps = effectiveState.filteredMandateCaps
+                        val combinedSettledActivity =
+                            if (filteredMandateCaps.isEmpty()) {
+                                filteredSettledActivity
+                            } else {
+                                filteredSettledActivity + filteredMandateCaps
+                            }
                         settledActivityItems(
                             combined = combinedSettledActivity,
                             selectedAccount = selectedAccount,
@@ -1225,6 +1202,8 @@ fun PassbookScreen(
                     }
 
                     PassbookTab.BUDGETS_AND_BILLS -> {
+                        val budgetSummary = effectiveState.budgetSummary
+
                         item(key = "monthly_budget_summary_card") {
                             PassbookMonthlyBudgetSummaryCard(
                                 isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
@@ -1245,7 +1224,6 @@ fun PassbookScreen(
                                         .padding(bottom = 12.dp),
                             )
                         }
-
                         if (effectiveState.isMonthlyBudgetScope && budgetSummary.activeAlerts.isNotEmpty()) {
                             budgetSummary.activeAlerts.forEach { alert ->
                                 item(key = "budget_alert_${alert.scopeKey}_${alert.yearMonth}") {
@@ -1397,7 +1375,7 @@ fun PassbookScreen(
 
         if (showExportCsvDialog && !state.isFinanceLocked) {
             PassbookCsvExportDialog(
-                filteredCount = filteredSettledActivity.size,
+                filteredCount = state.filteredSettledActivity.size,
                 fullSettledCount = summary.settledActivity.size,
                 onDismiss = {
                     showLocalExportDialog = false

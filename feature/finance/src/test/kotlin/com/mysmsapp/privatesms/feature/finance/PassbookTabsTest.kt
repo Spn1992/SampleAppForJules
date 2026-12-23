@@ -396,14 +396,23 @@ class PassbookTabsTest {
         composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).assertIsDisplayed()
         assertTrue(vm.uiState.value.hideBalances)
 
-        // Switch back to Overview -> zero redundant analytics recomputation occurred during tab switches
+        // Switch back to Overview -> zero redundant Overview analytics recomputation occurred during tab switches;
+        // recurringBillsSummary was skipped on Overview (0) and computed once on first Budgets & Bills visit (1).
         composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
         composeRule.waitForIdle()
         assertEquals(categoryBefore, cache.categoryTotalsComputeCount.get())
         assertEquals(merchantsBefore, cache.topMerchantSpendsComputeCount.get())
         assertEquals(trendsBefore, cache.spendTrendComparisonComputeCount.get())
         assertEquals(cashflowBefore, cache.cashflowTrendSummaryComputeCount.get())
-        assertEquals(recurringBefore, cache.recurringBillsSummaryComputeCount.get())
+        assertEquals(0, recurringBefore)
+        assertEquals(1, cache.recurringBillsSummaryComputeCount.get())
+
+        // Re-visiting Budgets & Bills reuses the cached recurringBillsSummary without recomputing
+        composeRule.onNodeWithTag(PassbookTabTestTags.BUDGETS_BILLS_TAB).performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, cache.recurringBillsSummaryComputeCount.get())
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
 
         // Verify Year and Custom scopes also update ViewModel consistently
         vm.setPeriodScope(PassbookPeriodScope.Year(2026))
