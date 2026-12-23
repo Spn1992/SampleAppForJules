@@ -108,6 +108,49 @@ class ExtractedOffersPipelineTest {
         }
 
     @Test
+    fun `extractAndPersistOffers threads zoneIdProvider into coupon expiry resolution`() =
+        runTest {
+            val pacificZone = ZoneId.of("America/Los_Angeles")
+            val pacificMorningMillis =
+                LocalDate
+                    .of(2026, 12, 16)
+                    .atTime(9, 0)
+                    .atZone(pacificZone)
+                    .toInstant()
+                    .toEpochMilli()
+            val pacificRepo =
+                ScopedInboxRepository(
+                    database = database,
+                    passbookRepository = passbookRepository,
+                    zoneIdProvider = { pacificZone },
+                )
+
+            pacificRepo.evaluateAndPersistBatch(
+                messages =
+                    listOf(
+                        IncomingSms(
+                            messageId = "sms:509",
+                            sender = "VM-SWIGGY-P",
+                            body = "Flat Rs.150 off on Swiggy. Use code LA150. Valid till today!",
+                            timestampEpochMs = pacificMorningMillis,
+                            formattedTime = "9:00 AM",
+                        ),
+                    ),
+                nowEpochMs = pacificMorningMillis,
+            )
+
+            val offer = database.extractedOfferDao().getAllOffersSnapshot().single { it.sourceSmsId == "sms:509" }
+            val expectedExpiry =
+                LocalDate
+                    .of(2026, 12, 16)
+                    .atTime(23, 59, 59)
+                    .atZone(pacificZone)
+                    .toInstant()
+                    .toEpochMilli()
+            assertEquals(expectedExpiry, offer.expiryEpochMillis)
+        }
+
+    @Test
     @Suppress("LongMethod")
     fun `pruning deleted telephony SMS and hiding suppressed Vault or Trash SMS cascades to extracted_offers`() =
         runTest {
