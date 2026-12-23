@@ -17,8 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -164,7 +163,7 @@ internal fun SettingsContactsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onRequestContactsPermissionClick,
                 modifier =
                     Modifier
@@ -172,11 +171,6 @@ internal fun SettingsContactsCard(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsTestTags.SETTINGS_CONTACTS_GRANT_BUTTON),
                 shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
             ) {
                 Text(
                     text = stringResource(R.string.settings_contacts_grant_cta),
@@ -242,7 +236,7 @@ internal fun SettingsHelpAndSupportCard(
                 )
             }
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = { showTroubleshootingDialog = true },
                 modifier =
                     Modifier
@@ -250,11 +244,6 @@ internal fun SettingsHelpAndSupportCard(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsTestTags.SETTINGS_HELP_TROUBLESHOOTING_BUTTON),
                 shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
             ) {
                 Text(
                     text = stringResource(R.string.settings_help_troubleshooting_cta),
@@ -468,7 +457,7 @@ internal fun SettingsNotificationsCard(
                 }
             }
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onOpenAppNotificationSettings,
                 modifier =
                     Modifier
@@ -476,11 +465,6 @@ internal fun SettingsNotificationsCard(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON),
                 shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
             ) {
                 Text(
                     text = stringResource(R.string.settings_notifications_all_channels_cta),
@@ -1119,7 +1103,7 @@ internal fun SettingsSmartSortingCard(
                 }
             }
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onResortAllMessages,
                 modifier =
                     Modifier
@@ -1127,11 +1111,6 @@ internal fun SettingsSmartSortingCard(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_RESORT_BUTTON),
                 shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
             ) {
                 Text(
                     text = stringResource(R.string.settings_smart_sorting_resort_cta),

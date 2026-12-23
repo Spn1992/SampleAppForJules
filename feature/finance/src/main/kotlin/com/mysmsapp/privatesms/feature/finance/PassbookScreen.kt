@@ -60,7 +60,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -120,6 +119,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -4260,7 +4260,7 @@ private fun CategoryOverrideSelector(
                             .weight(1f)
                             .testTag("custom_category_name_input"),
                 )
-                FilledTonalButton(
+                PrivateSmsTonalButton(
                     onClick = {
                         when (val result = onAddCustomCategory(newCategoryName)) {
                             is PassbookCustomCategoryCreateResult.Created -> {

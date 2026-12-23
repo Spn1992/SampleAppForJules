@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -78,6 +79,39 @@ fun PrivateSmsPrimaryButton(
                 containerColor = colorPair.container,
                 contentColor = colorPair.content,
             ),
+        contentPadding = contentPadding,
+        content = content,
+    )
+}
+
+/**
+ * Shared accessible Material 3 [FilledTonalButton] enforcing >= 48.dp touch target height,
+ * `secondaryContainer` / `onSecondaryContainer` colors (>= 4.5:1 text contrast), and an opaque
+ * `1.dp` `onSecondaryContainer` border (>= 3.0:1 boundary contrast against both inner
+ * `secondaryContainer` fill and outer neutral surfaces across Light, Dark, AMOLED, and Dynamic
+ * Color themes).
+ */
+@Composable
+fun PrivateSmsTonalButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = CircleShape,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        enabled = enabled,
+        shape = shape,
+        colors =
+            ButtonDefaults.filledTonalButtonColors(
+                containerColor = scheme.secondaryContainer,
+                contentColor = scheme.onSecondaryContainer,
+            ),
+        border = BorderStroke(width = 1.dp, color = scheme.onSecondaryContainer),
         contentPadding = contentPadding,
         content = content,
     )

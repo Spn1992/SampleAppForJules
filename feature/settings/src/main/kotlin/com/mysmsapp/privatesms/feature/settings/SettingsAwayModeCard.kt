@@ -15,7 +15,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
@@ -355,7 +355,7 @@ private fun AwayModePresetSection(
         )
         AdaptiveActionRow(
             primaryAction = { actionModifier ->
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = onSaveMessage,
                     enabled = messageDraft.trim() != persistedMessage.trim() && messageDraft.trim().isNotEmpty(),
                     modifier =
@@ -363,11 +363,6 @@ private fun AwayModePresetSection(
                             .heightIn(min = 48.dp)
                             .testTag(AwayModeTestTags.MESSAGE_SAVE_BUTTON),
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                 ) {
                     Text(stringResource(R.string.settings_auto_reply_message_save_cta))
                 }

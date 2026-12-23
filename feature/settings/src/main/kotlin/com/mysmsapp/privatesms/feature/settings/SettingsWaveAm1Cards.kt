@@ -17,8 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -315,11 +314,11 @@ internal fun KeywordRuleEditorSheet(
                 ) {
                     Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
                 }
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = {
                         if (!KeywordSortingRulesStore.isValidKeyword(keywordInput)) {
                             showValidationError = true
-                            return@Button
+                            return@PrivateSmsPrimaryButton
                         }
                         onSave(
                             editingRule?.ruleId,
@@ -334,11 +333,6 @@ internal fun KeywordRuleEditorSheet(
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_SAVE_BUTTON),
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                 ) {
                     Text(text = stringResource(R.string.settings_rule_save_cta))
                 }
@@ -511,7 +505,7 @@ internal fun EditMoveRuleSheet(
                 ) {
                     Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
                 }
-                Button(
+                PrivateSmsPrimaryButton(
                     onClick = {
                         onSave(rule.ruleId, selectedCategory, selectedScope, selectedCustomFolder)
                     },
@@ -520,11 +514,6 @@ internal fun EditMoveRuleSheet(
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_SAVE_BUTTON),
                     shape = CircleShape,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                 ) {
                     Text(text = stringResource(R.string.settings_rule_save_cta))
                 }

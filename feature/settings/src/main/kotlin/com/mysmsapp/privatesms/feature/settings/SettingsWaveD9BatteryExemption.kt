@@ -23,8 +23,6 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +39,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.model.OemSkin
 import dagger.Binds
 import dagger.Module
@@ -291,7 +290,7 @@ internal fun SettingsBatteryExemptionCard(
                 }
             }
 
-            Button(
+            PrivateSmsPrimaryButton(
                 onClick = onOpenBatteryOptimizationSettingsClick,
                 modifier =
                     Modifier
@@ -299,11 +298,6 @@ internal fun SettingsBatteryExemptionCard(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsWaveD9TestTags.BATTERY_OPEN_SETTINGS_BUTTON),
                 shape = CircleShape,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
             ) {
                 Text(
                     text = stringResource(R.string.settings_battery_open_settings_cta),
