@@ -14,6 +14,7 @@ import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import kotlinx.coroutines.Dispatchers
@@ -298,6 +299,185 @@ class WaveN9InboxSorterPerformanceTest {
             )
         }
 
+    @Test
+    fun `targeted deletion of 25 messages prunes stale classificationCache entries including multiple keys per message`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            for (threadId in 1L..40L) {
+                val phone = "+919801${threadId.toString().padStart(6, '0')}"
+                smsProvider.addRow(threadId, threadId, phone, "Older msg $threadId", baseNow - 60_000L - threadId * 1_000L, read = 0)
+                smsProvider.addRow(100L + threadId, threadId, phone, "Newer msg $threadId", baseNow - threadId * 1_000L, read = 1)
+            }
+            val loader = createLoader(clock = AtomicLong(baseNow), quarantineEnabled = false, batchIngestor = createTrackingIngestor())
+            val initial = loader.loadThreadsReadOnly()
+            assertEquals(40, initial.size)
+            assertEquals(80, loader.classificationCacheSizeForTesting())
+            assertEquals(80, loader.classificationCacheIndexedMessageCountForTesting())
+
+            // Create a second MessageCacheKey for sms:1 by changing its read state and refreshing thread 1 via deletion of sms:101.
+            smsProvider.updateRowRead(id = 1L, read = 1)
+            smsProvider.removeRow(id = 101L)
+            loader.loadThreadsReadOnly()
+            assertEquals(
+                "sms:1 should hold two cache keys after read-state change",
+                2,
+                loader.classificationCacheEntryCountForTesting("sms:1"),
+            )
+            assertEquals(0, loader.classificationCacheEntryCountForTesting("sms:101"))
+
+            // Delete 25 messages (BULK_DELETION_REBUILD_THRESHOLD): sms:1 (2 cache keys) + sms:102..sms:125 (24 messages).
+            val deletedIds = listOf(1L) + (102L..125L).toList()
+            deletedIds.forEach { smsProvider.removeRow(it) }
+            smsProvider.recordedQueries.clear()
+
+            val afterDelete = loader.loadThreadsReadOnly()
+            assertFalse("25-message deletion must use targeted refresh, not watermark-0 rebuild", didWatermarkZeroRescan())
+            assertEquals(39, afterDelete.size)
+            assertTrue(afterDelete.none { it.threadId == 1L })
+            assertEquals("Older msg 2", afterDelete.first { it.threadId == 2L }.snippet)
+            assertEquals("Older msg 25", afterDelete.first { it.threadId == 25L }.snippet)
+            for (deletedId in deletedIds) {
+                assertEquals(
+                    "All classificationCache keys for sms:$deletedId must be evicted",
+                    0,
+                    loader.classificationCacheEntryCountForTesting("sms:$deletedId"),
+                )
+            }
+            assertEquals(54, loader.classificationCacheSizeForTesting())
+            assertEquals(54, loader.classificationCacheIndexedMessageCountForTesting())
+        }
+
+    @Test
+    fun `resolveAffectedThreadsForDeletion batches fallback accumulator scan on misses and falls back on unresolved or zero threadId`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            for (idx in 1L..30L) {
+                val phone = "+919802${idx.toString().padStart(6, '0')}"
+                smsProvider.addRow(idx, idx, phone, "Thread $idx latest", baseNow - idx * 1_000L, read = 1)
+            }
+            val loader = createLoader(clock = AtomicLong(baseNow), quarantineEnabled = false, batchIngestor = createTrackingIngestor())
+            assertEquals(30, loader.loadThreadsReadOnly().size)
+
+            // 1) Misses in messageThreadKeyById that match latestMessageSnapshot() resolve in a single fallback scan.
+            val fallbackMissIds = listOf(5L, 15L, 25L)
+            fallbackMissIds.forEach { id ->
+                loader.removeMessageThreadKeyMappingForTesting("sms:$id")
+                smsProvider.removeRow(id)
+            }
+            smsProvider.recordedQueries.clear()
+            val afterFallbackResolve = loader.loadThreadsReadOnly()
+            assertFalse("Resolvable misses must use targeted refresh without watermark-0 rebuild", didWatermarkZeroRescan())
+            assertEquals(27, afterFallbackResolve.size)
+            assertTrue(afterFallbackResolve.none { it.threadId in fallbackMissIds })
+
+            // 2) Unresolved miss (older message not matching latestMessageSnapshot) must fall back to full rebuild.
+            smsProvider.addRow(100L, 1L, "+919802000001", "Older message on thread 1", baseNow - 900_000L, read = 1)
+            loader.loadThreadsReadOnly()
+            loader.removeMessageThreadKeyMappingForTesting("sms:100")
+            smsProvider.removeRow(100L)
+            smsProvider.recordedQueries.clear()
+            loader.loadThreadsReadOnly()
+            assertTrue("Unresolved miss must trigger rebuildThreadAccumulatorsFromProvider", didWatermarkZeroRescan())
+
+            // 3) Positive miss/hit whose resolved threadId <= 0L must fall back to full rebuild.
+            smsProvider.addRow(200L, 0L, "ZERO-THREAD", "Sender-grouped message", baseNow + 1_000L, read = 1)
+            assertEquals(28, loader.loadThreadsReadOnly().size)
+            smsProvider.removeRow(200L)
+            smsProvider.recordedQueries.clear()
+            val afterZeroThreadDelete = loader.loadThreadsReadOnly()
+            assertTrue("Non-positive threadId must trigger rebuildThreadAccumulatorsFromProvider", didWatermarkZeroRescan())
+            assertEquals(27, afterZeroThreadDelete.size)
+            assertTrue(afterZeroThreadDelete.none { it.senderAddress == "ZERO-THREAD" })
+        }
+
+    @Test
+    fun `25-message deletion reconciliation scales linearly on a large classificationCache without full cache scans`() =
+        runTest {
+            val smallMs = measureTargetedDeletionMs(messageCount = 500, deleteCount = 25)
+            val largeMs = measureTargetedDeletionMs(messageCount = 5_000, deleteCount = 25)
+            println(
+                "BENCHMARK_DELETION_CACHE_PRUNE: smallCache=500 smallMs=${smallMs}ms largeCache=5000 largeMs=${largeMs}ms",
+            )
+            assertTrue(
+                "Expected fast indexed 25-message deletion pruning on 5000-entry cache (<2000ms), was ${largeMs}ms (small=${smallMs}ms)",
+                largeMs < 2_000L,
+            )
+            assertTrue(
+                "Expected linear scaling from 500 to 5000 cached messages (small=${smallMs}ms, large=${largeMs}ms)",
+                largeMs <= maxOf(smallMs * 15L, 400L),
+            )
+        }
+
+    private suspend fun measureTargetedDeletionMs(
+        messageCount: Int,
+        deleteCount: Int,
+    ): Long {
+        smsProvider.clear()
+        val baseNow = 1_765_000_000_000L
+        for (idx in 1..messageCount) {
+            smsProvider.addRow(
+                id = idx.toLong(),
+                threadId = idx.toLong(),
+                address = "+919803${idx.toString().padStart(6, '0')}",
+                body = "Deletion benchmark message $idx",
+                date = baseNow - (messageCount - idx) * 1_000L,
+                read = 1,
+            )
+        }
+        val loader = createLoader(clock = AtomicLong(baseNow), quarantineEnabled = false, batchIngestor = createTrackingIngestor())
+        val initial = loader.loadThreadsReadOnly()
+        assertEquals(messageCount, initial.size)
+        assertEquals(messageCount, loader.classificationCacheSizeForTesting())
+
+        for (idx in 1..deleteCount) {
+            smsProvider.removeRow(idx.toLong())
+        }
+        smsProvider.recordedQueries.clear()
+        val startNs = System.nanoTime()
+        val afterDelete = loader.loadThreadsReadOnly()
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertFalse("Deletion of $deleteCount messages must stay on targeted refresh path", didWatermarkZeroRescan())
+        assertEquals(messageCount - deleteCount, afterDelete.size)
+        assertEquals(messageCount - deleteCount, loader.classificationCacheSizeForTesting())
+        assertEquals(messageCount - deleteCount, loader.classificationCacheIndexedMessageCountForTesting())
+        return elapsedMs
+    }
+
+    private fun didWatermarkZeroRescan(): Boolean =
+        smsProvider.recordedQueries.any { query ->
+            query.selection?.contains("${Telephony.Sms._ID} > ?") == true &&
+                query.selectionArgs.firstOrNull() == "0"
+        }
+
+    private fun createTrackingIngestor(): TelephonySmsBatchIngestor {
+        val storedIds = LinkedHashSet<String>()
+        return object : TelephonySmsBatchIngestor {
+            override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                messages.forEach { storedIds += it.smsId }
+                return emptyMap()
+            }
+
+            override suspend fun reconcileDeletedTelephonyIdsDetailed(
+                pageSize: Int,
+                findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+            ): DeletedTelephonyReconciliationResult {
+                val snapshot = storedIds.toList()
+                val present = HashSet<String>(snapshot.size)
+                for (chunk in snapshot.chunked(pageSize.coerceAtLeast(1))) {
+                    val found = findPresentIds(chunk) ?: return DeletedTelephonyReconciliationResult()
+                    present.addAll(found)
+                }
+                val missing = snapshot.filterTo(LinkedHashSet()) { it !in present }
+                storedIds.removeAll(missing)
+                return DeletedTelephonyReconciliationResult(
+                    prunedCount = missing.size,
+                    prunedIds = missing,
+                )
+            }
+        }
+    }
+
     private fun buildReadTargets(range: IntRange): List<ThreadReadTarget> =
         range.map { idx ->
             ThreadReadTarget(
@@ -421,6 +601,8 @@ class WaveN9InboxSorterPerformanceTest {
         clock: AtomicLong,
         quarantineEnabled: Boolean,
         contactsResolver: ContactsResolver = EmptyContactsResolver,
+        batchIngestor: TelephonySmsBatchIngestor = NoOpTelephonySmsBatchIngestor,
+        watermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
     ): ContentResolverTelephonyInboxThreadLoader {
         val onboardingStore =
             object : OnboardingStateStore {
@@ -453,6 +635,8 @@ class WaveN9InboxSorterPerformanceTest {
             context = app,
             accessGuard = accessGuard,
             ioDispatcher = Dispatchers.Unconfined,
+            batchIngestor = batchIngestor,
+            watermarkStore = watermarkStore,
             threadTriageStateDao = database.threadTriageStateDao(),
             contactsResolver = contactsResolver,
             preferenceReader =
@@ -469,6 +653,7 @@ class WaveN9InboxSorterPerformanceTest {
     data class RecordedQuery(
         val projection: Array<out String>?,
         val selection: String?,
+        val selectionArgs: List<String> = emptyList(),
     )
 
     data class TestSmsRow(
@@ -484,10 +669,12 @@ class WaveN9InboxSorterPerformanceTest {
 
     class RecordingUnreadProjectionSmsProvider : ContentProvider() {
         val rows = ArrayList<TestSmsRow>()
+        private val rowsById = LinkedHashMap<Long, TestSmsRow>()
         val recordedQueries = ArrayList<RecordedQuery>()
 
         fun clear() {
             rows.clear()
+            rowsById.clear()
             recordedQueries.clear()
         }
 
@@ -502,7 +689,26 @@ class WaveN9InboxSorterPerformanceTest {
             type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
             subId: Int = 1,
         ) {
-            rows += TestSmsRow(id, threadId, address, body, date, read, type, subId)
+            val row = TestSmsRow(id, threadId, address, body, date, read, type, subId)
+            rows += row
+            rowsById[id] = row
+        }
+
+        fun removeRow(id: Long) {
+            rows.removeAll { it.id == id }
+            rowsById.remove(id)
+        }
+
+        fun updateRowRead(
+            id: Long,
+            read: Int,
+        ) {
+            val index = rows.indexOfFirst { it.id == id }
+            if (index >= 0) {
+                val updated = rows[index].copy(read = read)
+                rows[index] = updated
+                rowsById[id] = updated
+            }
         }
 
         override fun onCreate(): Boolean = true
@@ -514,7 +720,12 @@ class WaveN9InboxSorterPerformanceTest {
             selectionArgs: Array<out String>?,
             sortOrder: String?,
         ): Cursor {
-            recordedQueries += RecordedQuery(projection = projection?.copyOf(), selection = selection)
+            recordedQueries +=
+                RecordedQuery(
+                    projection = projection?.copyOf(),
+                    selection = selection,
+                    selectionArgs = selectionArgs?.toList().orEmpty(),
+                )
             val cols = projection ?: DEFAULT_SMS_COLUMNS
             val cursor = MatrixCursor(cols)
             for (row in filterRows(selection, selectionArgs)) {
@@ -527,6 +738,7 @@ class WaveN9InboxSorterPerformanceTest {
             selection: String?,
             selectionArgs: Array<out String>?,
         ): List<TestSmsRow> {
+            filterByDirectSelection(selection, selectionArgs)?.let { return it }
             val afterId =
                 if (selection?.contains("${Telephony.Sms._ID} > ?") == true) {
                     selectionArgs?.firstOrNull()?.toLongOrNull() ?: 0L
@@ -546,6 +758,23 @@ class WaveN9InboxSorterPerformanceTest {
                         }
                 }.sortedBy { it.id }
         }
+
+        private fun filterByDirectSelection(
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): List<TestSmsRow>? =
+            when {
+                selection?.contains("${Telephony.Sms._ID} IN (") == true ->
+                    selectionArgs
+                        .orEmpty()
+                        .mapNotNull { arg -> arg.toLongOrNull()?.let { rowsById[it] } }
+                        .sortedBy { it.id }
+                selection?.trim() == "${Telephony.Sms.THREAD_ID} = ?" -> {
+                    val targetThreadId = selectionArgs?.firstOrNull()?.toLongOrNull()
+                    if (targetThreadId == null) emptyList() else rows.filter { it.threadId == targetThreadId }.sortedBy { it.id }
+                }
+                else -> null
+            }
 
         private fun buildRowValues(
             cols: Array<out String>,

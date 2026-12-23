@@ -486,6 +486,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val mmsSenderCache = HashMap<MessageCacheKey, String>()
     private val mmsPartsPreviewCache = HashMap<MessageCacheKey, MmsPartsPreview>()
     private val classificationCache = HashMap<MessageCacheKey, ClassificationDecision>()
+    private val classificationCacheKeysByMessageId = HashMap<String, MutableSet<MessageCacheKey>>()
     private var hydratedFromStore = false
     private var cachedSortedSummaries: List<InboxThreadSummary>? = null
     private val cachedSummariesByThreadKey = HashMap<String, InboxThreadSummary>()
@@ -512,6 +513,31 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             draftByThreadKey.remove(threadKey)
             pendingPersistThreadKeys += threadKey
             accumulatorVersion += 1L
+        }
+    }
+
+    @VisibleForTesting
+    internal fun classificationCacheSizeForTesting(): Int =
+        synchronized(threadCacheLock) {
+            classificationCache.size
+        }
+
+    @VisibleForTesting
+    internal fun classificationCacheIndexedMessageCountForTesting(): Int =
+        synchronized(threadCacheLock) {
+            classificationCacheKeysByMessageId.size
+        }
+
+    @VisibleForTesting
+    internal fun classificationCacheEntryCountForTesting(stableSmsId: String): Int =
+        synchronized(threadCacheLock) {
+            classificationCache.keys.count { it.stableSmsId == stableSmsId }
+        }
+
+    @VisibleForTesting
+    internal fun removeMessageThreadKeyMappingForTesting(stableSmsId: String) {
+        synchronized(threadCacheLock) {
+            messageThreadKeyById.remove(stableSmsId)
         }
     }
 
@@ -696,7 +722,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             threadAccumulators.clear()
             draftByThreadKey.clear()
             trackedMessageIds.clear()
-            classificationCache.clear()
+            clearClassificationCacheLocked()
             pendingPersistThreadKeys.clear()
             hydratedFromStore = false
             cachedSortedSummaries = null
@@ -1023,7 +1049,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     ) {
         val threadSnapshots =
             synchronized(threadCacheLock) {
-                classificationCache.clear()
+                clearClassificationCacheLocked()
                 threadAccumulators.entries.mapNotNull { (key, acc) ->
                     acc.latestMessageSnapshot()?.let { key to it }
                 }
@@ -1046,7 +1072,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 val decision = decisions[msg.stableSmsId] ?: continue
                 val acc = threadAccumulators[threadKey] ?: continue
                 acc.updateLatestDecision(decision)
-                classificationCache[msg.cacheKey] = decision
+                putClassificationCacheEntryLocked(msg.cacheKey, decision)
                 dirtyThreadKeys += threadKey
             }
             accumulatorVersion += 1L
@@ -1323,7 +1349,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     ) {
         synchronized(threadCacheLock) {
             for ((key, decision) in newCacheEntries) {
-                classificationCache[key] = decision
+                putClassificationCacheEntryLocked(key, decision)
             }
             for (msg in page) {
                 trackedMessageIds += msg.stableSmsId
@@ -1366,7 +1392,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             for (prunedId in prunedIds) {
                 trackedMessageIds.remove(prunedId)
                 messageThreadKeyById.remove(prunedId)
-                classificationCache.keys.removeAll { it.stableSmsId == prunedId }
+                removeClassificationCacheEntriesLocked(prunedId)
             }
             for (threadKey in affectedThreads.keys) {
                 threadAccumulators.remove(threadKey)
@@ -1399,20 +1425,50 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return true
     }
 
+    private fun putClassificationCacheEntryLocked(
+        key: MessageCacheKey,
+        decision: ClassificationDecision,
+    ) {
+        classificationCache[key] = decision
+        classificationCacheKeysByMessageId
+            .getOrPut(key.stableSmsId) { HashSet(2) }
+            .add(key)
+    }
+
+    private fun removeClassificationCacheEntriesLocked(stableSmsId: String) {
+        val keys = classificationCacheKeysByMessageId.remove(stableSmsId) ?: return
+        for (key in keys) {
+            classificationCache.remove(key)
+        }
+    }
+
+    private fun clearClassificationCacheLocked() {
+        classificationCache.clear()
+        classificationCacheKeysByMessageId.clear()
+    }
+
     private fun resolveAffectedThreadsForDeletion(prunedIds: Set<String>): Map<String, Long>? =
         synchronized(threadCacheLock) {
-            val affected = LinkedHashMap<String, Long>()
+            val resolvedKeyByPrunedId = HashMap<String, String>(prunedIds.size)
+            var unresolvedIds: MutableSet<String>? = null
             for (prunedId in prunedIds) {
-                val resolvedKey =
-                    messageThreadKeyById[prunedId]
-                        ?: threadAccumulators.entries
-                            .firstOrNull { (_, acc) -> acc.latestMessageSnapshot()?.stableSmsId == prunedId }
-                            ?.key
-                        ?: return null
-                val threadId =
-                    threadAccumulators[resolvedKey]?.latestMessageSnapshot()?.threadId
-                        ?: resolvedKey.removePrefix("thread:").toLongOrNull()
-                        ?: 0L
+                val indexedKey = messageThreadKeyById[prunedId]
+                if (indexedKey != null) {
+                    resolvedKeyByPrunedId[prunedId] = indexedKey
+                } else {
+                    if (unresolvedIds == null) {
+                        unresolvedIds = HashSet()
+                    }
+                    unresolvedIds.add(prunedId)
+                }
+            }
+            if (unresolvedIds != null && !resolveMissingThreadKeysFromAccumulatorsLocked(unresolvedIds, resolvedKeyByPrunedId)) {
+                return null
+            }
+            val affected = LinkedHashMap<String, Long>(prunedIds.size)
+            for (prunedId in prunedIds) {
+                val resolvedKey = resolvedKeyByPrunedId[prunedId] ?: return null
+                val threadId = resolveThreadIdForDeletionLocked(resolvedKey)
                 if (threadId <= 0L) {
                     return null
                 }
@@ -1420,6 +1476,27 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             }
             affected
         }
+
+    private fun resolveMissingThreadKeysFromAccumulatorsLocked(
+        unresolvedIds: MutableSet<String>,
+        resolvedKeyByPrunedId: MutableMap<String, String>,
+    ): Boolean {
+        for ((threadKey, acc) in threadAccumulators) {
+            val latestId = acc.latestMessageSnapshot()?.stableSmsId ?: continue
+            if (unresolvedIds.remove(latestId)) {
+                resolvedKeyByPrunedId[latestId] = threadKey
+                if (unresolvedIds.isEmpty()) {
+                    return true
+                }
+            }
+        }
+        return unresolvedIds.isEmpty()
+    }
+
+    private fun resolveThreadIdForDeletionLocked(resolvedKey: String): Long =
+        threadAccumulators[resolvedKey]?.latestMessageSnapshot()?.threadId
+            ?: resolvedKey.removePrefix("thread:").toLongOrNull()
+            ?: 0L
 
     private fun querySmsForThreadSafely(threadId: Long): List<RawProviderMessage>? {
         return try {
@@ -1553,7 +1630,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             draftByThreadKey.clear()
             trackedMessageIds.clear()
             messageThreadKeyById.clear()
-            classificationCache.clear()
+            clearClassificationCacheLocked()
             cachedSortedSummaries = null
             cachedSummariesByThreadKey.clear()
             cachedQuarantinedThreadKeys.clear()
