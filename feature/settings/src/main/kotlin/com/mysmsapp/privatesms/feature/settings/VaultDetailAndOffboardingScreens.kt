@@ -63,6 +63,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButt
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
@@ -325,6 +326,8 @@ fun PrivateVaultManagementScreen(
     discreetVaultNotificationLabel: String = "",
     onToggleDiscreetVaultNotifications: (Boolean) -> Unit = {},
     onSaveDiscreetVaultNotificationLabel: (String) -> Unit = {},
+    selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
+    onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit = {},
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -759,6 +762,8 @@ fun PrivateVaultManagementScreen(
                             onToggleHideVaultEntryPoints = onToggleHideVaultEntryPoints,
                             onConfigureDecoyPinClick = onOpenDecoyPinSheet,
                             onRemoveDecoyPinClick = onRemoveDecoyPin,
+                            selectedLauncherIconPreset = selectedLauncherIconPreset,
+                            onSelectLauncherIconPreset = onSelectLauncherIconPreset,
                         )
                     }
                     item(key = "vault_discreet_alerts_controls") {

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal neutral 4-quadrant calculator grid -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,39H48V43H34Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M39,34H43V48H39Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60,39H74V43H60Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M35.5,61.5L46.5,72.5L43.5,75.5L32.5,64.5Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M46.5,64.5L35.5,75.5L32.5,72.5L43.5,61.5Z" />
+    <!-- Accent equals key -->
+    <path
+        android:fillColor="#F29F3D"
+        android:pathData="M58,58H76C78.21,58 80,59.79 80,62V74C80,76.21 78.21,78 76,78H58C55.79,78 54,76.21 54,74V62C54,59.79 55.79,58 58,58Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M61,64H73V67H61Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M61,70H73V73H61Z" />
+</vector>

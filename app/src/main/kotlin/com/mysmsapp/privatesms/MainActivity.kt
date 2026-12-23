@@ -483,6 +483,9 @@ class MainActivity : FragmentActivity() {
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
 
     @Inject
+    lateinit var launcherAliasManager: Lazy<LauncherAliasManager>
+
+    @Inject
     lateinit var financeAuthSessionManager: Lazy<FinanceAuthSessionManager>
 
     @Inject
@@ -2607,11 +2610,18 @@ class MainActivity : FragmentActivity() {
                                 composable(AppRoutes.APP_LOCK) {
                                     val hasExistingProtectedVaultItems =
                                         rememberHasExistingProtectedVaultItems(privateSmsDatabase)
+                                    val aliasManager = remember { launcherAliasManager.get() }
+                                    val selectedLauncherIconPreset by
+                                        aliasManager.selectedPreset.collectAsStateWithLifecycle()
                                     AppLockRoute(
                                         authSessionManager = authSessionManager,
                                         biometricAuthenticator = vaultBiometricAuthenticator,
                                         hasExistingProtectedVaultItems = hasExistingProtectedVaultItems,
                                         onBackClick = { navController.popBackStack() },
+                                        selectedLauncherIconPreset = selectedLauncherIconPreset,
+                                        onOpenAppIconDisguiseClick = {
+                                            navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                                        },
                                     )
                                 }
 
@@ -2691,6 +2701,9 @@ class MainActivity : FragmentActivity() {
                                             }
                                         }
                                     }
+                                    val aliasManager = remember { launcherAliasManager.get() }
+                                    val selectedLauncherIconPreset by
+                                        aliasManager.selectedPreset.collectAsStateWithLifecycle()
                                     VaultAndRecycleBinStatefulRoute(
                                         stateMachine = vaultTrashStateMachine.get(),
                                         dao = privateSmsDatabase.get().vaultTrashDao(),
@@ -2709,6 +2722,12 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onRequestEncryptedSafBackup = {
                                             navController.navigate(AppRoutes.BACKUP)
+                                        },
+                                        selectedLauncherIconPreset = selectedLauncherIconPreset,
+                                        onSelectLauncherIconPreset = { preset ->
+                                            preLockScope.launch(Dispatchers.IO) {
+                                                runCatching { aliasManager.selectPreset(preset) }
+                                            }
                                         },
                                     )
                                 }

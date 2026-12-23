@@ -70,6 +70,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveTopBarWithBadge
+import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -78,6 +79,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinModalSh
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -96,6 +98,7 @@ object AppLockTestTags {
     const val SETUP_PIN_BUTTON = "app_lock_setup_pin_button"
     const val RECOVER_HIDDEN_VAULT_CARD = "app_lock_recover_hidden_vault_card"
     const val RECOVER_HIDDEN_VAULT_BUTTON = "app_lock_recover_hidden_vault_button"
+    const val ICON_DISGUISE_SHORTCUT_ROW = "app_lock_icon_disguise_shortcut_row"
     const val FEEDBACK_BANNER = "app_lock_feedback_banner"
     const val FEEDBACK_DISMISS_BUTTON = "app_lock_feedback_dismiss_button"
     const val FEEDBACK_ERROR_ICON = "app_lock_feedback_error_icon"
@@ -605,6 +608,8 @@ fun AppLockRoute(
     hasExistingProtectedVaultItems: Boolean = false,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
+    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
 ) {
     val orchestrator =
         rememberVaultAuthOrchestrator(
@@ -658,6 +663,8 @@ fun AppLockRoute(
             onRecoverHiddenVaultAccessClick = {
                 controller.onRecoverHiddenVaultAccessClick(isPinConfigured)
             },
+            selectedLauncherIconPreset = selectedLauncherIconPreset,
+            onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
         )
 
         val purpose = controller.activePinPurpose
@@ -799,7 +806,10 @@ fun AppLockScreen(
     feedbackSeverity: AppLockFeedbackSeverity = AppLockFeedbackSeverity.INFO,
     onDismissFeedback: () -> Unit = {},
     modifier: Modifier = Modifier,
+    selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
+    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
 ) {
+    FlagSecureScreenEffect(enabled = true)
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -946,9 +956,69 @@ fun AppLockScreen(
                 }
             }
 
+            if (onOpenAppIconDisguiseClick != null) {
+                AppIconDisguiseShortcutRow(
+                    selectedPreset = selectedLauncherIconPreset,
+                    onClick = onOpenAppIconDisguiseClick,
+                )
+            }
+
             if (isHideVaultEntryPointsEnabled) {
                 RecoverHiddenVaultAccessCard(
                     onRecoverHiddenVaultAccessClick = onRecoverHiddenVaultAccessClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIconDisguiseShortcutRow(
+    selectedPreset: LauncherIconPreset,
+    onClick: () -> Unit,
+) {
+    val presetLabel =
+        when (selectedPreset) {
+            LauncherIconPreset.DEFAULT -> stringResource(R.string.applock_icon_disguise_preset_default)
+            LauncherIconPreset.CALCULATOR -> stringResource(R.string.applock_icon_disguise_preset_calculator)
+            LauncherIconPreset.NOTES -> stringResource(R.string.applock_icon_disguise_preset_notes)
+            LauncherIconPreset.WEATHER -> stringResource(R.string.applock_icon_disguise_preset_weather)
+        }
+    val rowContentDescription = stringResource(R.string.applock_icon_disguise_row_cd_format, presetLabel)
+    Surface(
+        onClick = onClick,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = rowContentDescription
+                }.testTag(AppLockTestTags.ICON_DISGUISE_SHORTCUT_ROW),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            LauncherIconPreview(
+                preset = selectedPreset,
+                size = 40.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.applock_icon_disguise_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.applock_icon_disguise_subtitle_format, presetLabel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

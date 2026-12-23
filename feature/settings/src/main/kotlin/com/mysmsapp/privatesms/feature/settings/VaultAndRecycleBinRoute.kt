@@ -32,6 +32,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
@@ -93,6 +94,8 @@ fun VaultAndRecycleBinStatefulRoute(
     modifier: Modifier = Modifier,
     discreetVaultNotificationStore: DiscreetVaultNotificationPreferencesStore? = null,
     onClearDiscreetVaultNotification: (() -> Unit)? = null,
+    selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
+    onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit = {},
 ) {
     val context = LocalContext.current
     val accessibilityManager = LocalAccessibilityManager.current
@@ -291,6 +294,11 @@ fun VaultAndRecycleBinStatefulRoute(
         onCloseDecoyPinSheet = { authCoordinator.setDecoyPinSheetVisible(false) },
         onConfigureDecoyPin = authCoordinator::configureDecoyPin,
         onRemoveDecoyPin = authCoordinator::requestRemoveDecoyPin,
+        selectedLauncherIconPreset = selectedLauncherIconPreset,
+        onSelectLauncherIconPreset = { preset ->
+            authSessionManager.onVaultUserInteraction()
+            onSelectLauncherIconPreset(preset)
+        },
         onLaunchSystemDefaultSmsPicker = onLaunchSystemDefaultSmsPicker,
         onRequestEncryptedSafBackup = onRequestEncryptedSafBackup,
         discreetPreferences = discreetPreferences,
@@ -599,6 +607,8 @@ private fun VaultDestinationContent(
     onCloseDecoyPinSheet: () -> Unit = {},
     onConfigureDecoyPin: (CharArray) -> Unit = {},
     onRemoveDecoyPin: () -> Unit = {},
+    selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
+    onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit = {},
     onLaunchSystemDefaultSmsPicker: () -> Boolean,
     onRequestEncryptedSafBackup: () -> Unit,
     discreetPreferences: DiscreetVaultNotificationPreferences = DiscreetVaultNotificationPreferences(),
@@ -850,6 +860,8 @@ private fun VaultDestinationContent(
                 discreetVaultNotificationLabel = discreetPreferences.customLabel,
                 onToggleDiscreetVaultNotifications = onToggleDiscreetVaultNotifications,
                 onSaveDiscreetVaultNotificationLabel = onSaveDiscreetVaultNotificationLabel,
+                selectedLauncherIconPreset = selectedLauncherIconPreset,
+                onSelectLauncherIconPreset = onSelectLauncherIconPreset,
                 snackbarHostState = feedback.snackbarHostState,
                 modifier = modifier,
             )
