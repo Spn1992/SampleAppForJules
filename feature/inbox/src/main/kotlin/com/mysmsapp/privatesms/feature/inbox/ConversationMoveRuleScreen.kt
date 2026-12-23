@@ -239,14 +239,22 @@ import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
 enum class ActiveSheetMode {
@@ -5695,25 +5703,252 @@ private fun MmsVideoPosterTile(
     }
 }
 
+internal interface MmsAudioMediaPlayer {
+    fun setDataSource(
+        context: Context,
+        uri: Uri,
+    )
+
+    fun setOnCompletionListener(listener: () -> Unit)
+
+    fun setOnErrorListener(listener: () -> Unit)
+
+    fun prepare()
+
+    fun start()
+
+    fun pause()
+
+    fun stop()
+
+    fun release()
+}
+
+private class AndroidMmsAudioMediaPlayer(
+    private val delegate: MediaPlayer = MediaPlayer(),
+) : MmsAudioMediaPlayer {
+    override fun setDataSource(
+        context: Context,
+        uri: Uri,
+    ) {
+        delegate.setDataSource(context, uri)
+    }
+
+    override fun setOnCompletionListener(listener: () -> Unit) {
+        delegate.setOnCompletionListener { listener() }
+    }
+
+    override fun setOnErrorListener(listener: () -> Unit) {
+        delegate.setOnErrorListener { _, _, _ ->
+            listener()
+            true
+        }
+    }
+
+    override fun prepare() {
+        delegate.prepare()
+    }
+
+    override fun start() {
+        delegate.start()
+    }
+
+    override fun pause() {
+        delegate.pause()
+    }
+
+    override fun stop() {
+        delegate.stop()
+    }
+
+    override fun release() {
+        delegate.release()
+    }
+}
+
+private val DEFAULT_MMS_AUDIO_PLAYER_FACTORY: () -> MmsAudioMediaPlayer = {
+    AndroidMmsAudioMediaPlayer()
+}
+
+private class MmsAudioPlayerController(
+    private val context: Context,
+    private val partUri: Uri,
+    private val uiScope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val playerFactory: () -> MmsAudioMediaPlayer,
+) {
+    var isPlaying by mutableStateOf(false)
+        private set
+
+    private var activePlayer: MmsAudioMediaPlayer? = null
+    private var prepareJob: Job? = null
+    private val isDisposed = AtomicBoolean(false)
+
+    fun togglePlayback() {
+        if (isDisposed.get()) return
+        if (isPlaying) {
+            runCatching { activePlayer?.pause() }
+            isPlaying = false
+            return
+        }
+        val existingPlayer = activePlayer
+        if (existingPlayer != null) {
+            isPlaying =
+                runCatching {
+                    existingPlayer.start()
+                    true
+                }.getOrDefault(false)
+            return
+        }
+        if (prepareJob?.isActive == true) {
+            return
+        }
+        startAsyncPreparation()
+    }
+
+    fun dispose() {
+        isDisposed.set(true)
+        prepareJob?.cancel()
+        prepareJob = null
+        val playerToRelease = activePlayer
+        activePlayer = null
+        isPlaying = false
+        if (playerToRelease != null) {
+            releaseOffMain(playerToRelease, stopBeforeRelease = true)
+        }
+    }
+
+    private fun startAsyncPreparation() {
+        val createdPlayerRef = AtomicReference<MmsAudioMediaPlayer?>(null)
+        prepareJob =
+            uiScope.launch {
+                var handedOff = false
+                try {
+                    val preparedPlayer = prepareOnIo(createdPlayerRef)
+                    if (preparedPlayer == null || isDisposed.get() || !currentCoroutineContext().isActive) {
+                        isPlaying = false
+                        return@launch
+                    }
+                    attachListeners(preparedPlayer)
+                    val started =
+                        runCatching {
+                            preparedPlayer.start()
+                            true
+                        }.getOrDefault(false)
+                    if (started) {
+                        activePlayer = preparedPlayer
+                        createdPlayerRef.set(null)
+                        handedOff = true
+                        isPlaying = true
+                    } else {
+                        isPlaying = false
+                    }
+                } finally {
+                    if (prepareJob === coroutineContext[Job]) {
+                        prepareJob = null
+                    }
+                    if (!handedOff) {
+                        createdPlayerRef.getAndSet(null)?.let { unadopted ->
+                            releaseOffMain(unadopted, stopBeforeRelease = false)
+                        }
+                    }
+                }
+            }
+    }
+
+    private suspend fun prepareOnIo(createdPlayerRef: AtomicReference<MmsAudioMediaPlayer?>): MmsAudioMediaPlayer? =
+        withContext(ioDispatcher) {
+            val candidate =
+                runCatching { playerFactory() }
+                    .onFailure { failure ->
+                        if (failure is CancellationException) {
+                            throw failure
+                        }
+                    }.getOrNull() ?: return@withContext null
+            createdPlayerRef.set(candidate)
+            val prepareResult =
+                runCatching {
+                    candidate.setDataSource(context, partUri)
+                    candidate.prepare()
+                }
+            if (prepareResult.isFailure || !currentCoroutineContext().isActive || isDisposed.get()) {
+                if (createdPlayerRef.compareAndSet(candidate, null)) {
+                    runCatching { candidate.release() }
+                }
+                val failure = prepareResult.exceptionOrNull()
+                if (failure is CancellationException) {
+                    throw failure
+                }
+                null
+            } else {
+                candidate
+            }
+        }
+
+    private fun attachListeners(player: MmsAudioMediaPlayer) {
+        player.setOnCompletionListener {
+            uiScope.launch {
+                if (!isDisposed.get() && activePlayer === player) {
+                    isPlaying = false
+                }
+            }
+        }
+        player.setOnErrorListener {
+            uiScope.launch {
+                val wasActive = activePlayer === player
+                if (wasActive) {
+                    activePlayer = null
+                }
+                if (!isDisposed.get()) {
+                    isPlaying = false
+                }
+                if (wasActive) {
+                    releaseOffMain(player, stopBeforeRelease = false)
+                }
+            }
+        }
+    }
+
+    private fun releaseOffMain(
+        player: MmsAudioMediaPlayer,
+        stopBeforeRelease: Boolean,
+    ) {
+        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
+            if (stopBeforeRelease) {
+                runCatching { player.stop() }
+            }
+            runCatching { player.release() }
+        }
+    }
+}
+
 @Composable
-private fun MmsAudioPlayerPill(
+internal fun MmsAudioPlayerPill(
     part: ThreadMmsPart,
     isOutbound: Boolean,
     onSaveClick: () -> Unit = {},
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    playerFactory: () -> MmsAudioMediaPlayer = DEFAULT_MMS_AUDIO_PLAYER_FACTORY,
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val durationLabel = rememberCachedAudioDuration(part.partUri)
-    var isPlaying by remember(part.partUri) { mutableStateOf(false) }
-    var activePlayer by remember(part.partUri) { mutableStateOf<MediaPlayer?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    val playerController =
+        remember(part.partUri, ioDispatcher) {
+            MmsAudioPlayerController(
+                context = context,
+                partUri = part.partUri,
+                uiScope = coroutineScope,
+                ioDispatcher = ioDispatcher,
+                playerFactory = playerFactory,
+            )
+        }
+    val isPlaying = playerController.isPlaying
 
-    DisposableEffect(part.partUri) {
+    DisposableEffect(playerController) {
         onDispose {
-            runCatching {
-                activePlayer?.stop()
-                activePlayer?.release()
-            }
-            activePlayer = null
+            playerController.dispose()
         }
     }
 
@@ -5738,26 +5973,7 @@ private fun MmsAudioPlayerPill(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
-                onClick = {
-                    if (isPlaying) {
-                        runCatching { activePlayer?.pause() }
-                        isPlaying = false
-                    } else {
-                        val started =
-                            runCatching {
-                                val player =
-                                    activePlayer ?: MediaPlayer().apply {
-                                        setDataSource(context, part.partUri)
-                                        setOnCompletionListener { isPlaying = false }
-                                        prepare()
-                                        activePlayer = this
-                                    }
-                                player.start()
-                                true
-                            }.getOrDefault(false)
-                        isPlaying = started
-                    }
-                },
+                onClick = playerController::togglePlayback,
                 modifier =
                     Modifier
                         .size(48.dp)
