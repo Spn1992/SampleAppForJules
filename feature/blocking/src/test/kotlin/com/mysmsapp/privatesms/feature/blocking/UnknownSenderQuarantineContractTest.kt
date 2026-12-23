@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantineInput
 import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantinePolicy
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -294,6 +295,169 @@ class UnknownSenderQuarantineContractTest {
                     ),
                 ),
             )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `shared policy, live custody evaluateSuspend, and BlockingRepository agree in LINKS_ONLY mode`() =
+        runTest(testDispatcher) {
+            val now = 1_765_900_000_000L
+
+            data class LinkModeCase(
+                val id: Long,
+                val label: String,
+                val sender: String,
+                val body: String,
+                val hasOutboundParticipation: Boolean = false,
+                val isSavedContact: Boolean = false,
+                val expectedQuarantined: Boolean,
+            )
+
+            val cases =
+                listOf(
+                    LinkModeCase(
+                        id = 101L,
+                        label = "Unknown 10-digit WITH URL",
+                        sender = "+919822220101",
+                        body = "Claim prize at https://phish.example/win",
+                        expectedQuarantined = true,
+                    ),
+                    LinkModeCase(
+                        id = 102L,
+                        label = "Unknown 10-digit WITHOUT URL",
+                        sender = "+919822220102",
+                        body = "Hi, I am outside with your delivery",
+                        expectedQuarantined = false,
+                    ),
+                    LinkModeCase(
+                        id = 103L,
+                        label = "TRAI alphanumeric WITH URL",
+                        sender = "VM-HDFCBK-T",
+                        body = "Track card at https://hdfcbank.com/track",
+                        expectedQuarantined = false,
+                    ),
+                    LinkModeCase(
+                        id = 104L,
+                        label = "Outbound-participated unsaved 10-digit WITH URL",
+                        sender = "+919822220104",
+                        body = "See invoice at https://shop.example/inv",
+                        hasOutboundParticipation = true,
+                        expectedQuarantined = false,
+                    ),
+                    LinkModeCase(
+                        id = 105L,
+                        label = "Saved contact WITH URL",
+                        sender = "+919822220105",
+                        body = "Photos at https://photos.example/trip",
+                        isSavedContact = true,
+                        expectedQuarantined = false,
+                    ),
+                )
+
+            val savedContacts =
+                cases
+                    .filter { it.isSavedContact }
+                    .associate { it.sender to ContactSummary(displayName = it.label, phoneNumber = it.sender) }
+            val contactsResolver = ContractContactsResolver(permissionGranted = true, contactsByAddress = savedContacts)
+
+            database.inboxThreadSummaryDao().upsertAll(
+                cases.map { c ->
+                    InboxThreadSummaryEntity(
+                        threadKey = "thread:${c.id}",
+                        threadId = c.id,
+                        latestMessageRowId = c.id,
+                        latestMessageIsMms = false,
+                        senderAddress = c.sender,
+                        snippet = c.body,
+                        timestampEpochMs = now + c.id,
+                        latestMessageIsRead = false,
+                        subId = 1,
+                        mmsDownloadState = "NOT_APPLICABLE",
+                        unreadCount = 1,
+                        isOtp = false,
+                        hasAutoPayNotice = false,
+                        category = SmsCategory.PERSONAL.name,
+                        updatedAtEpochMs = now + c.id,
+                        latestMessageIsOutbound = false,
+                        hasOutboundMessage = c.hasOutboundParticipation,
+                    )
+                },
+            )
+            database.passbookDao().upsertSmsMessages(
+                cases.map { c ->
+                    SmsMessageMetaEntity(
+                        smsId = "sms:${c.id}",
+                        senderAddress = c.sender,
+                        previewBody = c.body,
+                        timestampEpochMillis = now + c.id,
+                        simSlot = 0,
+                        category = SmsCategory.PERSONAL.name,
+                        createdAt = now + c.id,
+                        updatedAt = now + c.id,
+                    )
+                },
+            )
+
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = database.blockRuleDao(),
+                    passbookDao = database.passbookDao(),
+                    singleMessageOverrideDao = database.singleMessageOverrideDao(),
+                    blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+                    appMetadataDao = database.appMetadataDao(),
+                    contactsResolver = contactsResolver,
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
+                    trustedSenderDao = database.trustedSenderDao(),
+                    inboxThreadSummaryDao = database.inboxThreadSummaryDao(),
+                )
+            repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.LINKS_ONLY)
+            val blockingQuarantinedIds =
+                repository
+                    .observeQuarantinedMessages()
+                    .first()
+                    .map { it.smsId }
+                    .toSet()
+
+            for (c in cases) {
+                val normalized = SenderAddressNormalizer.DEFAULT.normalize(c.sender)
+                val policyDecision =
+                    UnknownSenderQuarantinePolicy.shouldQuarantine(
+                        UnknownSenderQuarantineInput(
+                            senderAddress = c.sender,
+                            quarantineMode = UnknownSenderQuarantineMode.LINKS_ONLY,
+                            messageBody = c.body,
+                            hasReadContactsPermission = true,
+                            hasOutboundParticipation = c.hasOutboundParticipation,
+                            isSavedContact = c.isSavedContact,
+                        ),
+                    )
+                val liveCustodyDecision =
+                    UnknownSenderQuarantinePolicy.evaluateSuspend(
+                        senderAddress = c.sender,
+                        messageBody = c.body,
+                        quarantineMode = { UnknownSenderQuarantineMode.LINKS_ONLY },
+                        isUserUnlocked = { true },
+                        hasReadContactsPermission = { true },
+                        isVaultSuppressed = { false },
+                        hasRestoredOverride = { false },
+                        isTrustedSender = { false },
+                        hasOutboundParticipation = {
+                            database.inboxThreadSummaryDao().hasOutboundParticipation(
+                                threadId = c.id,
+                                senderAddress = c.sender,
+                                normalizedSender = normalized,
+                            )
+                        },
+                        isSavedContact = { contactsResolver.lookupByPhoneNumber(c.sender) != null },
+                    )
+                assertEquals("Policy mismatch for ${c.label}", c.expectedQuarantined, policyDecision)
+                assertEquals("Live custody mismatch for ${c.label}", c.expectedQuarantined, liveCustodyDecision)
+                assertEquals(
+                    "BlockingRepository mismatch for ${c.label}",
+                    c.expectedQuarantined,
+                    "sms:${c.id}" in blockingQuarantinedIds,
+                )
+            }
         }
 
     private class ContractContactsResolver(

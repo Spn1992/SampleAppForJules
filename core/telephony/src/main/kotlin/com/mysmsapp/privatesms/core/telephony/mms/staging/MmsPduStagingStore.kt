@@ -112,7 +112,8 @@ class MmsPduStagingStore(
      * suitable for `Intent.ACTION_SEND` with `FLAG_GRANT_READ_URI_PERMISSION`.
      *
      * Security invariants:
-     * - Allows only passive transcript MIME types in [ALLOWED_TRANSCRIPT_EXPORT_MIME_TYPES].
+     * - Allows only passive transcript MIME types (`text/plain`, `text/csv`, `application/json`,
+     *   `application/pdf`, `application/xml`).
      * - Uses random 32-hex filenames (`transcript_<32-hex>.<ext>`) with zero PII.
      * - Enforces [maxBytes] during streaming and deletes partial files on any failure.
      */
@@ -391,12 +392,6 @@ class MmsPduStagingStore(
          * `application/xhtml+xml`, `image/svg+xml`, and `application/vnd.android.package-archive`.
          */
         val ALLOWED_EXTERNAL_MEDIA_MIME_TYPES: Set<String> = MIME_EXTENSION_MAP.keys
-
-        /**
-         * Explicit allowlist of passive chat transcript MIME types safe to stage and share via
-         * `Intent.ACTION_SEND`. Rejects active types such as `text/html` or `image/svg+xml`.
-         */
-        val ALLOWED_TRANSCRIPT_EXPORT_MIME_TYPES: Set<String> = TRANSCRIPT_MIME_EXTENSION_MAP.keys
 
         /**
          * Strips optional RFC 2045 MIME parameters (anything after `;`), trims whitespace, and

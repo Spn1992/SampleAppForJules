@@ -19,7 +19,6 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import javax.crypto.SecretKey
@@ -123,7 +122,7 @@ class DirectBootTriggerIndexStore
                 val plaintext = aead.decrypt(ciphertext, ASSOCIATED_DATA)
                 val snapshot =
                     json.decodeFromString<DirectBootTriggerIndexSnapshot>(
-                        String(plaintext, StandardCharsets.UTF_8),
+                        String(plaintext, Charsets.UTF_8),
                     )
                 snapshot.entries.sortedWith(ENTRY_COMPARATOR)
             }
@@ -144,7 +143,7 @@ class DirectBootTriggerIndexStore
                         updatedAtEpochMillis = nowEpochMillis,
                         entries = deduplicated,
                     )
-                val plaintext = json.encodeToString(snapshot).toByteArray(StandardCharsets.UTF_8)
+                val plaintext = json.encodeToString(snapshot).toByteArray(Charsets.UTF_8)
                 val aead = getOrCreateTinkAead()
                 val ciphertext = aead.encrypt(plaintext, ASSOCIATED_DATA)
                 writeBytesAtomically(indexFile(), ciphertext)
@@ -282,7 +281,7 @@ class DirectBootTriggerIndexStore
             const val WRAPPED_KEY_FILE_NAME = "direct_boot_index_key.enc"
             private const val RAW_TINK_KEY_BYTES = 32
             private val ASSOCIATED_DATA =
-                "privatesms:direct-boot-trigger-index:v1".toByteArray(StandardCharsets.UTF_8)
+                "privatesms:direct-boot-trigger-index:v1".toByteArray(Charsets.UTF_8)
             private val ENTRY_COMPARATOR: Comparator<DirectBootTriggerEntry> =
                 compareBy(
                     { it.triggerEpochMillis },

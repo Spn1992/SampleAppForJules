@@ -227,7 +227,93 @@ class CreditCardLimitsAndCyclesComposeTest {
         assertEquals(20_000_000L, savedLimit)
         assertEquals(22, savedCycleDay)
 
-        // Re-open and Clear config
+        // Re-open, make an unsaved edit, and trigger Clear config -> requires confirmation dialog
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .performScrollTo()
+            .performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .performTextInput("18")
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsClearButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_DIALOG)
+            .assertIsDisplayed()
+        assertEquals(20_000_000L, savedLimit)
+        assertEquals(22, savedCycleDay)
+
+        // Dismissing keeps the parent sheet, editor, unsaved edits, and saved config intact
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_DISMISS_BUTTON)
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_DIALOG)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .assertTextContains("18")
+        assertEquals(20_000_000L, savedLimit)
+        assertEquals(22, savedCycleDay)
+
+        // Confirming clears the saved config and closes the inline editor
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsClearButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_BUTTON)
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_DIALOG)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBillingCycleInput(card.accountId))
+            .assertDoesNotExist()
+
+        assertEquals(card.accountId, savedAccountId)
+        assertNull(savedLimit)
+        assertNull(savedCycleDay)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `clearing credit card settings under hideBalances confirms without exposing raw limit`() {
+        val card = standardCreditCard()
+        var savedAccountId: String? = null
+        var savedLimit: Long? = -1L
+        var savedCycleDay: Int? = -1
+        var dismissedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookManageAccountsSheet(
+                    visibleAccounts = listOf(card),
+                    hiddenAccounts = emptyList(),
+                    accountNicknames = mapOf(card.accountId to "Travel Visa"),
+                    hideBalances = true,
+                    onSetAccountHidden = { _, _ -> },
+                    onRestoreAllHiddenAccounts = {},
+                    onSetCreditCardConfig = { id, limit, cycle ->
+                        savedAccountId = id
+                        savedLimit = limit
+                        savedCycleDay = cycle
+                    },
+                    onDismiss = { dismissedCount++ },
+                )
+            }
+        }
+
         composeRule
             .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsButton(card.accountId))
             .performScrollTo()
@@ -237,9 +323,45 @@ class CreditCardLimitsAndCyclesComposeTest {
             .performScrollTo()
             .performClick()
 
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_DIALOG)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("billing cycle day for Travel Visa", substring = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("1,50,000", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("150000", substring = true).assertDoesNotExist()
+        assertNull(savedAccountId)
+
+        // Cancel preserves sheet and editor without clearing
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_DISMISS_BUTTON)
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_DIALOG)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountTotalLimitPrivacyHint(card.accountId))
+            .assertIsDisplayed()
+        assertEquals(0, dismissedCount)
+        assertNull(savedAccountId)
+
+        // Confirm clears the config
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountCardSettingsClearButton(card.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CARD_SETTINGS_CLEAR_CONFIRM_BUTTON)
+            .performClick()
+
         assertEquals(card.accountId, savedAccountId)
         assertNull(savedLimit)
         assertNull(savedCycleDay)
+        assertEquals(0, dismissedCount)
     }
 
     @Test

@@ -1217,6 +1217,8 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
                 ":feature:backup/src/main/kotlin/com/mysmsapp/privatesms/feature/backup/BackupExternalPreferencesContributor.kt",
             )
         val rawUriParseRegex = Regex("""\bUri\s*\.\s*parse\s*\(""")
+        val standardCharsetsRegex =
+            Regex("""(?:import\s+java\.nio\.charset\.StandardCharsets\b|\bStandardCharsets\s*\.)""")
         var declaredDatabaseVersion: Int? = null
         var checkedFiles = 0
 
@@ -1304,6 +1306,13 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
                                         violations +=
                                             "$qualifiedRelPath: Uri.parse(...) is forbidden; use String.toUri() from androidx.core.net.toUri"
                                     }
+                                    if (
+                                        entry.extension == "kt" &&
+                                        standardCharsetsRegex.containsMatchIn(text)
+                                    ) {
+                                        violations +=
+                                            "$qualifiedRelPath: java.nio.charset.StandardCharsets is forbidden in production Kotlin sources; use auto-imported Kotlin Charsets (e.g. Charsets.UTF_8)"
+                                    }
                                 }
                             }
                         }
@@ -1351,7 +1360,7 @@ val verifyArchitectureBoundaries =
     tasks.register<VerifyArchitectureBoundariesTask>("verifyArchitectureBoundaries") {
         group = "verification"
         description =
-            "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, consolidated theme/logger boundaries, SharedPreferences KTX edit usage, and androidx.core.net.toUri usage."
+            "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, consolidated theme/logger boundaries, SharedPreferences KTX edit usage, androidx.core.net.toUri usage, and Kotlin Charsets usage."
         subprojectSourceDirs.from(subprojects.map { it.file("src") }.filter { it.exists() })
         schemaDirectory.set(layout.projectDirectory.dir("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase"))
         rootDirectory.set(layout.projectDirectory)

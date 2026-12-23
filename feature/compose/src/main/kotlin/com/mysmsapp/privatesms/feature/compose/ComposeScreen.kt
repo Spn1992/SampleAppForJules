@@ -373,6 +373,9 @@ data class ScheduledMmsAttachmentSummary(
         }
 }
 
+internal var composeUiStateTransliterator: (String) -> String =
+    SmsSimpleCharacterTransliterator::transliterate
+
 data class ComposeUiState(
     val recipients: String = "",
     val body: String = "",
@@ -477,24 +480,25 @@ data class ComposeUiState(
                 selectedSubscriptionId = selectedSubscriptionId,
             ) != null
 
-    val rawBodyWithSignature: String
-        get() = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
+    val rawBodyWithSignature: String by lazy {
+        SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
+    }
 
-    val smsBodyWithSignature: String
-        get() =
-            if (simpleCharactersEnabled) {
-                SmsSimpleCharacterTransliterator.transliterate(rawBodyWithSignature)
-            } else {
-                rawBodyWithSignature
-            }
+    val smsBodyWithSignature: String by lazy {
+        if (simpleCharactersEnabled) {
+            composeUiStateTransliterator(rawBodyWithSignature)
+        } else {
+            rawBodyWithSignature
+        }
+    }
 
-    val effectiveBodyWithSignature: String
-        get() =
-            if (simpleCharactersEnabled && !isMmsMode) {
-                SmsSimpleCharacterTransliterator.transliterate(rawBodyWithSignature)
-            } else {
-                rawBodyWithSignature
-            }
+    val effectiveBodyWithSignature: String by lazy {
+        if (simpleCharactersEnabled && !isMmsMode) {
+            smsBodyWithSignature
+        } else {
+            rawBodyWithSignature
+        }
+    }
     val parsedRecipients: List<String>
         get() {
             val combined = ArrayList<String>(selectedRecipients.size + 2)
@@ -542,25 +546,26 @@ data class ComposeUiState(
                 !hasSubject &&
                 effectiveMultiRecipientSendMode == MultiRecipientSendMode.MASS_SMS
 
-    val longSmsConversionDecision: LongSmsToMmsDecision
-        get() = outgoingSendMode.evaluateLongSms(smsBodyWithSignature)
+    val longSmsConversionDecision: LongSmsToMmsDecision by lazy {
+        outgoingSendMode.evaluateLongSms(smsBodyWithSignature)
+    }
 
-    val isLongSmsAutoMms: Boolean
-        get() =
-            !isEditingScheduledSms &&
-                !hasMultipleRecipients &&
-                !hasAnyAttachments &&
-                !hasSubject &&
-                !forceSmsForLongDraft &&
-                longSmsConversionDecision.shouldConvertToMms
+    val isLongSmsAutoMms: Boolean by lazy {
+        !isEditingScheduledSms &&
+            !hasMultipleRecipients &&
+            !hasAnyAttachments &&
+            !hasSubject &&
+            !forceSmsForLongDraft &&
+            longSmsConversionDecision.shouldConvertToMms
+    }
 
-    val isMmsMode: Boolean
-        get() =
-            isEditingScheduledMms ||
-                hasAnyAttachments ||
-                hasSubject ||
-                (hasMultipleRecipients && !isMassSmsMode) ||
-                isLongSmsAutoMms
+    val isMmsMode: Boolean by lazy {
+        isEditingScheduledMms ||
+            hasAnyAttachments ||
+            hasSubject ||
+            (hasMultipleRecipients && !isMassSmsMode) ||
+            isLongSmsAutoMms
+    }
 
     val canSend: Boolean
         get() =

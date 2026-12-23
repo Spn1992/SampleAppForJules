@@ -25,6 +25,7 @@ class TelephonyMetadataPreferenceReader private constructor(
     private val appMetadataDaoProvider: (() -> AppMetadataDao?)?,
     private val deliveryReportsOverride: (() -> Boolean)?,
     private val quarantineUnknownSendersOverride: (() -> Boolean)?,
+    private val quarantineUnknownSendersModeOverride: (() -> UnknownSenderQuarantineMode)? = null,
     private val mmsAutoDownloadOverride: (() -> Boolean)? = null,
     private val mmsAutoDownloadRoamingOverride: (() -> Boolean)? = null,
     private val otpClipboardAutoClearSecondsOverride: (() -> Int)? = null,
@@ -65,10 +66,17 @@ class TelephonyMetadataPreferenceReader private constructor(
             runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
         } ?: readBooleanSuspend(KEY_SMS_SIMPLE_CHARACTERS_ENABLED, DEFAULT_ENABLED)
 
-    suspend fun isQuarantineUnknownSendersEnabledSuspend(): Boolean =
-        quarantineUnknownSendersOverride?.let { override ->
-            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
-        } ?: readBooleanSuspend(KEY_QUARANTINE_UNKNOWN_SENDERS, DEFAULT_ENABLED)
+    suspend fun isQuarantineUnknownSendersEnabledSuspend(): Boolean = getQuarantineUnknownSendersModeSuspend().isEnabled
+
+    suspend fun getQuarantineUnknownSendersModeSuspend(): UnknownSenderQuarantineMode =
+        quarantineUnknownSendersModeOverride?.let { override ->
+            runCatching { override() }.getOrDefault(UnknownSenderQuarantineMode.OFF)
+        }
+            ?: quarantineUnknownSendersOverride?.let { override ->
+                val enabled = runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
+                if (enabled) UnknownSenderQuarantineMode.ALL else UnknownSenderQuarantineMode.OFF
+            }
+            ?: readUnknownSenderQuarantineModeSuspend()
 
     fun isMmsAutoDownloadEnabled(): Boolean =
         mmsAutoDownloadOverride?.let { override ->
@@ -157,6 +165,20 @@ class TelephonyMetadataPreferenceReader private constructor(
         }
     }
 
+    private suspend fun readUnknownSenderQuarantineModeSuspend(): UnknownSenderQuarantineMode {
+        if (!isUserUnlockedSafely()) return UnknownSenderQuarantineMode.OFF
+        val provider = appMetadataDaoProvider ?: return UnknownSenderQuarantineMode.OFF
+        return runCatching {
+            val dao = provider() ?: return UnknownSenderQuarantineMode.OFF
+            UnknownSenderQuarantineMode.fromMetadataValue(
+                dao.getByKey(KEY_QUARANTINE_UNKNOWN_SENDERS)?.metadataValue,
+            )
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            UnknownSenderQuarantineMode.OFF
+        }
+    }
+
     private suspend fun readIntSuspend(
         key: String,
         defaultValue: Int,
@@ -217,12 +239,20 @@ class TelephonyMetadataPreferenceReader private constructor(
             mmsAutoDownloadRoamingEnabled: Boolean = DEFAULT_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
             otpClipboardAutoClearSeconds: Int = DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
             smsSimpleCharactersEnabled: Boolean = DEFAULT_ENABLED,
+            quarantineUnknownSendersMode: UnknownSenderQuarantineMode? = null,
         ): TelephonyMetadataPreferenceReader =
             TelephonyMetadataPreferenceReader(
                 context = null,
                 appMetadataDaoProvider = null,
                 deliveryReportsOverride = { smsDeliveryReportsEnabled },
-                quarantineUnknownSendersOverride = { quarantineUnknownSendersEnabled },
+                quarantineUnknownSendersOverride =
+                    if (quarantineUnknownSendersMode == null) {
+                        { quarantineUnknownSendersEnabled }
+                    } else {
+                        null
+                    },
+                quarantineUnknownSendersModeOverride =
+                    quarantineUnknownSendersMode?.let { mode -> { mode } },
                 mmsAutoDownloadOverride = { mmsAutoDownloadEnabled },
                 mmsAutoDownloadRoamingOverride = { mmsAutoDownloadRoamingEnabled },
                 otpClipboardAutoClearSecondsOverride = { otpClipboardAutoClearSeconds },

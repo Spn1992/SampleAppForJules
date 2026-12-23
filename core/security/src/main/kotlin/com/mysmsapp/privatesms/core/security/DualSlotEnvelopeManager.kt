@@ -18,7 +18,6 @@ import com.google.crypto.tink.util.SecretBytes
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import java.util.UUID
@@ -412,9 +411,9 @@ class DualSlotEnvelopeManager(
         private const val MAC_KEY_BYTES = 32
         private const val HEADER_MAC_KEY_ID = 100
         private val HEADER_MAC_HKDF_INFO =
-            "privatesms-backup-v1-header-commitment-hmac-sha256".toByteArray(StandardCharsets.UTF_8)
+            "privatesms-backup-v1-header-commitment-hmac-sha256".toByteArray(Charsets.UTF_8)
         private val SLOT_AAD_DOMAIN =
-            "PSMSBK01-SLOT".toByteArray(StandardCharsets.US_ASCII)
+            "PSMSBK01-SLOT".toByteArray(Charsets.US_ASCII)
     }
 }
 

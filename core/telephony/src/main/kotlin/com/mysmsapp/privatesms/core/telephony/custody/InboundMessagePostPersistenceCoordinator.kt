@@ -285,6 +285,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 quarantineMessageId = messageMetaId,
                 threadId = request.threadId,
                 messageUri = request.messageUri,
+                messageBody = request.previewText,
                 isUserUnlocked = isUserUnlocked,
             )
         if (!isQuarantined) return false

@@ -2079,12 +2079,14 @@ internal suspend fun shouldQuarantineUnknownSenderSuspend(
     quarantineMessageId: String? = null,
     threadId: Long? = null,
     messageUri: Uri? = null,
+    messageBody: String? = null,
     isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
 ): Boolean {
     val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
     return UnknownSenderQuarantinePolicy.evaluateSuspend(
         senderAddress = senderAddress,
-        isQuarantineEnabled = { preferenceReader.isQuarantineUnknownSendersEnabledSuspend() },
+        messageBody = messageBody,
+        quarantineMode = { preferenceReader.getQuarantineUnknownSendersModeSuspend() },
         isUserUnlocked = { runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false) },
         hasReadContactsPermission = {
             runCatchingNonCancellation { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)

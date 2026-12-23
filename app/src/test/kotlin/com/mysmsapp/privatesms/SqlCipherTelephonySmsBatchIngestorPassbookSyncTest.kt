@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -864,6 +865,123 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
             assertEquals(185_000L, txns.single().amountPaise)
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `runFullPassbookRebuild preserves saved credit card config across forced rebuild and hidden pruning`() =
+        runTest {
+            val march18 =
+                java.time.ZonedDateTime
+                    .of(2026, 3, 18, 12, 0, 0, 0, java.time.ZoneId.of("Asia/Kolkata"))
+                    .toInstant()
+                    .toEpochMilli()
+            val april05 =
+                java.time.ZonedDateTime
+                    .of(2026, 4, 5, 16, 0, 0, 0, java.time.ZoneId.of("Asia/Kolkata"))
+                    .toInstant()
+                    .toEpochMilli()
+
+            ingestor.ingestBatch(
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:cc-rebuild-march",
+                        threadId = 901L,
+                        senderAddress = "AX-HDFCBK-T",
+                        body =
+                            "INR 5,000.00 spent on HDFC Visa Credit Card XX4821 at Amazon. " +
+                                "Avl Limit: INR 1,45,000.00.",
+                        timestampEpochMs = march18,
+                        formattedTime = "18 Mar",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                    IngestedTelephonyMessage(
+                        smsId = "sms:cc-rebuild-april",
+                        threadId = 901L,
+                        senderAddress = "AX-HDFCBK-T",
+                        body =
+                            "INR 3,000.00 spent on HDFC Visa Credit Card XX4821 at Flipkart. " +
+                                "Avl Limit: INR 1,42,000.00.",
+                        timestampEpochMs = april05,
+                        formattedTime = "5 Apr",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                    IngestedTelephonyMessage(
+                        smsId = "sms:9002",
+                        threadId = 902L,
+                        senderAddress = "BZ-ICICIB-T",
+                        body =
+                            "Rs.1,500.00 spent on ICICI Mastercard Credit Card XX2290 at Croma. " +
+                                "Available Credit Limit: INR 88,500.00.",
+                        timestampEpochMs = april05 - 3_600_000L,
+                        formattedTime = "5 Apr",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                ),
+            )
+            ingestor.finalizePassbookSnapshot()
+
+            val hdfcCard = offlinePassbookRepository.getAccountsSnapshot().single { it.last4 == "4821" }
+            val iciciCard = offlinePassbookRepository.getAccountsSnapshot().single { it.last4 == "2290" }
+
+            // User saves manual credit limit and billing cycle day 15 on HDFC card
+            offlinePassbookRepository.updateAccountCreditCardConfig(
+                accountId = hdfcCard.accountId,
+                totalCreditLimitPaise = 22_500_000L,
+                billingCycleDay = 15,
+                nowMillis = april05 + 1_000L,
+            )
+
+            // 1. Forced full rebuild preserves saved config and computes custom cycle spend (5,000 + 3,000 = 8,000)
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+            val afterForcedRebuild = offlinePassbookRepository.getAccountsSnapshot().single { it.accountId == hdfcCard.accountId }
+            assertEquals(22_500_000L, afterForcedRebuild.totalCreditLimitPaise)
+            assertEquals(15, afterForcedRebuild.billingCycleDay)
+            assertEquals(800_000L, afterForcedRebuild.cycleTotalSpendPaise)
+            assertEquals(14_200_000L, afterForcedRebuild.availableCreditLimitPaise)
+
+            // 2. Hiding the ICICI card's only message triggers hidden-message pruning + full rebuild:
+            // ICICI account is deleted while HDFC card's config and custom cycle spend remain intact.
+            val vaultedMetaId =
+                passbookDb.vaultTrashDao().insertMessageMeta(
+                    com.mysmsapp.privatesms.core.database.MessageMetaEntity(
+                        threadId = 902L,
+                        address = "BZ-ICICIB-T",
+                        protocol = com.mysmsapp.privatesms.core.model.MessageProtocol.SMS,
+                        providerMessageId = null,
+                        storageState = com.mysmsapp.privatesms.core.model.MessageStorageState.VAULT_OWNED,
+                        timestampMillis = april05 - 3_600_000L,
+                        isRead = true,
+                        displayTitle = "BZ-ICICIB-T",
+                        previewSummary = "Private message",
+                        createdAtMillis = april05 + 2_000L,
+                        updatedAtMillis = april05 + 2_000L,
+                    ),
+                )
+            passbookDb.vaultTrashDao().upsertSuppressionTombstone(
+                com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity(
+                    messageMetaId = vaultedMetaId,
+                    protocol = com.mysmsapp.privatesms.core.model.MessageProtocol.SMS,
+                    suppressedProviderId = 9002L,
+                    suppressedProviderUri = "content://sms/9002",
+                    envelopeFingerprint = "fp_9002",
+                    ownershipState = com.mysmsapp.privatesms.core.model.MessageStorageState.VAULT_OWNED,
+                    createdAtMillis = april05 + 2_000L,
+                ),
+            )
+            ingestor.finalizePassbookSnapshot()
+
+            val remainingAccounts = offlinePassbookRepository.getAccountsSnapshot()
+            assertEquals(1, remainingAccounts.size)
+            assertTrue(remainingAccounts.none { it.accountId == iciciCard.accountId })
+            val remainingHdfc = remainingAccounts.single()
+            assertEquals(hdfcCard.accountId, remainingHdfc.accountId)
+            assertEquals(22_500_000L, remainingHdfc.totalCreditLimitPaise)
+            assertEquals(15, remainingHdfc.billingCycleDay)
+            assertEquals(800_000L, remainingHdfc.cycleTotalSpendPaise)
+        }
+
     private suspend fun assertDerivedParityWithFullCorpus() {
         val persistedTransactions = passbookDb.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
         val persistedAccounts = passbookDb.passbookDao().getAccountsSnapshot().map { it.toDomain() }
@@ -921,12 +1039,14 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
             )
         }
 
+        @Suppress("LongParameterList")
         override fun processCorpus(
             messages: List<PassbookSmsRecord>,
             userOverrides: Map<String, UserTransactionOverride>,
             referenceTimeEpochMillis: Long?,
             monthLabelOverride: String?,
             alreadyGated: Boolean,
+            persistedAccounts: List<FinancialAccountRef>?,
         ): MonthlyPassbookSummary {
             calls.add(messages.map { it.smsId })
             return super.processCorpus(
@@ -935,6 +1055,7 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
                 referenceTimeEpochMillis = referenceTimeEpochMillis,
                 monthLabelOverride = monthLabelOverride,
                 alreadyGated = alreadyGated,
+                persistedAccounts = persistedAccounts,
             )
         }
     }
