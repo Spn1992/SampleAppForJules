@@ -74,9 +74,6 @@ class VaultAuthSessionManager(
     private val _isDecoyPinConfigured = MutableStateFlow(false)
     val isDecoyPinConfigured: StateFlow<Boolean> = _isDecoyPinConfigured.asStateFlow()
 
-    private val _biometricLockEnabled = MutableStateFlow(true)
-    val biometricLockEnabled: StateFlow<Boolean> = _biometricLockEnabled.asStateFlow()
-
     private val _isAppLockEnabled = MutableStateFlow(false)
     val isAppLockEnabled: StateFlow<Boolean> = _isAppLockEnabled.asStateFlow()
 

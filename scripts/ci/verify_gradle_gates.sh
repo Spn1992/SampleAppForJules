@@ -458,6 +458,7 @@ run_static_stage() {
       lintRelease \
       lintStandardRelease \
       detekt \
+      verifyDetektBaseline \
       spotlessCheck \
       :app:licensee \
       generateReleaseCycloneDxSbom
@@ -467,6 +468,7 @@ run_static_stage() {
       lintStandardRelease \
       lintOfflineRelease \
       detekt \
+      verifyDetektBaseline \
       spotlessCheck \
       :app:licensee \
       generateReleaseCycloneDxSbom
