@@ -52,7 +52,9 @@ import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -249,6 +251,48 @@ class DirectBootScheduleCoordinator(
     )
 
     private val reconcileMutex = Mutex()
+
+    private class RefCountedMutex {
+        val mutex = Mutex()
+        var refCount = 0
+    }
+
+    private val scheduleItemLocks = HashMap<String, RefCountedMutex>()
+    private val activeReconcileMutatedKeys = AtomicReference<MutableSet<String>?>(null)
+
+    private fun scheduleItemKey(
+        itemType: DirectBootItemType,
+        canonicalUuid: String,
+    ): String = "${itemType.name}:${canonicalUuid.lowercase()}"
+
+    private fun recordActiveReconcileMutation(key: String) {
+        activeReconcileMutatedKeys.get()?.add(key)
+    }
+
+    private suspend fun <T> withScheduleItemLock(
+        itemType: DirectBootItemType,
+        canonicalUuid: String,
+        block: suspend () -> T,
+    ): T {
+        val key = scheduleItemKey(itemType, canonicalUuid)
+        val entry =
+            synchronized(scheduleItemLocks) {
+                scheduleItemLocks.getOrPut(key) { RefCountedMutex() }.also { it.refCount++ }
+            }
+        return try {
+            entry.mutex.withLock {
+                block()
+            }
+        } finally {
+            synchronized(scheduleItemLocks) {
+                entry.refCount--
+                if (entry.refCount <= 0) {
+                    scheduleItemLocks.remove(key, entry)
+                }
+            }
+        }
+    }
+
     private val _canScheduleExactAlarms =
         MutableStateFlow(
             exactAlarmCapability.canScheduleExactAlarms(),
@@ -1601,14 +1645,14 @@ class DirectBootScheduleCoordinator(
                 UUID.fromString(scheduleUuid).toString().lowercase()
             }.getOrNull() ?: return@withContext
 
-        reconcileMutex.withLock {
+        withScheduleItemLock(itemType, canonicalUuid) {
             if (!userUnlockedChecker.isUserUnlocked()) {
                 handleLockedAlarmTrigger(
                     itemType = itemType,
                     canonicalUuid = canonicalUuid,
                     nowEpochMillis = nowEpochMillis,
                 )
-                return@withLock
+                return@withScheduleItemLock
             }
 
             // Unlocked path: hydrate full reminder notification or dispatch scheduled SMS
@@ -1632,7 +1676,9 @@ class DirectBootScheduleCoordinator(
                 }
 
                 DirectBootItemType.SCHEDULED_SMS -> {
-                    fallbackWorkScheduler.cancelInexactFallbackWork("${itemType.name}:$canonicalUuid")
+                    val itemKey = scheduleItemKey(itemType, canonicalUuid)
+                    recordActiveReconcileMutation(itemKey)
+                    fallbackWorkScheduler.cancelInexactFallbackWork(itemKey)
                     radioDispatcherProvider.get().dispatchDueMessage(
                         scheduleUuid = canonicalUuid,
                         nowEpochMillis = nowEpochMillis,
@@ -1658,6 +1704,7 @@ class DirectBootScheduleCoordinator(
             )
         if (!matched.firedWhileLocked) {
             notificationHelper.postPreUnlockRedactedAlert(matched)
+            recordActiveReconcileMutation(scheduleItemKey(itemType, canonicalUuid))
             directBootIndexStore.markFiredWhileLocked(
                 itemType = itemType,
                 scheduleUuid = canonicalUuid,
@@ -1672,7 +1719,7 @@ class DirectBootScheduleCoordinator(
         canonicalUuid: String,
         nowEpochMillis: Long,
     ) {
-        val workKey = "${itemType.name}:$canonicalUuid"
+        val workKey = scheduleItemKey(itemType, canonicalUuid)
         when (outcome) {
             is ReminderTriggerOutcome.NotDueYet -> {
                 val entry =
@@ -1681,6 +1728,7 @@ class DirectBootScheduleCoordinator(
                         triggerEpochMillis = outcome.effectiveTriggerEpochMillis,
                         itemType = itemType,
                     )
+                recordActiveReconcileMutation(workKey)
                 val armedCount = directBootIndexStore.upsertEntry(entry, nowEpochMillis)
                 val exactAllowed = refreshExactAlarmCapabilityState()
                 armSingleTrigger(
@@ -1693,12 +1741,14 @@ class DirectBootScheduleCoordinator(
             }
 
             ReminderTriggerOutcome.Fired -> {
+                recordActiveReconcileMutation(workKey)
                 fallbackWorkScheduler.cancelInexactFallbackWork(workKey)
                 val remainingCount = directBootIndexStore.removeEntry(itemType, canonicalUuid, nowEpochMillis)
                 _armedDirectBootCount.value = remainingCount
             }
 
             ReminderTriggerOutcome.Ineligible -> {
+                recordActiveReconcileMutation(workKey)
                 val alarmManager = context.getSystemService(AlarmManager::class.java)
                 val pendingIntent =
                     AlarmTriggerIntentFactory.createAlarmPendingIntent(
@@ -1715,23 +1765,36 @@ class DirectBootScheduleCoordinator(
         }
     }
 
-    private fun reconcileLockedDirectBoot(
+    private suspend fun reconcileLockedDirectBoot(
         exactAllowed: Boolean,
         nowEpochMillis: Long,
     ) {
         val entries = runCatching { directBootIndexStore.readEntries() }.getOrElse { emptyList() }
         _armedDirectBootCount.value = entries.size
         for (entry in entries) {
-            if (entry.firedWhileLocked) continue
-            if (entry.triggerEpochMillis <= nowEpochMillis) {
-                notificationHelper.postPreUnlockRedactedAlert(entry)
-                directBootIndexStore.markFiredWhileLocked(
-                    itemType = entry.itemType,
-                    scheduleUuid = entry.scheduleUuid,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            } else {
-                armAlarmManagerOnly(entry, exactAllowed)
+            val canonicalUuid =
+                runCatching {
+                    UUID.fromString(entry.scheduleUuid).toString().lowercase()
+                }.getOrElse { entry.scheduleUuid.lowercase() }
+            withScheduleItemLock(entry.itemType, canonicalUuid) {
+                val latestEntry =
+                    runCatching { directBootIndexStore.readEntries() }
+                        .getOrElse { emptyList() }
+                        .firstOrNull {
+                            it.itemType == entry.itemType &&
+                                it.scheduleUuid.equals(canonicalUuid, ignoreCase = true)
+                        } ?: return@withScheduleItemLock
+                if (latestEntry.firedWhileLocked) return@withScheduleItemLock
+                if (latestEntry.triggerEpochMillis <= nowEpochMillis) {
+                    notificationHelper.postPreUnlockRedactedAlert(latestEntry)
+                    directBootIndexStore.markFiredWhileLocked(
+                        itemType = latestEntry.itemType,
+                        scheduleUuid = latestEntry.scheduleUuid,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                } else {
+                    armAlarmManagerOnly(latestEntry, exactAllowed)
+                }
             }
         }
     }
@@ -1741,34 +1804,90 @@ class DirectBootScheduleCoordinator(
         exactAllowed: Boolean,
         nowEpochMillis: Long,
     ) {
-        val reminderDao = reminderDaoProvider.get()
-        val ledgerDao = ledgerDaoProvider.get()
-        val radioDispatcher by lazy { radioDispatcherProvider.get() }
+        val mutatedKeysDuringPass = ConcurrentHashMap.newKeySet<String>()
+        activeReconcileMutatedKeys.set(mutatedKeysDuringPass)
+        try {
+            val reminderDao = reminderDaoProvider.get()
+            val ledgerDao = ledgerDaoProvider.get()
 
-        reminderDao.updatePendingExactAlarmFlag(
-            exactAlarmGranted = exactAllowed,
-            updatedAtEpochMillis = nowEpochMillis,
-        )
-        ledgerDao.updatePendingExactAlarmFlag(
-            exactAlarmGranted = exactAllowed,
-            updatedAtEpochMillis = nowEpochMillis,
-        )
+            reminderDao.updatePendingExactAlarmFlag(
+                exactAlarmGranted = exactAllowed,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+            ledgerDao.updatePendingExactAlarmFlag(
+                exactAlarmGranted = exactAllowed,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
 
-        reconcileInFlightRadioMessages(
-            ledgerDao = ledgerDao,
-            reason = reason,
-            nowEpochMillis = nowEpochMillis,
-        )
+            reconcileInFlightRadioMessages(
+                ledgerDao = ledgerDao,
+                reason = reason,
+                nowEpochMillis = nowEpochMillis,
+            )
 
-        val currentEntries =
-            runCatching { directBootIndexStore.readEntries() }
-                .getOrElse { emptyList() }
-        val lockedEntriesByKey =
-            currentEntries.associateBy { "${it.itemType.name}:${it.scheduleUuid.lowercase()}" }
+            val currentEntries =
+                runCatching { directBootIndexStore.readEntries() }
+                    .getOrElse { emptyList() }
+            val lockedEntriesByKey =
+                currentEntries.associateBy { scheduleItemKey(it.itemType, it.scheduleUuid) }
 
-        val activeDirectBootEntries = mutableListOf<DirectBootTriggerEntry>()
+            val activeDirectBootEntries = mutableListOf<DirectBootTriggerEntry>()
 
-        // 1. Reconcile active reminder schedules & hydrate any Direct Boot alerts
+            // 1. Reconcile active reminder schedules & hydrate any Direct Boot alerts
+            reconcilePendingReminderSchedules(
+                reminderDao = reminderDao,
+                lockedEntriesByKey = lockedEntriesByKey,
+                mutatedKeysDuringPass = mutatedKeysDuringPass,
+                activeDirectBootEntries = activeDirectBootEntries,
+                exactAllowed = exactAllowed,
+                nowEpochMillis = nowEpochMillis,
+            )
+
+            // 2. Reconcile scheduled SMS queue & hydrate any due pre-unlock sends
+            reconcilePendingScheduledMessages(
+                ledgerDao = ledgerDao,
+                reason = reason,
+                lockedEntriesByKey = lockedEntriesByKey,
+                mutatedKeysDuringPass = mutatedKeysDuringPass,
+                activeDirectBootEntries = activeDirectBootEntries,
+                exactAllowed = exactAllowed,
+                nowEpochMillis = nowEpochMillis,
+            )
+
+            val desiredEntriesByKey =
+                activeDirectBootEntries
+                    .associateBy { scheduleItemKey(it.itemType, it.scheduleUuid) }
+            cancelOrphanedDirectBootEntries(
+                currentEntries = currentEntries,
+                desiredKeys = desiredEntriesByKey.keys,
+                mutatedKeysDuringPass = mutatedKeysDuringPass,
+            )
+            val desiredEntries =
+                desiredEntriesByKey
+                    .values
+                    .sortedWith(DIRECT_BOOT_ENTRY_COMPARATOR)
+
+            val armedCount =
+                directBootIndexStore.mergeEntries(
+                    desiredEntries = desiredEntries,
+                    preserveLatestKeys = { mutatedKeysDuringPass.toSet() },
+                    nowEpochMillis = nowEpochMillis,
+                )
+            _armedDirectBootCount.value = armedCount
+        } finally {
+            activeReconcileMutatedKeys.compareAndSet(mutatedKeysDuringPass, null)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun reconcilePendingReminderSchedules(
+        reminderDao: ReminderScheduleDao,
+        lockedEntriesByKey: Map<String, DirectBootTriggerEntry>,
+        mutatedKeysDuringPass: MutableSet<String>,
+        activeDirectBootEntries: MutableList<DirectBootTriggerEntry>,
+        exactAllowed: Boolean,
+        nowEpochMillis: Long,
+    ) {
         val pendingSchedules = reminderDao.getPendingActiveSchedulesWithReminderType()
         for (pending in pendingSchedules) {
             val schedule = pending.schedule
@@ -1777,90 +1896,100 @@ class DirectBootScheduleCoordinator(
                     .getOrDefault(ReminderType.CUSTOM)
             val itemType = reminderType.toDirectBootItemType()
             val canonicalId = schedule.scheduleId.lowercase()
-            val lockedEntry = lockedEntriesByKey["${itemType.name}:$canonicalId"]
-            val effectiveTrigger = schedule.snoozedUntilMillis ?: schedule.triggerEpochMillis
+            val itemKey = scheduleItemKey(itemType, canonicalId)
+            withScheduleItemLock(itemType, canonicalId) {
+                val lockedEntry = lockedEntriesByKey[itemKey]
+                val effectiveTrigger = schedule.snoozedUntilMillis ?: schedule.triggerEpochMillis
 
-            if (lockedEntry?.firedWhileLocked == true || effectiveTrigger <= nowEpochMillis) {
-                fireAndHydrateUnlockedReminder(
-                    scheduleId = schedule.scheduleId,
-                    firedInDirectBoot = lockedEntry?.firedWhileLocked == true,
-                    nowEpochMillis = nowEpochMillis,
-                )
-                fallbackWorkScheduler.cancelInexactFallbackWork("${itemType.name}:$canonicalId")
-            } else {
-                val entry =
-                    DirectBootTriggerEntry(
-                        scheduleUuid = canonicalId,
-                        triggerEpochMillis = effectiveTrigger,
-                        itemType = itemType,
-                    )
-                activeDirectBootEntries += entry
-                armSingleTrigger(
-                    entry = entry,
-                    exactAllowed = exactAllowed,
-                    isUnlocked = true,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            }
-        }
-
-        // 2. Reconcile scheduled SMS queue & hydrate any due pre-unlock sends
-        val pendingMessages = ledgerDao.getPendingScheduledMessages()
-        for (message in pendingMessages) {
-            val canonicalUuid = message.scheduleUuid.lowercase()
-            val lockedEntry = lockedEntriesByKey["${DirectBootItemType.SCHEDULED_SMS.name}:$canonicalUuid"]
-            if (lockedEntry?.firedWhileLocked == true || message.scheduledForEpochMillis <= nowEpochMillis) {
-                fallbackWorkScheduler.cancelInexactFallbackWork(
-                    "${DirectBootItemType.SCHEDULED_SMS.name}:$canonicalUuid",
-                )
-                if (reason == ReconcileReason.BACKUP_RESTORED && lockedEntry?.firedWhileLocked != true) {
-                    holdPastDueRestoredMessage(
-                        ledgerDao = ledgerDao,
-                        message = message,
-                        nowEpochMillis = nowEpochMillis,
-                    )
-                } else {
-                    radioDispatcher.dispatchDueMessage(
-                        scheduleUuid = canonicalUuid,
+                if (lockedEntry?.firedWhileLocked == true || effectiveTrigger <= nowEpochMillis) {
+                    val outcome =
+                        fireAndHydrateUnlockedReminder(
+                            scheduleId = schedule.scheduleId,
+                            firedInDirectBoot = lockedEntry?.firedWhileLocked == true,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    if (outcome == ReminderTriggerOutcome.Fired) {
+                        mutatedKeysDuringPass.remove(itemKey)
+                    }
+                    fallbackWorkScheduler.cancelInexactFallbackWork(itemKey)
+                } else if (itemKey !in mutatedKeysDuringPass) {
+                    val entry =
+                        DirectBootTriggerEntry(
+                            scheduleUuid = canonicalId,
+                            triggerEpochMillis = effectiveTrigger,
+                            itemType = itemType,
+                        )
+                    activeDirectBootEntries += entry
+                    armSingleTrigger(
+                        entry = entry,
+                        exactAllowed = exactAllowed,
+                        isUnlocked = true,
                         nowEpochMillis = nowEpochMillis,
                     )
                 }
-            } else {
-                val entry =
-                    DirectBootTriggerEntry(
-                        scheduleUuid = canonicalUuid,
-                        triggerEpochMillis = message.scheduledForEpochMillis,
-                        itemType = DirectBootItemType.SCHEDULED_SMS,
-                    )
-                activeDirectBootEntries += entry
-                armSingleTrigger(
-                    entry = entry,
-                    exactAllowed = exactAllowed,
-                    isUnlocked = true,
-                    nowEpochMillis = nowEpochMillis,
-                )
             }
         }
+    }
 
-        val desiredEntriesByKey =
-            activeDirectBootEntries
-                .associateBy { "${it.itemType.name}:${it.scheduleUuid.lowercase()}" }
-        cancelOrphanedDirectBootEntries(
-            currentEntries = currentEntries,
-            desiredKeys = desiredEntriesByKey.keys,
-        )
-        val desiredEntries =
-            desiredEntriesByKey
-                .values
-                .sortedWith(DIRECT_BOOT_ENTRY_COMPARATOR)
-
-        val armedCount =
-            if (desiredEntries != currentEntries) {
-                directBootIndexStore.replaceEntries(desiredEntries, nowEpochMillis)
-            } else {
-                desiredEntries.size
+    @Suppress("LongParameterList")
+    private suspend fun reconcilePendingScheduledMessages(
+        ledgerDao: ScheduledMessageLedgerDao,
+        reason: ReconcileReason,
+        lockedEntriesByKey: Map<String, DirectBootTriggerEntry>,
+        mutatedKeysDuringPass: MutableSet<String>,
+        activeDirectBootEntries: MutableList<DirectBootTriggerEntry>,
+        exactAllowed: Boolean,
+        nowEpochMillis: Long,
+    ) {
+        val radioDispatcher by lazy { radioDispatcherProvider.get() }
+        val pendingMessages = ledgerDao.getPendingScheduledMessages()
+        for (message in pendingMessages) {
+            val canonicalUuid = message.scheduleUuid.lowercase()
+            val itemKey = scheduleItemKey(DirectBootItemType.SCHEDULED_SMS, canonicalUuid)
+            withScheduleItemLock(DirectBootItemType.SCHEDULED_SMS, canonicalUuid) {
+                val lockedEntry = lockedEntriesByKey[itemKey]
+                if (lockedEntry?.firedWhileLocked == true || message.scheduledForEpochMillis <= nowEpochMillis) {
+                    fallbackWorkScheduler.cancelInexactFallbackWork(itemKey)
+                    if (reason == ReconcileReason.BACKUP_RESTORED && lockedEntry?.firedWhileLocked != true) {
+                        holdPastDueRestoredMessage(
+                            ledgerDao = ledgerDao,
+                            message = message,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                        mutatedKeysDuringPass.remove(itemKey)
+                    } else {
+                        val stillScheduled =
+                            itemKey !in mutatedKeysDuringPass ||
+                                ledgerDao.getWithParts(canonicalUuid)?.message?.state ==
+                                ScheduledMessageState.SCHEDULED.name
+                        if (stillScheduled) {
+                            val dispatched =
+                                radioDispatcher.dispatchDueMessage(
+                                    scheduleUuid = canonicalUuid,
+                                    nowEpochMillis = nowEpochMillis,
+                                )
+                            if (dispatched) {
+                                mutatedKeysDuringPass.remove(itemKey)
+                            }
+                        }
+                    }
+                } else if (itemKey !in mutatedKeysDuringPass) {
+                    val entry =
+                        DirectBootTriggerEntry(
+                            scheduleUuid = canonicalUuid,
+                            triggerEpochMillis = message.scheduledForEpochMillis,
+                            itemType = DirectBootItemType.SCHEDULED_SMS,
+                        )
+                    activeDirectBootEntries += entry
+                    armSingleTrigger(
+                        entry = entry,
+                        exactAllowed = exactAllowed,
+                        isUnlocked = true,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
             }
-        _armedDirectBootCount.value = armedCount
+        }
     }
 
     private suspend fun holdPastDueRestoredMessage(
@@ -1916,28 +2045,32 @@ class DirectBootScheduleCoordinator(
         )
     }
 
-    private fun cancelOrphanedDirectBootEntries(
+    private suspend fun cancelOrphanedDirectBootEntries(
         currentEntries: List<DirectBootTriggerEntry>,
         desiredKeys: Set<String>,
+        mutatedKeysDuringPass: Set<String>,
     ) {
         if (currentEntries.isEmpty()) return
         val alarmManager = context.getSystemService(AlarmManager::class.java)
         for (entry in currentEntries) {
-            val key = "${entry.itemType.name}:${entry.scheduleUuid.lowercase()}"
-            if (key in desiredKeys) continue
+            val key = scheduleItemKey(entry.itemType, entry.scheduleUuid)
+            if (key in desiredKeys || key in mutatedKeysDuringPass) continue
             val canonicalUuid =
                 runCatching {
                     UUID.fromString(entry.scheduleUuid).toString().lowercase()
                 }.getOrNull() ?: continue
-            val pendingIntent =
-                AlarmTriggerIntentFactory.createAlarmPendingIntent(
-                    context = context,
-                    itemType = entry.itemType,
-                    scheduleUuid = canonicalUuid,
-                )
-            runCatching { alarmManager?.cancel(pendingIntent) }
-            runCatching { pendingIntent.cancel() }
-            fallbackWorkScheduler.cancelInexactFallbackWork("${entry.itemType.name}:$canonicalUuid")
+            withScheduleItemLock(entry.itemType, canonicalUuid) {
+                if (key in mutatedKeysDuringPass) return@withScheduleItemLock
+                val pendingIntent =
+                    AlarmTriggerIntentFactory.createAlarmPendingIntent(
+                        context = context,
+                        itemType = entry.itemType,
+                        scheduleUuid = canonicalUuid,
+                    )
+                runCatching { alarmManager?.cancel(pendingIntent) }
+                runCatching { pendingIntent.cancel() }
+                fallbackWorkScheduler.cancelInexactFallbackWork(key)
+            }
         }
     }
 
