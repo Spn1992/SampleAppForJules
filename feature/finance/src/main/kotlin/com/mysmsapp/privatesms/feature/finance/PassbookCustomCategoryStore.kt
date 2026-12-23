@@ -40,10 +40,6 @@ interface PassbookCustomCategoryStore {
         categoryKey: PassbookCategoryKey?,
     )
 
-    fun clearMerchantCategoryRule(merchantNormalized: String) {
-        setMerchantCategoryRule(merchantNormalized, null)
-    }
-
     fun clearAll()
 }
 

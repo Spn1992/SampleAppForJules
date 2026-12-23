@@ -178,8 +178,6 @@ interface PassbookLocalMetadataStore {
         debitTransactionId: String,
     )
 
-    fun unlinkAllForTransaction(transactionId: String)
-
     fun setFinancialMonthStartDay(startDay: Int)
 
     fun clearAll()
@@ -331,14 +329,6 @@ class InMemoryPassbookLocalMetadataStore(
         if (trimmedRefund.isEmpty() || trimmedDebit.isEmpty()) return
         _refundLinks.update { current ->
             current.filterNot { it.refundTransactionId == trimmedRefund && it.debitTransactionId == trimmedDebit }
-        }
-    }
-
-    override fun unlinkAllForTransaction(transactionId: String) {
-        val trimmed = transactionId.trim()
-        if (trimmed.isEmpty()) return
-        _refundLinks.update { current ->
-            current.filterNot { it.refundTransactionId == trimmed || it.debitTransactionId == trimmed }
         }
     }
 
@@ -530,12 +520,6 @@ class RoomPassbookLocalMetadataStore(
         val trimmedDebit = debitTransactionId.trim()
         if (trimmedRefund.isEmpty() || trimmedDebit.isEmpty()) return
         dispatchMutation(MutationCommand.UnlinkRefund(trimmedRefund, trimmedDebit))
-    }
-
-    override fun unlinkAllForTransaction(transactionId: String) {
-        val trimmed = transactionId.trim()
-        if (trimmed.isEmpty()) return
-        dispatchMutation(MutationCommand.UnlinkAllForTransaction(trimmed))
     }
 
     override fun setFinancialMonthStartDay(startDay: Int) {
@@ -757,10 +741,6 @@ class RoomPassbookLocalMetadataStore(
             val debitTransactionId: String,
         ) : MutationCommand
 
-        data class UnlinkAllForTransaction(
-            val transactionId: String,
-        ) : MutationCommand
-
         data class SetFinancialMonthStartDay(
             val startDay: Int,
         ) : MutationCommand
@@ -781,7 +761,6 @@ class RoomPassbookLocalMetadataStore(
             is MutationCommand.SetAccountNickname -> applySetAccountNickname(state, command)
             is MutationCommand.LinkRefund -> applyLinkRefund(state, command.refundLink)
             is MutationCommand.UnlinkRefund -> applyUnlinkRefund(state, command)
-            is MutationCommand.UnlinkAllForTransaction -> applyUnlinkAllForTransaction(state, command.transactionId)
             is MutationCommand.SetFinancialMonthStartDay -> applySetFinancialMonthStartDay(state, command.startDay)
             MutationCommand.ClearAll -> AppliedMutation(PersistedPassbookLocalMetadata.EMPTY, emptySet())
         }
@@ -957,23 +936,6 @@ class RoomPassbookLocalMetadataStore(
             state.refundLinks.filterNot {
                 it.refundTransactionId == command.refundTransactionId &&
                     it.debitTransactionId == command.debitTransactionId
-            }
-        val dirty =
-            if (nextLinks.size != state.refundLinks.size) {
-                setOf(PassbookMetadataDomain.REFUND_LINKS)
-            } else {
-                emptySet()
-            }
-        return AppliedMutation(state.copy(refundLinks = nextLinks), dirty)
-    }
-
-    private fun applyUnlinkAllForTransaction(
-        state: PersistedPassbookLocalMetadata,
-        transactionId: String,
-    ): AppliedMutation {
-        val nextLinks =
-            state.refundLinks.filterNot {
-                it.refundTransactionId == transactionId || it.debitTransactionId == transactionId
             }
         val dirty =
             if (nextLinks.size != state.refundLinks.size) {
