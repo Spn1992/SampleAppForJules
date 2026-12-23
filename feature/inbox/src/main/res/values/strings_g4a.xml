@@ -76,9 +76,7 @@
     <string name="inbox_export_confirm_share_cta">Share %1$s</string>
     <string name="inbox_export_saving_feedback">Saving %1$s transcript…</string>
     <string name="inbox_export_scope_full_title">Full conversation</string>
-    <string name="inbox_export_scope_full_subtitle">Include older unloaded messages in this thread</string>
     <string name="inbox_export_scope_loaded_title">Loaded messages only (%1$d)</string>
-    <string name="inbox_export_scope_loaded_subtitle">Export only the messages currently shown on screen</string>
     <string name="inbox_export_format_txt_title">Plain text (TXT)</string>
     <string name="inbox_export_format_txt_subtitle">Readable transcript with timestamps</string>
     <string name="inbox_export_format_csv_title">Spreadsheet (CSV)</string>
