@@ -821,6 +821,8 @@ private fun ReminderTypeChipRow(
             ReminderType.CUSTOM to R.string.reminder_type_custom,
             ReminderType.BILL to R.string.reminder_type_bill,
             ReminderType.TRAVEL to R.string.reminder_type_travel,
+            ReminderType.DELIVERY to R.string.reminder_type_delivery,
+            ReminderType.EVENT to R.string.reminder_type_event,
             ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
         ).forEach { (type, labelRes) ->
             val selected = selectedType == type

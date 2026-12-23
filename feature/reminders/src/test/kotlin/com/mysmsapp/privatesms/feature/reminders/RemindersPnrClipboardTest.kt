@@ -47,4 +47,52 @@ class RemindersPnrClipboardTest {
         assertEquals(ClipboardCopyResult.ClipboardUnavailable, unavailable)
         assertFalse(unavailable.isSuccess)
     }
+
+    @Test
+    fun copyReferenceCodeToClipboard_copiesTrackingAndBookingCodesWithDistinctLabels() {
+        val base = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = base.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+        val trackingResult =
+            copyReferenceCodeToClipboard(
+                base,
+                CopyableReferenceCode(CopyableCodeKind.TRACKING, "AWB99887766"),
+            )
+        assertEquals(ClipboardCopyResult.Copied, trackingResult)
+        assertEquals(
+            "AWB99887766",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+        assertEquals(
+            base.getString(R.string.reminders_copy_tracking_clipboard_label),
+            clipboard.primaryClip
+                ?.description
+                ?.label
+                ?.toString(),
+        )
+
+        val bookingResult =
+            copyReferenceCodeToClipboard(
+                base,
+                CopyableReferenceCode(CopyableCodeKind.BOOKING, "BMS77889"),
+            )
+        assertEquals(ClipboardCopyResult.Copied, bookingResult)
+        assertEquals(
+            "BMS77889",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+        assertEquals(
+            base.getString(R.string.reminders_copy_booking_clipboard_label),
+            clipboard.primaryClip
+                ?.description
+                ?.label
+                ?.toString(),
+        )
+    }
 }

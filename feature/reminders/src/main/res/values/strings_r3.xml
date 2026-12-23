@@ -9,6 +9,8 @@
     <string name="reminder_type_custom">Custom</string>
     <string name="reminder_type_bill">Bill</string>
     <string name="reminder_type_travel">Travel</string>
+    <string name="reminder_type_delivery">Delivery</string>
+    <string name="reminder_type_event">Event</string>
     <string name="reminder_type_appointment">Appointment</string>
     <string name="reminder_preset_keep_current">Current time</string>
     <string name="reminder_preset_in_one_hour">In 1 hour</string>

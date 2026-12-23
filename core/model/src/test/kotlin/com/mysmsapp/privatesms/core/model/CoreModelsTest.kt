@@ -184,4 +184,20 @@ class CoreModelsTest {
             InboxSwipeAction.fromStorageName("unknown_value", InboxSwipeAction.DEFAULT_LEFT),
         )
     }
+
+    @Test
+    fun `ReminderType DELIVERY and EVENT map to PII-free CUSTOM_REMINDER in Direct Boot`() {
+        val json = Json { ignoreUnknownKeys = true }
+        assertEquals(DirectBootItemType.CUSTOM_REMINDER, ReminderType.DELIVERY.toDirectBootItemType())
+        assertEquals(DirectBootItemType.CUSTOM_REMINDER, ReminderType.EVENT.toDirectBootItemType())
+
+        assertEquals(
+            ReminderType.DELIVERY,
+            json.decodeFromString<ReminderType>(json.encodeToString(ReminderType.serializer(), ReminderType.DELIVERY)),
+        )
+        assertEquals(
+            ReminderType.EVENT,
+            json.decodeFromString<ReminderType>(json.encodeToString(ReminderType.serializer(), ReminderType.EVENT)),
+        )
+    }
 }
