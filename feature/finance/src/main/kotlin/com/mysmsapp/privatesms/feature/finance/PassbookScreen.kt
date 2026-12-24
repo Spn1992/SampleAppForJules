@@ -4913,74 +4913,49 @@ private fun PassbookCsvExportDialog(
     onConfirm: (PassbookCsvExportScope) -> Unit,
 ) {
     var selectedScope by remember { mutableStateOf(PassbookCsvExportScope.ACTIVE_FILTERED) }
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag("passbook_export_csv_dialog"),
-        onDismissRequest = onDismiss,
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.passbook_export_csv_dialog_title),
-        text = {
+        impactSummary = stringResource(R.string.passbook_export_csv_warning),
+        confirmLabel = stringResource(R.string.passbook_export_csv_confirm),
+        cancelLabel = stringResource(R.string.passbook_cancel),
+        onConfirm = { onConfirm(selectedScope) },
+        onDismiss = onDismiss,
+        dialogTestTag = "passbook_export_csv_dialog",
+        confirmTestTag = "passbook_export_csv_confirm_btn",
+        extraContent = {
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.passbook_export_csv_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.Medium,
-                )
-
-                Column(
-                    modifier = Modifier.selectableGroup(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    val options =
-                        listOf(
-                            PassbookCsvExportScope.ACTIVE_FILTERED to
-                                stringResource(R.string.passbook_export_csv_scope_filtered, filteredCount),
-                            PassbookCsvExportScope.FULL_SETTLED to
-                                stringResource(R.string.passbook_export_csv_scope_full, fullSettledCount),
+                val options =
+                    listOf(
+                        PassbookCsvExportScope.ACTIVE_FILTERED to
+                            stringResource(R.string.passbook_export_csv_scope_filtered, filteredCount),
+                        PassbookCsvExportScope.FULL_SETTLED to
+                            stringResource(R.string.passbook_export_csv_scope_full, fullSettledCount),
+                    )
+                options.forEach { (scope, label) ->
+                    val isSelected = selectedScope == scope
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { selectedScope = scope },
+                                ).testTag("passbook_export_scope_${scope.name.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = isSelected, onClick = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
                         )
-                    options.forEach { (scope, label) ->
-                        val isSelected = selectedScope == scope
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .selectable(
-                                        selected = isSelected,
-                                        role = Role.RadioButton,
-                                        onClick = { selectedScope = scope },
-                                    ).testTag("passbook_export_scope_${scope.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = isSelected, onClick = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(selectedScope) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("passbook_export_csv_confirm_btn"),
-            ) {
-                Text(stringResource(R.string.passbook_export_csv_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.passbook_cancel))
             }
         },
     )

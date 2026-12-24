@@ -227,6 +227,26 @@ class PassbookBulkSelectionComposeTest {
     }
 
     @Test
+    fun bulkTagSheet_quickPickHeaderExposesHeadingSemantics() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBulkTagSheet(
+                    selectedCount = 2,
+                    availableTags = listOf("travel", "reimbursable"),
+                    onApplyTags = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("Existing tags")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
     fun togglingSelectionWithMandateCaps_recomposesOnlyToggledRowAndSkipsUnselectedRows() {
         val viewModel = createSeededViewModel()
         val uiState = viewModel.uiState.value
