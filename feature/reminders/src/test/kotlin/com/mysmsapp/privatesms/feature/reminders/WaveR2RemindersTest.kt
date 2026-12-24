@@ -10,7 +10,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
@@ -125,9 +124,12 @@ class WaveR2RemindersTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(RemindersTestTags.LOADING_STATE).assertIsDisplayed()
         composeRule
-            .onNodeWithContentDescription("Loading reminders…")
+            .onNodeWithTag(RemindersTestTags.LOADING_STATE)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithText("Loading reminders…")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }

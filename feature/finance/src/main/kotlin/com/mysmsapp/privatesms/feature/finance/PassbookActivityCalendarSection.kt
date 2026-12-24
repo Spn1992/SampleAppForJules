@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.withTabularNumbers
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
@@ -259,10 +260,9 @@ private fun CalendarCardHeader(
                     )
                 }
             }
-            Text(
+            AccessibleInlineStatusText(
                 text = monthTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag(PassbookActivityCalendarTestTags.CALENDAR_MONTH_LABEL),
             )
