@@ -14,7 +14,7 @@ import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
 import kotlinx.coroutines.flow.Flow
 import java.util.concurrent.CopyOnWriteArraySet
 
-private const val PASSBOOK_CATEGORY_OVERRIDE_DELETE_CHUNK_SIZE: Int = 500
+private const val PASSBOOK_CATEGORY_OVERRIDE_CHUNK_SIZE: Int = 500
 
 /**
  * Encrypted Room entity persisting user-selected Passbook expense category overrides
@@ -38,12 +38,27 @@ data class PassbookCategoryOverrideEntity(
 )
 
 @Dao
+@Suppress("TooManyFunctions")
 interface PassbookCategoryOverrideDao {
     @Query("SELECT * FROM passbook_category_overrides ORDER BY updated_at_epoch_millis DESC")
     fun observeAll(): Flow<List<PassbookCategoryOverrideEntity>>
 
     @Query("SELECT * FROM passbook_category_overrides ORDER BY updated_at_epoch_millis DESC")
     suspend fun getAllSnapshot(): List<PassbookCategoryOverrideEntity>
+
+    @Query("SELECT * FROM passbook_category_overrides WHERE transaction_id IN (:transactionIds)")
+    suspend fun getByTransactionIdsChunk(transactionIds: List<String>): List<PassbookCategoryOverrideEntity>
+
+    suspend fun getByTransactionIds(transactionIds: List<String>): List<PassbookCategoryOverrideEntity> {
+        val distinctIds = transactionIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= PASSBOOK_CATEGORY_OVERRIDE_CHUNK_SIZE) {
+            return getByTransactionIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(PASSBOOK_CATEGORY_OVERRIDE_CHUNK_SIZE).flatMap { chunk ->
+            getByTransactionIdsChunk(chunk)
+        }
+    }
 
     @Upsert
     suspend fun upsert(entity: PassbookCategoryOverrideEntity)
@@ -62,7 +77,7 @@ interface PassbookCategoryOverrideDao {
     @Transaction
     suspend fun deleteByTransactionIds(transactionIds: List<String>) {
         if (transactionIds.isEmpty()) return
-        for (chunk in transactionIds.distinct().chunked(PASSBOOK_CATEGORY_OVERRIDE_DELETE_CHUNK_SIZE)) {
+        for (chunk in transactionIds.distinct().chunked(PASSBOOK_CATEGORY_OVERRIDE_CHUNK_SIZE)) {
             deleteByTransactionIdsChunk(chunk)
         }
     }
@@ -130,6 +145,13 @@ interface PassbookMonthlyBudgetDao {
 
     @Query("SELECT * FROM passbook_monthly_budgets ORDER BY year_month DESC, scope_key ASC")
     suspend fun getAllSnapshot(): List<PassbookMonthlyBudgetEntity>
+
+    @Query(
+        "SELECT * FROM passbook_monthly_budgets " +
+            "WHERE year_month IN (:yearMonth, '${PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH}') " +
+            "ORDER BY year_month DESC, scope_key ASC",
+    )
+    suspend fun getForYearMonthAndRecurring(yearMonth: String): List<PassbookMonthlyBudgetEntity>
 
     @Upsert
     suspend fun upsert(entity: PassbookMonthlyBudgetEntity)
