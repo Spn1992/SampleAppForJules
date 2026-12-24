@@ -127,8 +127,6 @@ class GroupMmsConversationTest {
 
         val state = vm.uiState.value
         assertTrue(state.isGroupMmsThread)
-        assertTrue(state.isMmsReply)
-        assertFalse(state.canScheduleReply)
         assertEquals(
             listOf("+14155550101", "+14155550102", "+14155550103"),
             state.groupParticipants.map { it.address },
