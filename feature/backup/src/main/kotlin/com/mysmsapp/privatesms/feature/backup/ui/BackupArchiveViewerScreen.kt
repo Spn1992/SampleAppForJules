@@ -20,9 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
@@ -32,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +53,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
@@ -251,33 +249,13 @@ private fun ArchiveViewerConversationListContent(
             }
         }
 
-        OutlinedTextField(
+        PrivateSmsSearchField(
             value = state.searchQuery,
             onValueChange = onSearchQueryChange,
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.backup_viewer_search_placeholder)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                )
-            },
-            trailingIcon =
-                if (state.searchQuery.isNotEmpty()) {
-                    {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier = Modifier.testTag(BackupArchiveViewerTestTags.SEARCH_CLEAR_BTN),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.backup_viewer_search_clear_cd),
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
+            label = stringResource(R.string.backup_viewer_search_placeholder),
+            placeholder = stringResource(R.string.backup_viewer_search_placeholder),
+            clearButtonContentDescription = stringResource(R.string.backup_viewer_search_clear_cd),
+            clearButtonTestTag = BackupArchiveViewerTestTags.SEARCH_CLEAR_BTN,
             modifier =
                 Modifier
                     .fillMaxWidth()

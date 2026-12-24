@@ -158,6 +158,7 @@ class BackupSettingsViewModel
         private var activePlaintextExportJob: Job? = null
         private var preBackupEstimateJob: Job? = null
         private var conversationPickerJob: Job? = null
+        private var restoreArchiveMetadataJob: Job? = null
         private var activeArchiveViewerSession: ActiveArchiveViewerSession? = null
         private var archiveViewerJob: Job? = null
         private var archiveViewerSearchJob: Job? = null
@@ -268,6 +269,26 @@ class BackupSettingsViewModel
                     )
                 }
             _uiState.update { current -> mergeHydratedBackupSettingsUiState(current, hydrated) }
+        }
+
+        fun onSafTreeUriSelected(persistTreeUri: () -> SafFolderConfig) {
+            viewModelScope.launch {
+                val persisted =
+                    withContext(effectiveIoDispatcher) {
+                        val config =
+                            runCatching { persistTreeUri() }
+                                .onFailure { error ->
+                                    if (error is CancellationException) throw error
+                                }.getOrNull()
+                                ?: return@withContext false
+                        configRepository.updateSafFolderConfig(config)
+                        onScheduleUpdated(configRepository.getScheduleConfig())
+                        true
+                    }
+                if (persisted) {
+                    refreshStateSuspend()
+                }
+            }
         }
 
         fun onSafFolderPersisted(config: SafFolderConfig) {
@@ -1676,6 +1697,34 @@ class BackupSettingsViewModel
 
         fun onDismissRecoveryKeyDialog() {
             _uiState.update { it.copy(showRecoveryKeyDialog = false, printableRecoveryKey = "") }
+        }
+
+        internal fun onRestoreArchiveDocumentSelected(
+            uriString: String,
+            fallbackDisplayName: String? = null,
+            resolveMetadata: () -> BackupArchiveDocumentMetadata,
+        ) {
+            restoreArchiveMetadataJob?.cancel()
+            restoreArchiveMetadataJob =
+                viewModelScope.launch {
+                    val metadata =
+                        withContext(effectiveIoDispatcher) {
+                            runCatching { resolveMetadata() }
+                                .onFailure { error ->
+                                    if (error is CancellationException) throw error
+                                }.getOrElse {
+                                    BackupArchiveDocumentMetadata(
+                                        displayName = fallbackDisplayName,
+                                        sizeBytes = null,
+                                    )
+                                }
+                        }
+                    onRestoreArchiveUriSelected(
+                        uriString = uriString,
+                        displayName = metadata.displayName ?: fallbackDisplayName,
+                        sizeBytes = metadata.sizeBytes,
+                    )
+                }
         }
 
         fun onRestoreArchiveUriSelected(

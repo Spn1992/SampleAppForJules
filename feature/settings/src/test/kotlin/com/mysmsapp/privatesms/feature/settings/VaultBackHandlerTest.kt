@@ -9,11 +9,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -382,6 +385,173 @@ class VaultBackHandlerTest {
         triggerSystemBack()
         composeRule.onNodeWithTag("vault_recycle_bin_screen").assertIsDisplayed()
         assertEquals(0, parentBackCount.get())
+    }
+
+    @Test
+    fun systemBackInPrivateVault_clearsSelectionThenSearchQueryBeforeReturningToHub() {
+        val authSession = createUnlockedAuthSession()
+        val (stateMachine, roleController, fakeBiometric) = createRouteDependencies("vault_search_back")
+        val insertedId =
+            runBlocking {
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 30L,
+                        address = "+15554445555",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = null,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        timestampMillis = 1_730_000_000_000L,
+                        isRead = true,
+                        displayTitle = "Dr. Patel",
+                        previewSummary = "Private lab results",
+                        createdAtMillis = 1_730_000_000_000L,
+                        updatedAtMillis = 1_730_000_000_000L,
+                    ),
+                )
+            }
+
+        composeRule.setContent {
+            MySmsTheme {
+                VaultAndRecycleBinStatefulRoute(
+                    stateMachine = stateMachine,
+                    dao = db.vaultTrashDao(),
+                    authSessionManager = authSession,
+                    roleController = roleController,
+                    biometricAuthenticator = fakeBiometric,
+                    onNavigateUpFromHub = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
+                    onRequestEncryptedSafBackup = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("manage_vault_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_management_screen").assertIsDisplayed()
+
+        // Activate search query and multi-selection
+        waitForNodeWithTag("private_vault_search_input")
+        composeRule.onNodeWithTag("private_vault_search_input").performTextInput("Patel")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_select_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_item_$insertedId").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Back #1: clears multi-selection while keeping active search query
+        triggerSystemBack()
+        composeRule.onNodeWithTag("private_vault_management_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_select_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_search_input").assertTextContains("Patel")
+
+        // Back #2: clears active search query while staying on Private Vault
+        triggerSystemBack()
+        composeRule.onNodeWithTag("private_vault_management_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_search_input").assertTextContains("")
+        assertTrue(authSession.isUnlocked.value)
+
+        // Back #3: returns to Vault Hub
+        triggerSystemBack()
+        composeRule.onNodeWithTag("vault_recycle_bin_screen").assertIsDisplayed()
+        assertTrue(authSession.isUnlocked.value)
+    }
+
+    private fun insertTrashedMessage(
+        threadId: Long,
+        address: String,
+        displayTitle: String,
+        previewSummary: String,
+    ): Long {
+        val now = 1_730_000_000_000L
+        return runBlocking {
+            db.vaultTrashDao().insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = threadId,
+                    address = address,
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = null,
+                    storageState = MessageStorageState.TRASH_OWNED,
+                    originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = now,
+                    isRead = true,
+                    displayTitle = displayTitle,
+                    previewSummary = previewSummary,
+                    trashedAtMillis = now,
+                    purgeEligibleAtMillis = now + 30L * 86_400_000L,
+                    createdAtMillis = now,
+                    updatedAtMillis = now,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun systemBackInRecycleBin_clearsSelectionThenSearchQueryThenFilterBeforeReturningToHub() {
+        val authSession = createUnlockedAuthSession()
+        val (stateMachine, roleController, fakeBiometric) = createRouteDependencies("recycle_bin_search_filter_back")
+        val insertedId =
+            insertTrashedMessage(
+                threadId = 40L,
+                address = "+15556667777",
+                displayTitle = "Alice Bank",
+                previewSummary = "Wire receipt",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                VaultAndRecycleBinStatefulRoute(
+                    stateMachine = stateMachine,
+                    dao = db.vaultTrashDao(),
+                    authSessionManager = authSession,
+                    roleController = roleController,
+                    biometricAuthenticator = fakeBiometric,
+                    onNavigateUpFromHub = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
+                    onRequestEncryptedSafBackup = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("review_recycle_bin_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_review_screen").assertIsDisplayed()
+
+        // Activate SMS filter, search query, and multi-selection
+        waitForNodeWithTag("recycle_bin_filter_sms")
+        composeRule.onNodeWithTag("recycle_bin_filter_sms").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_filter_sms").assertIsSelected()
+        composeRule.onNodeWithTag("recycle_bin_search_input").performTextInput("Alice")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recycle_bin_select_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("trash_item_$insertedId").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Back #1: clears multi-selection first
+        triggerSystemBack()
+        composeRule.onNodeWithTag("recycle_bin_review_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_select_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_search_input").assertTextContains("Alice")
+        composeRule.onNodeWithTag("recycle_bin_filter_sms").assertIsSelected()
+
+        // Back #2: clears search query while preserving active SMS filter
+        triggerSystemBack()
+        composeRule.onNodeWithTag("recycle_bin_review_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_search_input").assertTextContains("")
+        composeRule.onNodeWithTag("recycle_bin_filter_sms").assertIsSelected()
+
+        // Back #3: clears active filter back to ALL
+        triggerSystemBack()
+        composeRule.onNodeWithTag("recycle_bin_review_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_filter_all").assertIsSelected()
+
+        // Back #4: returns to Vault Hub
+        triggerSystemBack()
+        composeRule.onNodeWithTag("vault_recycle_bin_screen").assertIsDisplayed()
+        assertTrue(authSession.isUnlocked.value)
     }
 
     private companion object {

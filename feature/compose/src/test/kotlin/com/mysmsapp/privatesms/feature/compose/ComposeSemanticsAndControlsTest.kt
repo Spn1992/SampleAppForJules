@@ -1,17 +1,24 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.assertClickableNodesHaveRole
@@ -21,12 +28,15 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -178,6 +188,100 @@ class ComposeSemanticsAndControlsTest {
 
         sim1Node.performClick()
         assertEquals(101, selectedSubId)
+    }
+
+    @Test
+    fun recipientChipAvatar_hidesFallbackInitialsFromAccessibility() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeRecipientChipsField(
+                    selectedRecipients =
+                        listOf(
+                            SelectedRecipientChip(
+                                phoneNumber = "+15551234567",
+                                displayName = "Priya Verma",
+                            ),
+                        ),
+                    queryText = "",
+                    isEditingScheduledSms = false,
+                    isError = false,
+                    onQueryChange = {},
+                    onCommitQuery = {},
+                    onRemoveRecipient = {},
+                    onPickContactClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Fallback initials "PV" must not appear in the accessibility tree
+        composeRule.onAllNodesWithText("PV", useUnmergedTree = false).assertCountEquals(0)
+        // Recipient label appears once and is not duplicated as an avatar contentDescription
+        composeRule.onNodeWithText("Priya Verma").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("Priya Verma", useUnmergedTree = false).assertCountEquals(0)
+        assertHiddenAvatarNodeHasNoTextOrDescription()
+    }
+
+    @Test
+    fun recipientChipAvatar_hidesLoadedPhotoWithoutDuplicatingRecipientLabel() {
+        val tempPhoto = File.createTempFile("recipient_avatar_test", ".png")
+        try {
+            val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+            FileOutputStream(tempPhoto).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            bitmap.recycle()
+            val photoUri = Uri.fromFile(tempPhoto).toString()
+
+            composeRule.setContent {
+                MySmsTheme {
+                    ComposeRecipientChipsField(
+                        selectedRecipients =
+                            listOf(
+                                SelectedRecipientChip(
+                                    phoneNumber = "+15551234567",
+                                    displayName = "Priya Verma",
+                                    photoThumbnailUri = photoUri,
+                                ),
+                            ),
+                        queryText = "",
+                        isEditingScheduledSms = false,
+                        isError = false,
+                        onQueryChange = {},
+                        onCommitQuery = {},
+                        onRemoveRecipient = {},
+                        onPickContactClick = {},
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onAllNodesWithText("PV", useUnmergedTree = false).assertCountEquals(0)
+            composeRule.onNodeWithText("Priya Verma").assertIsDisplayed()
+            composeRule.onAllNodesWithContentDescription("Priya Verma", useUnmergedTree = false).assertCountEquals(0)
+            composeRule.onAllNodesWithContentDescription("Priya Verma", useUnmergedTree = true).assertCountEquals(0)
+            assertHiddenAvatarNodeHasNoTextOrDescription()
+        } finally {
+            tempPhoto.delete()
+        }
+    }
+
+    private fun assertHiddenAvatarNodeHasNoTextOrDescription() {
+        val hiddenNodes = mutableListOf<SemanticsNode>()
+
+        fun walk(node: SemanticsNode) {
+            if (SemanticsProperties.HideFromAccessibility in node.config) {
+                hiddenNodes += node
+            }
+            node.children.forEach { walk(it) }
+        }
+
+        composeRule.onAllNodes(isRoot(), useUnmergedTree = false).fetchSemanticsNodes().forEach { walk(it) }
+        assertTrue("Expected RecipientChipAvatar to expose HideFromAccessibility", hiddenNodes.isNotEmpty())
+        hiddenNodes.forEach { node ->
+            assertNull(node.config.getOrNull(SemanticsProperties.Text))
+            assertNull(node.config.getOrNull(SemanticsProperties.ContentDescription))
+        }
     }
 
     private fun sampleSims(): List<ActiveSimSlot> =

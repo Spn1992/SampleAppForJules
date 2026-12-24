@@ -36,6 +36,28 @@ performance:
 style:
   ForbiddenComment:
     active: false
+  ForbiddenImport:
+    active: true
+    imports:
+      - value: 'androidx.compose.material3.OutlinedTextField'
+        reason: 'Use PrivateSmsSearchField or PrivateSmsLabeledTextField from :core:designsystem instead of raw Material 3 OutlinedTextField.'
+      - value: 'androidx.compose.material3.CircularProgressIndicator'
+        reason: 'Use AccessibleProgressIndicator from :core:designsystem instead of raw Material 3 CircularProgressIndicator.'
+    excludes:
+      - '**/core/designsystem/**'
+      # Pre-existing legacy call sites outside Wave N321 scope (do not add new entries)
+      - '**/feature/search/src/main/kotlin/com/mysmsapp/privatesms/feature/search/OfflineSearchEmptyState.kt'
+      - '**/feature/backup/src/main/kotlin/com/mysmsapp/privatesms/feature/backup/ui/BackupRestoreFilterComponents.kt'
+      - '**/feature/compose/src/main/kotlin/com/mysmsapp/privatesms/feature/compose/ComposeScreen.kt'
+      - '**/feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsAwayModeCard.kt'
+      - '**/feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveAj1Cards.kt'
+      - '**/feature/settings/src/main/kotlin/com/mysmsapp/privatesms/feature/settings/SettingsWaveU2Cards.kt'
+      - '**/feature/offers/src/main/kotlin/com/mysmsapp/privatesms/feature/offers/OfferDetailSheet.kt'
+      - '**/feature/finance/src/main/kotlin/com/mysmsapp/privatesms/feature/finance/PassbookPrivacyAmountField.kt'
+      - '**/feature/blocking/src/main/kotlin/com/mysmsapp/privatesms/feature/blocking/DraftRulePreview.kt'
+      - '**/feature/inbox/src/main/kotlin/com/mysmsapp/privatesms/feature/inbox/ConversationMoveRuleScreen.kt'
+      - '**/feature/inbox/src/main/kotlin/com/mysmsapp/privatesms/feature/inbox/ConversationThreadSearchBar.kt'
+      - '**/feature/inbox/src/main/kotlin/com/mysmsapp/privatesms/feature/inbox/ConversationTriageAndZoomComponents.kt'
   LoopWithTooManyJumpStatements:
     active: false
   MagicNumber:

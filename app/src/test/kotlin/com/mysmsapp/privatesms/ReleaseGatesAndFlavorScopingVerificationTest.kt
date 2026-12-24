@@ -798,15 +798,43 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "unit-tests",
             "roborazzi-tests",
             "static-analysis-and-sbom",
+            "instrumented-sideload-matrix",
         ).forEach { dep ->
             assertTrue(buildAndVerifyNeeds.contains(dep), "build-and-verify must depend on '$dep'")
         }
+        assertBuildAndVerifySideloadMatrixGate(buildAndVerifyJob)
         assertTrue(
             buildAndVerifyJob.contains("name: sha256sums-debug-ci-ephemeral") &&
                 buildAndVerifyJob.contains("name: sha256sums-standard-release-ci-ephemeral") &&
                 buildAndVerifyJob.contains("name: sha256sums-offline-release-ci-ephemeral") &&
                 buildAndVerifyJob.contains("name: sha256sums-ci-ephemeral"),
             "build-and-verify must download per-job checksum artifacts and upload merged sha256sums-ci-ephemeral",
+        )
+    }
+
+    private fun assertBuildAndVerifySideloadMatrixGate(buildAndVerifyJob: String) {
+        assertTrue(
+            buildAndVerifyJob.contains("INSTRUMENTED_SIDELOAD_MATRIX_RESULT: \${{ needs.instrumented-sideload-matrix.result }}"),
+            "build-and-verify must bind INSTRUMENTED_SIDELOAD_MATRIX_RESULT from needs.instrumented-sideload-matrix.result",
+        )
+        assertTrue(
+            buildAndVerifyJob.contains("""echo "instrumented-sideload-matrix: ${'$'}INSTRUMENTED_SIDELOAD_MATRIX_RESULT""""),
+            "build-and-verify must log instrumented-sideload-matrix job status",
+        )
+        assertTrue(
+            buildAndVerifyJob.contains("""if [ "${'$'}INSTRUMENTED_SIDELOAD_MATRIX_RESULT" = "success" ]; then"""),
+            "build-and-verify must require instrumented-sideload-matrix success on non-PR runs",
+        )
+        val prSkipCheck =
+            """elif [ "${'$'}{GITHUB_EVENT_NAME:-}" = "pull_request" ] && """ +
+                """[ "${'$'}INSTRUMENTED_SIDELOAD_MATRIX_RESULT" = "skipped" ]; then"""
+        assertTrue(
+            buildAndVerifyJob.contains(prSkipCheck),
+            "build-and-verify must allow instrumented-sideload-matrix to skip only on pull_request events",
+        )
+        assertTrue(
+            buildAndVerifyJob.contains("""[ "${'$'}SIDELOAD_MATRIX_OK" != "true" ]"""),
+            "build-and-verify must fail when SIDELOAD_MATRIX_OK is not true",
         )
     }
 

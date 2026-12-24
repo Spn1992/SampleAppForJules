@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -83,6 +82,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -96,6 +96,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -551,12 +552,13 @@ fun BackupSettingsRoute(
             contract = ActivityResultContracts.OpenDocumentTree(),
         ) { selectedTreeUri: Uri? ->
             if (selectedTreeUri != null) {
-                val persistedConfig =
+                val appContentResolver = context.applicationContext.contentResolver
+                viewModel.onSafTreeUriSelected {
                     SafBackupFolderManager.persistSelectedTreeUri(
-                        contentResolver = context.contentResolver,
+                        contentResolver = appContentResolver,
                         treeUri = selectedTreeUri,
                     )
-                viewModel.onSafFolderPersisted(persistedConfig)
+                }
             }
         }
 
@@ -581,40 +583,16 @@ fun BackupSettingsRoute(
             contract = ActivityResultContracts.OpenDocument(),
         ) { selectedFileUri: Uri? ->
             if (selectedFileUri != null) {
-                var displayName: String? = null
-                var sizeBytes: Long? = null
-                runCatching {
-                    context.contentResolver
-                        .query(
-                            selectedFileUri,
-                            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                            null,
-                            null,
-                            null,
-                        )?.use { cursor ->
-                            if (cursor.moveToFirst()) {
-                                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                                    displayName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }
-                                }
-                                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                                    sizeBytes = cursor.getLong(sizeIdx).takeIf { it >= 0L }
-                                }
-                            }
-                        }
-                }
-                if (displayName == null) {
-                    displayName =
-                        selectedFileUri.lastPathSegment
-                            ?.substringAfterLast('/')
-                            ?.substringAfterLast(':')
-                            ?.takeIf { it.isNotBlank() }
-                }
-                viewModel.onRestoreArchiveUriSelected(
+                val appContentResolver = context.applicationContext.contentResolver
+                viewModel.onRestoreArchiveDocumentSelected(
                     uriString = selectedFileUri.toString(),
-                    displayName = displayName,
-                    sizeBytes = sizeBytes,
+                    fallbackDisplayName = fallbackArchiveDisplayName(selectedFileUri),
+                    resolveMetadata = {
+                        queryBackupArchiveDocumentMetadata(
+                            contentResolver = appContentResolver,
+                            uri = selectedFileUri,
+                        )
+                    },
                 )
             }
         }
@@ -2622,7 +2600,14 @@ private fun RestoreUnlockCredentialInput(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag("unlock_credential_input"),
+                    .testTag("unlock_credential_input")
+                    .let { base ->
+                        if (isPassphrase) {
+                            base.semantics { contentType = ContentType.Password }
+                        } else {
+                            base
+                        }
+                    },
             placeholder =
                 if (isPassphrase) {
                     stringResource(R.string.backup_unlock_placeholder_passphrase)
@@ -2932,7 +2917,8 @@ private fun SetBackupPassphraseDialog(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .testTag("new_passphrase_input"),
+                        .testTag("new_passphrase_input")
+                        .semantics { contentType = ContentType.NewPassword },
                 supportingText = strengthLabel,
                 supportingTextModifier =
                     Modifier
@@ -2946,6 +2932,11 @@ private fun SetBackupPassphraseDialog(
                 errorTestTag = "passphrase_error_text",
                 singleLine = true,
                 visualTransformation = passwordTransformation,
+                keyboardOptions =
+                    KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                    ),
                 trailingIcon = {
                     PassphraseVisibilityToggleButton(
                         showSecret = showPassphrase,
@@ -2966,11 +2957,17 @@ private fun SetBackupPassphraseDialog(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .testTag("confirm_passphrase_input"),
+                        .testTag("confirm_passphrase_input")
+                        .semantics { contentType = ContentType.NewPassword },
                 errorMessage = displayError.takeIf { isConfirmPassphraseError },
                 errorTestTag = "passphrase_error_text",
                 singleLine = true,
                 visualTransformation = passwordTransformation,
+                keyboardOptions =
+                    KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                    ),
                 colors = textFieldColors,
             )
 

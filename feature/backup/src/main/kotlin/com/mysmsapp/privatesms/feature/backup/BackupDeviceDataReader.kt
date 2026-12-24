@@ -18,6 +18,10 @@ import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.telephony.CloseableSequence
+import com.mysmsapp.privatesms.core.telephony.getIntOrDefault
+import com.mysmsapp.privatesms.core.telephony.getLongOrDefault
+import com.mysmsapp.privatesms.core.telephony.getLongOrNull
+import com.mysmsapp.privatesms.core.telephony.getStringOrEmpty
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class SmsRecordWithThread(
@@ -145,32 +149,6 @@ internal object BackupDeviceDataReader {
                 ),
             threadId = threadId,
         )
-    }
-
-    private fun Cursor.getStringOrEmpty(idx: Int): String {
-        if (idx < 0 || isNull(idx)) return ""
-        return getString(idx).orEmpty()
-    }
-
-    private fun Cursor.getLongOrDefault(
-        idx: Int,
-        default: Long,
-    ): Long {
-        if (idx < 0 || isNull(idx)) return default
-        return getLong(idx)
-    }
-
-    private fun Cursor.getLongOrNull(idx: Int): Long? {
-        if (idx < 0 || isNull(idx)) return null
-        return getLong(idx)
-    }
-
-    private fun Cursor.getIntOrDefault(
-        idx: Int,
-        default: Int,
-    ): Int {
-        if (idx < 0 || isNull(idx)) return default
-        return getInt(idx)
     }
 
     private class CursorBackedSmsRecordStream<T>(
