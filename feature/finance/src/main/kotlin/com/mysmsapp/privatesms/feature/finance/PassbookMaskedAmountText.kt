@@ -32,6 +32,71 @@ internal fun passbookMaskedAmountDisplay(
         currencyCode = currencyCode,
     )
 
+internal data class PassbookAmountFilterChipLabels(
+    val visualLabel: String,
+    val spokenLabel: String,
+)
+
+@Composable
+internal fun passbookAmountFilterChipLabels(
+    minAmountPaise: Long?,
+    maxAmountPaise: Long?,
+    hideBalances: Boolean,
+): PassbookAmountFilterChipLabels {
+    val minDisplay = minAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+    val maxDisplay = maxAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+    return when {
+        minDisplay != null && maxDisplay != null ->
+            PassbookAmountFilterChipLabels(
+                visualLabel =
+                    stringResource(
+                        R.string.passbook_amount_filter_chip_range,
+                        minDisplay.visualText,
+                        maxDisplay.visualText,
+                    ),
+                spokenLabel =
+                    stringResource(
+                        R.string.passbook_amount_filter_chip_range,
+                        minDisplay.spokenText,
+                        maxDisplay.spokenText,
+                    ),
+            )
+        minDisplay != null ->
+            PassbookAmountFilterChipLabels(
+                visualLabel =
+                    stringResource(
+                        R.string.passbook_amount_filter_chip_min,
+                        minDisplay.visualText,
+                    ),
+                spokenLabel =
+                    stringResource(
+                        R.string.passbook_amount_filter_chip_min,
+                        minDisplay.spokenText,
+                    ),
+            )
+        maxDisplay != null ->
+            PassbookAmountFilterChipLabels(
+                visualLabel =
+                    stringResource(
+                        R.string.passbook_amount_filter_chip_max,
+                        maxDisplay.visualText,
+                    ),
+                spokenLabel =
+                    stringResource(
+                        R.string.passbook_amount_filter_chip_max,
+                        maxDisplay.spokenText,
+                    ),
+            )
+        else -> {
+            val defaultLabel = stringResource(R.string.passbook_amount_filter_chip)
+            PassbookAmountFilterChipLabels(
+                visualLabel = defaultLabel,
+                spokenLabel = defaultLabel,
+            )
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 @Composable
 internal fun PassbookMaskedAmountText(

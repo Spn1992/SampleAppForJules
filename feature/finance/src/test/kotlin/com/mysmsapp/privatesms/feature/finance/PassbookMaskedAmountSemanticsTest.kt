@@ -37,6 +37,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.YearMonth
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -114,6 +115,107 @@ class PassbookMaskedAmountSemanticsTest {
         val visibleNode = composeRule.onNodeWithTag("masked_amount_node")
         visibleNode.assertTextEquals("-₹1,250")
         assertNull(visibleNode.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription))
+    }
+
+    @Test
+    fun passbookAmountFilterChipLabels_visibleStateFormatsRangeMinMaxAndDefault() {
+        var rangeLabels: PassbookAmountFilterChipLabels? = null
+        var minOnlyLabels: PassbookAmountFilterChipLabels? = null
+        var maxOnlyLabels: PassbookAmountFilterChipLabels? = null
+        var defaultLabels: PassbookAmountFilterChipLabels? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                rangeLabels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = 50_000L,
+                        maxAmountPaise = 200_000L,
+                        hideBalances = false,
+                    )
+                minOnlyLabels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = 50_000L,
+                        maxAmountPaise = null,
+                        hideBalances = false,
+                    )
+                maxOnlyLabels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = null,
+                        maxAmountPaise = 200_000L,
+                        hideBalances = false,
+                    )
+                defaultLabels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = null,
+                        maxAmountPaise = null,
+                        hideBalances = false,
+                    )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(PassbookAmountFilterChipLabels("₹500 – ₹2,000", "₹500 – ₹2,000"), rangeLabels)
+        assertEquals(PassbookAmountFilterChipLabels("≥ ₹500", "≥ ₹500"), minOnlyLabels)
+        assertEquals(PassbookAmountFilterChipLabels("≤ ₹2,000", "≤ ₹2,000"), maxOnlyLabels)
+        assertEquals(PassbookAmountFilterChipLabels("Amount", "Amount"), defaultLabels)
+    }
+
+    @Test
+    fun passbookAmountFilterChipLabels_hiddenStateMasksVisualAndSpeaksHiddenWithoutBullets() {
+        var rangeLabels: PassbookAmountFilterChipLabels? = null
+        var minOnlyLabels: PassbookAmountFilterChipLabels? = null
+        var maxOnlyLabels: PassbookAmountFilterChipLabels? = null
+        var defaultLabels: PassbookAmountFilterChipLabels? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                rangeLabels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = 50_000L,
+                        maxAmountPaise = 200_000L,
+                        hideBalances = true,
+                    )
+                minOnlyLabels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = 50_000L,
+                        maxAmountPaise = null,
+                        hideBalances = true,
+                    )
+                maxOnlyLabels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = null,
+                        maxAmountPaise = 200_000L,
+                        hideBalances = true,
+                    )
+                defaultLabels =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = null,
+                        maxAmountPaise = null,
+                        hideBalances = true,
+                    )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(
+            PassbookAmountFilterChipLabels("₹••••• – ₹•••••", "Amount hidden – Amount hidden"),
+            rangeLabels,
+        )
+        assertEquals(
+            PassbookAmountFilterChipLabels("≥ ₹•••••", "≥ Amount hidden"),
+            minOnlyLabels,
+        )
+        assertEquals(
+            PassbookAmountFilterChipLabels("≤ ₹•••••", "≤ Amount hidden"),
+            maxOnlyLabels,
+        )
+        assertEquals(
+            PassbookAmountFilterChipLabels("Amount", "Amount"),
+            defaultLabels,
+        )
+        listOfNotNull(rangeLabels, minOnlyLabels, maxOnlyLabels, defaultLabels).forEach { labels ->
+            assertFalse("Spoken label must not contain bullets: ${labels.spokenLabel}", labels.spokenLabel.contains('•'))
+        }
     }
 
     @Test
