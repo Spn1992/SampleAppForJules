@@ -9,6 +9,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,8 +25,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -485,6 +489,64 @@ class PassbookTabsTest {
         }
         assertFalse("Overview and Activity tabs should not overlap", tabs[0].right > tabs[1].left + 1f)
         assertFalse("Activity and Budgets & Bills tabs should not overlap", tabs[1].right > tabs[2].left + 1f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun activityFilterBadge_at320dpAnd200PercentFontScale_keepsLabelSmallTabularStyleWithoutOverflow() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    PassbookTabBar(
+                        selectedTab = PassbookTab.OVERVIEW,
+                        activeFilterCount = 3,
+                        onSelectTab = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val activityTabBounds =
+            composeRule
+                .onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val badgeBounds =
+            composeRule
+                .onNodeWithTag(PassbookTabTestTags.ACTIVITY_FILTER_BADGE, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue("Expected filter badge inside Activity tab left bound", badgeBounds.left >= activityTabBounds.left - 1f)
+        assertTrue("Expected filter badge inside Activity tab right bound", badgeBounds.right <= activityTabBounds.right + 1f)
+
+        val badgeTextNode = composeRule.onNodeWithText("3", useUnmergedTree = true)
+        badgeTextNode.assertIsDisplayed()
+        val layoutResults = mutableListOf<TextLayoutResult>()
+        val action = badgeTextNode.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)
+        assertNotNull("Expected GetTextLayoutResult semantics action for filter badge", action)
+        action?.action?.invoke(layoutResults)
+        assertTrue("Expected non-empty TextLayoutResult for filter badge", layoutResults.isNotEmpty())
+        val layout = layoutResults.first()
+        assertEquals(11.sp, layout.layoutInput.style.fontSize)
+        assertEquals("tnum", layout.layoutInput.style.fontFeatureSettings)
+        assertEquals(FontWeight.SemiBold, layout.layoutInput.style.fontWeight)
+        val maxLineRight = (0 until layout.lineCount).maxOfOrNull { layout.getLineRight(it) } ?: 0f
+        val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+        val hasActualClipping = layout.didOverflowHeight || ellipsized || maxLineRight > layout.size.width + 1f
+        assertFalse(
+            "Expected filter badge text not to clip or ellipsize " +
+                "(lines=${layout.lineCount}, size=${layout.size.width}x${layout.size.height}, " +
+                "maxLineRight=$maxLineRight, wOverflow=${layout.didOverflowWidth}, " +
+                "hOverflow=${layout.didOverflowHeight}, ellipsized=$ellipsized)",
+            hasActualClipping,
+        )
     }
 
     private fun assertAccountFilterIndicatorSemantics() {

@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -54,7 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
-import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
+import com.mysmsapp.privatesms.core.designsystem.theme.withTabularNumbers
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -75,6 +77,8 @@ object PassbookActivityCalendarTestTags {
     fun dayCellTag(date: LocalDate): String = "passbook_calendar_day_$date"
 
     fun billRowTag(billId: String): String = "passbook_calendar_bill_$billId"
+
+    fun weekdayHeaderTag(dayOfWeek: DayOfWeek): String = "passbook_calendar_weekday_${dayOfWeek.name.lowercase()}"
 }
 
 private val CALENDAR_WEEKDAYS: List<DayOfWeek> =
@@ -295,28 +299,54 @@ private fun CalendarCardHeader(
     }
 }
 
+private const val CALENDAR_NARROW_WEEKDAY_FONT_SCALE_THRESHOLD = 1.3f
+private val CALENDAR_NARROW_WEEKDAY_MAX_WIDTH_THRESHOLD = 300.dp
+
+private data class CalendarWeekdayHeaderLabel(
+    val dayOfWeek: DayOfWeek,
+    val visualLabel: String,
+    val fullLabel: String,
+)
+
 @Composable
 private fun CalendarWeekdayHeaderRow() {
     val locale = LocalLocale.current.platformLocale
-    val weekdayShortLabels =
-        remember(locale) {
-            CALENDAR_WEEKDAYS.map { dayOfWeek ->
-                dayOfWeek.getDisplayName(TextStyle.SHORT_STANDALONE, locale)
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val useNarrowLabels =
+            fontScale >= CALENDAR_NARROW_WEEKDAY_FONT_SCALE_THRESHOLD ||
+                maxWidth < CALENDAR_NARROW_WEEKDAY_MAX_WIDTH_THRESHOLD
+        val visualTextStyle = if (useNarrowLabels) TextStyle.NARROW_STANDALONE else TextStyle.SHORT_STANDALONE
+        val weekdayHeaders =
+            remember(locale, visualTextStyle) {
+                CALENDAR_WEEKDAYS.map { dayOfWeek ->
+                    CalendarWeekdayHeaderLabel(
+                        dayOfWeek = dayOfWeek,
+                        visualLabel = dayOfWeek.getDisplayName(visualTextStyle, locale),
+                        fullLabel = dayOfWeek.getDisplayName(TextStyle.FULL_STANDALONE, locale),
+                    )
+                }
             }
-        }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        weekdayShortLabels.forEach { shortLabel ->
-            Text(
-                text = shortLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            weekdayHeaders.forEach { header ->
+                Text(
+                    text = header.visualLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .semantics { contentDescription = header.fullLabel }
+                            .testTag(PassbookActivityCalendarTestTags.weekdayHeaderTag(header.dayOfWeek)),
+                )
+            }
         }
     }
 }
@@ -458,19 +488,22 @@ private fun CalendarDayCell(
                 text = day.date.dayOfMonth.toString(),
                 style =
                     MaterialTheme.typography.labelMedium
-                        .merge(TabularDisplayStyle)
+                        .withTabularNumbers()
                         .copy(fontWeight = if (day.isSelected || day.isToday) FontWeight.Bold else FontWeight.Medium),
                 color = palette.dayNumberColor,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
             if (spendDisplay != null) {
                 PassbookMaskedText(
                     visualText = spendDisplay.visualText,
                     spokenText = spendDisplay.spokenText,
                     isMasked = hideBalances,
-                    style = MaterialTheme.typography.labelSmall.merge(TabularDisplayStyle),
+                    style = MaterialTheme.typography.labelSmall.withTabularNumbers(),
                     color = palette.spendColor,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -753,7 +786,7 @@ private fun CalendarBillStripRow(
                 if (formattedAccountSuffix != null) {
                     Text(
                         text = formattedAccountSuffix,
-                        style = MaterialTheme.typography.labelSmall.merge(TabularDisplayStyle),
+                        style = MaterialTheme.typography.labelSmall.withTabularNumbers(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -773,7 +806,7 @@ private fun CalendarBillStripRow(
                 paise = amountPaise,
                 hideBalances = hideBalances,
                 currencyCode = bill.currencyCode,
-                style = MaterialTheme.typography.titleSmall.merge(TabularDisplayStyle),
+                style = MaterialTheme.typography.titleSmall.withTabularNumbers(),
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 8.dp),

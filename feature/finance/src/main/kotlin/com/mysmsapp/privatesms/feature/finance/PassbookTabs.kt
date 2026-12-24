@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
-import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
+import com.mysmsapp.privatesms.core.designsystem.theme.withTabularNumbers
 
 enum class PassbookTab(
     @StringRes val labelResId: Int,
@@ -190,7 +190,7 @@ private fun PassbookTabSegment(
                         text = badgeCount.toString(),
                         style =
                             MaterialTheme.typography.labelSmall
-                                .merge(TabularDisplayStyle)
+                                .withTabularNumbers()
                                 .copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

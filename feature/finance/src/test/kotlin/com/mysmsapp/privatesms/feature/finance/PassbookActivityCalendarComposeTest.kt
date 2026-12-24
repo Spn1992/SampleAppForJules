@@ -3,11 +3,17 @@ package com.mysmsapp.privatesms.feature.finance
 import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -21,7 +27,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -448,5 +458,184 @@ class PassbookActivityCalendarComposeTest {
         assertTrue(composeRule.onAllNodesWithText("••0000").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("0000").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("••UPI Wallet").fetchSemanticsNodes().isEmpty())
+    }
+
+    private fun getTextLayoutResult(
+        node: SemanticsNodeInteraction,
+        label: String,
+    ): TextLayoutResult {
+        val layoutResults = mutableListOf<TextLayoutResult>()
+        val action = node.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)
+        assertTrue("Expected GetTextLayoutResult semantics action for $label", action != null)
+        action?.action?.invoke(layoutResults)
+        assertTrue("Expected non-empty TextLayoutResult for $label", layoutResults.isNotEmpty())
+        return layoutResults.first()
+    }
+
+    private fun assertNoVisualOverflow(
+        layout: TextLayoutResult,
+        label: String,
+    ) {
+        val maxLineRight = (0 until layout.lineCount).maxOfOrNull { layout.getLineRight(it) } ?: 0f
+        val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+        val hasActualClipping =
+            layout.didOverflowHeight ||
+                ellipsized ||
+                maxLineRight > layout.size.width + 1f
+        assertFalse(
+            "$label must not clip or ellipsize at 200% fontScale / 320dp width " +
+                "(lines=${layout.lineCount}, size=${layout.size.width}x${layout.size.height}, " +
+                "maxLineRight=$maxLineRight, wOverflow=${layout.didOverflowWidth}, " +
+                "hOverflow=${layout.didOverflowHeight}, ellipsized=$ellipsized)",
+            hasActualClipping,
+        )
+    }
+
+    private fun assertNarrowWeekdayHeadersAt200Percent() {
+        val locale = Locale.getDefault()
+        DayOfWeek.entries.forEach { dayOfWeek ->
+            val headerNode =
+                composeRule.onNodeWithTag(
+                    PassbookActivityCalendarTestTags.weekdayHeaderTag(dayOfWeek),
+                    useUnmergedTree = true,
+                )
+            headerNode.assertIsDisplayed()
+            val semanticsNode = headerNode.fetchSemanticsNode()
+            val visualText = semanticsNode.config[SemanticsProperties.Text].joinToString("")
+            val contentDesc = semanticsNode.config[SemanticsProperties.ContentDescription].joinToString(" ")
+            assertEquals(dayOfWeek.getDisplayName(TextStyle.NARROW_STANDALONE, locale), visualText)
+            assertEquals(dayOfWeek.getDisplayName(TextStyle.FULL_STANDALONE, locale), contentDesc)
+            val headerLayout = getTextLayoutResult(headerNode, "weekday header $dayOfWeek")
+            assertEquals(11.sp, headerLayout.layoutInput.style.fontSize)
+            assertNoVisualOverflow(headerLayout, "weekday header $dayOfWeek")
+        }
+    }
+
+    private fun assertCompactDayCellTypographyAt200Percent(dueDate: LocalDate) {
+        val day15Tag = PassbookActivityCalendarTestTags.dayCellTag(dueDate)
+        composeRule.onNodeWithTag(day15Tag).assertIsDisplayed().assertHeightIsAtLeast(52.dp)
+
+        val dayNumberNode = composeRule.onNodeWithText("15", useUnmergedTree = true)
+        dayNumberNode.assertIsDisplayed()
+        val dayNumberLayout = getTextLayoutResult(dayNumberNode, "day 15 number")
+        assertEquals(12.sp, dayNumberLayout.layoutInput.style.fontSize)
+        assertEquals("tnum", dayNumberLayout.layoutInput.style.fontFeatureSettings)
+        assertFalse("Expected day number softWrap = false", dayNumberLayout.layoutInput.softWrap)
+        assertEquals(TextOverflow.Ellipsis, dayNumberLayout.layoutInput.overflow)
+        assertNoVisualOverflow(dayNumberLayout, "day 15 number")
+
+        val shortSpendNode = composeRule.onNodeWithText("₹9", useUnmergedTree = true)
+        shortSpendNode.assertIsDisplayed()
+        val shortSpendLayout = getTextLayoutResult(shortSpendNode, "day 10 compact spend")
+        assertEquals(11.sp, shortSpendLayout.layoutInput.style.fontSize)
+        assertEquals("tnum", shortSpendLayout.layoutInput.style.fontFeatureSettings)
+        assertFalse("Expected compact spend softWrap = false", shortSpendLayout.layoutInput.softWrap)
+        assertEquals(TextOverflow.Ellipsis, shortSpendLayout.layoutInput.overflow)
+        assertNoVisualOverflow(shortSpendLayout, "day 10 compact spend")
+
+        val longSpendNode = composeRule.onNodeWithText("₹2.4k", useUnmergedTree = true)
+        longSpendNode.assertIsDisplayed()
+        val longSpendLayout = getTextLayoutResult(longSpendNode, "day 15 compact spend")
+        assertEquals(11.sp, longSpendLayout.layoutInput.style.fontSize)
+        assertEquals("tnum", longSpendLayout.layoutInput.style.fontFeatureSettings)
+        assertFalse("Expected compact spend softWrap = false", longSpendLayout.layoutInput.softWrap)
+        assertEquals(TextOverflow.Ellipsis, longSpendLayout.layoutInput.overflow)
+        val longSpendMaxRight = (0 until longSpendLayout.lineCount).maxOfOrNull { longSpendLayout.getLineRight(it) } ?: 0f
+        assertTrue(
+            "Expected long compact spend to stay within cell width via ellipsis",
+            longSpendMaxRight <= longSpendLayout.size.width + 1f,
+        )
+        val day15Cd =
+            composeRule
+                .onNodeWithTag(day15Tag)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription]
+                .joinToString(" ")
+        assertTrue("Expected full spend amount in day 15 contentDescription, got '$day15Cd'", day15Cd.contains("2,400"))
+    }
+
+    private fun assertBillStripTypographyAt200Percent() {
+        val accountSuffixNode = composeRule.onNodeWithText("••4321", useUnmergedTree = true)
+        accountSuffixNode.assertIsDisplayed()
+        val accountSuffixLayout = getTextLayoutResult(accountSuffixNode, "bill account suffix")
+        assertEquals(11.sp, accountSuffixLayout.layoutInput.style.fontSize)
+        assertEquals("tnum", accountSuffixLayout.layoutInput.style.fontFeatureSettings)
+        assertNoVisualOverflow(accountSuffixLayout, "bill account suffix")
+
+        val billAmountNode = composeRule.onNodeWithText("₹649", useUnmergedTree = true)
+        billAmountNode.assertIsDisplayed()
+        val billAmountLayout = getTextLayoutResult(billAmountNode, "bill amount")
+        assertEquals(14.sp, billAmountLayout.layoutInput.style.fontSize)
+        assertEquals("tnum", billAmountLayout.layoutInput.style.fontFeatureSettings)
+        assertNoVisualOverflow(billAmountLayout, "bill amount")
+    }
+
+    private fun buildSampleCalendarMonthForReflow(): PassbookActivityCalendarMonth {
+        val hdfcAccount = sampleHdfcAccount()
+        val txnDay10 = sampleExpense("txn_chai_10", "Chai Point", 900L, 10, hdfcAccount.accountId)
+        val txnDay15 = sampleExpense("txn_dmart_15", "DMart", 240_000L, 15, hdfcAccount.accountId)
+        val mandateDay15 = sampleMandate(hdfcAccount.accountId)
+        val baseIndex =
+            PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
+                settledTransactions = listOf(txnDay10, txnDay15),
+                openUpcomingMandates = listOf(mandateDay15),
+                recurringBills = emptyList(),
+                cardBillDueByAccountId = emptyMap(),
+                zoneId = indiaZone,
+            )
+        return PassbookActivityCalendarCalculator.projectCalendarMonth(
+            baseIndex = baseIndex,
+            periodScope = PassbookPeriodScope.Month,
+            selectedYearMonth = YearMonth.of(2026, 3),
+            referenceTimeMillis = istNoon(2026, 3, 14),
+            zoneId = indiaZone,
+        )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun calendarAndBillStrip_at320dpAnd200PercentFontScale_useNarrowHeadersAndCompactTabularTypographyWithoutOverflow() {
+        val calendarMonth = buildSampleCalendarMonthForReflow()
+        val dueDate = LocalDate.of(2026, 3, 15)
+        val bill =
+            PassbookCalendarBillItem(
+                id = "bill_netflix_15",
+                source = PassbookCalendarBillSource.UPCOMING_MANDATE,
+                dueDate = dueDate,
+                title = "Netflix",
+                amountPaise = 64_900L,
+                accountLast4 = "4321",
+            )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    Column {
+                        PassbookActivityCalendarCard(
+                            calendarMonth = calendarMonth,
+                            hideBalances = false,
+                            onSelectDate = {},
+                            onNavigateMonth = {},
+                            onReturnToMonthScope = {},
+                        )
+                        PassbookCalendarSelectedDayBillsStrip(
+                            selectedDate = dueDate,
+                            bills = listOf(bill),
+                            hideBalances = false,
+                            onClearDate = {},
+                            onBillClick = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertNarrowWeekdayHeadersAt200Percent()
+        assertCompactDayCellTypographyAt200Percent(dueDate)
+        assertBillStripTypographyAt200Percent()
     }
 }

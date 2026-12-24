@@ -319,6 +319,8 @@ val TabularDisplayStyle =
         fontFeatureSettings = "tnum",
     )
 
+fun TextStyle.withTabularNumbers(): TextStyle = copy(fontFeatureSettings = "tnum")
+
 private val MySmsTypography =
     Typography(
         headlineMedium =
