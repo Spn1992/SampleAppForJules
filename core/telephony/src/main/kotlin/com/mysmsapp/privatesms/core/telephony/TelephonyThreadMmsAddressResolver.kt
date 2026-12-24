@@ -71,6 +71,21 @@ internal fun buildMmsHeaderSelection(
         args.takeIf { it.isNotEmpty() }?.toTypedArray()
 }
 
+private fun matchesMmsAddress(
+    candidateAddress: String,
+    targetAddress: String,
+    targetNormalizedKey: String,
+    normalizeAddress: (String) -> String,
+): Boolean {
+    if (candidateAddress.equals(targetAddress, ignoreCase = true)) {
+        return true
+    }
+    if (candidateAddress.isEmpty() || targetNormalizedKey.isBlank()) {
+        return false
+    }
+    return normalizeAddress(candidateAddress) == targetNormalizedKey
+}
+
 internal fun filterMmsHeadersByFallbackAddress(
     headers: List<RawThreadMmsHeader>,
     addressesById: Map<Long, String>,
@@ -80,30 +95,71 @@ internal fun filterMmsHeadersByFallbackAddress(
     val targetNormalizedKey = normalizeAddress(normalizedFallback)
     return headers.filter { header ->
         val resolvedAddress = addressesById[header.mmsId].orEmpty()
-        resolvedAddress.equals(normalizedFallback, ignoreCase = true) ||
-            (
-                resolvedAddress.isNotEmpty() &&
-                    targetNormalizedKey.isNotEmpty() &&
-                    normalizeAddress(resolvedAddress) == targetNormalizedKey
-            )
+        matchesMmsAddress(
+            candidateAddress = resolvedAddress,
+            targetAddress = normalizedFallback,
+            targetNormalizedKey = targetNormalizedKey,
+            normalizeAddress = normalizeAddress,
+        )
     }
 }
 
 internal fun resolveThreadIdFromMmsAddress(
     context: Context,
     address: String,
+    normalizeAddress: (String) -> String,
     singleAddrLookup: (Long) -> String,
 ): Long? {
-    val batchMmsIds = queryMmsIdsByAddressBatch(context, address)
-    if (batchMmsIds != null) {
-        return if (batchMmsIds.isEmpty()) null else queryLatestThreadIdForMmsIds(context, batchMmsIds)
+    val exactBatchMmsIds =
+        queryMmsIdsByAddressBatch(
+            context = context,
+            selection = "${Telephony.Mms.Addr.ADDRESS} = ?",
+            selectionArgs = arrayOf(address),
+        ) { rowAddr ->
+            rowAddr.equals(address, ignoreCase = true)
+        }
+    if (exactBatchMmsIds != null) {
+        if (exactBatchMmsIds.isNotEmpty()) {
+            return queryLatestThreadIdForMmsIds(context, exactBatchMmsIds)
+        }
+        val targetNormalizedKey = normalizeAddress(address)
+        if (targetNormalizedKey.isBlank()) {
+            return null
+        }
+        val normalizedBatchMmsIds =
+            queryMmsIdsByAddressBatch(
+                context = context,
+                selection = null,
+                selectionArgs = null,
+            ) { rowAddr ->
+                matchesMmsAddress(
+                    candidateAddress = rowAddr,
+                    targetAddress = address,
+                    targetNormalizedKey = targetNormalizedKey,
+                    normalizeAddress = normalizeAddress,
+                )
+            }
+        if (normalizedBatchMmsIds != null) {
+            return if (normalizedBatchMmsIds.isEmpty()) {
+                null
+            } else {
+                queryLatestThreadIdForMmsIds(context, normalizedBatchMmsIds)
+            }
+        }
     }
-    return resolveThreadIdFromMmsFallback(context, address, singleAddrLookup)
+    return resolveThreadIdFromMmsFallback(
+        context = context,
+        address = address,
+        normalizeAddress = normalizeAddress,
+        singleAddrLookup = singleAddrLookup,
+    )
 }
 
 private fun queryMmsIdsByAddressBatch(
     context: Context,
-    address: String,
+    selection: String?,
+    selectionArgs: Array<String>?,
+    matchesAddress: (String) -> Boolean,
 ): List<Long>? {
     val matchingIds = LinkedHashSet<Long>()
     var supported = false
@@ -112,15 +168,15 @@ private fun queryMmsIdsByAddressBatch(
             .query(
                 MmsUris.allAddrUri(),
                 arrayOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.ADDRESS),
-                "${Telephony.Mms.Addr.ADDRESS} = ?",
-                arrayOf(address),
+                selection,
+                selectionArgs,
                 null,
             )?.use { cursor ->
                 if (cursor.getColumnIndex(Telephony.Mms.Addr.MSG_ID) >= 0 &&
                     cursor.getColumnIndex(Telephony.Mms.Addr.ADDRESS) >= 0
                 ) {
                     supported = true
-                    collectMatchingMmsIds(cursor, address, matchingIds)
+                    collectMatchingMmsIds(cursor, matchesAddress, matchingIds)
                 }
             }
     } catch (_: Exception) {
@@ -131,12 +187,12 @@ private fun queryMmsIdsByAddressBatch(
 
 private fun collectMatchingMmsIds(
     cursor: Cursor,
-    address: String,
+    matchesAddress: (String) -> Boolean,
     matchingIds: MutableSet<Long>,
 ) {
     while (cursor.moveToNext()) {
         val rowAddr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-        if (!rowAddr.equals(address, ignoreCase = true)) continue
+        if (!matchesAddress(rowAddr)) continue
         val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
         if (mmsId > 0L) {
             matchingIds += mmsId
@@ -183,9 +239,11 @@ private fun queryLatestThreadIdForMmsIds(
 private fun resolveThreadIdFromMmsFallback(
     context: Context,
     address: String,
+    normalizeAddress: (String) -> String,
     singleAddrLookup: (Long) -> String,
 ): Long? =
     runCatching {
+        val targetNormalizedKey = normalizeAddress(address)
         context.contentResolver
             .query(
                 Telephony.Mms.CONTENT_URI,
@@ -198,7 +256,14 @@ private fun resolveThreadIdFromMmsFallback(
                     val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
                     val tid = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
                     if (mmsId <= 0L || tid <= 0L) continue
-                    if (singleAddrLookup(mmsId).equals(address, ignoreCase = true)) {
+                    if (
+                        matchesMmsAddress(
+                            candidateAddress = singleAddrLookup(mmsId),
+                            targetAddress = address,
+                            targetNormalizedKey = targetNormalizedKey,
+                            normalizeAddress = normalizeAddress,
+                        )
+                    ) {
                         return@use tid
                     }
                 }
