@@ -1,9 +1,12 @@
 package com.mysmsapp.privatesms
 
+import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ProviderInfo
+import android.net.Uri
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
@@ -24,6 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.measureNanoTime
 
 @RunWith(RobolectricTestRunner::class)
@@ -170,8 +174,8 @@ class WaveN425MainActivityComposeIpcOffloadTest {
                 attachmentUris =
                     listOf(
                         "content://com.example.gallery/media/1.jpg",
-                        "content://com.example.gallery/media/2.jpg",
-                        "content://com.example.gallery/media/3.jpg",
+                        "content://com.example.camera/media/2.jpg",
+                        "content://com.example.downloads/media/3.jpg",
                     ),
             )
 
@@ -216,6 +220,61 @@ class WaveN425MainActivityComposeIpcOffloadTest {
         }
     }
 
+    @Test
+    fun composeSmsEntryActivity_skipsPackageManagerIpcOnMainThread_withDelayedPackageManager() {
+        val simulatedIpcLatencyMs = 60L
+        val baselineResolveCalls = AtomicInteger(0)
+        val baselinePm = createDelayedPackageManager(simulatedIpcLatencyMs, baselineResolveCalls)
+        val uris =
+            arrayListOf(
+                Uri.parse("content://com.example.gallery/media/1.jpg"),
+                Uri.parse("content://com.example.camera/media/2.jpg"),
+                Uri.parse("content://com.example.downloads/media/3.jpg"),
+            )
+        val shareIntent =
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/jpeg"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            }
+        val wrappedContext =
+            object : ContextWrapper(context) {
+                override fun getPackageManager(): PackageManager = baselinePm
+            }
+        val syncBaselineMs =
+            TimeUnit.NANOSECONDS.toMillis(
+                measureNanoTime {
+                    IncomingComposeUriValidator.filterValidIncomingAttachmentUris(
+                        context = wrappedContext,
+                        sourceIntent = shareIntent,
+                        rawUris = uris.map(Uri::toString),
+                        verifyProviderOwnership = true,
+                    )
+                },
+            )
+        assertEquals(3, baselineResolveCalls.get())
+        assertTrue(
+            "Expected sync baseline >= ${simulatedIpcLatencyMs * 3}ms, was ${syncBaselineMs}ms",
+            syncBaselineMs >= simulatedIpcLatencyMs * 3,
+        )
+
+        val entryResolveCalls = AtomicInteger(0)
+        val entryPm = createDelayedPackageManager(simulatedIpcLatencyMs, entryResolveCalls)
+        val controller = Robolectric.buildActivity(ComposeSmsEntryActivity::class.java, shareIntent)
+        controller.get().packageManagerOverride = entryPm
+        val entryOnCreateMs = TimeUnit.NANOSECONDS.toMillis(measureNanoTime { controller.create() })
+        shadowOf(Looper.getMainLooper()).idle()
+        val forwarded = requireNotNull(shadowOf(context as Application).nextStartedActivity)
+        controller.destroy()
+
+        assertEquals(0, entryResolveCalls.get())
+        assertTrue(
+            "ComposeSmsEntryActivity.onCreate() (${entryOnCreateMs}ms) must stay below sync IPC baseline (${syncBaselineMs}ms)",
+            entryOnCreateMs < syncBaselineMs,
+        )
+        assertEquals(uris.map(Uri::toString), forwarded.getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS))
+    }
+
     private fun createComposeShareIntent(
         recipients: String? = null,
         body: String? = null,
@@ -230,11 +289,15 @@ class WaveN425MainActivityComposeIpcOffloadTest {
             }
         }
 
-    private fun createDelayedPackageManager(delayMs: Long): PackageManager {
-        val pm = mockk<PackageManager>()
+    private fun createDelayedPackageManager(
+        delayMs: Long,
+        resolveCalls: AtomicInteger? = null,
+    ): PackageManager {
+        val pm = mockk<PackageManager>(relaxed = true)
         every {
             pm.resolveContentProvider(any<String>(), any<PackageManager.ComponentInfoFlags>())
         } answers {
+            resolveCalls?.incrementAndGet()
             Thread.sleep(delayMs)
             ProviderInfo().apply { packageName = "com.example.external" }
         }

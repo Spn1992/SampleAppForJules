@@ -4,7 +4,10 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ProviderInfo
 import android.net.Uri
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -24,10 +27,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -204,5 +209,122 @@ class ComposePersistableGrantOffloadTest {
             scope.cancel()
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun composeSmsEntryActivity_makesZeroResolveContentProviderCalls_andStripsUnsafeUris() {
+        val resolveCalls = AtomicInteger(0)
+        val trackingPm = mockk<PackageManager>(relaxed = true)
+        every {
+            trackingPm.resolveContentProvider(any<String>(), any<PackageManager.ComponentInfoFlags>())
+        } answers {
+            resolveCalls.incrementAndGet()
+            ProviderInfo().apply { packageName = "com.example.external" }
+        }
+        val safeUri = Uri.parse("content://com.example.gallery/media/safe.jpg")
+        val shareIntent =
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putParcelableArrayListExtra(
+                    Intent.EXTRA_STREAM,
+                    arrayListOf(
+                        safeUri,
+                        Uri.parse("file:///etc/passwd"),
+                        Uri.parse("content://attacker@com.example.gallery/media/spoof.jpg"),
+                        Uri.parse("content://com.example.gallery/media/%2e%2e/traversal.jpg"),
+                        Uri.parse("content://settings/secure"),
+                        Uri.parse("content://${context.packageName}.fileprovider/databases/vault.db"),
+                    ),
+                )
+            }
+
+        val controller = Robolectric.buildActivity(ComposeSmsEntryActivity::class.java, shareIntent)
+        controller.get().packageManagerOverride = trackingPm
+        controller.create()
+        val forwarded = requireNotNull(shadowOf(context as Application).nextStartedActivity)
+        controller.destroy()
+
+        assertEquals(0, resolveCalls.get())
+        assertEquals(
+            listOf(safeUri.toString()),
+            forwarded.getStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS),
+        )
+    }
+
+    @Test
+    fun validateComposeIntentSnapshot_deduplicatesRepeatedAuthoritiesPerBatch() {
+        val resolvedAuthorities = mutableListOf<String>()
+        val ownPkg = context.packageName
+        val trackingPm = mockk<PackageManager>()
+        every {
+            trackingPm.resolveContentProvider(any<String>(), any<PackageManager.ComponentInfoFlags>())
+        } answers {
+            val authority = firstArg<String>()
+            resolvedAuthorities.add(authority)
+            ProviderInfo().apply {
+                packageName = if (authority.equals("com.evil.alias.ownprovider", ignoreCase = true)) ownPkg else "com.example.external"
+            }
+        }
+        val snapshot =
+            RawComposeIntentSnapshot(
+                recipients = "+15550001234",
+                body = "Batch share",
+                rawAttachmentUris =
+                    listOf(
+                        "content://com.example.gallery/media/1.jpg",
+                        "content://COM.EXAMPLE.GALLERY/media/2.jpg",
+                        "content://com.example.gallery/media/3.jpg",
+                        "content://com.example.camera/media/4.jpg",
+                        "content://com.evil.alias.ownprovider/secret1.db",
+                        "content://com.evil.alias.ownprovider/secret2.db",
+                    ),
+                shouldTakePersistableReadGrants = false,
+            )
+
+        val firstDraft = validateComposeIntentSnapshot(snapshot, ownPackageName = ownPkg, packageManager = trackingPm)
+        assertEquals(
+            listOf(
+                "content://com.example.gallery/media/1.jpg",
+                "content://COM.EXAMPLE.GALLERY/media/2.jpg",
+                "content://com.example.gallery/media/3.jpg",
+                "content://com.example.camera/media/4.jpg",
+            ),
+            firstDraft.attachmentUris,
+        )
+        assertEquals(3, resolvedAuthorities.size)
+
+        // Separate invocation starts with a fresh per-batch cache
+        validateComposeIntentSnapshot(snapshot, ownPackageName = ownPkg, packageManager = trackingPm)
+        assertEquals(6, resolvedAuthorities.size)
+    }
+
+    @Test
+    fun filterValidIncomingAttachmentUris_deduplicatesRepeatedAuthoritiesPerBatch() {
+        val resolveCalls = AtomicInteger(0)
+        val trackingPm = mockk<PackageManager>()
+        every {
+            trackingPm.resolveContentProvider(any<String>(), any<PackageManager.ComponentInfoFlags>())
+        } answers {
+            resolveCalls.incrementAndGet()
+            ProviderInfo().apply { packageName = "com.example.external" }
+        }
+        val wrappedContext =
+            object : ContextWrapper(context) {
+                override fun getPackageManager(): PackageManager = trackingPm
+            }
+        val grantedIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply { addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val uris =
+            listOf(
+                "content://com.example.gallery/media/1.jpg",
+                "content://com.example.gallery/media/2.jpg",
+                "content://com.example.gallery/media/3.jpg",
+                "content://com.example.docs/file/a.pdf",
+            )
+
+        val filtered = IncomingComposeUriValidator.filterValidIncomingAttachmentUris(wrappedContext, grantedIntent, uris)
+
+        assertEquals(uris, filtered)
+        assertEquals(2, resolveCalls.get())
     }
 }

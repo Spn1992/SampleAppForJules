@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms
 
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.core.net.toUri
@@ -18,6 +19,10 @@ import com.mysmsapp.privatesms.feature.compose.ComposeDestination
  * (never auto-sending).
  */
 class ComposeSmsEntryActivity : ComponentActivity() {
+    internal var packageManagerOverride: PackageManager? = null
+
+    override fun getPackageManager(): PackageManager = packageManagerOverride ?: super.getPackageManager()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val draft = ComposeSmsUriParser.parseComposeIntent(intent)
@@ -27,6 +32,7 @@ class ComposeSmsEntryActivity : ComponentActivity() {
                 context = this,
                 sourceIntent = intent,
                 rawUris = rawAttachmentUris,
+                verifyProviderOwnership = false,
             )
         val incomingFlags = intent?.flags ?: 0
         val hasIncomingReadGrant =
