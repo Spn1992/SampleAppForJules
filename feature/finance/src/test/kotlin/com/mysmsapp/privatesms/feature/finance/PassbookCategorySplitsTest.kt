@@ -542,6 +542,38 @@ class PassbookCategorySplitsTest {
                 ?.joinToString(" ")
                 .orEmpty()
         assertFalse("TalkBack remaining description leaked unmasked amount: $remainingDesc", remainingDesc.contains("145"))
+
+        // Adding a 3rd leg while hideBalances is true keeps its amount masked until revealed and still saves initialLegPaise
+        composeRule.onNodeWithTag("detail_category_splits_add_leg_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_split_leg_privacy_hint_2").performScrollTo().assertIsDisplayed()
+        assertEquals(
+            "",
+            composeRule
+                .onNodeWithTag("detail_split_leg_amount_2")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.EditableText)
+                ?.text
+                .orEmpty(),
+        )
+
+        // Revealing the added leg exposes the formatted remaining amount (145), and hiding masks it again
+        composeRule.onNodeWithTag("detail_split_leg_reveal_2").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_split_leg_amount_2").assertTextContains("145", substring = true)
+        composeRule.onNodeWithTag("detail_split_leg_reveal_2").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_split_leg_privacy_hint_2").performScrollTo().assertIsDisplayed()
+
+        // Saving while leg 2 is masked still resolves initialLegPaise (14_500L)
+        composeRule.onNodeWithTag("save_override_button").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        val savedSplits =
+            vm.uiState.value.transactionAnnotations[debitTxn.id]
+                ?.categorySplits
+                .orEmpty()
+        assertEquals(listOf(50_000L, 20_000L, 14_500L), savedSplits.map { it.amountPaise })
     }
 
     private fun sampleDebitTransaction(
