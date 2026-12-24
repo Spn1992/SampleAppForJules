@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.common
 
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -50,14 +51,16 @@ data class ExportDateRangeFilter(
     fun formatSummaryLabel(
         locale: Locale = Locale.US,
         openBoundLabel: String = "Any",
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): String? {
         if (isUnfiltered) return null
         val (start, end) = normalizedBounds
-        val startText = start?.let { formatUtcDate(it, locale) } ?: openBoundLabel
-        val endText = end?.let { formatUtcDate(it, locale) } ?: openBoundLabel
+        val startText = start?.let { formatDate(it, locale, zoneId) } ?: openBoundLabel
+        val endText = end?.let { formatDate(it, locale, zoneId) } ?: openBoundLabel
         return "$startText – $endText"
     }
 
+    @Suppress("TooManyFunctions")
     companion object {
         private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
         private const val UTC_DATE_PATTERN = "MMM d, yyyy"
@@ -147,17 +150,48 @@ data class ExportDateRangeFilter(
                 .toInstant()
                 .toEpochMilli() - 1L
 
+        fun pickerDayToLocalStartOfDay(
+            pickerUtcDayMs: Long,
+            zoneId: ZoneId = ZoneId.systemDefault(),
+        ): Long =
+            Instant
+                .ofEpochMilli(pickerUtcDayMs)
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+
+        fun pickerDayToLocalEndOfDay(
+            pickerUtcDayMs: Long,
+            zoneId: ZoneId = ZoneId.systemDefault(),
+        ): Long =
+            Instant
+                .ofEpochMilli(pickerUtcDayMs)
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+                .plusDays(1)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli() - 1L
+
         internal fun utcDateFormatter(locale: Locale): DateTimeFormatter =
             utcDateFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(UTC_DATE_PATTERN, it) }
+
+        fun formatDate(
+            epochMs: Long,
+            locale: Locale = Locale.US,
+            zoneId: ZoneId = ZoneId.systemDefault(),
+        ): String =
+            Instant
+                .ofEpochMilli(epochMs)
+                .atZone(zoneId)
+                .toLocalDate()
+                .format(utcDateFormatter(locale))
 
         fun formatUtcDate(
             epochMs: Long,
             locale: Locale = Locale.US,
-        ): String =
-            Instant
-                .ofEpochMilli(epochMs)
-                .atZone(ZoneOffset.UTC)
-                .toLocalDate()
-                .format(utcDateFormatter(locale))
+        ): String = formatDate(epochMs, locale, ZoneOffset.UTC)
     }
 }

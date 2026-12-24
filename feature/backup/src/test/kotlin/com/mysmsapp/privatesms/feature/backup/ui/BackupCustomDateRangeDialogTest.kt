@@ -34,7 +34,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
@@ -62,32 +64,33 @@ class BackupCustomDateRangeDialogTest {
         val mar31Midday = utcStartOfDay(2026, 3, 31) + 12L * 60L * 60L * 1000L
         val mar31End = utcEndOfDay(2026, 3, 31)
 
-        val bounded = CustomDateRangeHelper.validate(mar1Start, mar31Midday)
+        val bounded = CustomDateRangeHelper.validate(mar1Start, mar31Midday, ZoneOffset.UTC)
         assertEquals(CustomDateRangeValidation.Valid(mar1Start, mar31End), bounded)
 
-        val sameDay = CustomDateRangeHelper.validate(mar1Start, mar1Start)
+        val sameDay = CustomDateRangeHelper.validate(mar1Start, mar1Start, ZoneOffset.UTC)
         assertEquals(CustomDateRangeValidation.Valid(mar1Start, utcEndOfDay(2026, 3, 1)), sameDay)
 
-        val startOnly = CustomDateRangeHelper.validate(mar1Start, null)
+        val startOnly = CustomDateRangeHelper.validate(mar1Start, null, ZoneOffset.UTC)
         assertEquals(CustomDateRangeValidation.Valid(mar1Start, null), startOnly)
 
-        val endOnly = CustomDateRangeHelper.validate(null, mar31Midday)
+        val endOnly = CustomDateRangeHelper.validate(null, mar31Midday, ZoneOffset.UTC)
         assertEquals(CustomDateRangeValidation.Valid(null, mar31End), endOnly)
 
         assertEquals(
             CustomDateRangeValidation.Inverted,
-            CustomDateRangeHelper.validate(mar31Midday, mar1Start),
+            CustomDateRangeHelper.validate(mar31Midday, mar1Start, ZoneOffset.UTC),
         )
         assertEquals(
             CustomDateRangeValidation.Empty,
-            CustomDateRangeHelper.validate(null, null),
+            CustomDateRangeHelper.validate(null, null, ZoneOffset.UTC),
         )
     }
 
     @Test
-    fun dialog_rendersDateRangePicker_andAppliesBoundedRangeWithUtcBoundaries() {
-        val mar1Start = utcStartOfDay(2026, 3, 1)
-        val mar31End = utcEndOfDay(2026, 3, 31)
+    fun dialog_rendersDateRangePicker_andAppliesBoundedRangeWithLocalBoundaries() {
+        val zoneId = ZoneId.systemDefault()
+        val mar1Start = localStartOfDay(2026, 3, 1, zoneId)
+        val mar31End = localEndOfDay(2026, 3, 31, zoneId)
         var appliedRange: Pair<Long?, Long?>? = null
 
         composeRule.setContent {
@@ -133,8 +136,9 @@ class BackupCustomDateRangeDialogTest {
 
     @Test
     fun dialog_clearingEndChip_appliesStartOnlyOpenEndedRange() {
-        val jan1Start = utcStartOfDay(2026, 1, 1)
-        val mar31End = utcEndOfDay(2026, 3, 31)
+        val zoneId = ZoneId.systemDefault()
+        val jan1Start = localStartOfDay(2026, 1, 1, zoneId)
+        val mar31End = localEndOfDay(2026, 3, 31, zoneId)
         var appliedRange: Pair<Long?, Long?>? = null
 
         composeRule.setContent {
@@ -162,8 +166,9 @@ class BackupCustomDateRangeDialogTest {
 
     @Test
     fun dialog_clearingStartChip_appliesEndOnlyOpenEndedRange() {
-        val mar1Start = utcStartOfDay(2026, 3, 1)
-        val mar31End = utcEndOfDay(2026, 3, 31)
+        val zoneId = ZoneId.systemDefault()
+        val mar1Start = localStartOfDay(2026, 3, 1, zoneId)
+        val mar31End = localEndOfDay(2026, 3, 31, zoneId)
         var appliedRange: Pair<Long?, Long?>? = null
 
         composeRule.setContent {
@@ -222,8 +227,9 @@ class BackupCustomDateRangeDialogTest {
 
     @Test
     fun dialog_invertedBounds_disablesApply_andAnnouncesAssertiveError() {
-        val mar31Start = utcStartOfDay(2026, 3, 31)
-        val mar1End = utcEndOfDay(2026, 3, 1)
+        val zoneId = ZoneId.systemDefault()
+        val mar31Start = localStartOfDay(2026, 3, 31, zoneId)
+        val mar1End = localEndOfDay(2026, 3, 1, zoneId)
         var applyCalled = false
 
         composeRule.setContent {
@@ -246,6 +252,73 @@ class BackupCustomDateRangeDialogTest {
         assertFalse(applyCalled)
     }
 
+    @Test
+    fun dialog_reopeningInAsiaKolkata_preservesSelectedCalendarDayWithoutBackwardShift() {
+        val originalTimeZone = TimeZone.getDefault()
+        val kolkata = ZoneId.of("Asia/Kolkata")
+        TimeZone.setDefault(TimeZone.getTimeZone(kolkata))
+        try {
+            val mar15Start = localStartOfDay(2026, 3, 15, kolkata)
+            val mar15End = localEndOfDay(2026, 3, 15, kolkata)
+            var appliedRange: Pair<Long?, Long?>? = null
+
+            composeRule.setContent {
+                MySmsTheme(themePreference = ThemePreference.LIGHT, dynamicColor = false) {
+                    BackupCustomDateRangeDialog(
+                        initialStartEpochMs = mar15Start,
+                        initialEndEpochMs = mar15End,
+                        onDismiss = {},
+                        onApply = { start, end -> appliedRange = start to end },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("Start: Mar 15, 2026", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("End: Mar 15, 2026", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithTag(BackupScopeTestTags.CUSTOM_DATE_APPLY_BTN).assertIsEnabled().performClick()
+            composeRule.waitForIdle()
+
+            assertEquals(mar15Start to mar15End, appliedRange)
+        } finally {
+            TimeZone.setDefault(originalTimeZone)
+        }
+    }
+
+    @Test
+    fun dialog_reopeningInAmericaLosAngeles_preservesSelectedCalendarDayAcrossDst() {
+        val originalTimeZone = TimeZone.getDefault()
+        val losAngeles = ZoneId.of("America/Los_Angeles")
+        TimeZone.setDefault(TimeZone.getTimeZone(losAngeles))
+        try {
+            val mar8Start = localStartOfDay(2026, 3, 8, losAngeles)
+            val mar8End = localEndOfDay(2026, 3, 8, losAngeles)
+            var appliedRange: Pair<Long?, Long?>? = null
+
+            composeRule.setContent {
+                MySmsTheme(themePreference = ThemePreference.LIGHT, dynamicColor = false) {
+                    BackupCustomDateRangeDialog(
+                        initialStartEpochMs = mar8Start,
+                        initialEndEpochMs = mar8End,
+                        onDismiss = {},
+                        onApply = { start, end -> appliedRange = start to end },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("Start: Mar 8, 2026", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("End: Mar 8, 2026", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithTag(BackupScopeTestTags.CUSTOM_DATE_APPLY_BTN).assertIsEnabled().performClick()
+            composeRule.waitForIdle()
+
+            assertEquals(mar8Start to mar8End, appliedRange)
+            assertEquals(23L * 60L * 60L * 1000L, appliedRange!!.second!! - appliedRange!!.first!! + 1L)
+        } finally {
+            TimeZone.setDefault(originalTimeZone)
+        }
+    }
+
     private fun utcStartOfDay(
         year: Int,
         month: Int,
@@ -266,6 +339,31 @@ class BackupCustomDateRangeDialogTest {
             .of(year, month, day)
             .plusDays(1)
             .atStartOfDay(ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli() - 1L
+
+    private fun localStartOfDay(
+        year: Int,
+        month: Int,
+        day: Int,
+        zoneId: ZoneId,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .atStartOfDay(zoneId)
+            .toInstant()
+            .toEpochMilli()
+
+    private fun localEndOfDay(
+        year: Int,
+        month: Int,
+        day: Int,
+        zoneId: ZoneId,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .plusDays(1)
+            .atStartOfDay(zoneId)
             .toInstant()
             .toEpochMilli() - 1L
 }
