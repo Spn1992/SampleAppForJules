@@ -10,6 +10,10 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import javax.inject.Provider
 import javax.inject.Singleton
@@ -78,25 +82,16 @@ class DeviceBackupPreEstimator(
     ): BackupPreEstimate =
         withContext(dispatcherProvider.io) {
             val scopeFilter = selection.resolveScopeFilter(nowEpochMs)
-            val counts = MutableEstimateAccumulator()
-            if (!requireReadSmsPermissionCheck || hasReadSmsPermission()) {
-                accumulateTelephonySmsEstimate(context.contentResolver, scopeFilter, counts)
-                accumulateTelephonyMmsEstimate(
-                    contentResolver = context.contentResolver,
+            val canReadSms = !requireReadSmsPermissionCheck || hasReadSmsPermission()
+            val includeVaultMetadata = canIncludeVaultMetadata()
+            val (counts, availableBytes) =
+                collectEstimateSourcesConcurrently(
                     scopeFilter = scopeFilter,
                     includeMmsAttachments = selection.includeMmsAttachments,
-                    acc = counts,
+                    canReadSms = canReadSms,
+                    includeVaultMetadata = includeVaultMetadata,
                 )
-            }
-            accumulateVaultTrashEstimate(
-                database = databaseProvider.get(),
-                scopeFilter = scopeFilter,
-                includeMmsAttachments = selection.includeMmsAttachments,
-                includeVaultMetadata = canIncludeVaultMetadata(),
-                acc = counts,
-            )
             val totalBytes = computeEstimatedArchiveBytes(counts, selection)
-            val availableBytes = storageSpaceProvider.availableBytes()
             val thresholdBytes = computeLowStorageThresholdBytes(totalBytes)
             BackupPreEstimate(
                 smsCount = counts.smsCount,
@@ -112,19 +107,107 @@ class DeviceBackupPreEstimator(
 
     override suspend fun listConversations(): List<BackupConversationSummary> =
         withContext(dispatcherProvider.io) {
-            val byThread = LinkedHashMap<Long, MutableConversationSummary>()
-            if (!requireReadSmsPermissionCheck || hasReadSmsPermission()) {
-                collectTelephonySmsConversations(context.contentResolver, byThread)
-                collectTelephonyMmsConversations(context.contentResolver, byThread)
-            }
-            collectVaultTrashConversations(
-                database = databaseProvider.get(),
-                includeVaultMetadata = canIncludeVaultMetadata(),
-                byThread = byThread,
-            )
+            val canReadSms = !requireReadSmsPermissionCheck || hasReadSmsPermission()
+            val includeVaultMetadata = canIncludeVaultMetadata()
+            val byThread =
+                coroutineScope {
+                    val smsDeferred =
+                        if (canReadSms) {
+                            async(dispatcherProvider.io) {
+                                LinkedHashMap<Long, MutableConversationSummary>().also { map ->
+                                    collectTelephonySmsConversations(context.contentResolver, map)
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    val mmsDeferred =
+                        if (canReadSms) {
+                            async(dispatcherProvider.io) {
+                                LinkedHashMap<Long, MutableConversationSummary>().also { map ->
+                                    collectTelephonyMmsConversations(context.contentResolver, map)
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    val vaultTrashDeferred =
+                        async(dispatcherProvider.io) {
+                            LinkedHashMap<Long, MutableConversationSummary>().also { map ->
+                                collectVaultTrashConversations(
+                                    database = databaseProvider.get(),
+                                    includeVaultMetadata = includeVaultMetadata,
+                                    byThread = map,
+                                )
+                            }
+                        }
+                    mergeConversationMaps(
+                        smsDeferred?.await(),
+                        mmsDeferred?.await(),
+                        vaultTrashDeferred.await(),
+                    )
+                }
             byThread.values
                 .map { it.toImmutable() }
                 .sortedByDescending { it.latestTimestampEpochMs }
+        }
+
+    private suspend fun collectEstimateSourcesConcurrently(
+        scopeFilter: BackupScopeFilter,
+        includeMmsAttachments: Boolean,
+        canReadSms: Boolean,
+        includeVaultMetadata: Boolean,
+    ): Pair<MutableEstimateAccumulator, Long?> =
+        coroutineScope {
+            val smsDeferred =
+                if (canReadSms) {
+                    async(dispatcherProvider.io) {
+                        MutableEstimateAccumulator().also { acc ->
+                            accumulateTelephonySmsEstimate(context.contentResolver, scopeFilter, acc)
+                        }
+                    }
+                } else {
+                    null
+                }
+            val mmsDeferred =
+                if (canReadSms) {
+                    async(dispatcherProvider.io) {
+                        MutableEstimateAccumulator().also { acc ->
+                            accumulateTelephonyMmsEstimate(
+                                contentResolver = context.contentResolver,
+                                scopeFilter = scopeFilter,
+                                includeMmsAttachments = includeMmsAttachments,
+                                acc = acc,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
+            val vaultTrashDeferred =
+                async(dispatcherProvider.io) {
+                    MutableEstimateAccumulator().also { acc ->
+                        accumulateVaultTrashEstimate(
+                            database = databaseProvider.get(),
+                            scopeFilter = scopeFilter,
+                            includeMmsAttachments = includeMmsAttachments,
+                            includeVaultMetadata = includeVaultMetadata,
+                            acc = acc,
+                        )
+                    }
+                }
+            val storageDeferred =
+                async(dispatcherProvider.io) {
+                    currentCoroutineContext().ensureActive()
+                    storageSpaceProvider.availableBytes()
+                }
+            val counts =
+                mergeEstimateAccumulators(
+                    smsDeferred?.await(),
+                    mmsDeferred?.await(),
+                    vaultTrashDeferred.await(),
+                )
+            counts to storageDeferred.await()
         }
 
     private fun canIncludeVaultMetadata(): Boolean {

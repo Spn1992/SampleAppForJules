@@ -22,6 +22,18 @@ internal data class MutableEstimateAccumulator(
     var attachmentBytes: Long = 0L,
 )
 
+internal fun mergeEstimateAccumulators(vararg accumulators: MutableEstimateAccumulator?): MutableEstimateAccumulator {
+    val merged = MutableEstimateAccumulator()
+    for (acc in accumulators) {
+        if (acc == null) continue
+        merged.smsCount += acc.smsCount
+        merged.mmsCount += acc.mmsCount
+        merged.mmsAttachmentCount += acc.mmsAttachmentCount
+        merged.attachmentBytes += acc.attachmentBytes
+    }
+    return merged
+}
+
 internal data class MutableConversationSummary(
     val threadId: Long,
     var displayLabel: String,
@@ -53,6 +65,26 @@ internal data class MutableConversationSummary(
         }
     }
 
+    fun mergeFrom(other: MutableConversationSummary) {
+        messageCount += other.messageCount
+        if (other.latestTimestampEpochMs >= latestTimestampEpochMs) {
+            latestTimestampEpochMs = other.latestTimestampEpochMs
+            if (other.displayLabel.isNotBlank()) {
+                displayLabel = other.displayLabel
+            }
+            if (other.address.isNotBlank()) {
+                address = other.address
+            }
+        } else {
+            if (displayLabel.isBlank() && other.displayLabel.isNotBlank()) {
+                displayLabel = other.displayLabel
+            }
+            if (address.isBlank() && other.address.isNotBlank()) {
+                address = other.address
+            }
+        }
+    }
+
     fun toImmutable(): BackupConversationSummary =
         BackupConversationSummary(
             threadId = threadId,
@@ -61,6 +93,22 @@ internal data class MutableConversationSummary(
             messageCount = messageCount,
             latestTimestampEpochMs = latestTimestampEpochMs,
         )
+}
+
+internal fun mergeConversationMaps(vararg maps: Map<Long, MutableConversationSummary>?): LinkedHashMap<Long, MutableConversationSummary> {
+    val merged = LinkedHashMap<Long, MutableConversationSummary>()
+    for (source in maps) {
+        if (source == null) continue
+        for ((threadId, summary) in source) {
+            val existing = merged[threadId]
+            if (existing == null) {
+                merged[threadId] = summary.copy()
+            } else {
+                existing.mergeFrom(summary)
+            }
+        }
+    }
+    return merged
 }
 
 private const val VAULT_ESTIMATE_PAGE_SIZE = 100
