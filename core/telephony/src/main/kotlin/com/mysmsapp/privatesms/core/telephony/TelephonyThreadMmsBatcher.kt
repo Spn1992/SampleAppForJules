@@ -154,7 +154,11 @@ internal class TelephonyThreadMmsBatcher(
         )
 
     fun resolveThreadIdFromMms(address: String): Long? =
-        resolveThreadIdFromMmsAddress(context = context, address = address) { mmsId ->
+        resolveThreadIdFromMmsAddress(
+            context = context,
+            address = address,
+            normalizeAddress = normalizeAddress,
+        ) { mmsId ->
             queryMmsAddressesForMessage(mmsId = mmsId, preferRecipient = false).primaryAddress
         }
 
