@@ -3,11 +3,14 @@ package com.mysmsapp.privatesms.feature.onboarding
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
+import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
@@ -16,6 +19,9 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,7 +29,28 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+private data class InitialPlatformSnapshot(
+    val installSource: InstallSourceClassification,
+    val oemSkin: OemSkin,
+    val roleHeld: Boolean,
+    val notifGranted: Boolean,
+    val contactsGranted: Boolean,
+)
+
+private data class ForegroundResumeSnapshot(
+    val roleHeld: Boolean,
+    val notifGranted: Boolean,
+    val contactsGranted: Boolean,
+)
+
+private data class RoleResultSnapshot(
+    val roleHeld: Boolean,
+    val notifGranted: Boolean,
+    val installSource: InstallSourceClassification?,
+)
 
 @HiltViewModel
 @Suppress("TooManyFunctions", "LongParameterList")
@@ -35,6 +62,7 @@ class OnboardingViewModel private constructor(
     private val contactsResolver: ContactsResolver?,
     private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
     private val quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore,
+    private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -45,6 +73,7 @@ class OnboardingViewModel private constructor(
         contactsResolver: ContactsResolver,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
         quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore,
+        dispatcherProvider: DispatcherProvider,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -53,6 +82,7 @@ class OnboardingViewModel private constructor(
         contactsResolver = contactsResolver,
         telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
         quickSetupPreferencesStore = quickSetupPreferencesStore,
+        ioDispatcher = dispatcherProvider.io,
     )
 
     constructor(
@@ -63,6 +93,7 @@ class OnboardingViewModel private constructor(
         contactsResolver: ContactsResolver? = null,
         telephonySyncReconciler: TelephonySyncReconciler? = null,
         quickSetupPreferencesStore: OnboardingQuickSetupPreferencesStore = InMemoryOnboardingQuickSetupPreferencesStore(),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -71,34 +102,37 @@ class OnboardingViewModel private constructor(
         contactsResolver = contactsResolver,
         telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
         quickSetupPreferencesStore = quickSetupPreferencesStore,
+        ioDispatcher = ioDispatcher,
     )
 
-    private val initialInstallSource = installSourceDetector.classifyInstallSource()
-    private val initialOemSkin = installSourceDetector.detectOemSkin()
-    private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
-    private val initialNotifGranted = smsRoleController.isNotificationsPermissionGranted()
-    private val initialContactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
     private var shouldRefreshContactTitlesOnCompletion: Boolean = false
+    private var hasUserInteractedWithOemGuide: Boolean = false
+    private var foregroundResumeJob: Job? = null
 
     private val _uiState =
         MutableStateFlow(
             OnboardingUiState(
                 appName = AppBrandConfig.DEFAULT_APP_NAME,
                 step =
-                    when {
-                        onboardingStateStore.isOnboardingCompletedSync() -> OnboardingStep.COMPLETED
-                        initialRoleHeld -> OnboardingStep.NOTIFICATIONS
-                        else -> OnboardingStep.EXPLANATION
+                    if (onboardingStateStore.isOnboardingCompletedSync()) {
+                        OnboardingStep.COMPLETED
+                    } else {
+                        OnboardingStep.EXPLANATION
                     },
-                installSource = initialInstallSource,
-                selectedOemSkin = initialOemSkin,
-                isOemGuideExpanded = initialOemSkin != OemSkin.PIXEL,
-                isSmsRoleHeld = initialRoleHeld,
-                isNotificationsGranted = initialNotifGranted,
-                isContactsGranted = initialContactsGranted,
-                includesContactsStep = contactsResolver != null && !initialContactsGranted,
+                installSource =
+                    InstallSourceClassification(
+                        sdkInt = smsRoleController.sdkInt,
+                        sourceKind = PackageSourceKind.UNSPECIFIED,
+                        rawPackageSource = PackageSourceKind.UNSPECIFIED.code,
+                    ),
+                selectedOemSkin = OemSkin.PIXEL,
+                isOemGuideExpanded = false,
+                isSmsRoleHeld = false,
+                isNotificationsGranted = false,
+                isContactsGranted = contactsResolver == null,
+                includesContactsStep = false,
                 requiresRuntimeNotificationPrompt =
-                    smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !initialNotifGranted,
+                    smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU,
                 sortingState = backgroundInboxSorter.sortingState.value,
             ),
         )
@@ -108,6 +142,7 @@ class OnboardingViewModel private constructor(
     val effects = _effects.receiveAsFlow()
 
     init {
+        hydrateInitialPlatformState()
         viewModelScope.launch {
             backgroundInboxSorter.sortingState.collect { sortState ->
                 _uiState.update { it.copy(sortingState = sortState) }
@@ -135,66 +170,112 @@ class OnboardingViewModel private constructor(
         }
     }
 
+    private fun hydrateInitialPlatformState() {
+        viewModelScope.launch {
+            val snapshot =
+                withContext(ioDispatcher) {
+                    InitialPlatformSnapshot(
+                        installSource = installSourceDetector.classifyInstallSource(),
+                        oemSkin = installSourceDetector.detectOemSkin(),
+                        roleHeld = smsRoleController.isSmsRoleHeld(),
+                        notifGranted = smsRoleController.isNotificationsPermissionGranted(),
+                        contactsGranted = contactsResolver?.hasReadContactsPermission() ?: true,
+                    )
+                }
+            val isCompleted = onboardingStateStore.isOnboardingCompletedSync()
+            _uiState.update { current ->
+                val resolvedStep =
+                    when {
+                        isCompleted -> OnboardingStep.COMPLETED
+                        current.step == OnboardingStep.EXPLANATION &&
+                            !current.hasTriggeredInitialRolePrompt &&
+                            snapshot.roleHeld -> OnboardingStep.NOTIFICATIONS
+                        else -> current.step
+                    }
+                current.copy(
+                    step = resolvedStep,
+                    installSource = snapshot.installSource,
+                    selectedOemSkin = if (hasUserInteractedWithOemGuide) current.selectedOemSkin else snapshot.oemSkin,
+                    isOemGuideExpanded =
+                        if (hasUserInteractedWithOemGuide) {
+                            current.isOemGuideExpanded
+                        } else {
+                            snapshot.oemSkin != OemSkin.PIXEL
+                        },
+                    isSmsRoleHeld = snapshot.roleHeld || current.isSmsRoleHeld,
+                    isNotificationsGranted = snapshot.notifGranted,
+                    isContactsGranted = snapshot.contactsGranted,
+                    includesContactsStep = contactsResolver != null && !snapshot.contactsGranted,
+                    requiresRuntimeNotificationPrompt =
+                        smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !snapshot.notifGranted,
+                )
+            }
+        }
+    }
+
     /**
      * Triggered from the Explanation screen (`Requirement 3`): always launches
      * `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` BEFORE ever deep-linking
      * to App Info so Android records `ECM_STATE_GUARDED_AND_ACKNOWLEDGED`.
      */
     fun onRequestInitialSmsRoleClicked() {
-        if (smsRoleController.isSmsRoleHeld()) {
-            advanceAfterSmsRoleGranted()
-            return
+        foregroundResumeJob?.cancel()
+        viewModelScope.launch {
+            val (roleHeld, notifGranted) =
+                withContext(ioDispatcher) {
+                    val held = smsRoleController.isSmsRoleHeld()
+                    held to if (held) smsRoleController.isNotificationsPermissionGranted() else false
+                }
+            if (roleHeld) {
+                advanceAfterSmsRoleGranted(notifGranted)
+                return@launch
+            }
+            _uiState.update { current ->
+                current.copy(
+                    step = OnboardingStep.ROLE_TRIGGER,
+                    hasTriggeredInitialRolePrompt = true,
+                    statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_opening_sms_prompt),
+                )
+            }
+            _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
         }
-        _uiState.update { current ->
-            current.copy(
-                step = OnboardingStep.ROLE_TRIGGER,
-                hasTriggeredInitialRolePrompt = true,
-                statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_opening_sms_prompt),
-            )
-        }
-        _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
     }
 
     /**
      * Handles return from `RoleManager.createRequestRoleIntent(RoleManager.ROLE_SMS)` (`Requirement 4`).
      */
     fun onSmsRoleRequestResult() {
-        val roleHeld = smsRoleController.isSmsRoleHeld()
-        if (roleHeld) {
-            advanceAfterSmsRoleGranted()
+        foregroundResumeJob?.cancel()
+        viewModelScope.launch {
+            handleSmsRoleRequestResultSuspend()
+        }
+    }
+
+    private suspend fun handleSmsRoleRequestResultSuspend() {
+        val result =
+            withContext(ioDispatcher) {
+                val roleHeld = smsRoleController.isSmsRoleHeld()
+                if (roleHeld) {
+                    RoleResultSnapshot(
+                        roleHeld = true,
+                        notifGranted = smsRoleController.isNotificationsPermissionGranted(),
+                        installSource = null,
+                    )
+                } else {
+                    RoleResultSnapshot(
+                        roleHeld = false,
+                        notifGranted = false,
+                        installSource = installSourceDetector.classifyInstallSource(),
+                    )
+                }
+            }
+        if (result.roleHeld) {
+            advanceAfterSmsRoleGranted(result.notifGranted)
             return
         }
 
-        val refreshedSource = installSourceDetector.classifyInstallSource()
-        _uiState.update { current ->
-            if (refreshedSource.isRestrictedSettingsGuarded) {
-                val returnedFromFinalAttempt = current.step == OnboardingStep.FINAL_GRANT
-                current.copy(
-                    installSource = refreshedSource,
-                    isSmsRoleHeld = false,
-                    step = OnboardingStep.APP_INFO_UNLOCK,
-                    awaitingReturnFromAppInfo = false,
-                    statusAnnouncement =
-                        if (returnedFromFinalAttempt) {
-                            OnboardingUiText.Resource(R.string.onboarding_status_restricted_still_blocked)
-                        } else {
-                            OnboardingUiText.Resource(R.string.onboarding_status_first_prompt_blocked)
-                        },
-                )
-            } else {
-                current.copy(
-                    installSource = refreshedSource,
-                    isSmsRoleHeld = false,
-                    step = OnboardingStep.EXPLANATION,
-                    awaitingReturnFromAppInfo = false,
-                    statusAnnouncement =
-                        OnboardingUiText.Resource(
-                            R.string.onboarding_status_default_sms_required,
-                            listOf(current.appName),
-                        ),
-                )
-            }
-        }
+        val refreshedSource = requireNotNull(result.installSource)
+        _uiState.update { current -> current.applySmsRoleDenied(refreshedSource) }
     }
 
     /**
@@ -242,11 +323,31 @@ class OnboardingViewModel private constructor(
      * (`Requirement 6`).
      */
     fun onForegroundResume() {
-        val roleHeld = smsRoleController.isSmsRoleHeld()
-        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+        foregroundResumeJob?.cancel()
+        foregroundResumeJob =
+            viewModelScope.launch {
+                val resumeSnapshot =
+                    withContext(ioDispatcher) {
+                        val roleHeld = smsRoleController.isSmsRoleHeld()
+                        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+                        val contactsGranted =
+                            if (roleHeld) {
+                                contactsResolver?.hasReadContactsPermission() ?: true
+                            } else {
+                                false
+                            }
+                        ForegroundResumeSnapshot(
+                            roleHeld = roleHeld,
+                            notifGranted = notifGranted,
+                            contactsGranted = contactsGranted,
+                        )
+                    }
+                applyForegroundResumeSnapshot(resumeSnapshot)
+            }
+    }
 
-        if (roleHeld) {
-            val contactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
+    private fun applyForegroundResumeSnapshot(resumeSnapshot: ForegroundResumeSnapshot) {
+        if (resumeSnapshot.roleHeld) {
             val currentStep = _uiState.value.step
             val isPostRoleStep =
                 currentStep in
@@ -258,18 +359,19 @@ class OnboardingViewModel private constructor(
                         OnboardingStep.COMPLETED,
                     )
             if (!isPostRoleStep) {
-                advanceAfterSmsRoleGranted()
+                advanceAfterSmsRoleGranted(resumeSnapshot.notifGranted)
             } else {
                 _uiState.update {
                     it.copy(
                         isSmsRoleHeld = true,
-                        isNotificationsGranted = notifGranted,
-                        isContactsGranted = contactsGranted,
+                        isNotificationsGranted = resumeSnapshot.notifGranted,
+                        isContactsGranted = resumeSnapshot.contactsGranted,
                         requiresRuntimeNotificationPrompt =
-                            smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
+                            smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU &&
+                                !resumeSnapshot.notifGranted,
                     )
                 }
-                if (currentStep == OnboardingStep.CONTACTS && contactsGranted) {
+                if (currentStep == OnboardingStep.CONTACTS && resumeSnapshot.contactsGranted) {
                     onContactsPermissionResult(true)
                 }
             }
@@ -298,25 +400,35 @@ class OnboardingViewModel private constructor(
      * settings via Recents or returned early (`Requirement 6` & `Constraint 5`).
      */
     fun onManualRetryRoleClicked() {
-        if (smsRoleController.isSmsRoleHeld()) {
-            advanceAfterSmsRoleGranted()
-            return
+        foregroundResumeJob?.cancel()
+        viewModelScope.launch {
+            val (roleHeld, notifGranted) =
+                withContext(ioDispatcher) {
+                    val held = smsRoleController.isSmsRoleHeld()
+                    held to if (held) smsRoleController.isNotificationsPermissionGranted() else false
+                }
+            if (roleHeld) {
+                advanceAfterSmsRoleGranted(notifGranted)
+                return@launch
+            }
+            _uiState.update {
+                it.copy(
+                    step = OnboardingStep.FINAL_GRANT,
+                    awaitingReturnFromAppInfo = false,
+                    statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_checking_sms_permission),
+                )
+            }
+            _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
         }
-        _uiState.update {
-            it.copy(
-                step = OnboardingStep.FINAL_GRANT,
-                awaitingReturnFromAppInfo = false,
-                statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_checking_sms_permission),
-            )
-        }
-        _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
     }
 
     fun onToggleOemGuide() {
+        hasUserInteractedWithOemGuide = true
         _uiState.update { it.copy(isOemGuideExpanded = !it.isOemGuideExpanded) }
     }
 
     fun onSelectOemSkin(skin: OemSkin) {
+        hasUserInteractedWithOemGuide = true
         _uiState.update {
             it.copy(
                 selectedOemSkin = skin,
@@ -414,9 +526,10 @@ class OnboardingViewModel private constructor(
     }
 
     fun onSkipToInboxClicked() {
-        val shouldRefresh =
-            shouldRefreshContactTitlesOnCompletion || (contactsResolver?.hasReadContactsPermission() == true)
-        completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefresh)
+        completeOnboardingAndStartInboxSorting(
+            refreshContactTitles = shouldRefreshContactTitlesOnCompletion,
+            checkContactsPermissionOnIo = !shouldRefreshContactTitlesOnCompletion,
+        )
     }
 
     fun onBackupRestoreCompleted() {
@@ -439,7 +552,7 @@ class OnboardingViewModel private constructor(
         completeOnboardingAndStartInboxSorting(
             refreshContactTitles = shouldRefreshContactTitlesOnCompletion,
             beforeComplete = {
-                persistQuickSetupChanges(
+                quickSetupPreferencesStore.persistChanges(
                     baseline = baselinePreferences,
                     updated = pendingPreferences,
                 )
@@ -531,8 +644,7 @@ class OnboardingViewModel private constructor(
         }
     }
 
-    private fun advanceAfterSmsRoleGranted() {
-        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+    private fun advanceAfterSmsRoleGranted(notifGranted: Boolean) {
         _uiState.update {
             it.copy(
                 isSmsRoleHeld = true,
@@ -546,43 +658,29 @@ class OnboardingViewModel private constructor(
         }
     }
 
-    private suspend fun persistQuickSetupChanges(
-        baseline: OnboardingQuickSetupPreferences,
-        updated: OnboardingQuickSetupPreferences,
-    ) {
-        if (updated.themePreference != baseline.themePreference) {
-            quickSetupPreferencesStore.setThemePreference(updated.themePreference)
-        }
-        if (updated.defaultInboxTab != baseline.defaultInboxTab) {
-            quickSetupPreferencesStore.setDefaultInboxTab(updated.defaultInboxTab)
-        }
-        if (updated.otpRetentionWindow != baseline.otpRetentionWindow) {
-            quickSetupPreferencesStore.setOtpRetentionWindow(updated.otpRetentionWindow)
-        }
-        if (updated.hideNotificationPreviews != baseline.hideNotificationPreviews) {
-            quickSetupPreferencesStore.setHideNotificationPreviews(updated.hideNotificationPreviews)
-        }
-        if (updated.wholeAppFlagSecureEnabled != baseline.wholeAppFlagSecureEnabled) {
-            quickSetupPreferencesStore.setWholeAppFlagSecureEnabled(updated.wholeAppFlagSecureEnabled)
-        }
-        if (updated.hidePassbookBalances != baseline.hidePassbookBalances) {
-            quickSetupPreferencesStore.setHidePassbookBalances(updated.hidePassbookBalances)
-        }
-    }
-
     private fun completeOnboardingAndStartInboxSorting(
         refreshContactTitles: Boolean = false,
+        checkContactsPermissionOnIo: Boolean = false,
         beforeComplete: (suspend () -> Unit)? = null,
     ) {
-        if (!smsRoleController.isSmsRoleHeld()) {
-            onSmsRoleRequestResult()
-            return
-        }
+        foregroundResumeJob?.cancel()
         viewModelScope.launch {
+            val (roleHeld, shouldRefreshContacts) =
+                withContext(ioDispatcher) {
+                    val held = smsRoleController.isSmsRoleHeld()
+                    val refreshContacts =
+                        refreshContactTitles ||
+                            (checkContactsPermissionOnIo && contactsResolver?.hasReadContactsPermission() == true)
+                    held to refreshContacts
+                }
+            if (!roleHeld) {
+                handleSmsRoleRequestResultSuspend()
+                return@launch
+            }
             beforeComplete?.invoke()
             onboardingStateStore.markOnboardingCompleted()
             backgroundInboxSorter.startInitialSortIfAuthorized()
-            if (refreshContactTitles) {
+            if (shouldRefreshContacts) {
                 runCatching {
                     telephonySyncReconcilerProvider?.invoke()?.refreshContactDisplayTitlesIfNeeded(force = true)
                 }
@@ -602,4 +700,57 @@ class OnboardingViewModel private constructor(
     fun buildRequestSmsRoleIntent() = smsRoleController.createRequestSmsRoleIntent()
 
     fun buildAppInfoSettingsIntent() = smsRoleController.createAppInfoSettingsIntent()
+}
+
+private fun OnboardingUiState.applySmsRoleDenied(refreshedSource: InstallSourceClassification): OnboardingUiState =
+    if (refreshedSource.isRestrictedSettingsGuarded) {
+        val returnedFromFinalAttempt = step == OnboardingStep.FINAL_GRANT
+        copy(
+            installSource = refreshedSource,
+            isSmsRoleHeld = false,
+            step = OnboardingStep.APP_INFO_UNLOCK,
+            awaitingReturnFromAppInfo = false,
+            statusAnnouncement =
+                if (returnedFromFinalAttempt) {
+                    OnboardingUiText.Resource(R.string.onboarding_status_restricted_still_blocked)
+                } else {
+                    OnboardingUiText.Resource(R.string.onboarding_status_first_prompt_blocked)
+                },
+        )
+    } else {
+        copy(
+            installSource = refreshedSource,
+            isSmsRoleHeld = false,
+            step = OnboardingStep.EXPLANATION,
+            awaitingReturnFromAppInfo = false,
+            statusAnnouncement =
+                OnboardingUiText.Resource(
+                    R.string.onboarding_status_default_sms_required,
+                    listOf(appName),
+                ),
+        )
+    }
+
+private suspend fun OnboardingQuickSetupPreferencesStore.persistChanges(
+    baseline: OnboardingQuickSetupPreferences,
+    updated: OnboardingQuickSetupPreferences,
+) {
+    if (updated.themePreference != baseline.themePreference) {
+        setThemePreference(updated.themePreference)
+    }
+    if (updated.defaultInboxTab != baseline.defaultInboxTab) {
+        setDefaultInboxTab(updated.defaultInboxTab)
+    }
+    if (updated.otpRetentionWindow != baseline.otpRetentionWindow) {
+        setOtpRetentionWindow(updated.otpRetentionWindow)
+    }
+    if (updated.hideNotificationPreviews != baseline.hideNotificationPreviews) {
+        setHideNotificationPreviews(updated.hideNotificationPreviews)
+    }
+    if (updated.wholeAppFlagSecureEnabled != baseline.wholeAppFlagSecureEnabled) {
+        setWholeAppFlagSecureEnabled(updated.wholeAppFlagSecureEnabled)
+    }
+    if (updated.hidePassbookBalances != baseline.hidePassbookBalances) {
+        setHidePassbookBalances(updated.hidePassbookBalances)
+    }
 }

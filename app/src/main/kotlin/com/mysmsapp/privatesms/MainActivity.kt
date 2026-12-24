@@ -279,6 +279,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -587,23 +589,21 @@ class MainActivity : FragmentActivity() {
     )
 
     private val pendingComposeDraft = MutableStateFlow<PendingComposeLaunchDraft?>(null)
+    internal val pendingComposeDraftState: StateFlow<PendingComposeLaunchDraft?> = pendingComposeDraft.asStateFlow()
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
     private val pendingNotificationDestination = MutableStateFlow<String?>(null)
     private val pendingBlockingHandoff = MutableStateFlow<PendingBlockingHandoff?>(null)
     private val pendingVaultLockPinSetupHandoff = MutableStateFlow<PendingVaultLockPinSetupHandoff?>(null)
+    private var pendingComposeIntentJob: Job? = null
     internal var composeGrantIoDispatcher: CoroutineDispatcher = Dispatchers.IO
+    internal var composePackageManagerProvider: () -> PackageManager = { packageManager }
 
     private val newIntentListener =
         Consumer<Intent> { incoming ->
-            extractComposeDraftFromActivityIntent(
+            handleComposeIntentAsync(
                 source = incoming,
-                ownPackageName = packageName,
-                packageManager = packageManager,
-            )?.let { draft ->
-                persistComposeAttachmentReadGrantsAsync(incoming, draft.attachmentUris)
-                clearComposeExtras(incoming)
-                pendingComposeDraft.value = draft
-            }
+                clearExtrasAfterSnapshot = true,
+            )
             extractConversationDeepLinkFromActivityIntent(incoming)?.let { deepLink ->
                 clearConversationDeepLinkExtras(incoming)
                 pendingConversationDeepLink.value = deepLink
@@ -633,14 +633,10 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        extractComposeDraftFromActivityIntent(
+        handleComposeIntentAsync(
             source = intent,
-            ownPackageName = packageName,
-            packageManager = packageManager,
-        )?.let { draft ->
-            persistComposeAttachmentReadGrantsAsync(intent, draft.attachmentUris)
-            pendingComposeDraft.value = draft
-        }
+            clearExtrasAfterSnapshot = false,
+        )
         extractConversationDeepLinkFromActivityIntent(intent)?.let { deepLink ->
             pendingConversationDeepLink.value = deepLink
         }
@@ -3198,17 +3194,38 @@ class MainActivity : FragmentActivity() {
         backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
-    private fun persistComposeAttachmentReadGrantsAsync(
+    private fun handleComposeIntentAsync(
         source: Intent?,
-        attachmentUris: List<String>,
+        clearExtrasAfterSnapshot: Boolean,
     ) {
-        launchPersistableReadGrants(
-            scope = lifecycleScope,
-            dispatcher = composeGrantIoDispatcher,
-            contentResolver = applicationContext.contentResolver,
-            source = source,
-            attachmentUris = attachmentUris,
-        )
+        val snapshot = snapshotComposeIntentForValidation(source) ?: return
+        if (clearExtrasAfterSnapshot) {
+            clearComposeExtras(source)
+        }
+        val ownPkg = packageName
+        val pm = composePackageManagerProvider()
+        val resolver = applicationContext.contentResolver
+        pendingComposeIntentJob?.cancel()
+        pendingComposeIntentJob =
+            lifecycleScope.launch {
+                val draft =
+                    withContext(composeGrantIoDispatcher) {
+                        val validated =
+                            validateComposeIntentSnapshot(
+                                snapshot = snapshot,
+                                ownPackageName = ownPkg,
+                                packageManager = pm,
+                            )
+                        if (snapshot.shouldTakePersistableReadGrants && validated.attachmentUris.isNotEmpty()) {
+                            takePersistableReadGrants(
+                                contentResolver = resolver,
+                                attachmentUris = validated.attachmentUris,
+                            )
+                        }
+                        validated
+                    }
+                pendingComposeDraft.value = draft
+            }
     }
 
     private fun clearComposeExtras(target: Intent?) {
@@ -3403,11 +3420,14 @@ internal suspend fun syncLauncherShortcuts(
     return synced
 }
 
-internal fun extractComposeDraftFromActivityIntent(
-    source: Intent?,
-    ownPackageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
-    packageManager: PackageManager? = null,
-): MainActivity.PendingComposeLaunchDraft? {
+internal data class RawComposeIntentSnapshot(
+    val recipients: String,
+    val body: String,
+    val rawAttachmentUris: List<String>,
+    val shouldTakePersistableReadGrants: Boolean,
+)
+
+internal fun snapshotComposeIntentForValidation(source: Intent?): RawComposeIntentSnapshot? {
     if (source == null) return null
     if (!source.getBooleanExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, false)) {
         return null
@@ -3425,9 +3445,27 @@ internal fun extractComposeDraftFromActivityIntent(
             emptyList()
         }
     val parsedIntentAttachments = ComposeSmsUriParser.parseComposeAttachmentUris(source)
-    val attachmentUris =
+    val rawAttachmentUris =
         (extraAttachmentList + extraAttachmentEncoded + parsedIntentAttachments)
             .map { it.trim() }
+    val shouldPersistGrants =
+        (source.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 &&
+            (source.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+    return RawComposeIntentSnapshot(
+        recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
+        body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
+        rawAttachmentUris = rawAttachmentUris,
+        shouldTakePersistableReadGrants = shouldPersistGrants,
+    )
+}
+
+internal fun validateComposeIntentSnapshot(
+    snapshot: RawComposeIntentSnapshot,
+    ownPackageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
+    packageManager: PackageManager? = null,
+): MainActivity.PendingComposeLaunchDraft {
+    val attachmentUris =
+        snapshot.rawAttachmentUris
             .filter {
                 IncomingComposeUriValidator.isValidContentAttachmentUri(
                     rawUri = it,
@@ -3436,9 +3474,22 @@ internal fun extractComposeDraftFromActivityIntent(
                 )
             }.distinct()
     return MainActivity.PendingComposeLaunchDraft(
-        recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),
-        body = source.getStringExtra(ComposeDestination.EXTRA_BODY).orEmpty(),
+        recipients = snapshot.recipients,
+        body = snapshot.body,
         attachmentUris = attachmentUris,
+    )
+}
+
+internal fun extractComposeDraftFromActivityIntent(
+    source: Intent?,
+    ownPackageName: String = AppBrandConfig.DEFAULT_APPLICATION_ID,
+    packageManager: PackageManager? = null,
+): MainActivity.PendingComposeLaunchDraft? {
+    val snapshot = snapshotComposeIntentForValidation(source) ?: return null
+    return validateComposeIntentSnapshot(
+        snapshot = snapshot,
+        ownPackageName = ownPackageName,
+        packageManager = packageManager,
     )
 }
 

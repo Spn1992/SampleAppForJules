@@ -229,7 +229,9 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
                 val blockedVm = createViewModel(store = blockedStore, dispatcher = dispatcher)
                 advanceUntilIdle()
 
-                assertFalse(blockedVm.onRequestXmlImport())
+                blockedVm.onRequestXmlImport()
+                advanceUntilIdle()
+                assertFalse(blockedVm.uiState.value.pendingXmlImportPickerLaunch)
                 assertEquals(BackupStatusKind.ERROR, blockedVm.uiState.value.statusKind)
                 assertEquals(BackupRetryOperation.RequestDefaultSmsRole, blockedVm.uiState.value.failedOperation)
                 val requestRoleStatus =
@@ -258,7 +260,10 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
                 val allowedStore = createRestoreStore(providerGateway = allowedGateway, roleHeld = true)
                 val allowedVm = createViewModel(store = allowedStore, dispatcher = dispatcher)
                 advanceUntilIdle()
-                assertTrue(allowedVm.onRequestXmlImport())
+                allowedVm.onRequestXmlImport()
+                advanceUntilIdle()
+                assertTrue(allowedVm.uiState.value.pendingXmlImportPickerLaunch)
+                allowedVm.onXmlImportPickerLaunched()
 
                 val goodBytes = byteArrayOf(9, 8, 7, 6)
                 val validXml =

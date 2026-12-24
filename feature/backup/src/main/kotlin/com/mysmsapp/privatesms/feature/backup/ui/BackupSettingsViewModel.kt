@@ -162,6 +162,8 @@ class BackupSettingsViewModel
         private var activeArchiveViewerSession: ActiveArchiveViewerSession? = null
         private var archiveViewerJob: Job? = null
         private var archiveViewerSearchJob: Job? = null
+        private var defaultSmsRoleResumeRefreshJob: Job? = null
+        private var xmlImportRoleCheckJob: Job? = null
 
         @Volatile
         private var archiveViewerVaultUnlocked: Boolean = false
@@ -1059,42 +1061,73 @@ class BackupSettingsViewModel
         }
 
         private fun refreshDefaultSmsRoleStatusOnResume() {
+            defaultSmsRoleResumeRefreshJob?.cancel()
             if (_uiState.value.failedOperation != BackupRetryOperation.RequestDefaultSmsRole) return
-            if (restoreManager.canWriteSmsToDevice()) {
-                _uiState.update { current ->
-                    if (current.failedOperation == BackupRetryOperation.RequestDefaultSmsRole) {
-                        current.copy(
-                            statusMessage = null,
-                            statusKind = BackupStatusKind.INFO,
-                            failedOperation = null,
-                        )
-                    } else {
-                        current
+            defaultSmsRoleResumeRefreshJob =
+                viewModelScope.launch {
+                    val canWriteSms =
+                        withContext(effectiveIoDispatcher) {
+                            restoreManager.canWriteSmsToDevice()
+                        }
+                    if (canWriteSms) {
+                        _uiState.update { current ->
+                            if (current.failedOperation == BackupRetryOperation.RequestDefaultSmsRole) {
+                                current.copy(
+                                    statusMessage = null,
+                                    statusKind = BackupStatusKind.INFO,
+                                    failedOperation = null,
+                                )
+                            } else {
+                                current
+                            }
+                        }
                     }
                 }
-            }
         }
 
-        fun onRequestXmlImport(): Boolean {
-            if (_uiState.value.isImportingXml) return false
-            if (!restoreManager.canWriteSmsToDevice()) {
-                _uiState.update {
-                    it.copy(
-                        xmlImportProgressLabel = null,
-                        statusMessage =
-                            resolveRoleRequiredMessage(
-                                resId = R.string.backup_xml_import_role_required,
-                                fallback = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
-                                resources = resources,
-                                appName = options.appName,
-                            ),
-                        statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
-                    )
-                }
-                return false
+        fun onRequestXmlImport() {
+            if (_uiState.value.isImportingXml ||
+                _uiState.value.pendingXmlImportPickerLaunch ||
+                xmlImportRoleCheckJob?.isActive == true
+            ) {
+                return
             }
-            return true
+            xmlImportRoleCheckJob =
+                viewModelScope.launch {
+                    val canWriteSms =
+                        withContext(effectiveIoDispatcher) {
+                            restoreManager.canWriteSmsToDevice()
+                        }
+                    if (!canWriteSms) {
+                        _uiState.update {
+                            it.copy(
+                                pendingXmlImportPickerLaunch = false,
+                                xmlImportProgressLabel = null,
+                                statusMessage =
+                                    resolveRoleRequiredMessage(
+                                        resId = R.string.backup_xml_import_role_required,
+                                        fallback = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+                                        resources = resources,
+                                        appName = options.appName,
+                                    ),
+                                statusKind = BackupStatusKind.ERROR,
+                                failedOperation = BackupRetryOperation.RequestDefaultSmsRole,
+                            )
+                        }
+                        return@launch
+                    }
+                    _uiState.update { current ->
+                        if (current.isImportingXml) {
+                            current
+                        } else {
+                            current.copy(pendingXmlImportPickerLaunch = true)
+                        }
+                    }
+                }
+        }
+
+        fun onXmlImportPickerLaunched() {
+            _uiState.update { it.copy(pendingXmlImportPickerLaunch = false) }
         }
 
         fun onPreviewXmlStream(
@@ -1102,7 +1135,6 @@ class BackupSettingsViewModel
             displayName: String? = null,
         ) {
             if (_uiState.value.isImportingXml || _uiState.value.isRestoring) return
-            if (!onRequestXmlImport()) return
             val resolvedName = displayName?.takeIf { it.isNotBlank() } ?: "sms-backup.xml"
             _uiState.update {
                 it.copy(

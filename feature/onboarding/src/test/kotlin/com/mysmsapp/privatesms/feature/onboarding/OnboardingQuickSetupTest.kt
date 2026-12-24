@@ -450,6 +450,7 @@ class OnboardingQuickSetupTest {
             backgroundInboxSorter = FakeInboxSorter(),
             contactsResolver = contactsResolver,
             quickSetupPreferencesStore = quickSetupStore,
+            ioDispatcher = testDispatcher,
         )
 
     private class RecordingQuickSetupPreferencesStore(

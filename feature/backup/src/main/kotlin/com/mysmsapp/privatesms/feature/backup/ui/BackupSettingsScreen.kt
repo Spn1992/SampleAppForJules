@@ -524,9 +524,7 @@ fun BackupSettingsRoute(
         }
 
     val launchXmlImportPicker = {
-        if (viewModel.onRequestXmlImport()) {
-            openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
-        }
+        viewModel.onRequestXmlImport()
     }
 
     val createPlaintextExportLauncher =
@@ -602,6 +600,14 @@ fun BackupSettingsRoute(
     LaunchedEffect(viewModel) {
         DriveOAuthRedirectBridge.redirectUris.collect { redirectUri ->
             viewModel.onDriveOAuthRedirectUri(redirectUri)
+        }
+    }
+
+    val pendingXmlImportPickerLaunch = state.pendingXmlImportPickerLaunch
+    LaunchedEffect(pendingXmlImportPickerLaunch) {
+        if (pendingXmlImportPickerLaunch) {
+            viewModel.onXmlImportPickerLaunched()
+            openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
         }
     }
 
