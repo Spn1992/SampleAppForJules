@@ -34,7 +34,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -266,6 +268,8 @@ class OfflineSearchFiltersAndErrorRecoveryTest {
                         ioDispatcher = dispatcher,
                         debounceMillis = 0L,
                     )
+                val events = mutableListOf<OfflineSearchUiEvent>()
+                val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiEvents.collect { events += it } }
                 advanceUntilIdle()
 
                 // Single-SIM device hides/disables SIM filter cycling
@@ -273,11 +277,15 @@ class OfflineSearchFiltersAndErrorRecoveryTest {
                 vm.cycleSimFilter()
                 assertEquals(SearchSimFilter.ANY, vm.uiState.value.filters.simFilter)
 
-                // Delete failure surfaces inline error banner and Retry recovers
+                // Delete failure emits PersistenceError without inline error banner and Retry recovers
                 flakyRecentDao.failNextDelete = true
                 vm.deleteRecentQuery("hdfc")
                 advanceUntilIdle()
-                assertEquals(OfflineSearchViewModel.DELETE_RECENT_ERROR_MESSAGE, vm.uiState.value.errorMessage)
+                assertNull(vm.uiState.value.errorMessage)
+                assertEquals(
+                    R.string.offline_search_error_delete_recent,
+                    (events.last() as OfflineSearchUiEvent.PersistenceError).messageRes,
+                )
                 assertEquals(listOf("hdfc", "invoice"), vm.uiState.value.recentQueries)
 
                 vm.retrySearch()
@@ -285,11 +293,15 @@ class OfflineSearchFiltersAndErrorRecoveryTest {
                 assertNull(vm.uiState.value.errorMessage)
                 assertEquals(listOf("invoice"), vm.uiState.value.recentQueries)
 
-                // Clear-all failure surfaces inline error banner and Retry recovers
+                // Clear-all failure emits PersistenceError without inline error banner and Retry recovers
                 flakyRecentDao.failNextClear = true
                 vm.clearAllRecentQueries()
                 advanceUntilIdle()
-                assertEquals(OfflineSearchViewModel.CLEAR_RECENTS_ERROR_MESSAGE, vm.uiState.value.errorMessage)
+                assertNull(vm.uiState.value.errorMessage)
+                assertEquals(
+                    R.string.offline_search_error_clear_recents,
+                    (events.last() as OfflineSearchUiEvent.PersistenceError).messageRes,
+                )
                 assertEquals(listOf("invoice"), vm.uiState.value.recentQueries)
 
                 vm.retrySearch()
@@ -299,6 +311,7 @@ class OfflineSearchFiltersAndErrorRecoveryTest {
                     vm.uiState.value.recentQueries
                         .isEmpty(),
                 )
+                collector.cancel()
             } finally {
                 Dispatchers.resetMain()
             }

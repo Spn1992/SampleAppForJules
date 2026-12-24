@@ -546,9 +546,9 @@ private fun OfflineSearchBodyContent(
                 results = results,
                 query = query,
                 categoriesByMetaId = categoriesByMetaId,
-                hasMore = hasMore && onLoadMore != null,
+                hasMore = hasMore,
                 isLoadingMore = isLoadingMore,
-                onLoadMore = { onLoadMore?.invoke() },
+                onLoadMore = onLoadMore,
                 onResultClick = onResultClick,
                 modifier = modifier,
             )
@@ -714,16 +714,22 @@ private fun OfflineSearchResultsList(
     categoriesByMetaId: Map<Long, SmsCategory>,
     hasMore: Boolean,
     isLoadingMore: Boolean,
-    onLoadMore: () -> Unit,
+    onLoadMore: (() -> Unit)?,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val matchSummaryRes =
+        if (hasMore) {
+            R.plurals.offline_search_match_summary_partial
+        } else {
+            R.plurals.offline_search_match_summary
+        }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = pluralStringResource(R.plurals.offline_search_match_summary, results.size, results.size),
+            text = pluralStringResource(matchSummaryRes, results.size, results.size),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier =
@@ -748,7 +754,7 @@ private fun OfflineSearchResultsList(
                     onClick = { onResultClick(item) },
                 )
             }
-            if (hasMore) {
+            if (hasMore && onLoadMore != null) {
                 item(key = "offline_search_load_more") {
                     Box(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),

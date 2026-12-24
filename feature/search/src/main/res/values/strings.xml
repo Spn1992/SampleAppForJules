@@ -121,4 +121,8 @@
         <item quantity="one">Showing %1$d match across full inbox history</item>
         <item quantity="other">Showing %1$d matches across full inbox history</item>
     </plurals>
+    <plurals name="offline_search_match_summary_partial">
+        <item quantity="one">Showing %1$d match so far</item>
+        <item quantity="other">Showing %1$d matches so far</item>
+    </plurals>
 </resources>
