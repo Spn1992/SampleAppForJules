@@ -100,6 +100,7 @@ internal fun RemindMeCustomPickerSection(
     nowProvider: () -> Long,
     onConfirmEpochMillis: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    externalValidationNowMillis: Long = 0L,
 ) {
     CustomDateTimePickerSection(
         formatTargetTime = ::formatScheduleTargetTime,
@@ -111,6 +112,7 @@ internal fun RemindMeCustomPickerSection(
         onConfirm = { targetEpochMillis, _ -> onConfirmEpochMillis(targetEpochMillis) },
         modifier = modifier,
         nowProvider = nowProvider,
+        externalValidationNowMillis = externalValidationNowMillis,
         verticalSpacing = 8.dp,
         testTags = RemindMeCustomDateTimePickerSectionTestTags,
     )

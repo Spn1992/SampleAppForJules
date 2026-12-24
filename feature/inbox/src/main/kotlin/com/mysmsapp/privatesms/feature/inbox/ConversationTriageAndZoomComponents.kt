@@ -375,6 +375,7 @@ internal fun RemindMeBottomSheet(
     showNotificationPermissionBlockedBanner: Boolean = false,
     onOpenNotificationSettings: () -> Unit = {},
     nowProvider: () -> Long = System::currentTimeMillis,
+    externalValidationNowMillis: Long = 0L,
 ) {
     val colors = MaterialTheme.colorScheme
     var noteInput by rememberSaveable { mutableStateOf("") }
@@ -473,6 +474,7 @@ internal fun RemindMeBottomSheet(
             if (showCustomPicker) {
                 RemindMeCustomPickerSection(
                     nowProvider = nowProvider,
+                    externalValidationNowMillis = externalValidationNowMillis,
                     onConfirmEpochMillis = { targetEpochMillis ->
                         onSchedule(
                             RemindMeScheduleRequest.forCustomTime(

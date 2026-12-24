@@ -272,4 +272,41 @@ class CustomDateTimePickerTest {
         assertEquals(1, confirmations.size)
         assertTrue(confirmations[0].first > confirmations[0].second)
     }
+
+    @Test
+    fun `CustomDateTimePickerSection re-evaluates validity when externalValidationNowMillis advances`() {
+        val zone = ZoneOffset.UTC
+        val fixedNow = Instant.parse("2026-06-15T10:00:00Z").toEpochMilli()
+        val externalValidationNow = androidx.compose.runtime.mutableLongStateOf(0L)
+
+        composeRule.setContent {
+            MySmsTheme {
+                CustomDateTimePickerSection(
+                    formatTargetTime = { millis, _ -> "T=$millis" },
+                    previewText = { formatted -> "Scheduled: $formatted" },
+                    pastTimeErrorText = "Choose a future time",
+                    confirmButtonLabel = "Confirm time",
+                    onConfirm = { _, _ -> },
+                    nowProvider = { fixedNow },
+                    externalValidationNowMillis = externalValidationNow.longValue,
+                    zone = zone,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(CustomDateTimePickerSectionTestTags.Default.confirmButton).assertIsEnabled()
+        composeRule.onNodeWithTag(CustomDateTimePickerSectionTestTags.Default.pastTimeErrorText).assertDoesNotExist()
+
+        composeRule.runOnUiThread {
+            externalValidationNow.longValue = fixedNow + 20L * 60L * 1000L
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(CustomDateTimePickerSectionTestTags.Default.pastTimeErrorText).assertIsDisplayed()
+        composeRule.onNodeWithTag(CustomDateTimePickerSectionTestTags.Default.confirmButton).assertIsNotEnabled()
+
+        composeRule.onNodeWithTag(DateTimeDeltaAdjusterTestTags.Default.plusHourButton).performClick()
+        composeRule.onNodeWithTag(CustomDateTimePickerSectionTestTags.Default.pastTimeErrorText).assertDoesNotExist()
+        composeRule.onNodeWithTag(CustomDateTimePickerSectionTestTags.Default.confirmButton).assertIsEnabled()
+    }
 }

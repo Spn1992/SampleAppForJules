@@ -99,6 +99,7 @@ fun CustomDateTimePickerSection(
     onConfirm: (targetEpochMillis: Long, confirmNowMillis: Long) -> Unit,
     modifier: Modifier = Modifier,
     nowProvider: () -> Long = System::currentTimeMillis,
+    externalValidationNowMillis: Long = 0L,
     zone: ZoneId = remember { ZoneId.systemDefault() },
     state: CustomDateTimePickerState = rememberCustomDateTimePickerState(nowProvider = nowProvider, zone = zone),
     verticalSpacing: Dp = 8.dp,
@@ -106,7 +107,12 @@ fun CustomDateTimePickerSection(
     testTags: CustomDateTimePickerSectionTestTags = CustomDateTimePickerSectionTestTags.Default,
 ) {
     val targetEpochMillis = state.targetEpochMillis(zone)
-    val isCustomValid = state.isValid(nowProvider = nowProvider, zone = zone)
+    val isCustomValid =
+        state.isValid(
+            nowProvider = nowProvider,
+            zone = zone,
+            externalValidationNowMillis = externalValidationNowMillis,
+        )
     val formattedCustom =
         remember(targetEpochMillis, zone, formatTargetTime) {
             formatTargetTime(targetEpochMillis, zone)
@@ -144,7 +150,11 @@ fun CustomDateTimePickerSection(
         }
         Button(
             onClick = {
-                state.confirmIfValid(zone = zone, nowProvider = nowProvider) { targetMillis, confirmNowMillis ->
+                state.confirmIfValid(
+                    zone = zone,
+                    nowProvider = nowProvider,
+                    externalValidationNowMillis = externalValidationNowMillis,
+                ) { targetMillis, confirmNowMillis ->
                     onConfirm(targetMillis, confirmNowMillis)
                 }
             },
