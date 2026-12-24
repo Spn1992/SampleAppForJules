@@ -239,13 +239,11 @@ class WaveW1MmsRecoveryAndShareTest {
                 "content://com.example.gallery/media/2",
             )
         val mediaOnlyRoute = AppRoutes.composeRouteWithAttachments(attachmentUris = uris)
-        assertTrue(mediaOnlyRoute.startsWith("${ComposeDestination.ROUTE}?${ComposeDestination.ARG_ATTACHMENT_URIS}="))
-        val parsedMediaOnly = Uri.parse("https://app.local/$mediaOnlyRoute")
+        assertEquals("", mediaOnlyRoute.recipients)
+        assertEquals("", mediaOnlyRoute.body)
         assertEquals(
             uris,
-            ComposeDestination.decodeAttachmentUris(
-                parsedMediaOnly.getQueryParameter(ComposeDestination.ARG_ATTACHMENT_URIS),
-            ),
+            ComposeDestination.decodeAttachmentUris(mediaOnlyRoute.attachmentUris),
         )
 
         val fullRoute =
@@ -254,14 +252,11 @@ class WaveW1MmsRecoveryAndShareTest {
                 body = "Photo attached",
                 attachmentUris = uris,
             )
-        val parsedFull = Uri.parse("https://app.local/$fullRoute")
-        assertEquals("+919820144110", parsedFull.getQueryParameter(ComposeDestination.ARG_RECIPIENTS))
-        assertEquals("Photo attached", parsedFull.getQueryParameter(ComposeDestination.ARG_BODY))
+        assertEquals("+919820144110", fullRoute.recipients)
+        assertEquals("Photo attached", fullRoute.body)
         assertEquals(
             uris,
-            ComposeDestination.decodeAttachmentUris(
-                parsedFull.getQueryParameter(ComposeDestination.ARG_ATTACHMENT_URIS),
-            ),
+            ComposeDestination.decodeAttachmentUris(fullRoute.attachmentUris),
         )
     }
 

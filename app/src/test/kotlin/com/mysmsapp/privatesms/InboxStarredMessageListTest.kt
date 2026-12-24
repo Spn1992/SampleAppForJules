@@ -150,7 +150,7 @@ class InboxStarredMessageListTest {
                     threadId = openedStarredItem!!.threadId,
                     highlightSmsId = openedStarredItem!!.messageId,
                 )
-            assertTrue(route.contains("highlightSmsId=sms%3A501"))
+            assertEquals("sms:501", route.highlightSmsId)
 
             composeRule.onNodeWithTag(InboxTestTags.starredMessageUnstarButton("sms:502")).performClick()
             composeRule.waitForIdle()

@@ -254,8 +254,8 @@ class WaveU1AppSecurityHardeningTest {
 
         val vaultRouteBlock =
             mainActivitySource
-                .substringAfter("composable(AppRoutes.VAULT_AND_RECYCLE_BIN)")
-                .substringBefore("composable(AppRoutes.BACKUP)")
+                .substringAfter("composable<AppRoutes.VaultAndRecycleBin>")
+                .substringBefore("composable<AppRoutes.Backup>")
         assertTrue(
             "Vault & Recycle Bin route wrapper in MainActivity must acquire FlagSecureScreenEffect(enabled = true)",
             vaultRouteBlock.contains("FlagSecureScreenEffect(enabled = true)"),
@@ -301,32 +301,32 @@ class WaveU1AppSecurityHardeningTest {
 
         val appIconDisguiseRouteBlock =
             mainActivitySource
-                .substringAfter("composable(AppRoutes.APP_ICON_DISGUISE)")
-                .substringBefore("composable(\n")
+                .substringAfter("composable<AppRoutes.AppIconDisguise>")
+                .substringBefore("composable<SchedulerDestination>")
         assertTrue(
             "App Icon Disguise route wrapper in MainActivity must acquire FlagSecureScreenEffect(enabled = true)",
             appIconDisguiseRouteBlock.contains("FlagSecureScreenEffect(enabled = true)"),
         )
         val appLockRouteBlock =
             mainActivitySource
-                .substringAfter("composable(AppRoutes.APP_LOCK)")
-                .substringBefore("composable(AppRoutes.APP_ICON_DISGUISE)")
+                .substringAfter("composable<ApplockDestination>")
+                .substringBefore("composable<AppRoutes.AppIconDisguise>")
         assertTrue(
-            "App Lock shortcut must route directly to AppRoutes.APP_ICON_DISGUISE",
-            appLockRouteBlock.contains("navController.navigate(AppRoutes.APP_ICON_DISGUISE)"),
+            "App Lock shortcut must route directly to AppRoutes.AppIconDisguise",
+            appLockRouteBlock.contains("navController.navigate(AppRoutes.AppIconDisguise)"),
         )
         assertFalse(
-            "App Lock shortcut must not route to AppRoutes.VAULT_AND_RECYCLE_BIN",
-            appLockRouteBlock.contains("AppRoutes.VAULT_AND_RECYCLE_BIN"),
+            "App Lock shortcut must not route to AppRoutes.VaultAndRecycleBin",
+            appLockRouteBlock.contains("AppRoutes.VaultAndRecycleBin"),
         )
         val settingsRouteBlock =
             mainActivitySource
-                .substringAfter("composable(AppRoutes.SETTINGS)")
-                .substringBefore("composable(AppRoutes.APP_LOCK)")
+                .substringAfter("composable<AppRoutes.Settings>")
+                .substringBefore("composable<ApplockDestination>")
         assertTrue(
-            "SettingsRoute must wire onOpenAppIconDisguiseClick to AppRoutes.APP_ICON_DISGUISE",
+            "SettingsRoute must wire onOpenAppIconDisguiseClick to AppRoutes.AppIconDisguise",
             settingsRouteBlock.contains("onOpenAppIconDisguiseClick =") &&
-                settingsRouteBlock.contains("navController.navigate(AppRoutes.APP_ICON_DISGUISE)"),
+                settingsRouteBlock.contains("navController.navigate(AppRoutes.AppIconDisguise)"),
         )
     }
 

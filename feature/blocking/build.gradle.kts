@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.privatesms.android.feature)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -11,6 +12,7 @@ dependencies {
     implementation(project(":core:telephony"))
 
     implementation(libs.androidx.activity.compose)
+    implementation(libs.kotlinx.serialization.json)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 

@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.privatesms.android.application)
     alias(libs.plugins.privatesms.android.compose)
     alias(libs.plugins.privatesms.android.hilt)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.licensee)
 }
 
@@ -58,6 +59,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(testFixtures(project(":core:designsystem")))
     testImplementation(testFixtures(project(":core:security")))

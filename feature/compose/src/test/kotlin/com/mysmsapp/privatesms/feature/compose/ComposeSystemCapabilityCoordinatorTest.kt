@@ -99,8 +99,8 @@ class ComposeSystemCapabilityCoordinatorTest {
                         savedStateHandle =
                             SavedStateHandle(
                                 mapOf(
-                                    ComposeDestination.ARG_RECIPIENTS to "+919820144120",
-                                    ComposeDestination.ARG_BODY to "Hello schedule",
+                                    ComposeDestination::recipients.name to "+919820144120",
+                                    ComposeDestination::body.name to "Hello schedule",
                                 ),
                             ),
                         smsRoleController = roleController,
@@ -278,8 +278,8 @@ class ComposeSystemCapabilityCoordinatorTest {
                         savedStateHandle =
                             SavedStateHandle(
                                 mapOf(
-                                    ComposeDestination.ARG_RECIPIENTS to "+919820144120",
-                                    ComposeDestination.ARG_BODY to "Benchmark draft",
+                                    ComposeDestination::recipients.name to "+919820144120",
+                                    ComposeDestination::body.name to "Benchmark draft",
                                 ),
                             ),
                         smsRoleController = roleController,

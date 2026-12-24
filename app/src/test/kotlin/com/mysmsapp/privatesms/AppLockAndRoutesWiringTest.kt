@@ -82,8 +82,7 @@ class AppLockAndRoutesWiringTest {
 
     @Test
     fun appRoutesRegistersApplockDestination_andSettingsExposesAppLockEntry() {
-        assertEquals(ApplockDestination.ROUTE, AppRoutes.APP_LOCK)
-        assertEquals("security/applock", AppRoutes.APP_LOCK)
+        assertEquals(ApplockDestination, AppRoutes.AppLock)
 
         var appLockClicked = false
         composeRule.setContent {
