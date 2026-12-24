@@ -11,7 +11,6 @@ dependencies {
     implementation(project(":core:database"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime)
-    implementation(libs.androidx.lifecycle.viewmodel.ktx)
 
     testImplementation(testFixtures(project(":core:designsystem")))
     testImplementation(project(":core:notifications"))
