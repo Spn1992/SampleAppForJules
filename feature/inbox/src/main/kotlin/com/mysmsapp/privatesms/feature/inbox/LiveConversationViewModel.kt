@@ -3814,17 +3814,48 @@ class LiveConversationViewModel(
         expectedGeneration: Long,
     ) {
         if (!hasMoreOlderMessages || hasLoadedRecordWithId(loadedThreadRecords, targetMessageId)) return
+        val targetTimestampEpochMs = threadSearchMatchTimestampsById[targetMessageId]?.takeIf { it > 0L }
+        launchPaginatedJumpRangeLoad(
+            minTimestampEpochMs = targetTimestampEpochMs,
+            expectedGeneration = expectedGeneration,
+            onLoadingStarted = { it.copy(isSearchingThreadHistory = true, isThreadSearchJumpCapped = false) },
+            onLoaded = { loadResult ->
+                val targetNowLoaded = hasLoadedRecordWithId(loadResult.records, targetMessageId)
+                _uiState.update { current ->
+                    val preservedHighlight =
+                        if (targetNowLoaded && current.isThreadSearchOpen && targetMessageId in current.threadSearchMatchIds) {
+                            targetMessageId
+                        } else if (!targetNowLoaded) {
+                            null
+                        } else {
+                            current.highlightedMessageId
+                        }
+                    current.copy(
+                        isSearchingThreadHistory = false,
+                        isThreadSearchJumpCapped = !targetNowLoaded && loadResult.wasCapped,
+                        highlightedMessageId = preservedHighlight,
+                    )
+                }
+            },
+        )
+    }
+
+    private fun launchPaginatedJumpRangeLoad(
+        minTimestampEpochMs: Long?,
+        expectedGeneration: Long = bindGeneration.get(),
+        onLoadingStarted: (ConversationMoveUiState) -> ConversationMoveUiState,
+        onLoaded: (JumpRangeLoadResult) -> Unit,
+    ) {
         val targetThreadId = boundThreadId
         val targetSender = boundSenderAddress.orEmpty()
-        val targetTimestampEpochMs = threadSearchMatchTimestampsById[targetMessageId]?.takeIf { it > 0L }
         searchJumpJob?.cancel()
-        _uiState.update { it.copy(isSearchingThreadHistory = true, isThreadSearchJumpCapped = false) }
+        _uiState.update(onLoadingStarted)
         searchJumpJob =
             viewModelScope.launch {
                 val loadResult =
                     withContext(ioDispatcher) {
                         loadJumpRangeToTimestamp(
-                            minTimestampEpochMs = targetTimestampEpochMs,
+                            minTimestampEpochMs = minTimestampEpochMs,
                             targetThreadId = targetThreadId,
                             targetSender = targetSender,
                             initialRecords = loadedThreadRecords,
@@ -3843,22 +3874,7 @@ class LiveConversationViewModel(
                     isLoadingOlder = false,
                     expectedGeneration = expectedGeneration,
                 )
-                val targetNowLoaded = hasLoadedRecordWithId(loadResult.records, targetMessageId)
-                _uiState.update { current ->
-                    val preservedHighlight =
-                        if (targetNowLoaded && current.isThreadSearchOpen && targetMessageId in current.threadSearchMatchIds) {
-                            targetMessageId
-                        } else if (!targetNowLoaded) {
-                            null
-                        } else {
-                            current.highlightedMessageId
-                        }
-                    current.copy(
-                        isSearchingThreadHistory = false,
-                        isThreadSearchJumpCapped = !targetNowLoaded && loadResult.wasCapped,
-                        highlightedMessageId = preservedHighlight,
-                    )
-                }
+                onLoaded(loadResult)
             }
     }
 
@@ -4001,44 +4017,20 @@ class LiveConversationViewModel(
         targetId: String,
         targetTimestampEpochMs: Long?,
     ) {
-        val expectedGeneration = bindGeneration.get()
-        val targetThreadId = boundThreadId
-        val targetSender = boundSenderAddress.orEmpty()
         pendingJumpTarget = null
-        searchJumpJob?.cancel()
-        _uiState.update {
-            it.copy(
-                isLoadingOlderMessages = true,
-                dateJumpStatusMessage = null,
-                isDateJumpLoadCapped = false,
-            )
-        }
-        searchJumpJob =
-            viewModelScope.launch {
-                val loadResult =
-                    withContext(ioDispatcher) {
-                        loadJumpRangeToTimestamp(
-                            minTimestampEpochMs = targetTimestampEpochMs,
-                            targetThreadId = targetThreadId,
-                            targetSender = targetSender,
-                            initialRecords = loadedThreadRecords,
-                            initialHasMoreOlder = hasMoreOlderMessages,
-                        )
-                    }
-                if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
-                    return@launch
-                }
-                loadedThreadRecords = loadResult.records
-                hasMoreOlderMessages = loadResult.hasMoreOlder
-                applyLoadedThreadRecords(
-                    threadRecords = loadResult.records,
-                    senderAddress = targetSender,
-                    hasMoreOlder = loadResult.hasMoreOlder,
-                    isLoadingOlder = false,
-                    expectedGeneration = expectedGeneration,
+        launchPaginatedJumpRangeLoad(
+            minTimestampEpochMs = targetTimestampEpochMs,
+            onLoadingStarted = {
+                it.copy(
+                    isLoadingOlderMessages = true,
+                    dateJumpStatusMessage = null,
+                    isDateJumpLoadCapped = false,
                 )
+            },
+            onLoaded = { loadResult ->
                 applyPinnedJumpLoadResult(targetId, loadResult.records, loadResult.wasCapped)
-            }
+            },
+        )
     }
 
     private fun applyPinnedJumpLoadResult(
@@ -4181,49 +4173,25 @@ class LiveConversationViewModel(
         zoneId: ZoneId,
         startOfDayEpochMillis: Long,
     ) {
-        val expectedGeneration = bindGeneration.get()
-        val targetThreadId = boundThreadId
-        val targetSender = boundSenderAddress.orEmpty()
         pendingJumpTarget = null
-        searchJumpJob?.cancel()
-        _uiState.update {
-            it.copy(
-                isLoadingOlderMessages = true,
-                dateJumpStatusMessage = null,
-                isDateJumpLoadCapped = false,
-            )
-        }
-        searchJumpJob =
-            viewModelScope.launch {
-                val loadResult =
-                    withContext(ioDispatcher) {
-                        loadJumpRangeToTimestamp(
-                            minTimestampEpochMs = startOfDayEpochMillis,
-                            targetThreadId = targetThreadId,
-                            targetSender = targetSender,
-                            initialRecords = loadedThreadRecords,
-                            initialHasMoreOlder = hasMoreOlderMessages,
-                        )
-                    }
-                if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
-                    return@launch
-                }
-                loadedThreadRecords = loadResult.records
-                hasMoreOlderMessages = loadResult.hasMoreOlder
-                applyLoadedThreadRecords(
-                    threadRecords = loadResult.records,
-                    senderAddress = targetSender,
-                    hasMoreOlder = loadResult.hasMoreOlder,
-                    isLoadingOlder = false,
-                    expectedGeneration = expectedGeneration,
+        launchPaginatedJumpRangeLoad(
+            minTimestampEpochMs = startOfDayEpochMillis,
+            onLoadingStarted = {
+                it.copy(
+                    isLoadingOlderMessages = true,
+                    dateJumpStatusMessage = null,
+                    isDateJumpLoadCapped = false,
                 )
+            },
+            onLoaded = { loadResult ->
                 applyDateJumpResult(
                     epochDay = epochDay,
                     zoneId = zoneId,
                     startOfDayEpochMillis = startOfDayEpochMillis,
                     wasCapped = loadResult.wasCapped,
                 )
-            }
+            },
+        )
     }
 
     fun dismissDateJumpStatus() {
