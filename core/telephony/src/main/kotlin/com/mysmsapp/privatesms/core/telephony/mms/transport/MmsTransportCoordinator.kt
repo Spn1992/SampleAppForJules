@@ -875,6 +875,9 @@ class DefaultMmsTransportCoordinator(
         }
 
         return try {
+            if (notificationMmsId > 0L) {
+                persistenceAdapter.markInboundDownloading(notificationMmsId)
+            }
             val pendingIntent = buildCallbackPendingIntent(MmsTransferResultReceiver.ACTION_MMS_DOWNLOADED, metadata)
             smsManagerGateway.downloadMultimediaMessage(
                 subscriptionId = subscriptionId,

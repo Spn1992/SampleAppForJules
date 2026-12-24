@@ -48,6 +48,13 @@ data class PassbookRefundLinkWireRecord(
     val updatedAtEpochMillis: Long = 0L,
 )
 
+@Serializable
+data class PassbookCashWalletOpeningBalanceWireRecord(
+    val openingBalancePaise: Long,
+    val effectiveDateEpochMillis: Long,
+    val updatedAtEpochMillis: Long = effectiveDateEpochMillis,
+)
+
 /**
  * Canonical pure-JVM JSON codec for Passbook local metadata stored in `app_metadata`.
  * Shared by `:feature:finance` and `:feature:backup` without cross-feature dependencies.
@@ -63,6 +70,7 @@ object PassbookLocalMetadataJsonCodec {
     const val MIN_FINANCIAL_MONTH_START_DAY: Int = 1
     const val MAX_FINANCIAL_MONTH_START_DAY: Int = 28
     const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
+    const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String = "passbook_local_cash_wallet_opening_balance_json"
     const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
 
     private val json =
@@ -291,6 +299,34 @@ object PassbookLocalMetadataJsonCodec {
         return array.toString()
     }
 
+    fun decodeCashWalletOpeningBalance(rawJson: String?): PassbookCashWalletOpeningBalanceWireRecord? {
+        val obj = parseJsonObjectOrNull(rawJson) ?: return null
+        val openingBalancePaise = obj.optNonNegativeLongOrNull("openingBalancePaise") ?: return null
+        val effectiveDateEpochMillis = obj.optPositiveLongOrNull("effectiveDateEpochMillis") ?: return null
+        val updatedAtEpochMillis =
+            obj.optPositiveLongOrNull("updatedAtEpochMillis") ?: effectiveDateEpochMillis
+        return PassbookCashWalletOpeningBalanceWireRecord(
+            openingBalancePaise = openingBalancePaise,
+            effectiveDateEpochMillis = effectiveDateEpochMillis,
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        )
+    }
+
+    fun encodeCashWalletOpeningBalance(record: PassbookCashWalletOpeningBalanceWireRecord?): String {
+        if (record == null || record.openingBalancePaise < 0L || record.effectiveDateEpochMillis <= 0L) {
+            return ""
+        }
+        val normalizedUpdatedAt =
+            record.updatedAtEpochMillis.takeIf { it > 0L } ?: record.effectiveDateEpochMillis
+        val obj =
+            buildJsonObject {
+                put("openingBalancePaise", record.openingBalancePaise)
+                put("effectiveDateEpochMillis", record.effectiveDateEpochMillis)
+                put("updatedAtEpochMillis", normalizedUpdatedAt)
+            }
+        return obj.toString()
+    }
+
     fun normalizeTagList(tags: List<String>): List<String> {
         if (tags.isEmpty()) return emptyList()
         val seen = HashSet<String>(tags.size)
@@ -451,6 +487,16 @@ private fun JsonObject.optPositiveLongOrNull(key: String): Long? {
             ?: primitive.doubleOrNull?.takeIf { it.isFinite() }?.toLong()
             ?: return null
     return parsed.takeIf { it > 0L }
+}
+
+private fun JsonObject.optNonNegativeLongOrNull(key: String): Long? {
+    val primitive = this[key] as? JsonPrimitive ?: return null
+    if (primitive is JsonNull) return null
+    val parsed =
+        primitive.longOrNull
+            ?: primitive.doubleOrNull?.takeIf { it.isFinite() }?.toLong()
+            ?: return null
+    return parsed.takeIf { it >= 0L }
 }
 
 private fun JsonObject.optBoolean(

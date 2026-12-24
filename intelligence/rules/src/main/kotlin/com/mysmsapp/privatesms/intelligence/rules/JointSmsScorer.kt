@@ -106,6 +106,8 @@ class JointSmsScorer(
     init {
         TraiHeaderParser.parse("AX-WARMUP-S")
         SmsTemplateNormalizer.computeTemplateHash("warmup 1234 Rs. 10.00")
+        OtpCodeExtractor.isOtpMessage("warmup")
+        FailedTransactionGuardPolicy.evaluateLower("warmup", rulePack)
         SmsCategory.entries
         MessageLabel.entries
         VerifiedAnchorType.entries
@@ -397,10 +399,13 @@ class JointSmsScorer(
                     matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)
             } ?: return AnchorEvaluation()
 
-        val isFailedTxn =
-            matchedAnchor.rule.anchorType.isPassbookLedgerAnchor &&
-                rulePack.failedTxnMatcher.matchesLower(lowerBody)
-        return if (isFailedTxn) {
+        val failedGuardVerdict =
+            if (matchedAnchor.rule.anchorType.isPassbookLedgerAnchor) {
+                FailedTransactionGuardPolicy.evaluateLower(lowerBody, rulePack)
+            } else {
+                FailedTransactionGuardVerdict.NO_FAILURE_SIGNAL
+            }
+        return if (failedGuardVerdict.shouldBlockAsFailed) {
             detectedLabels?.add(MessageLabel.BANKING)
             detectedLabels?.add(MessageLabel.SECURITY_ALERT)
             AnchorEvaluation(
@@ -411,16 +416,35 @@ class JointSmsScorer(
                 winningSummary = "Declined/Failed transaction alert (locked)",
             )
         } else {
-            detectedLabels?.addAll(matchedAnchor.rule.labels)
+            val effectiveAnchor =
+                if (failedGuardVerdict.isReversalAfterFailure &&
+                    matchedAnchor.rule.anchorType == VerifiedAnchorType.DEBIT
+                ) {
+                    findReversalCreditAnchor(rawBody, lowerBody, isConditionalOffer) ?: matchedAnchor
+                } else {
+                    matchedAnchor
+                }
+            detectedLabels?.addAll(effectiveAnchor.rule.labels)
             AnchorEvaluation(
-                verifiedAnchor = matchedAnchor.rule.anchorType,
+                verifiedAnchor = effectiveAnchor.rule.anchorType,
                 anchorLocked = true,
-                txScoreDelta = matchedAnchor.rule.transactionWeight,
-                winningRuleId = matchedAnchor.rule.id,
-                winningSummary = "${matchedAnchor.rule.summary} (locked)",
+                txScoreDelta = effectiveAnchor.rule.transactionWeight,
+                winningRuleId = effectiveAnchor.rule.id,
+                winningSummary = "${effectiveAnchor.rule.summary} (locked)",
             )
         }
     }
+
+    private fun findReversalCreditAnchor(
+        rawBody: String,
+        lowerBody: String,
+        isConditionalOffer: Boolean,
+    ): CompiledRulePack.CompiledPositiveAnchor? =
+        rulePack.compiledPositiveAnchors.firstOrNull { candidate ->
+            val type = candidate.rule.anchorType
+            (type == VerifiedAnchorType.REFUND || type == VerifiedAnchorType.CREDIT) &&
+                matchesPositiveAnchor(candidate, rawBody, lowerBody, isConditionalOffer)
+        }
 
     private fun matchesPositiveAnchor(
         candidate: CompiledRulePack.CompiledPositiveAnchor,

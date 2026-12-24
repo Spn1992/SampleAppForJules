@@ -92,6 +92,25 @@ class TraiHeaderParserTest {
     }
 
     @Test
+    fun `parses TRAI 160-series service numbers with optional plus 91 or 91 prefixes`() {
+        val service160Cases =
+            listOf(
+                "1600123456",
+                "+911600123456",
+                "+91 160 012 3456",
+                "91-1600123456",
+            )
+
+        for (raw in service160Cases) {
+            val parsed = TraiHeaderParser.parse(raw)
+            assertEquals("Expected SERVICE_NUMERIC_160 for $raw", SenderKind.SERVICE_NUMERIC_160, parsed.senderKind)
+            assertEquals("Expected normalized 10-digit sender for $raw", "1600123456", parsed.normalizedSender)
+            assertEquals("Expected TraiSuffix.S for $raw", TraiSuffix.S, parsed.suffix)
+            assertEquals("Expected Service (-S) subtitle for $raw", TraiSuffix.S.subtitle, parsed.displaySubtitle)
+        }
+    }
+
+    @Test
     fun `excludes TRAI 140 and 160 numeric series from personal numbers`() {
         val promo140 = TraiHeaderParser.parse("1408001234")
         assertEquals(SenderKind.PROMO_NUMERIC_140, promo140.senderKind)
@@ -108,9 +127,6 @@ class TraiHeaderParserTest {
                 "01408001234",
                 "00911408001234",
                 "+1408001234",
-                "1600123456",
-                "+911600123456",
-                "+91 160 012 3456",
                 "01600123456",
                 "00911600123456",
                 "+1600123456",
@@ -194,6 +210,7 @@ class TraiHeaderParserTest {
                     isSavedContact = false,
                 ),
             )
-        assertEquals(SmsCategory.GENERAL, service160Decision.category)
+        assertNotEquals(SmsCategory.PERSONAL, service160Decision.category)
+        assertEquals(SmsCategory.TRANSACTIONS, service160Decision.category)
     }
 }

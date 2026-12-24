@@ -66,8 +66,6 @@ class TelephonyMetadataPreferenceReader private constructor(
             runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
         } ?: readBooleanSuspend(KEY_SMS_SIMPLE_CHARACTERS_ENABLED, DEFAULT_ENABLED)
 
-    suspend fun isQuarantineUnknownSendersEnabledSuspend(): Boolean = getQuarantineUnknownSendersModeSuspend().isEnabled
-
     suspend fun getQuarantineUnknownSendersModeSuspend(): UnknownSenderQuarantineMode =
         quarantineUnknownSendersModeOverride?.let { override ->
             runCatching { override() }.getOrDefault(UnknownSenderQuarantineMode.OFF)

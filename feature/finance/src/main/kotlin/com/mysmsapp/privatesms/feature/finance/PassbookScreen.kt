@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -38,6 +37,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -207,6 +207,8 @@ fun PassbookScreen(
     onRestoreAllHiddenAccounts: (() -> Unit)? = null,
     onSetAccountNickname: ((String, String) -> Unit)? = null,
     onSetCreditCardConfig: ((String, Long?, Int?) -> Unit)? = null,
+    onSetCashWalletOpeningBalance: ((Long, Long) -> Unit)? = null,
+    onClearCashWalletOpeningBalance: (() -> Unit)? = null,
     onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
     onSetCategoryKeyOverride: ((String, PassbookCategoryKey?) -> Unit)? = null,
     onSetMerchantCategoryRule: ((String, PassbookCategoryKey?) -> Unit)? = null,
@@ -451,6 +453,19 @@ fun PassbookScreen(
         }
     val effectiveOnSetCreditCardConfig: (String, Long?, Int?) -> Unit =
         onSetCreditCardConfig ?: { _, _, _ -> }
+    val effectiveOnSetCashWalletOpeningBalance: (Long, Long) -> Unit =
+        onSetCashWalletOpeningBalance ?: { openingBalancePaise, effectiveDateEpochMillis ->
+            PassbookLocalMetadataStoreRegistry
+                .getOrCreate(context)
+                .setCashWalletOpeningBalance(
+                    openingBalancePaise = openingBalancePaise,
+                    effectiveDateEpochMillis = effectiveDateEpochMillis,
+                )
+        }
+    val effectiveOnClearCashWalletOpeningBalance: () -> Unit =
+        onClearCashWalletOpeningBalance ?: {
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).clearCashWalletOpeningBalance()
+        }
     val effectiveOnLinkRefund: (String, String, Long) -> Unit =
         onLinkRefund ?: { refundTxnId, debitTxnId, appliedAmountPaise ->
             PassbookLocalMetadataStoreRegistry
@@ -1637,6 +1652,10 @@ fun PassbookScreen(
                 onSetAccountNickname = effectiveOnSetAccountNickname,
                 onSetCreditCardConfig = effectiveOnSetCreditCardConfig,
                 onDismiss = { showManageAccountsSheet = false },
+                cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+                referenceTimeMillis = effectiveState.referenceTimeMillis,
+                onSetCashWalletOpeningBalance = effectiveOnSetCashWalletOpeningBalance,
+                onClearCashWalletOpeningBalance = effectiveOnClearCashWalletOpeningBalance,
             )
         }
 
@@ -1967,14 +1986,14 @@ private fun PassbookHeader(
 }
 
 @Composable
-private fun FinanceLockActiveBanner(
+internal fun FinanceLockActiveBanner(
     modifier: Modifier = Modifier,
     intrusionAuditCount: Int = 0,
     onOpenIntrusionLog: (() -> Unit)? = null,
 ) {
     val hasLogTrigger = intrusionAuditCount > 0 && onOpenIntrusionLog != null
     Surface(
-        shape = CircleShape,
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         modifier =
             modifier
@@ -1990,18 +2009,18 @@ private fun FinanceLockActiveBanner(
                     intrusionAuditCount,
                     intrusionAuditCount,
                 )
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     modifier =
                         Modifier
-                            .weight(1f)
                             .semantics(mergeDescendants = true) {},
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2016,8 +2035,6 @@ private fun FinanceLockActiveBanner(
                         text = stringResource(R.string.passbook_lock_active_banner),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Box(
@@ -2025,7 +2042,7 @@ private fun FinanceLockActiveBanner(
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = triggerCd,
@@ -2035,7 +2052,7 @@ private fun FinanceLockActiveBanner(
                             }.testTag(FinanceIntrusionTestTags.LOG_TRIGGER_BUTTON),
                 ) {
                     Surface(
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                     ) {
@@ -2055,8 +2072,6 @@ private fun FinanceLockActiveBanner(
                                 style = TabularDisplayStyle.merge(MaterialTheme.typography.labelSmall),
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
                             )
                         }
                     }
@@ -2989,7 +3004,6 @@ private fun UpcomingAutoPayBanner(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun ActivityTransactionRow(
@@ -4901,74 +4915,49 @@ private fun PassbookCsvExportDialog(
     onConfirm: (PassbookCsvExportScope) -> Unit,
 ) {
     var selectedScope by remember { mutableStateOf(PassbookCsvExportScope.ACTIVE_FILTERED) }
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag("passbook_export_csv_dialog"),
-        onDismissRequest = onDismiss,
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.passbook_export_csv_dialog_title),
-        text = {
+        impactSummary = stringResource(R.string.passbook_export_csv_warning),
+        confirmLabel = stringResource(R.string.passbook_export_csv_confirm),
+        cancelLabel = stringResource(R.string.passbook_cancel),
+        onConfirm = { onConfirm(selectedScope) },
+        onDismiss = onDismiss,
+        dialogTestTag = "passbook_export_csv_dialog",
+        confirmTestTag = "passbook_export_csv_confirm_btn",
+        extraContent = {
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.passbook_export_csv_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.Medium,
-                )
-
-                Column(
-                    modifier = Modifier.selectableGroup(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    val options =
-                        listOf(
-                            PassbookCsvExportScope.ACTIVE_FILTERED to
-                                stringResource(R.string.passbook_export_csv_scope_filtered, filteredCount),
-                            PassbookCsvExportScope.FULL_SETTLED to
-                                stringResource(R.string.passbook_export_csv_scope_full, fullSettledCount),
+                val options =
+                    listOf(
+                        PassbookCsvExportScope.ACTIVE_FILTERED to
+                            stringResource(R.string.passbook_export_csv_scope_filtered, filteredCount),
+                        PassbookCsvExportScope.FULL_SETTLED to
+                            stringResource(R.string.passbook_export_csv_scope_full, fullSettledCount),
+                    )
+                options.forEach { (scope, label) ->
+                    val isSelected = selectedScope == scope
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { selectedScope = scope },
+                                ).testTag("passbook_export_scope_${scope.name.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = isSelected, onClick = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
                         )
-                    options.forEach { (scope, label) ->
-                        val isSelected = selectedScope == scope
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .selectable(
-                                        selected = isSelected,
-                                        role = Role.RadioButton,
-                                        onClick = { selectedScope = scope },
-                                    ).testTag("passbook_export_scope_${scope.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = isSelected, onClick = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(selectedScope) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("passbook_export_csv_confirm_btn"),
-            ) {
-                Text(stringResource(R.string.passbook_export_csv_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.passbook_cancel))
             }
         },
     )

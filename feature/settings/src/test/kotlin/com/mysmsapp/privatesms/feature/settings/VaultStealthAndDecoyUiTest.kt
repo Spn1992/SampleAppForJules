@@ -380,7 +380,7 @@ class VaultStealthAndDecoyUiTest {
         assertEquals(0, invClamped.recycleBinMmsCount)
 
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val purgeMessage = formatLockedPurgeResultMessage(context, purged = 2, preservedVaultCount = 3)
+        val purgeMessage = formatLockedPurgeResultMessage(context, purged = 2)
         assertEquals("Permanently deleted 2 Recycle Bin items.", purgeMessage)
         assertFalse(purgeMessage.contains("Private Vault", ignoreCase = true))
         assertFalse(purgeMessage.contains("3"))

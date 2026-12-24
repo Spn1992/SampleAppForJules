@@ -155,4 +155,80 @@ class AttachmentPickerMenuTest {
 
         assertEquals(1, fileClicks)
     }
+
+    @Test
+    fun showsContactAsTextAndContactCardWhenInsertContactTextIsWired() {
+        var dismissCount = 0
+        var contactTextClicks = 0
+        var contactCardClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                AttachmentPickerMenu(
+                    expanded = true,
+                    onDismissRequest = { dismissCount += 1 },
+                    onFallbackAttachClick = {},
+                    onAttachVisualMediaClick = {},
+                    onAttachContactClick = { contactCardClicks += 1 },
+                    onAttachDocumentClick = {},
+                    onInsertContactTextClick = { contactTextClicks += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(AttachmentPickerMenuTestTags.Default.contactText)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Contact as text (SMS)").assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(AttachmentPickerMenuTestTags.Default.contact)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Contact card (MMS)").assertIsDisplayed()
+
+        composeRule.onNodeWithTag(AttachmentPickerMenuTestTags.Default.contactText).performClick()
+        assertEquals(1, dismissCount)
+        assertEquals(1, contactTextClicks)
+        assertEquals(0, contactCardClicks)
+    }
+
+    @Test
+    fun rendersContactAsTextAndContactCardAt200PercentFontScaleOn320dpViewport() {
+        var contactTextClicks = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        AttachmentPickerMenu(
+                            expanded = true,
+                            onDismissRequest = {},
+                            onFallbackAttachClick = {},
+                            onAttachVisualMediaClick = {},
+                            onAttachContactClick = {},
+                            onAttachDocumentClick = {},
+                            onInsertContactTextClick = { contactTextClicks += 1 },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(AttachmentPickerMenuTestTags.Default.contactText)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag(AttachmentPickerMenuTestTags.Default.contact)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+
+        assertEquals(1, contactTextClicks)
+    }
 }

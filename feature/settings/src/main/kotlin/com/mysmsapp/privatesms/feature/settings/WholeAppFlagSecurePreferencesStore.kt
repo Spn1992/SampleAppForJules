@@ -15,6 +15,7 @@ import javax.inject.Singleton
  * requiring changes to `:core:database`.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class WholeAppFlagSecurePreferencesStore
     @Inject
     constructor(
@@ -44,9 +45,9 @@ class WholeAppFlagSecurePreferencesStore
             enabled: Boolean,
             nowMillis: Long = System.currentTimeMillis(),
         ) {
-            upsertBoolean(
+            appMetadataDao.upsertValue(
                 key = KEY_WHOLE_APP_FLAG_SECURE_ENABLED,
-                value = enabled,
+                value = enabled.toString(),
                 nowMillis = nowMillis,
             )
         }
@@ -69,21 +70,40 @@ class WholeAppFlagSecurePreferencesStore
             dismissed: Boolean,
             nowMillis: Long = System.currentTimeMillis(),
         ) {
-            upsertBoolean(
+            appMetadataDao.upsertValue(
                 key = KEY_ROOT_WARNING_DISMISSED,
-                value = dismissed,
+                value = dismissed.toString(),
                 nowMillis = nowMillis,
             )
         }
 
-        private suspend fun upsertBoolean(
-            key: String,
-            value: Boolean,
-            nowMillis: Long,
+        fun observeIncognitoKeyboardEnabled(): Flow<Boolean> =
+            appMetadataDao
+                .observeByKey(KEY_INCOGNITO_KEYBOARD_ENABLED)
+                .map { entity ->
+                    entity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_INCOGNITO_KEYBOARD_ENABLED
+                }.distinctUntilChanged()
+
+        suspend fun getExplicitIncognitoKeyboardEnabled(): Boolean? =
+            appMetadataDao
+                .getByKey(KEY_INCOGNITO_KEYBOARD_ENABLED)
+                ?.metadataValue
+                ?.toBooleanStrictOrNull()
+
+        suspend fun isIncognitoKeyboardEnabled(): Boolean =
+            appMetadataDao
+                .getByKey(KEY_INCOGNITO_KEYBOARD_ENABLED)
+                ?.metadataValue
+                ?.toBooleanStrictOrNull()
+                ?: DEFAULT_INCOGNITO_KEYBOARD_ENABLED
+
+        suspend fun setIncognitoKeyboardEnabled(
+            enabled: Boolean,
+            nowMillis: Long = System.currentTimeMillis(),
         ) {
             appMetadataDao.upsertValue(
-                key = key,
-                value = value.toString(),
+                key = KEY_INCOGNITO_KEYBOARD_ENABLED,
+                value = enabled.toString(),
                 nowMillis = nowMillis,
             )
         }
@@ -91,6 +111,8 @@ class WholeAppFlagSecurePreferencesStore
         companion object {
             const val KEY_WHOLE_APP_FLAG_SECURE_ENABLED = "whole_app_flag_secure_enabled"
             const val KEY_ROOT_WARNING_DISMISSED = "root_tamper_warning_dismissed"
+            const val KEY_INCOGNITO_KEYBOARD_ENABLED = "incognito_keyboard_enabled"
             const val DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED = false
+            const val DEFAULT_INCOGNITO_KEYBOARD_ENABLED = false
         }
     }

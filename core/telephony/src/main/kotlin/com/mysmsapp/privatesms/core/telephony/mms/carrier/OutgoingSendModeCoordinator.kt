@@ -8,7 +8,6 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -238,7 +237,6 @@ class OutgoingSendModeCoordinator private constructor(
             preferences = getPreferences(),
         )
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun observeSendMode(subscriptionIdFlow: Flow<Int>): Flow<OutgoingSendModeSnapshot> =
         combine(
             subscriptionIdFlow.map(::normalizeSubscriptionId).distinctUntilChanged(),
