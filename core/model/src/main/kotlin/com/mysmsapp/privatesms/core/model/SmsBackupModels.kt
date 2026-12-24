@@ -86,6 +86,7 @@ data class FinanceTransactionRecord(
     val matchedMandateId: String? = null,
     val matchedMandateMessageFingerprint: String? = null,
     val matchedMandateProtocol: String? = null,
+    val parsedAmountPaise: Long? = null,
 )
 
 @Serializable
