@@ -1,11 +1,15 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import android.app.Application
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
 import androidx.work.NetworkType
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
@@ -19,6 +23,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
 import com.mysmsapp.privatesms.feature.backup.ui.BackupScheduleDialog
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
+import com.mysmsapp.privatesms.feature.backup.ui.BackupWaveU2TestTags
 import com.mysmsapp.privatesms.feature.backup.ui.formatBackupScheduleSummary
 import com.mysmsapp.privatesms.feature.backup.ui.formatBackupScheduleTime
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
@@ -282,59 +287,119 @@ class BackupScheduleTimeAndDelayTest {
             "Daily at 21:15",
             formatBackupScheduleSummary(dailyConfig, isDriveSupportedInFlavor = false, is24Hour = true, locale = Locale.US),
         )
+        val resources = ApplicationProvider.getApplicationContext<Application>().resources
+        val chargingAndWifi = dailyConfig.copy(chargingOnly = true)
+        val manualConfig = chargingAndWifi.copy(frequency = ScheduleFrequency.MANUAL)
+        val summarize: (BackupScheduleConfig, Boolean) -> String = { cfg, driveEnabled ->
+            formatBackupScheduleSummary(cfg, true, driveEnabled, is24Hour = true, locale = Locale.US, resources = resources)
+        }
+        assertEquals("Daily at 21:15", summarize(dailyConfig, false))
+        assertEquals("Daily at 21:15 · Charging only · Wi-Fi only", summarize(chargingAndWifi, true))
+        assertEquals("Daily at 21:15 · Charging only", summarize(chargingAndWifi, false))
+        assertEquals("Manual backups only", summarize(manualConfig, false))
+        assertEquals("Manual backups only · Wi-Fi only", summarize(manualConfig, true))
     }
 
     @Test
     fun backupScheduleDialog_showsTimeRowForScheduledFrequenciesHidesForManualAndOpensTimePicker() {
-        var savedFrequency: ScheduleFrequency? = null
-        var savedHour = -1
-        var savedMinute = -1
+        var saved: Pair<ScheduleFrequency, Pair<Boolean, Boolean>>? = null
+        var savedTime: Pair<Int, Int>? = null
+        val config = BackupScheduleConfig(ScheduleFrequency.DAILY, 21, 30, chargingOnly = true, wifiOnlyForDriveMirror = true)
+        val chargingTag = BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH
 
         composeRule.setContent {
             MaterialTheme {
                 BackupScheduleDialog(
-                    scheduleConfig =
-                        BackupScheduleConfig(
-                            frequency = ScheduleFrequency.DAILY,
-                            hourOfDay = 21,
-                            minute = 30,
-                            chargingOnly = false,
-                            wifiOnlyForDriveMirror = true,
-                        ),
+                    scheduleConfig = config,
                     isDriveSupportedInFlavor = true,
+                    isDriveSyncEnabled = true,
                     is24Hour = true,
                     onDismiss = {},
-                    onSaveSchedule = { freq, _, _, hour, minute ->
-                        savedFrequency = freq
-                        savedHour = hour
-                        savedMinute = minute
+                    onSaveSchedule = { freq, chargingOnly, wifiOnly, hour, minute ->
+                        saved = freq to (chargingOnly to wifiOnly)
+                        savedTime = hour to minute
                     },
                 )
             }
         }
 
+        composeRule.onNodeWithTag("schedule_time_row").assertIsDisplayed().assertTextContains("21:30", substring = true)
+        composeRule
+            .onNodeWithTag(chargingTag)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOn()
+        composeRule
+            .onNodeWithTag("schedule_wifi_only_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOn()
+
+        // Switching to Manual hides time row and charging toggle, while keeping Drive Wi-Fi toggle visible
+        composeRule.onNodeWithTag("schedule_freq_manual").performScrollTo().performClick()
+        composeRule.onNodeWithTag("schedule_time_row").assertDoesNotExist()
+        composeRule.onNodeWithTag(chargingTag).assertDoesNotExist()
+        composeRule.onNodeWithTag("schedule_wifi_only_switch").performScrollTo().assertIsDisplayed()
+
+        // Switching back to Weekly restores both rows with draft charging state preserved
+        composeRule.onNodeWithTag("schedule_freq_weekly").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(chargingTag)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOn()
         composeRule
             .onNodeWithTag("schedule_time_row")
+            .performScrollTo()
             .assertIsDisplayed()
-            .assertTextContains("21:30", substring = true)
-
-        // Switching to Manual hides the time row
-        composeRule.onNodeWithTag("schedule_freq_manual").performClick()
-        composeRule.onNodeWithTag("schedule_time_row").assertDoesNotExist()
-
-        // Switching back to Weekly shows the time row again
-        composeRule.onNodeWithTag("schedule_freq_weekly").performClick()
-        composeRule.onNodeWithTag("schedule_time_row").assertIsDisplayed().performClick()
+            .performClick()
 
         // Material 3 TimePicker dialog opens and can be confirmed
         composeRule.onNodeWithTag("schedule_time_picker_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_time_picker_confirm_btn").performClick()
         composeRule.onNodeWithTag("schedule_time_picker_dialog").assertDoesNotExist()
 
-        // Saving persists frequency and hour/minute
+        // Saving persists frequency, toggles, and hour/minute
         composeRule.onNodeWithTag("schedule_save_btn").performClick()
-        assertEquals(ScheduleFrequency.WEEKLY, savedFrequency)
-        assertEquals(21, savedHour)
-        assertEquals(30, savedMinute)
+        assertEquals(ScheduleFrequency.WEEKLY to (true to true), saved)
+        assertEquals(21 to 30, savedTime)
+    }
+
+    @Test
+    fun backupScheduleDialog_hidesInactiveTogglesWhenManualOrDriveDisabledAndPreservesDrafts() {
+        var savedFrequency: ScheduleFrequency? = null
+        var savedChargingOnly: Boolean? = null
+        var savedWifiOnly: Boolean? = null
+
+        composeRule.setContent {
+            MaterialTheme {
+                BackupScheduleDialog(
+                    scheduleConfig =
+                        BackupScheduleConfig(
+                            frequency = ScheduleFrequency.MANUAL,
+                            chargingOnly = true,
+                            wifiOnlyForDriveMirror = true,
+                        ),
+                    isDriveSupportedInFlavor = true,
+                    isDriveSyncEnabled = false,
+                    is24Hour = true,
+                    onDismiss = {},
+                    onSaveSchedule = { freq, chargingOnly, wifiOnly, _, _ ->
+                        savedFrequency = freq
+                        savedChargingOnly = chargingOnly
+                        savedWifiOnly = wifiOnly
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("schedule_time_row").assertDoesNotExist()
+        composeRule.onNodeWithTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH).assertDoesNotExist()
+        composeRule.onNodeWithTag("schedule_wifi_only_switch").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("schedule_save_btn").performClick()
+        assertEquals(ScheduleFrequency.MANUAL, savedFrequency)
+        assertEquals(true, savedChargingOnly)
+        assertEquals(true, savedWifiOnly)
     }
 }

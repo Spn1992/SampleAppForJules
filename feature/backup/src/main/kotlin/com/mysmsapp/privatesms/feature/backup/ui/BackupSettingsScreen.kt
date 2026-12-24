@@ -1564,6 +1564,7 @@ fun BackupSettingsScreen(
         BackupScheduleDialog(
             scheduleConfig = state.scheduleConfig,
             isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
+            isDriveSyncEnabled = state.driveStatus.enabled,
             onDismiss = onDismissScheduleDialog,
             onSaveSchedule = { frequency, chargingOnly, wifiOnly, hourOfDay, minute ->
                 if (onSaveScheduleConfig != null) {
@@ -1755,6 +1756,7 @@ private fun canRetryDriveBackupOperation(
 internal fun BackupScheduleDialog(
     scheduleConfig: BackupScheduleConfig,
     isDriveSupportedInFlavor: Boolean,
+    isDriveSyncEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onSaveSchedule: (ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit,
     is24Hour: Boolean = DateFormat.is24HourFormat(LocalContext.current),
@@ -1863,22 +1865,21 @@ internal fun BackupScheduleDialog(
                             )
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+                    PrivateSmsToggleRow(
+                        title = stringResource(R.string.backup_schedule_charging_only_title),
+                        subtitle = stringResource(R.string.backup_schedule_charging_only_subtitle),
+                        checked = draftChargingOnly,
+                        onCheckedChange = { draftChargingOnly = it },
+                        modifier =
+                            Modifier
+                                .clip(MaterialTheme.shapes.small)
+                                .testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
+                    )
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-
-                PrivateSmsToggleRow(
-                    title = stringResource(R.string.backup_schedule_charging_only_title),
-                    subtitle = stringResource(R.string.backup_schedule_charging_only_subtitle),
-                    checked = draftChargingOnly,
-                    onCheckedChange = { draftChargingOnly = it },
-                    modifier =
-                        Modifier
-                            .clip(MaterialTheme.shapes.small)
-                            .testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
-                )
-
-                if (isDriveSupportedInFlavor) {
+                if (isDriveSupportedInFlavor && isDriveSyncEnabled) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
                     PrivateSmsToggleRow(
@@ -3196,39 +3197,44 @@ internal fun ScheduleFrequency.labelRes(): Int =
         ScheduleFrequency.MANUAL -> R.string.backup_schedule_frequency_manual
     }
 
+@Suppress("LongParameterList")
 internal fun formatBackupScheduleSummary(
     config: BackupScheduleConfig,
     isDriveSupportedInFlavor: Boolean,
+    isDriveSyncEnabled: Boolean = true,
     is24Hour: Boolean = false,
     locale: Locale = Locale.getDefault(),
     resources: Resources? = null,
 ): String {
-    val effectiveConfig =
-        if (isDriveSupportedInFlavor) {
-            config
+    val wifiOnlyActive = isDriveSupportedInFlavor && isDriveSyncEnabled && config.wifiOnlyForDriveMirror
+    val chargingOnlyActive = config.frequency != ScheduleFrequency.MANUAL && config.chargingOnly
+    val baseSummary =
+        if (config.frequency == ScheduleFrequency.MANUAL) {
+            resources?.getString(R.string.backup_schedule_summary_manual) ?: "Manual backups only"
         } else {
-            config.copy(wifiOnlyForDriveMirror = false)
+            val timeFormatted =
+                formatBackupScheduleTime(
+                    hourOfDay = config.hourOfDay,
+                    minute = config.minute,
+                    is24Hour = is24Hour,
+                    locale = locale,
+                )
+            val frequencyLabel = resources?.getString(config.frequency.labelRes()) ?: config.frequency.label
+            resources?.getString(R.string.backup_schedule_summary_scheduled, frequencyLabel, timeFormatted)
+                ?: "$frequencyLabel at $timeFormatted"
         }
-    if (effectiveConfig.frequency == ScheduleFrequency.MANUAL) {
-        return resources?.getString(R.string.backup_schedule_summary_manual) ?: "Manual backups only"
-    }
-    val timeFormatted =
-        formatBackupScheduleTime(
-            hourOfDay = effectiveConfig.hourOfDay,
-            minute = effectiveConfig.minute,
-            is24Hour = is24Hour,
-            locale = locale,
-        )
-    val frequencyLabel = resources?.getString(effectiveConfig.frequency.labelRes()) ?: effectiveConfig.frequency.label
-    if (resources != null) {
-        return if (effectiveConfig.wifiOnlyForDriveMirror) {
-            resources.getString(R.string.backup_schedule_summary_scheduled_wifi_only, frequencyLabel, timeFormatted)
-        } else {
-            resources.getString(R.string.backup_schedule_summary_scheduled, frequencyLabel, timeFormatted)
+    val constraints =
+        buildList {
+            if (chargingOnlyActive) {
+                add(resources?.getString(R.string.backup_schedule_summary_charging_only) ?: "Charging only")
+            }
+            if (wifiOnlyActive) {
+                add(resources?.getString(R.string.backup_schedule_summary_wifi_only) ?: "Wi-Fi only")
+            }
         }
+    return constraints.fold(baseSummary) { acc, constraint ->
+        resources?.getString(R.string.backup_hub_summary_join, acc, constraint) ?: "$acc · $constraint"
     }
-    val networkSuffix = if (effectiveConfig.wifiOnlyForDriveMirror) " · Wi-Fi only" else ""
-    return "$frequencyLabel at $timeFormatted$networkSuffix"
 }
 
 private fun formatArchiveSize(

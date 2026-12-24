@@ -185,7 +185,14 @@ class BackupDriveRestoreUiAndViewModelTest {
     fun standardFlavor_retainsDriveCardWifiSummarySuffixAndScheduleDialogSwitch() {
         val safDir = tempFolder.newFolder("standard_wifi_saf")
         val logger = PrivacySafeLogger()
-        val repo = FakeBackupConfigRepository()
+        val repo =
+            FakeBackupConfigRepository(
+                driveSyncStatus =
+                    DriveSyncStatus(
+                        enabled = true,
+                        scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    ),
+            )
         val viewModel =
             BackupSettingsViewModel(
                 configRepository = repo,
@@ -237,8 +244,69 @@ class BackupDriveRestoreUiAndViewModelTest {
             !formatBackupScheduleSummary(
                 config = viewModel.uiState.value.scheduleConfig,
                 isDriveSupportedInFlavor = true,
+                isDriveSyncEnabled = true,
             ).contains("Wi-Fi only"),
         )
+    }
+
+    @Test
+    fun standardFlavor_driveDisabled_hidesWifiOnlySummaryAndScheduleSwitchWhilePreservingPreference() {
+        val safDir = tempFolder.newFolder("standard_drive_disabled_saf")
+        val logger = PrivacySafeLogger()
+        val repo =
+            FakeBackupConfigRepository(
+                driveSyncStatus = DriveSyncStatus(enabled = false),
+                scheduleConfig =
+                    BackupScheduleConfig(
+                        frequency = ScheduleFrequency.DAILY,
+                        wifiOnlyForDriveMirror = true,
+                        chargingOnly = true,
+                    ),
+            )
+        val viewModel =
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator =
+                    BackupOrchestrator(
+                        configRepository = repo,
+                        safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger),
+                        driveSyncClient = DriveSyncClientFactory.create(logger),
+                        logger = logger,
+                        argon2Config = testArgon2Config(),
+                    ),
+                restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+                options = BackupSettingsViewModelOptions(isDriveSupportedOverride = true, ioDispatcher = Dispatchers.Unconfined),
+            )
+
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsState()
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = state,
+                    onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
+                    onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
+                    onUpdateSchedule = viewModel::onUpdateSchedule,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Wi-Fi only", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Charging only", substring = true).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Wi-Fi only", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Charging only", substring = true).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("schedule_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("schedule_wifi_only_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("schedule_save_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, repo.getScheduleConfig().wifiOnlyForDriveMirror)
     }
 
     @Test
