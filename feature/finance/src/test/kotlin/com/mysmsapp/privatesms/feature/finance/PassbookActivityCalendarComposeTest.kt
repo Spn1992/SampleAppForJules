@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -637,5 +638,78 @@ class PassbookActivityCalendarComposeTest {
         assertNarrowWeekdayHeadersAt200Percent()
         assertCompactDayCellTypographyAt200Percent(dueDate)
         assertBillStripTypographyAt200Percent()
+    }
+
+    private fun buildEmptyCalendarMonth(): PassbookActivityCalendarMonth {
+        val baseIndex =
+            PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
+                settledTransactions = emptyList(),
+                openUpcomingMandates = emptyList(),
+                recurringBills = emptyList(),
+                cardBillDueByAccountId = emptyMap(),
+                zoneId = indiaZone,
+            )
+        return PassbookActivityCalendarCalculator.projectCalendarMonth(
+            baseIndex = baseIndex,
+            periodScope = PassbookPeriodScope.Month,
+            selectedYearMonth = YearMonth.of(2026, 3),
+            referenceTimeMillis = istNoon(2026, 3, 14),
+            zoneId = indiaZone,
+        )
+    }
+
+    @Test
+    fun calendarLegendRow_hidesDecorativeBadgeAndMergesLegendItems() {
+        val calendarMonth = buildEmptyCalendarMonth()
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookActivityCalendarCard(
+                    calendarMonth = calendarMonth,
+                    hideBalances = false,
+                    onSelectDate = {},
+                    onNavigateMonth = {},
+                    onReturnToMonthScope = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val creditLabel = app.getString(R.string.passbook_calendar_legend_credit)
+        val billDueLabel = app.getString(R.string.passbook_calendar_legend_bill_due)
+
+        assertTrue(
+            "Expected decorative '!' badge to be excluded from accessibility semantics",
+            composeRule.onAllNodesWithText("!").fetchSemanticsNodes().isEmpty(),
+        )
+        val hiddenBadgeNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+        assertTrue(
+            "Expected decorative '!' badge container to expose HideFromAccessibility",
+            hiddenBadgeNodes.isNotEmpty(),
+        )
+
+        listOf(creditLabel, billDueLabel).forEach { label ->
+            val legendNode = composeRule.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode()
+            assertTrue(
+                "Expected legend item '$label' to be a merged semantic group",
+                legendNode.config.isMergingSemanticsOfDescendants,
+            )
+            assertFalse(
+                "Expected legend item '$label' not to inherit HideFromAccessibility",
+                SemanticsProperties.HideFromAccessibility in legendNode.config,
+            )
+            val mergedTexts =
+                legendNode.config
+                    .getOrNull(SemanticsProperties.Text)
+                    .orEmpty()
+                    .map { it.text }
+            assertEquals(listOf(label), mergedTexts)
+        }
     }
 }
