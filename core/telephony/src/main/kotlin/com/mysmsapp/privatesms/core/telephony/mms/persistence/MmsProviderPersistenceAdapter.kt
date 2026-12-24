@@ -148,6 +148,23 @@ interface MmsProviderPersistenceAdapter {
         now: EpochMillis,
     ): Boolean
 
+    @Suppress("LongParameterList")
+    fun resetOutboundToOutbox(
+        mmsId: Long,
+        subscriptionId: Int,
+        transactionId: String,
+        encodedSizeBytes: Int,
+        now: EpochMillis,
+        deliveryReportRequested: Boolean,
+    ): Boolean =
+        resetOutboundToOutbox(
+            mmsId = mmsId,
+            subscriptionId = subscriptionId,
+            transactionId = transactionId,
+            encodedSizeBytes = encodedSizeBytes,
+            now = now,
+        )
+
     fun persistNotificationInd(
         pdu: NotificationIndPdu,
         subscriptionId: Int,
@@ -324,6 +341,42 @@ class AndroidMmsProviderPersistenceAdapter
             transactionId: String,
             encodedSizeBytes: Int,
             now: EpochMillis,
+        ): Boolean =
+            resetOutboundToOutboxInternal(
+                mmsId = mmsId,
+                subscriptionId = subscriptionId,
+                transactionId = transactionId,
+                encodedSizeBytes = encodedSizeBytes,
+                now = now,
+                deliveryReportRequested = null,
+            )
+
+        @Suppress("LongParameterList")
+        override fun resetOutboundToOutbox(
+            mmsId: Long,
+            subscriptionId: Int,
+            transactionId: String,
+            encodedSizeBytes: Int,
+            now: EpochMillis,
+            deliveryReportRequested: Boolean,
+        ): Boolean =
+            resetOutboundToOutboxInternal(
+                mmsId = mmsId,
+                subscriptionId = subscriptionId,
+                transactionId = transactionId,
+                encodedSizeBytes = encodedSizeBytes,
+                now = now,
+                deliveryReportRequested = deliveryReportRequested,
+            )
+
+        @Suppress("LongParameterList")
+        private fun resetOutboundToOutboxInternal(
+            mmsId: Long,
+            subscriptionId: Int,
+            transactionId: String,
+            encodedSizeBytes: Int,
+            now: EpochMillis,
+            deliveryReportRequested: Boolean?,
         ): Boolean {
             requireHistoricalTelephonyAuthorized()
             val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
@@ -334,6 +387,13 @@ class AndroidMmsProviderPersistenceAdapter
                     put(Telephony.Mms.TRANSACTION_ID, transactionId)
                     put(Telephony.Mms.MESSAGE_SIZE, encodedSizeBytes)
                     putNull(Telephony.Mms.RESPONSE_STATUS)
+                    if (deliveryReportRequested != null) {
+                        put(
+                            Telephony.Mms.DELIVERY_REPORT,
+                            if (deliveryReportRequested) Wap209Headers.BOOL_YES else Wap209Headers.BOOL_NO,
+                        )
+                        putNull(Telephony.Mms.STATUS)
+                    }
                     putMmsDate(now)
                     putMmsDateSent(now)
                 }

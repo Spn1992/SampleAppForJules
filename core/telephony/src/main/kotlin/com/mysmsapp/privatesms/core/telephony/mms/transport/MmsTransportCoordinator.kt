@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolution
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
@@ -68,7 +69,7 @@ data class OutboundMmsRequest(
     val textCharsetMibEnum: Int = MmsCharset.MIB_UTF_8,
     val attachments: List<MmsAttachmentInput> = emptyList(),
     val subscriptionId: Int = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
-    val requestDeliveryReport: Boolean = false,
+    val requestDeliveryReport: Boolean? = null,
     val requestReadReport: Boolean = false,
 )
 
@@ -265,6 +266,7 @@ class DefaultMmsTransportCoordinator(
     private val transferJournal: MmsTransferJournal = SharedPreferencesMmsTransferJournal(context),
     private val lifecycleHooks: MmsTransferLifecycleHooks = NoOpMmsTransferLifecycleHooks,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    private val preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
 ) : MmsTransportCoordinator {
     @Inject
     constructor(
@@ -280,6 +282,7 @@ class DefaultMmsTransportCoordinator(
         transferJournal: MmsTransferJournal,
         lifecycleHooks: MmsTransferLifecycleHooks,
         activeSimProvider: ActiveSimProvider,
+        preferenceReader: TelephonyMetadataPreferenceReader,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -295,6 +298,7 @@ class DefaultMmsTransportCoordinator(
         transferJournal = transferJournal,
         lifecycleHooks = lifecycleHooks,
         activeSimProvider = activeSimProvider,
+        preferenceReader = preferenceReader,
     )
 
     private val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
@@ -303,8 +307,9 @@ class DefaultMmsTransportCoordinator(
     private val _transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
     override val transferStates: StateFlow<Map<String, MmsTransferState>> = _transferStates.asStateFlow()
 
-    override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult =
-        when (val prep = prepareOutboundSend(request)) {
+    override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+        val requestedDeliveryReport = request.requestDeliveryReport ?: preferenceReader.isSmsDeliveryReportsEnabled()
+        return when (val prep = prepareOutboundSend(request, requestedDeliveryReport)) {
             is OutboundSendPreparation.Rejected -> MmsSubmissionResult.Rejected(prep.error)
             is OutboundSendPreparation.Ready ->
                 stageAndDispatchOutboundSend(
@@ -315,12 +320,15 @@ class DefaultMmsTransportCoordinator(
                     partCount = prep.partCount,
                 )
         }
+    }
 
     override suspend fun sendMultimediaMessageSuspend(
         request: OutboundMmsRequest,
         onBeforeRadioDispatch: suspend (transferId: String, mmsId: Long) -> Unit,
-    ): MmsSubmissionResult =
-        when (val prep = prepareOutboundSend(request)) {
+    ): MmsSubmissionResult {
+        val requestedDeliveryReport =
+            request.requestDeliveryReport ?: preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        return when (val prep = prepareOutboundSend(request, requestedDeliveryReport)) {
             is OutboundSendPreparation.Rejected -> MmsSubmissionResult.Rejected(prep.error)
             is OutboundSendPreparation.Ready ->
                 stageAndDispatchOutboundSendSuspend(
@@ -332,8 +340,12 @@ class DefaultMmsTransportCoordinator(
                     onBeforeRadioDispatch = onBeforeRadioDispatch,
                 )
         }
+    }
 
-    private fun prepareOutboundSend(request: OutboundMmsRequest): OutboundSendPreparation {
+    private fun prepareOutboundSend(
+        request: OutboundMmsRequest,
+        requestedDeliveryReport: Boolean,
+    ): OutboundSendPreparation {
         if (!accessGuard.canReadHistoricalTelephony()) {
             val error = MmsErrorMapper.defaultSmsRoleRequired()
             return OutboundSendPreparation.Rejected(error)
@@ -353,6 +365,7 @@ class DefaultMmsTransportCoordinator(
         val sendReq =
             buildOutboundSendReq(
                 request = request,
+                requestedDeliveryReport = requestedDeliveryReport,
                 carrierConfig = carrierConfig,
                 attachmentPreparer = attachmentPreparer,
                 transactionId = txId,
@@ -401,11 +414,13 @@ class DefaultMmsTransportCoordinator(
         if (!accessGuard.canReadHistoricalTelephony()) {
             return MmsSubmissionResult.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
         }
+        val userDeliveryReportsEnabled = preferenceReader.isSmsDeliveryReportsEnabled()
         return when (
             val prep =
                 prepareOutboundRetry(
                     mmsId = mmsId,
                     subscriptionIdOverride = subscriptionIdOverride,
+                    userDeliveryReportsEnabled = userDeliveryReportsEnabled,
                     persistenceAdapter = persistenceAdapter,
                     carrierConfigResolver = carrierConfigResolver,
                     activeSimProvider = activeSimProvider,
@@ -427,11 +442,13 @@ class DefaultMmsTransportCoordinator(
         if (!accessGuard.canReadHistoricalTelephony()) {
             return MmsSubmissionResult.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
         }
+        val userDeliveryReportsEnabled = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
         return when (
             val prep =
                 prepareOutboundRetry(
                     mmsId = mmsId,
                     subscriptionIdOverride = subscriptionIdOverride,
+                    userDeliveryReportsEnabled = userDeliveryReportsEnabled,
                     persistenceAdapter = persistenceAdapter,
                     carrierConfigResolver = carrierConfigResolver,
                     activeSimProvider = activeSimProvider,
@@ -1449,8 +1466,10 @@ private data class ActiveTransfer(
     val sendAckOnDownload: Boolean,
 )
 
+@Suppress("LongParameterList")
 private fun buildOutboundSendReq(
     request: OutboundMmsRequest,
+    requestedDeliveryReport: Boolean,
     carrierConfig: com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig,
     attachmentPreparer: MmsAttachmentPreparer,
     transactionId: String,
@@ -1478,7 +1497,7 @@ private fun buildOutboundSendReq(
             request.subject?.takeIf { it.isNotBlank() }?.let {
                 MmsEncodedText(it, request.textCharsetMibEnum)
             },
-        deliveryReport = request.requestDeliveryReport || carrierConfig.deliveryReportsEnabled,
+        deliveryReport = requestedDeliveryReport || carrierConfig.deliveryReportsEnabled,
         readReport = request.requestReadReport || carrierConfig.readReportsEnabled,
         parts = parts,
     )
@@ -1521,6 +1540,7 @@ private sealed interface OutboundRetryPreparation {
 private fun prepareOutboundRetry(
     mmsId: Long,
     subscriptionIdOverride: Int?,
+    userDeliveryReportsEnabled: Boolean,
     persistenceAdapter: MmsProviderPersistenceAdapter,
     carrierConfigResolver: MmsCarrierConfigResolver,
     activeSimProvider: ActiveSimProvider,
@@ -1546,7 +1566,7 @@ private fun prepareOutboundRetry(
     val txId = "tx-${UUID.randomUUID().toString().replace("-", "").take(16)}"
 
     val sendReq =
-        buildRetrySendReq(persisted, carrierConfig, txId, now)
+        buildRetrySendReq(persisted, carrierConfig, userDeliveryReportsEnabled, txId, now)
             ?: return OutboundRetryPreparation.Rejected(
                 subscriptionId = effectiveSubId,
                 error = MmsErrorMapper.retrySourceUnavailable("Cannot retry MMS because recipients or parts are unavailable."),
@@ -1569,7 +1589,16 @@ private fun prepareOutboundRetry(
         return OutboundRetryPreparation.Rejected(subscriptionId = effectiveSubId, error = error)
     }
 
-    if (!persistenceAdapter.resetOutboundToOutbox(mmsId, effectiveSubId, txId, encodedBytes.size, now)) {
+    if (
+        !persistenceAdapter.resetOutboundToOutbox(
+            mmsId = mmsId,
+            subscriptionId = effectiveSubId,
+            transactionId = txId,
+            encodedSizeBytes = encodedBytes.size,
+            now = now,
+            deliveryReportRequested = sendReq.deliveryReport,
+        )
+    ) {
         return OutboundRetryPreparation.Rejected(
             subscriptionId = effectiveSubId,
             error = MmsErrorMapper.retrySourceUnavailable("Unable to reset failed MMS for retry."),
@@ -1633,6 +1662,7 @@ private fun validateRetryRecipients(
 private fun buildRetrySendReq(
     persisted: com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsRecord,
     carrierConfig: com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig,
+    userDeliveryReportsEnabled: Boolean,
     transactionId: String,
     now: EpochMillis,
 ): SendReqPdu? {
@@ -1653,7 +1683,7 @@ private fun buildRetrySendReq(
             persisted.subject?.takeIf { it.isNotBlank() }?.let {
                 MmsEncodedText(it, persisted.subjectCharset ?: MmsCharset.MIB_UTF_8)
             },
-        deliveryReport = carrierConfig.deliveryReportsEnabled,
+        deliveryReport = userDeliveryReportsEnabled || carrierConfig.deliveryReportsEnabled,
         readReport = carrierConfig.readReportsEnabled,
         parts = parts,
     )

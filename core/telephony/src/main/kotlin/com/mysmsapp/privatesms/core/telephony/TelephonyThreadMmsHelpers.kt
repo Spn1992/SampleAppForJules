@@ -93,6 +93,7 @@ internal fun readMmsHeaderRow(
     val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
     val mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
     val status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
+    val deliveryReport = cursor.getIntOrDefault(Telephony.Mms.DELIVERY_REPORT, 0)
     val isOutboundBox = msgBox in OUTBOUND_MMS_BOXES
     val contentLocation = cursor.getStringOrEmpty(Telephony.Mms.CONTENT_LOCATION).trim().takeIf { it.isNotEmpty() }
 
@@ -111,6 +112,7 @@ internal fun readMmsHeaderRow(
         msgBox = msgBox,
         mmsType = mmsType,
         status = status,
+        deliveryReport = deliveryReport,
         isOutboundBox = isOutboundBox,
         effectiveDate = effectiveDate,
         subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
@@ -161,6 +163,8 @@ internal fun buildHydratedMmsRecord(
         mmsTransactionId = header.transactionId,
         mmsMessageSizeBytes = header.messageSize,
         mmsSubject = header.subject,
+        mmsStatus = header.status,
+        mmsDeliveryReport = header.deliveryReport,
     )
 }
 

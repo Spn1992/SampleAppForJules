@@ -295,6 +295,59 @@ class WaveQ2InboxA11yDeliveryAndMultiSelectTest {
     }
 
     @Test
+    fun outboundMmsDeliveryStatus_rendersDeliveredPendingAndFailedIndicatorsFromHydratedRecords() {
+        val baseRecord =
+            com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord(
+                providerId = 101L,
+                threadId = 9L,
+                address = "+919876543210",
+                body = "Photo delivered",
+                timestampEpochMs = 1000L,
+                smsType = android.provider.Telephony.Sms.MESSAGE_TYPE_SENT,
+                subId = 1,
+                isRead = true,
+                isMms = true,
+                mmsStatus = com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDeliveryStatus.RETRIEVED.wireOctet,
+                mmsDeliveryReport = com.mysmsapp.privatesms.core.telephony.mms.codec.Wap209Headers.BOOL_YES,
+            )
+        val records =
+            listOf(
+                baseRecord to "11:00 AM",
+                baseRecord.copy(providerId = 102L, body = "Photo pending", timestampEpochMs = 2000L, mmsStatus = 0) to "11:01 AM",
+                baseRecord.copy(
+                    providerId = 103L,
+                    body = "Photo expired",
+                    timestampEpochMs = 3000L,
+                    mmsStatus = com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDeliveryStatus.EXPIRED.wireOctet,
+                ) to "11:02 AM",
+            )
+        val messages =
+            evaluateSampleMessages(
+                records.map { (rec, time) -> IncomingSms(rec.stableMessageId, rec.address, rec.body, rec.timestampEpochMs, time) },
+            )
+        val outboundMeta =
+            records.associate { (rec, _) ->
+                rec.stableMessageId to
+                    OutboundMessageMeta(
+                        providerUri = "content://mms/${rec.providerId}",
+                        status = OutboundMessageStatus.SENT,
+                        deliveryReportStatus = rec.deliveryReportStatus,
+                    )
+            }
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state = sampleConversationState(messages = messages).copy(outboundMetaByMessageId = outboundMeta),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("11:00 AM · Delivered", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("11:01 AM · Sent · Pending", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("11:02 AM · Delivery failed", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
     fun multiSelectTopBar_batchDeleteDialogAndUndoBanner_workEndToEnd() {
         var cleared = false
         var batchStarred = false
