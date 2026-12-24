@@ -2091,7 +2091,7 @@ fun ConversationMoveRuleScreen(
             )
         }
     val rowCallbacks =
-        remember(context, quotedOriginalMessageIdByMessageId) {
+        remember(context, resources, quotedOriginalMessageIdByMessageId) {
             ConversationRowCallbacks(
                 onSelectMessage = { id ->
                     if (currentEffectiveMultiSelectActive) {
@@ -2143,9 +2143,9 @@ fun ConversationMoveRuleScreen(
                 onCopyReferenceCode = { referenceCode ->
                     val clipLabel =
                         when (referenceCode.kind) {
-                            ReferenceCodeKind.PNR -> context.getString(R.string.inbox_clip_label_pnr)
-                            ReferenceCodeKind.TRACKING -> context.getString(R.string.inbox_clip_label_tracking)
-                            ReferenceCodeKind.UPI_RRN -> context.getString(R.string.inbox_clip_label_upi_ref)
+                            ReferenceCodeKind.PNR -> resources.getString(R.string.inbox_clip_label_pnr)
+                            ReferenceCodeKind.TRACKING -> resources.getString(R.string.inbox_clip_label_tracking)
+                            ReferenceCodeKind.UPI_RRN -> resources.getString(R.string.inbox_clip_label_upi_ref)
                         }
                     copyTextToClipboard(
                         context = context,
