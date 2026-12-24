@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -10,8 +11,10 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PassbookExtractorTest {
@@ -481,5 +484,94 @@ class PassbookExtractorTest {
         val debitTxn = directExtractor.extract(normalDebitWithCreditedRecipient)
         assertNotNull(debitTxn)
         assertEquals(TransactionDirection.DEBIT, debitTxn!!.direction)
+    }
+
+    @Test
+    fun `classifies credit card refund and reversal SMS as POSTED_EXPENSE CREDIT on CARD preserving merchant`() {
+        val directExtractor = IndianFinancialSmsExtractor()
+        val amazonRefund =
+            PassbookSmsRecord(
+                smsId = "cc-refund-amazon",
+                senderAddress = "AX-HDFCBK-T",
+                body = "Refund of Rs. 2,500.00 has been credited to your Credit Card XX1234 from Amazon.",
+                timestampEpochMillis = 1_764_980_000_000L,
+            )
+        val amazonTxn = directExtractor.extract(amazonRefund)
+        assertNotNull(amazonTxn)
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, amazonTxn!!.state)
+        assertEquals(TransactionDirection.CREDIT, amazonTxn.direction)
+        assertEquals(PaymentRail.CARD, amazonTxn.paymentRail)
+        assertEquals(AccountKind.CREDIT_CARD, amazonTxn.accountKind)
+        assertEquals("1234", amazonTxn.last4)
+        assertEquals(250_000L, amazonTxn.amountPaise)
+        assertEquals("Amazon", amazonTxn.merchantDisplayName)
+        assertTrue(amazonTxn.state.countsTowardNetSpend)
+
+        val sbiReversal =
+            PassbookSmsRecord(
+                smsId = "cc-reversal-sbi",
+                senderAddress = "VM-SBICRD-T",
+                body = "Payment reversal of Rs. 1,800.00 received on your SBI Card XX9012 from Flipkart.",
+                timestampEpochMillis = 1_764_980_060_000L,
+            )
+        val sbiTxn = directExtractor.extract(sbiReversal)
+        assertNotNull(sbiTxn)
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, sbiTxn!!.state)
+        assertEquals(TransactionDirection.CREDIT, sbiTxn.direction)
+        assertEquals(PaymentRail.CARD, sbiTxn.paymentRail)
+        assertEquals(AccountKind.CREDIT_CARD, sbiTxn.accountKind)
+        assertEquals("SBI Credit Card", sbiTxn.institution)
+        assertEquals("Flipkart", sbiTxn.merchantDisplayName)
+
+        val ruPayRefund =
+            PassbookSmsRecord(
+                smsId = "cc-refund-rupay",
+                senderAddress = "VM-SBICRD-T",
+                body = "Refund of INR 650.00 credited to your RuPay Card XX9012 from Swiggy.",
+                timestampEpochMillis = 1_764_980_120_000L,
+            )
+        val ruPayTxn = directExtractor.extract(ruPayRefund)
+        assertNotNull(ruPayTxn)
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, ruPayTxn!!.state)
+        assertEquals(TransactionDirection.CREDIT, ruPayTxn.direction)
+        assertEquals(PaymentRail.CARD, ruPayTxn.paymentRail)
+        assertEquals(AccountKind.RUPAY_CREDIT_CARD, ruPayTxn.accountKind)
+        assertEquals("Swiggy", ruPayTxn.merchantDisplayName)
+    }
+
+    @Test
+    fun `keeps genuine card bill receipts as INTERNAL_TRANSFER while blocking failed and future card refunds`() {
+        val directExtractor = IndianFinancialSmsExtractor()
+        val genuineReceipt =
+            PassbookSmsRecord(
+                smsId = "cc-bill-receipt-genuine",
+                senderAddress = "AX-HDFCBK-T",
+                body = "Payment of INR 11,500.00 received towards HDFC Credit Card XX4821. Avl Limit: INR 1,56,501.00.",
+                timestampEpochMillis = 1_764_981_000_000L,
+            )
+        val receiptTxn = directExtractor.extract(genuineReceipt)
+        assertNotNull(receiptTxn)
+        assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, receiptTxn!!.state)
+        assertEquals(TransactionDirection.CREDIT, receiptTxn.direction)
+        assertEquals("HDFC Card Bill Settlement", receiptTxn.merchantDisplayName)
+        assertFalse(receiptTxn.state.countsTowardNetSpend)
+
+        val futureRefund =
+            PassbookSmsRecord(
+                smsId = "cc-future-refund",
+                senderAddress = "AX-HDFCBK-T",
+                body = "Txn of Rs. 2,500.00 on Credit Card XX1234 failed. Amount will be refunded to your Credit Card XX1234.",
+                timestampEpochMillis = 1_764_981_060_000L,
+            )
+        assertNull(directExtractor.extract(futureRefund))
+
+        val failedRefund =
+            PassbookSmsRecord(
+                smsId = "cc-failed-refund",
+                senderAddress = "AX-HDFCBK-T",
+                body = "Refund of Rs. 2,500.00 to Credit Card XX1234 from Amazon has failed.",
+                timestampEpochMillis = 1_764_981_120_000L,
+            )
+        assertNull(directExtractor.extract(failedRefund))
     }
 }
