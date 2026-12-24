@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -28,7 +29,6 @@ import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
 import com.mysmsapp.privatesms.feature.settings.SettingsExperiencePreferencesStore
 import dagger.Lazy
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -261,10 +261,7 @@ internal fun shouldShowDeviceIntegrityWarning(
     isDismissed: Boolean,
 ): Boolean = isRootOrTamperDetected && isDismissalStateHydrated && !isDismissed
 
-internal inline fun <T> runCatchingNonCancellation(block: () -> T): Result<T> =
-    runCatching(block).onFailure { error ->
-        if (error is CancellationException) throw error
-    }
+internal inline fun <T> runCatchingNonCancellation(block: () -> T): Result<T> = runSuspendCatching(block)
 
 /**
  * Copies a conversation message body to the clipboard via [SensitiveClipboardCopier], marking OTP

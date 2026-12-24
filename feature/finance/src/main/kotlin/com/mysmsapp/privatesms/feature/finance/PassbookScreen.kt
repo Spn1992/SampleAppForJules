@@ -116,6 +116,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -880,7 +881,7 @@ fun PassbookScreen(
                         }
                     coroutineScope.launch {
                         localCsvFeedback =
-                            runCatching {
+                            runSuspendCatching {
                                 withContext(Dispatchers.IO) {
                                     val out =
                                         opener()

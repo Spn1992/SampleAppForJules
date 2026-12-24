@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.content.Context
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -15,9 +16,10 @@ import kotlinx.coroutines.Deferred
  * Shared internal coordinator for vault-lock, trash, batch-trash, and undo-restore transitions
  * used by both [MainActivity] and [BubbleConversationActivity].
  *
- * Ensures every [VaultTrashStateMachine] transition uses [runCatchingNonCancellation], clears
- * active notifications, Bubbles, and launcher shortcuts immediately after successful vault-lock
- * or full-thread trash transitions, and refreshes the inbox in a consistent order.
+ * Ensures every [VaultTrashStateMachine] transition, Room DAO lookup, provider reconciliation, and
+ * inbox refresh uses [runSuspendCatching], clears active notifications, Bubbles, and launcher
+ * shortcuts immediately after successful vault-lock or full-thread trash transitions, and refreshes
+ * the inbox in a consistent order.
  */
 internal class ConversationVaultTrashCoordinator(
     private val context: Context,
@@ -33,16 +35,20 @@ internal class ConversationVaultTrashCoordinator(
     ): List<Long> {
         if (threads.isEmpty()) return emptyList()
         val matchingIds =
-            resolveThreadsMetaIdsBounded(
-                boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
-                threads = threads,
-                reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
-            )
+            runSuspendCatching {
+                resolveThreadsMetaIdsBounded(
+                    boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
+                    threads = threads,
+                    reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
+                )
+            }.getOrDefault(emptyList())
         val transitioned = executeVaultTrashTransition(matchingIds, moveToTrash)
         if (transitioned.isNotEmpty()) {
-            cleanupPrivacySurfacesForThreads(threads, clearAutoDeleteTimers = moveToTrash)
+            runSuspendCatching {
+                cleanupPrivacySurfacesForThreads(threads, clearAutoDeleteTimers = moveToTrash)
+            }
         }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        runSuspendCatching { backgroundInboxSorter.refreshInboxIfAuthorized() }
         return transitioned
     }
 
@@ -54,21 +60,25 @@ internal class ConversationVaultTrashCoordinator(
         val normalized = senderAddress.trim()
         if (threadId <= 0L && normalized.isEmpty()) return emptyList()
         val matchingIds =
-            resolveConversationMetaIdsBounded(
-                boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
-                senderAddress = normalized,
-                threadId = threadId,
-                reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
-            )
+            runSuspendCatching {
+                resolveConversationMetaIdsBounded(
+                    boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
+                    senderAddress = normalized,
+                    threadId = threadId,
+                    reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
+                )
+            }.getOrDefault(emptyList())
         val transitioned = executeVaultTrashTransition(matchingIds, moveToTrash)
         if (transitioned.isNotEmpty()) {
-            cleanupPrivacySurfacesForConversation(
-                threadId = threadId.takeIf { it > 0L },
-                senderAddress = normalized.takeIf { it.isNotEmpty() },
-                clearAutoDeleteTimer = moveToTrash,
-            )
+            runSuspendCatching {
+                cleanupPrivacySurfacesForConversation(
+                    threadId = threadId.takeIf { it > 0L },
+                    senderAddress = normalized.takeIf { it.isNotEmpty() },
+                    clearAutoDeleteTimer = moveToTrash,
+                )
+            }
         }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        runSuspendCatching { backgroundInboxSorter.refreshInboxIfAuthorized() }
         return transitioned
     }
 
@@ -77,21 +87,23 @@ internal class ConversationVaultTrashCoordinator(
     suspend fun moveMessagesToTrashBatch(messageIds: List<String>): Map<String, List<Long>> {
         if (messageIds.isEmpty()) return emptyMap()
         val resolvedByMessageId =
-            resolveBatchMessageMetaIdsForTrash(
-                messageIds = messageIds,
-                vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
-                reconcileSingleUri = { uri ->
-                    telephonySyncReconciler.get().reconcileWithProvider(triggeredUri = uri)
-                },
-            )
+            runSuspendCatching {
+                resolveBatchMessageMetaIdsForTrash(
+                    messageIds = messageIds,
+                    vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
+                    reconcileSingleUri = { uri ->
+                        telephonySyncReconciler.get().reconcileWithProvider(triggeredUri = uri)
+                    },
+                )
+            }.getOrDefault(emptyMap())
         val allMetaIds = resolvedByMessageId.values.distinct()
         if (allMetaIds.isEmpty()) return emptyMap()
         val moved =
-            runCatchingNonCancellation {
+            runSuspendCatching {
                 vaultTrashStateMachine.get().moveToTrash(allMetaIds)
                 true
             }.getOrDefault(false)
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        runSuspendCatching { backgroundInboxSorter.refreshInboxIfAuthorized() }
         return if (moved) {
             resolvedByMessageId.mapValues { (_, metaId) -> listOf(metaId) }
         } else {
@@ -103,7 +115,6 @@ internal class ConversationVaultTrashCoordinator(
         messageIds: List<String>,
         trashedMetaIdsByMessageId: MutableMap<String, Deferred<List<Long>>>,
     ): List<Long> {
-        val vaultTrashDao = privateSmsDatabase.get().vaultTrashDao()
         val inFlightDeferreds =
             buildMap {
                 for (messageId in messageIds) {
@@ -111,24 +122,26 @@ internal class ConversationVaultTrashCoordinator(
                 }
             }
         val allIdsToRestore =
-            resolveBatchTrashedMetaIdsForUndo(
-                messageIds = messageIds,
-                inFlightTrashDeferreds = inFlightDeferreds,
-                vaultTrashDao = vaultTrashDao,
-            )
-        if (allIdsToRestore.isNotEmpty()) {
-            restoreTrashedMetaIds(allIdsToRestore)
-        }
-        return allIdsToRestore
+            runSuspendCatching {
+                val vaultTrashDao = privateSmsDatabase.get().vaultTrashDao()
+                resolveBatchTrashedMetaIdsForUndo(
+                    messageIds = messageIds,
+                    inFlightTrashDeferreds = inFlightDeferreds,
+                    vaultTrashDao = vaultTrashDao,
+                )
+            }.getOrDefault(emptyList())
+        if (allIdsToRestore.isEmpty()) return emptyList()
+        val restored = restoreTrashedMetaIds(allIdsToRestore)
+        return if (restored) allIdsToRestore else emptyList()
     }
 
     suspend fun restoreTrashedMetaIds(metaIds: List<Long>): Boolean {
         if (metaIds.isEmpty()) return false
         val restoreResult =
-            runCatchingNonCancellation {
+            runSuspendCatching {
                 vaultTrashStateMachine.get().restoreFromTrash(metaIds)
             }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
+        runSuspendCatching { backgroundInboxSorter.refreshInboxIfAuthorized() }
         return restoreResult.isSuccess
     }
 
@@ -137,7 +150,7 @@ internal class ConversationVaultTrashCoordinator(
         moveToTrash: Boolean,
     ): List<Long> {
         if (matchingIds.isEmpty()) return emptyList()
-        return runCatchingNonCancellation {
+        return runSuspendCatching {
             if (moveToTrash) {
                 vaultTrashStateMachine.get().moveToTrash(matchingIds)
             } else {
@@ -169,7 +182,7 @@ internal class ConversationVaultTrashCoordinator(
                     ),
                 )
             }
-            runCatching {
+            runSuspendCatching {
                 smsNotificationDispatcher
                     ?.get()
                     ?.cancelConversationNotification(threadId = validThreadId, sender = trimmedSender)
@@ -191,7 +204,7 @@ internal class ConversationVaultTrashCoordinator(
         senderAddress: String?,
         clearAutoDeleteTimer: Boolean = false,
     ) {
-        runCatching {
+        runSuspendCatching {
             smsNotificationDispatcher
                 ?.get()
                 ?.cancelConversationNotification(threadId = threadId, sender = senderAddress)
@@ -217,7 +230,7 @@ internal class ConversationVaultTrashCoordinator(
 
     private suspend fun clearPinnedMessagesForThreads(threadIds: Collection<Long>) {
         if (threadIds.isEmpty()) return
-        runCatchingNonCancellation {
+        runSuspendCatching {
             val dao = privateSmsDatabase.get().pinnedMessageDao()
             for (threadId in threadIds) {
                 if (threadId > 0L) {
@@ -233,7 +246,7 @@ private suspend fun clearThreadAutoDeleteTimers(
     candidateKeys: Collection<String>,
 ) {
     if (candidateKeys.isEmpty()) return
-    runCatchingNonCancellation {
+    runSuspendCatching {
         privateSmsDatabase.get().threadAutoDeleteDao().deleteByThreadKeys(candidateKeys.toList())
     }
 }

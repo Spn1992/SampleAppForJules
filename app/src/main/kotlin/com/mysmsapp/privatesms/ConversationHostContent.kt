@@ -22,6 +22,8 @@ import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.common.launchGuarded
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.MessageLabel
@@ -34,7 +36,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
@@ -145,6 +146,14 @@ internal fun ConversationHostContent(
     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
     val notificationSettingsUnavailableMessage =
         stringResource(R.string.inbox_feedback_notification_settings_unavailable)
+    val moveTrashFailedMessage =
+        stringResource(R.string.inbox_feedback_move_trash_failed)
+    val restoreFailedMessage =
+        stringResource(R.string.inbox_feedback_restore_failed)
+    val lockVaultFailedMessage =
+        stringResource(R.string.inbox_feedback_lock_vault_failed)
+    val updateConversationsFailedMessage =
+        stringResource(R.string.inbox_feedback_update_conversations_failed)
     val conversationScope = rememberCoroutineScope()
     val trashedMetaIdsByMessageId =
         remember(senderAddress, threadId) { ConcurrentHashMap<String, Deferred<List<Long>>>() }
@@ -175,17 +184,25 @@ internal fun ConversationHostContent(
     val onAttachDocumentClick: () -> Unit = attachmentLaunchers.launchDocumentPicker
 
     val batchMoveToTrash: (List<EvaluatedSmsMessage>) -> Unit =
-        remember(mutationScope, callbacks, trashedMetaIdsByMessageId) {
+        remember(mutationScope, callbacks, trashedMetaIdsByMessageId, conversationViewModel, moveTrashFailedMessage) {
             { messages ->
                 val messageIds = messages.map { it.sms.messageId }
                 val batchJob =
                     mutationScope.async(Dispatchers.IO) {
-                        callbacks.onMoveMessagesToTrashBatch(messageIds)
+                        runSuspendCatching {
+                            callbacks.onMoveMessagesToTrashBatch(messageIds)
+                        }.onFailure {
+                            withContext(Dispatchers.Main) {
+                                conversationViewModel.showActionFeedback(moveTrashFailedMessage)
+                            }
+                        }.getOrDefault(emptyMap())
                     }
                 messages.forEach { msg ->
                     trashedMetaIdsByMessageId[msg.sms.messageId] =
                         mutationScope.async(Dispatchers.IO) {
-                            batchJob.await()[msg.sms.messageId].orEmpty()
+                            runSuspendCatching {
+                                batchJob.await()[msg.sms.messageId].orEmpty()
+                            }.getOrDefault(emptyList())
                         }
                 }
             }
@@ -206,25 +223,38 @@ internal fun ConversationHostContent(
             }
         }
     val onDeleteMessage =
-        remember(conversationViewModel, mutationScope, callbacks, trashedMetaIdsByMessageId) {
+        remember(conversationViewModel, mutationScope, callbacks, trashedMetaIdsByMessageId, moveTrashFailedMessage) {
             { msg: EvaluatedSmsMessage ->
                 conversationViewModel.dismissSheet()
                 val trashJob =
                     mutationScope.async(Dispatchers.IO) {
-                        val movedIds =
-                            callbacks
-                                .onMoveMessagesToTrashBatch(listOf(msg.sms.messageId))[msg.sms.messageId]
-                                .orEmpty()
-                        conversationViewModel.refreshThreadAfterMutation()
-                        movedIds
+                        runSuspendCatching {
+                            val movedIds =
+                                callbacks
+                                    .onMoveMessagesToTrashBatch(listOf(msg.sms.messageId))[msg.sms.messageId]
+                                    .orEmpty()
+                            conversationViewModel.refreshThreadAfterMutation()
+                            movedIds
+                        }.onFailure {
+                            withContext(Dispatchers.Main) {
+                                conversationViewModel.showActionFeedback(moveTrashFailedMessage)
+                            }
+                        }.getOrDefault(emptyList())
                     }
                 trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
             }
         }
     val onUndoDeleteMessage =
-        remember(conversationViewModel, mutationScope, callbacks, trashedMetaIdsByMessageId) {
+        remember(conversationViewModel, mutationScope, callbacks, trashedMetaIdsByMessageId, restoreFailedMessage) {
             { msg: EvaluatedSmsMessage ->
-                mutationScope.launch(Dispatchers.IO) {
+                mutationScope.launchGuarded(
+                    context = Dispatchers.IO,
+                    onError = {
+                        withContext(Dispatchers.Main) {
+                            conversationViewModel.showActionFeedback(restoreFailedMessage)
+                        }
+                    },
+                ) {
                     val restored =
                         callbacks.onRestoreTrashedMessages(
                             listOf(msg.sms.messageId),
@@ -242,7 +272,7 @@ internal fun ConversationHostContent(
             {
                 conversationViewModel.applyScopedMove {
                     val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
-                    mutationScope.launch(Dispatchers.IO) {
+                    mutationScope.launchGuarded(Dispatchers.IO) {
                         callbacks.onReconcilePassbook(affectedSmsIds)
                     }
                     callbacks.onRefreshInbox()
@@ -254,7 +284,7 @@ internal fun ConversationHostContent(
             {
                 conversationViewModel.applyJustThisMessageMove {
                     val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
-                    mutationScope.launch(Dispatchers.IO) {
+                    mutationScope.launchGuarded(Dispatchers.IO) {
                         callbacks.onReconcilePassbook(affectedSmsIds)
                     }
                     callbacks.onRefreshInbox()
@@ -266,7 +296,7 @@ internal fun ConversationHostContent(
             { ruleId: String ->
                 conversationViewModel.removeRule(ruleId) {
                     val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
-                    mutationScope.launch(Dispatchers.IO) {
+                    mutationScope.launchGuarded(Dispatchers.IO) {
                         callbacks.onReconcilePassbook(affectedSmsIds)
                     }
                     callbacks.onRefreshInbox()
@@ -324,27 +354,42 @@ internal fun ConversationHostContent(
             }
         }
     val onMessageParticipant =
-        remember(conversationViewModel, conversationScope, callbacks) {
+        remember(conversationViewModel, conversationScope, callbacks, updateConversationsFailedMessage) {
             { participant: GroupParticipantUiModel ->
                 val targetAddress = participant.address.trim()
                 if (targetAddress.isNotEmpty()) {
                     conversationViewModel.dismissSheet()
-                    conversationScope.launch {
+                    conversationScope.launchGuarded(
+                        onError = {
+                            conversationViewModel.showActionFeedback(updateConversationsFailedMessage)
+                        },
+                    ) {
                         callbacks.onMessageParticipant(targetAddress)
                     }
                 }
             }
         }
     val onLockConversationToVault =
-        remember(callbacks, conversationScope) {
+        remember(callbacks, conversationScope, conversationViewModel, lockVaultFailedMessage) {
             {
                 if (!callbacks.isVaultPinConfigured()) {
                     callbacks.onSetupVaultPinForConversation()
                 } else {
-                    conversationScope.launch(Dispatchers.IO) {
-                        callbacks.onTransitionSenderInVaultTrash(false)
+                    conversationScope.launchGuarded(
+                        context = Dispatchers.IO,
+                        onError = {
+                            withContext(Dispatchers.Main) {
+                                conversationViewModel.showActionFeedback(lockVaultFailedMessage)
+                            }
+                        },
+                    ) {
+                        val lockedIds = callbacks.onTransitionSenderInVaultTrash(false)
                         withContext(Dispatchers.Main) {
-                            callbacks.onClose()
+                            if (lockedIds.isNotEmpty()) {
+                                callbacks.onClose()
+                            } else {
+                                conversationViewModel.showActionFeedback(lockVaultFailedMessage)
+                            }
                         }
                     }
                 }
@@ -358,7 +403,7 @@ internal fun ConversationHostContent(
                     callbacks.onSetupVaultPinForConversation()
                     Result.success(Unit)
                 } else {
-                    runCatchingNonCancellation {
+                    runSuspendCatching {
                         val lockedIds =
                             withContext(Dispatchers.IO) {
                                 callbacks.onTransitionSenderInVaultTrash(false)
@@ -386,10 +431,17 @@ internal fun ConversationHostContent(
             { conversationViewModel.deleteSelectedMessages(batchMoveToTrash) }
         }
     val onUndoLastAction =
-        remember(conversationViewModel, mutationScope, callbacks, trashedMetaIdsByMessageId) {
+        remember(conversationViewModel, mutationScope, callbacks, trashedMetaIdsByMessageId, restoreFailedMessage) {
             {
                 conversationViewModel.undoLastAction { restoredMessages ->
-                    mutationScope.launch(Dispatchers.IO) {
+                    mutationScope.launchGuarded(
+                        context = Dispatchers.IO,
+                        onError = {
+                            withContext(Dispatchers.Main) {
+                                conversationViewModel.showActionFeedback(restoreFailedMessage)
+                            }
+                        },
+                    ) {
                         val restored =
                             callbacks.onRestoreTrashedMessages(
                                 restoredMessages.map { it.sms.messageId },
