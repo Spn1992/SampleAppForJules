@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.model.SenderKind
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.core.model.VerifiedAnchorType
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
@@ -89,6 +90,60 @@ class MessageEnrichmentPipelineTest {
         assertFalse("PR #246 guard: OTP label must NOT be added when phishingBanner is non-null", MessageLabel.OTP in phishingResult.labels)
         assertFalse("Phishing message must be blocked from Passbook", phishingResult.passbookEligible)
         assertEquals(MessageEnrichmentPipeline.PASSBOOK_BLOCKED_PHISHING_NOTE, phishingResult.whyIsThisHere.passbookNote)
+    }
+
+    @Test
+    fun `enrichDecision skips OTP label when JointSmsScorer locked a non-OTP verified anchor`() {
+        val protectedAnchors =
+            listOf(
+                VerifiedAnchorType.SECURITY_ALERT,
+                VerifiedAnchorType.MANDATE,
+                VerifiedAnchorType.BALANCE_UPDATE,
+                VerifiedAnchorType.DELIVERY,
+                VerifiedAnchorType.PNR_TRAVEL,
+                VerifiedAnchorType.DEBIT,
+                VerifiedAnchorType.CREDIT,
+                VerifiedAnchorType.REFUND,
+            )
+
+        for (anchor in protectedAnchors) {
+            val sms =
+                IncomingSms(
+                    messageId = "sms:locked-${anchor.name}",
+                    sender = "AD-HDFCBK-S",
+                    body = "Your OTP is 482910 for alert verification.",
+                    timestampEpochMs = anchorMillis,
+                    formattedTime = "10:30 AM",
+                )
+            val lockedDecision =
+                baseDecision(sms.messageId).copy(
+                    category = SmsCategory.TRANSACTIONS,
+                    verifiedAnchor = anchor,
+                    anchorLocked = true,
+                )
+            val enriched = pipeline.enrichDecision(sms, lockedDecision)
+            assertFalse(
+                "Locked ${anchor.name} decision must not receive MessageLabel.OTP",
+                MessageLabel.OTP in enriched.labels,
+            )
+        }
+
+        val lockedOtpSms =
+            IncomingSms(
+                messageId = "sms:locked-otp",
+                sender = "AD-HDFCBK-T",
+                body = "Your OTP is 482910 for NetBanking login.",
+                timestampEpochMs = anchorMillis,
+                formattedTime = "10:31 AM",
+            )
+        val lockedOtpDecision =
+            baseDecision(lockedOtpSms.messageId).copy(
+                category = SmsCategory.TRANSACTIONS,
+                verifiedAnchor = VerifiedAnchorType.OTP,
+                anchorLocked = true,
+            )
+        val enrichedOtp = pipeline.enrichDecision(lockedOtpSms, lockedOtpDecision)
+        assertTrue(MessageLabel.OTP in enrichedOtp.labels)
     }
 
     @Test

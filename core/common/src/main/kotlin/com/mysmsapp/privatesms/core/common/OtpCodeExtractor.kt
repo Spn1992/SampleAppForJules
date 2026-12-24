@@ -14,7 +14,7 @@ object OtpCodeExtractor {
                 "\\b(otp|one[-\\s]?time\\s+(?:password|passcode|pin|code)|verification\\s+code|" +
                     "login\\s+code|passcode|security\\s+code|auth(?:entication)?\\s+code|" +
                     "sign[-\\s]?in\\s+code|confirm(?:ation)?\\s+code|access\\s+code|" +
-                    "(?:2fa|mfa)\\s+code|is\\s+your\\s+code|your\\s+code|do\\s+not\\s+share)\\b",
+                    "(?:2fa|mfa)\\s+code|is\\s+your\\s+code|your\\s+code)\\b",
             option = RegexOption.IGNORE_CASE,
         )
 
@@ -79,6 +79,9 @@ object OtpCodeExtractor {
                     "pnr|ref(?:erence)?(?:\\s*(?:no\\.?|number|id))?|" +
                     "order(?:\\s*(?:no\\.?|id))?|txn(?:\\s*id)?|txnid|transaction\\s*id|" +
                     "utr|rrn|invoice|inv|ticket|booking|policy|folio|loan|cust(?:omer)?\\s*id|crn|cif|" +
+                    "awb(?:\\s*(?:no\\.?|number|id))?|umn(?:\\s*(?:no\\.?|number|id))?|" +
+                    "block(?:card)?(?:\\s*(?:card|code))?|(?<!time\\s)pin(?:\\s*code)?|" +
+                    "to|short\\s*code|" +
                     "call|helpline|toll[-\\s]?free|dial)\\s*[:#.*-]?\\s*$",
             option = RegexOption.IGNORE_CASE,
         )
@@ -95,6 +98,7 @@ object OtpCodeExtractor {
 
     private const val PREFIX_LOOKBEHIND_CHARS = 28
     private const val SUFFIX_LOOKAHEAD_CHARS = 16
+    private const val MAX_KEYWORD_DISTANCE_CHARS = 80
     private const val YEAR_TOKEN_LENGTH = 4
     private const val MIN_PLAUSIBLE_YEAR = 1900
     private const val MAX_PLAUSIBLE_YEAR = 2099
@@ -123,22 +127,27 @@ object OtpCodeExtractor {
             candidateTokenRegex
                 .findAll(effectiveBody)
                 .filter { match -> isValidCandidateToken(match.value) && !isFalsePositiveMatch(effectiveBody, match) }
+                .map { match ->
+                    val nearestKeyword =
+                        keywordMatches.minBy { keyword ->
+                            distanceToKeyword(match.range, keyword.range)
+                        }
+                    Triple(match, nearestKeyword, distanceToKeyword(match.range, nearestKeyword.range))
+                }.filter { (_, _, distance) -> distance <= MAX_KEYWORD_DISTANCE_CHARS }
                 .toList()
         if (validCandidates.isEmpty()) return null
 
         return validCandidates
             .minWithOrNull(
-                compareBy<MatchResult> { candidate ->
+                compareBy<Triple<MatchResult, MatchResult, Int>> { (candidate, _, _) ->
                     if (candidate.value.none(Char::isLowerCase)) 0 else 1
-                }.thenBy { candidate ->
-                    keywordMatches.minOf { keyword ->
-                        distanceToKeyword(candidate.range, keyword.range)
-                    }
-                }.thenBy { candidate ->
-                    val nearest = keywordMatches.minByOrNull { keyword -> distanceToKeyword(candidate.range, keyword.range) }
-                    if (nearest != null && candidate.range.first >= nearest.range.first) 0 else 1
+                }.thenBy { (_, _, distance) ->
+                    distance
+                }.thenBy { (candidate, nearest, _) ->
+                    if (candidate.range.first >= nearest.range.first) 0 else 1
                 },
-            )?.value
+            )?.first
+            ?.value
     }
 
     private fun distanceToKeyword(

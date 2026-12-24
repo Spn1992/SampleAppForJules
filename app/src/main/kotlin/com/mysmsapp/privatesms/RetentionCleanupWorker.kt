@@ -336,7 +336,7 @@ class RetentionCleanupCoordinator(
                 ?.toSet()
                 .orEmpty()
         val hasOtpLabel = MessageLabel.OTP in auditLabels
-        val hasFinancialLedgerGuard = audit?.passbookEligible == true || auditLabels.any { it in FINANCIAL_LEDGER_LABELS }
+        val hasOtpRetentionGuard = audit?.passbookEligible == true || auditLabels.any { it in OTP_RETENTION_EXEMPT_LABELS }
 
         val overrideCategory =
             singleOverride?.targetCategory?.let {
@@ -347,7 +347,7 @@ class RetentionCleanupCoordinator(
             return CategoryResolution(
                 effectiveCategory = overrideCategory,
                 hasOtpLabel = hasOtpLabel,
-                isOtpRetentionExempt = hasFinancialLedgerGuard || isSingleOverrideRescue,
+                isOtpRetentionExempt = hasOtpRetentionGuard || isSingleOverrideRescue,
                 hasNonSpamOverride = overrideCategory != SmsCategory.SPAM,
                 resolvedByHigherPrecedenceRule = true,
             )
@@ -368,7 +368,7 @@ class RetentionCleanupCoordinator(
                 return CategoryResolution(
                     effectiveCategory = matchingScopedRule.targetCategory,
                     hasOtpLabel = hasOtpLabel,
-                    isOtpRetentionExempt = hasFinancialLedgerGuard,
+                    isOtpRetentionExempt = hasOtpRetentionGuard,
                     hasNonSpamOverride = false,
                     resolvedByHigherPrecedenceRule = true,
                 )
@@ -381,7 +381,7 @@ class RetentionCleanupCoordinator(
         return CategoryResolution(
             effectiveCategory = effectiveCategory,
             hasOtpLabel = hasOtpLabel,
-            isOtpRetentionExempt = hasFinancialLedgerGuard,
+            isOtpRetentionExempt = hasOtpRetentionGuard,
             hasNonSpamOverride = false,
             resolvedByHigherPrecedenceRule = false,
         )
@@ -521,6 +521,15 @@ class RetentionCleanupCoordinator(
                 MessageLabel.CREDIT,
                 MessageLabel.REFUND,
             )
+        val OTP_RETENTION_EXEMPT_LABELS =
+            FINANCIAL_LEDGER_LABELS +
+                setOf(
+                    MessageLabel.SECURITY_ALERT,
+                    MessageLabel.MANDATE,
+                    MessageLabel.BALANCE_UPDATE,
+                    MessageLabel.DELIVERY,
+                    MessageLabel.TRAVEL,
+                )
     }
 }
 
