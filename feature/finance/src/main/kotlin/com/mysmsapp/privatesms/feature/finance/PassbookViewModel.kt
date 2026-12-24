@@ -294,6 +294,7 @@ class PassbookDerivedCache {
         val totalsByKey: Map<PassbookCategoryKey, Long>,
         val totalsBuiltIn: Map<PassbookExpenseCategory, Long>,
         val breakdown: List<PassbookCategorySpendBreakdownItem>,
+        val totalSpendPaise: Long,
     )
 
     private data class BudgetSummaryKey(
@@ -1141,6 +1142,7 @@ class PassbookDerivedCache {
             totalsByKey = aggregated.totalsByKey,
             totalsBuiltIn = aggregated.totalsBuiltIn,
             breakdown = aggregated.breakdown,
+            totalSpendPaise = aggregated.totalSpendPaise,
         ).also { cachedCategoryTotals = it }
     }
 
@@ -1175,6 +1177,13 @@ class PassbookDerivedCache {
             )
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         budgetSummaryComputeCount.incrementAndGet()
+        val categoryTotals = computeCategoryTotals(state)
+        val netSpendPaise =
+            if (state.selectedAccountId != null) {
+                categoryTotals.totalSpendPaise
+            } else {
+                periodTotals(state).netSpendPaise
+            }
         val computed =
             PassbookBudgetCalculator.computeSummaryByCategoryKey(
                 activeYearMonth =
@@ -1183,8 +1192,8 @@ class PassbookDerivedCache {
                         persistedAvailableYearMonths = state.persistedAvailableYearMonths,
                         financialMonthStartDay = normalizedStartDay,
                     ).selectedYearMonth?.toString().orEmpty(),
-                netSpendPaise = periodTotals(state).netSpendPaise,
-                categoryTotalsByKeyPaise = categoryTotalsByKeyPaise(state),
+                netSpendPaise = netSpendPaise,
+                categoryTotalsByKeyPaise = categoryTotals.totalsByKey,
                 budgets = state.budgetConfigs,
                 customCategories = state.customCategories,
             )

@@ -191,6 +191,7 @@ object PassbookAnalyticsCalculator {
         val totalsByKey: Map<PassbookCategoryKey, Long>,
         val totalsBuiltIn: Map<PassbookExpenseCategory, Long>,
         val breakdown: List<PassbookCategorySpendBreakdownItem>,
+        val totalSpendPaise: Long = 0L,
     )
 
     @Suppress("LongParameterList")
@@ -252,6 +253,7 @@ object PassbookAnalyticsCalculator {
             totalsByKey = amountsByKey,
             totalsBuiltIn = totalsBuiltIn,
             breakdown = breakdown,
+            totalSpendPaise = totalSpendPaise,
         )
     }
 
