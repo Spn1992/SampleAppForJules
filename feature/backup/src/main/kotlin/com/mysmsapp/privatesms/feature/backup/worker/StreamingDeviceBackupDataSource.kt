@@ -498,6 +498,7 @@ internal class StreamingDeviceBackupDataSource(
                         customChannelId = entity.customChannelId,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
                         normalizedAddressKey = normalizedAddressKey,
+                        mutedUntilEpochMillis = entity.mutedUntilEpochMillis,
                     ),
                 )
             }

@@ -392,6 +392,7 @@ data class ConversationNotificationPreferenceBackupRecord(
     val customChannelId: String? = null,
     val updatedAtEpochMillis: Long = 0L,
     val normalizedAddressKey: String? = null,
+    val mutedUntilEpochMillis: Long? = null,
 )
 
 @Serializable

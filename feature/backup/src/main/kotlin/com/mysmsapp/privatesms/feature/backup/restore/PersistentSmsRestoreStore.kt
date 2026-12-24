@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
@@ -1013,6 +1014,15 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             normalizedAddressKey = record.normalizedAddressKey,
                             resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
                         ) ?: return@mapNotNull null
+                    val isMutedRecord =
+                        record.isMuted ||
+                            ConversationAlertLevel.fromStorageValue(record.alertLevel) == ConversationAlertLevel.MUTED
+                    val mutedUntilEpochMillis =
+                        if (isMutedRecord) {
+                            record.mutedUntilEpochMillis?.takeIf { it > 0L }
+                        } else {
+                            null
+                        }
                     ConversationNotificationPreferenceEntity(
                         threadKey = remappedKey,
                         alertLevel = record.alertLevel,
@@ -1022,6 +1032,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         bypassDnd = record.bypassDnd,
                         customChannelId = record.customChannelId,
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
+                        mutedUntilEpochMillis = mutedUntilEpochMillis,
                     )
                 }
             if (entities.isEmpty()) return@withRestoreIoContext 0
