@@ -133,12 +133,6 @@ object SidecarBlobCipher {
         return stem.takeIf { isValidBlobStorageId(it) }
     }
 
-    /**
-     * Extracts the leading 64-hex-character plaintext SHA-256 digest from a validated key-bound or
-     * legacy blob storage identifier.
-     */
-    fun extractPlaintextSha256(blobId: String): String = validateBlobStorageId(blobId).substring(0, LEGACY_SHA256_HEX_LENGTH)
-
     fun buildAssociatedData(
         sha256Hex: String,
         backupId: UUID,

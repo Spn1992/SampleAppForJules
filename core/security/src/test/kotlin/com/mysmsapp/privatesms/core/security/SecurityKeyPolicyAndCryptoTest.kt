@@ -114,7 +114,7 @@ class SecurityKeyPolicyAndCryptoTest {
 
         assertEquals(sampleMedia.size.toLong(), metadata.plaintextByteSize)
         assertNotEquals(metadata.plaintextSha256, metadata.ciphertextSha256)
-        assertTrue(crypto.ciphertextAttachmentExists(metadata.relativeFilePath))
+        assertTrue(ciphertextAttachmentExists(filesDir, metadata.relativeFilePath))
 
         val decryptedOut = ByteArrayOutputStream()
         crypto.decryptAndVerifyAttachment(metadata, decryptedOut)
@@ -157,7 +157,7 @@ class SecurityKeyPolicyAndCryptoTest {
             // Expected
         }
 
-        assertTrue(failingCrypto.listStoredCiphertextFiles().isEmpty())
+        assertTrue(listStoredCiphertextFiles(filesDir).isEmpty())
         val attachmentsDir = File(filesDir, TinkStreamingAttachmentCrypto.VAULT_ATTACHMENTS_DIR_NAME)
         val leftoverFiles = attachmentsDir.listFiles()?.toList().orEmpty()
         assertTrue("No .tink or .tmp files may remain after failure", leftoverFiles.isEmpty())

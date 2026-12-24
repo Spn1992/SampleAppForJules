@@ -34,7 +34,7 @@ class SidecarBlobStorageIdTest {
         assertEquals(64 + 1 + SidecarBlobCipher.KEY_TAG_HEX_LENGTH, idA1.length)
         assertNotEquals(idA1, idDifferentKey)
         assertNotEquals(idA1, idDifferentBackup)
-        assertEquals(sampleSha, SidecarBlobCipher.extractPlaintextSha256(idA1))
+        assertEquals(sampleSha, extractPlaintextSha256(idA1))
     }
 
     @Test
@@ -55,9 +55,9 @@ class SidecarBlobStorageIdTest {
         assertEquals(sampleSha, SidecarBlobCipher.parseBlobStorageIdFromFileName("${sampleSha.uppercase()}.psmsblob"))
         assertEquals(id16, SidecarBlobCipher.parseBlobStorageIdFromFileName("$id16.psmsblob"))
         assertEquals(id32, SidecarBlobCipher.parseBlobStorageIdFromFileName("$id32.psmsblob"))
-        assertEquals(sampleSha, SidecarBlobCipher.extractPlaintextSha256(sampleSha))
-        assertEquals(sampleSha, SidecarBlobCipher.extractPlaintextSha256(id16))
-        assertEquals(sampleSha, SidecarBlobCipher.extractPlaintextSha256(id32))
+        assertEquals(sampleSha, extractPlaintextSha256(sampleSha))
+        assertEquals(sampleSha, extractPlaintextSha256(id16))
+        assertEquals(sampleSha, extractPlaintextSha256(id32))
 
         assertNull(SidecarBlobCipher.parseBlobStorageIdFromFileName(null))
         assertNull(SidecarBlobCipher.parseBlobStorageIdFromFileName("not-a-blob.txt"))

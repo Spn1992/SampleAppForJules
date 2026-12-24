@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.listStoredCiphertextFiles
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
@@ -350,8 +351,9 @@ class WaveN75ScheduledMmsSupportTest {
             }
 
             val stagedFiles =
-                attachmentCrypto.listStoredCiphertextFiles(
-                    TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME,
+                listStoredCiphertextFiles(
+                    appFilesDir = filesRoot,
+                    subdirectory = TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME,
                 )
             assertTrue("No partial staged files should remain after strict failure", stagedFiles.isEmpty())
         }

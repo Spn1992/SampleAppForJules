@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
+import com.mysmsapp.privatesms.core.security.extractPlaintextSha256
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSidecarBlobSource
@@ -95,7 +96,7 @@ class WaveN307KeyBoundSidecarBlobSafTest {
             assertEquals("Old unreferenced key-bound blobs from rotated-out archive 1 must be pruned", 2, r2.driveBlobsPruned)
             val secondDriveBlobIds = fakeDrive.remoteBlobs.keys.toSet()
             assertNotEquals(firstDriveBlobIds, secondDriveBlobIds)
-            assertEquals(setOf(mmsSha, vaultSha), secondDriveBlobIds.map(SidecarBlobCipher::extractPlaintextSha256).toSet())
+            assertEquals(setOf(mmsSha, vaultSha), secondDriveBlobIds.map(::extractPlaintextSha256).toSet())
 
             val (outcome, restoreStore) = restoreLatestFromDrive(fakeDrive, passphrase, logger)
             assertEquals(1, outcome.summary.mmsMessagesInserted)
@@ -158,7 +159,7 @@ class WaveN307KeyBoundSidecarBlobSafTest {
                     logger,
                 ) { now -> singleMmsDataSource(now, mmsBytes) }.runBackupNow(1_766_002_000_000L)
             val blobIdOld = safStorage.listBlobs(treeUri).single()
-            assertEquals(mmsSha, SidecarBlobCipher.extractPlaintextSha256(blobIdOld))
+            assertEquals(mmsSha, extractPlaintextSha256(blobIdOld))
 
             val r2 =
                 createOrchestrator(
@@ -173,7 +174,7 @@ class WaveN307KeyBoundSidecarBlobSafTest {
             val blobsAfterRotation = safStorage.listBlobs(treeUri)
             assertEquals("Both old and new key-bound blobs must coexist without overwriting", 2, blobsAfterRotation.size)
             assertTrue(blobsAfterRotation.contains(blobIdOld))
-            assertEquals(setOf(mmsSha), blobsAfterRotation.map(SidecarBlobCipher::extractPlaintextSha256).toSet())
+            assertEquals(setOf(mmsSha), blobsAfterRotation.map(::extractPlaintextSha256).toSet())
 
             assertSafArchiveRestoresAttachment(safStorage, treeUri, r1.safResult.writtenEntry.uriString, passphraseOld, mmsBytes, logger)
             assertSafArchiveRestoresAttachment(safStorage, treeUri, r2.safResult.writtenEntry.uriString, passphraseNew, mmsBytes, logger)
@@ -224,7 +225,7 @@ class WaveN307KeyBoundSidecarBlobSafTest {
             repo.updateScheduleConfig(BackupScheduleConfig(keepLastN = 1, wifiOnlyForDriveMirror = false))
             val r3 = orchestrator.runBackupNow(1_766_003_120_000L)
             assertEquals(1, r3.safResult.prunedBlobCount)
-            assertEquals(setOf(newSha), safStorage.listBlobs(treeUri).map(SidecarBlobCipher::extractPlaintextSha256).toSet())
+            assertEquals(setOf(newSha), safStorage.listBlobs(treeUri).map(::extractPlaintextSha256).toSet())
         }
 
     private fun createSafStorage(

@@ -79,6 +79,7 @@ dependencies {
     // Strictly keep HTTP client inside :feature:backup for the standard flavor only (zero proprietary Play Services SDKs).
     standardImplementation(libs.okhttp)
 
+    testImplementation(testFixtures(project(":core:security")))
     testImplementation(project(":core:notifications"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)

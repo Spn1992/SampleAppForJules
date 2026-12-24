@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.Slot1KdfSpec
+import com.mysmsapp.privatesms.core.security.extractPlaintextSha256
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -412,7 +413,7 @@ class SidecarBlobStreamingAcceptanceTest {
 
             // Snapshot 1: {A, B}
             val r1 = orchestrator.runBackupNow(1_765_000_000_000L)
-            assertEquals(setOf(shaA, shaB), safStorage.listBlobs(treeUri).map(SidecarBlobCipher::extractPlaintextSha256).toSet())
+            assertEquals(setOf(shaA, shaB), safStorage.listBlobs(treeUri).map(::extractPlaintextSha256).toSet())
             assertEquals(2, safStorage.listBlobs(treeUri).size)
             assertEquals(0, r1.safResult.prunedBlobCount)
 
@@ -421,7 +422,7 @@ class SidecarBlobStreamingAcceptanceTest {
             val r2 = orchestrator.runBackupNow(1_765_000_100_000L)
             assertEquals(1, r2.newBlobsEncrypted)
             assertEquals(1, r2.existingBlobsSkipped)
-            assertEquals(setOf(shaA, shaB, shaC), safStorage.listBlobs(treeUri).map(SidecarBlobCipher::extractPlaintextSha256).toSet())
+            assertEquals(setOf(shaA, shaB, shaC), safStorage.listBlobs(treeUri).map(::extractPlaintextSha256).toSet())
             assertEquals(3, safStorage.listBlobs(treeUri).size)
             assertEquals(0, r2.safResult.prunedBlobCount)
 
@@ -431,10 +432,10 @@ class SidecarBlobStreamingAcceptanceTest {
             assertEquals(1, r3.safResult.rotatedOutCount)
             assertEquals(2, r3.safResult.retainedArchiveCount)
             assertEquals(1, r3.safResult.prunedBlobCount)
-            assertEquals(setOf(shaB, shaC, shaD), safStorage.listBlobs(treeUri).map(SidecarBlobCipher::extractPlaintextSha256).toSet())
+            assertEquals(setOf(shaB, shaC, shaD), safStorage.listBlobs(treeUri).map(::extractPlaintextSha256).toSet())
             assertEquals(3, safStorage.listBlobs(treeUri).size)
             assertEquals(1, r3.driveBlobsPruned)
-            assertEquals(setOf(shaB, shaC, shaD), fakeDrive.remoteBlobs.map(SidecarBlobCipher::extractPlaintextSha256).toSet())
+            assertEquals(setOf(shaB, shaC, shaD), fakeDrive.remoteBlobs.map(::extractPlaintextSha256).toSet())
             assertEquals(3, fakeDrive.remoteBlobs.size)
 
             // Safe pruning guardrail: corrupt one retained archive -> next backup must NOT prune ANY blob!
@@ -452,7 +453,7 @@ class SidecarBlobStreamingAcceptanceTest {
             val r4 = orchestrator.runBackupNow(1_765_000_300_000L)
             assertEquals(0, r4.safResult.prunedBlobCount)
             // Even though Snapshot 4 doesn't reference B or C, none may be deleted while a retained archive is unreadable!
-            assertEquals(setOf(shaB, shaC, shaD), safStorage.listBlobs(treeUri).map(SidecarBlobCipher::extractPlaintextSha256).toSet())
+            assertEquals(setOf(shaB, shaC, shaD), safStorage.listBlobs(treeUri).map(::extractPlaintextSha256).toSet())
         }
 
     @Test
@@ -581,7 +582,7 @@ class SidecarBlobStreamingAcceptanceTest {
             )
 
             // Case 3: Tampered sidecar blob fails AEAD authentication
-            val photoBlobId = safStorage.listBlobs(treeUri).single { SidecarBlobCipher.extractPlaintextSha256(it) == photoSha }
+            val photoBlobId = safStorage.listBlobs(treeUri).single { extractPlaintextSha256(it) == photoSha }
             val blobFile = File(File(gateway.folderForUri(treeUri), "blobs"), SidecarBlobCipher.blobFileName(photoBlobId))
             val originalBlobBytes = blobFile.readBytes()
             val tamperedBlobBytes = originalBlobBytes.copyOf()

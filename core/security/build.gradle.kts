@@ -8,6 +8,10 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.core.security"
 
+    testFixtures {
+        enable = true
+    }
+
     testOptions {
         unitTests.all { test ->
             test.maxHeapSize = "256m"
@@ -31,6 +35,9 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.serialization.json)
+
+    testFixturesImplementation(platform(libs.androidx.compose.bom))
+    testFixturesImplementation(libs.androidx.compose.ui)
 
     testImplementation(project(":core:logging"))
     testImplementation(libs.androidx.test.core)

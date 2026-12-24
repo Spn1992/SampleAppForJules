@@ -257,18 +257,6 @@ class TinkStreamingAttachmentCrypto(
         return !target.exists() || target.delete()
     }
 
-    fun ciphertextAttachmentExists(relativeFilePath: String): Boolean = resolveAttachmentFile(relativeFilePath).exists()
-
-    fun listStoredCiphertextFiles(subdirectory: String = VAULT_ATTACHMENTS_DIR_NAME): List<File> {
-        val safeSubdirectory = validateSubdirectoryName(subdirectory)
-        val dir = File(appFilesDir, safeSubdirectory)
-        if (!dir.exists()) return emptyList()
-        return dir
-            .listFiles { f -> f.isFile && f.name.endsWith(".tink") }
-            ?.toList()
-            .orEmpty()
-    }
-
     fun clearSubdirectory(subdirectory: String): Boolean {
         val safeSubdirectory = validateSubdirectoryName(subdirectory)
         val dir = File(appFilesDir, safeSubdirectory)
