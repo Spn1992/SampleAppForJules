@@ -612,6 +612,7 @@ fun ConversationMoveRuleScreen(
     onAttachClick: () -> Unit = {},
     onAttachVisualMediaClick: (() -> Unit)? = null,
     onAttachContactClick: (() -> Unit)? = null,
+    onInsertContactTextClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)? = null,
     onAddAttachments: ((List<Uri>) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
@@ -1606,6 +1607,27 @@ fun ConversationMoveRuleScreen(
 
     val contactVcardErrorText = stringResource(R.string.inbox_attach_contact_vcard_error)
     val contactPermissionDeniedText = stringResource(R.string.inbox_attach_contact_permission_denied)
+    val contactNoPhoneErrorText = stringResource(R.string.inbox_contact_no_phone_number)
+    val contactTextPermissionDeniedText = stringResource(R.string.inbox_insert_contact_permission_denied)
+    var pendingInboxContactAction by remember { mutableStateOf(PendingInboxContactAction.NONE) }
+    var multiNumberContactTextChoices by remember { mutableStateOf<List<ContactSummary>>(emptyList()) }
+    val latestReplyDraft by rememberUpdatedState(replyDraftStateFlow?.value?.draft ?: state.replyDraft)
+    val latestOnReplyDraftChanged by rememberUpdatedState(onReplyDraftChanged)
+    val latestOnInsertQuickReplyTemplate by rememberUpdatedState(onInsertQuickReplyTemplate)
+    val appendContactAsPlainText: (ContactSummary) -> Unit = { contact ->
+        val formatted = contact.formatAsPlainText()
+        if (formatted.isEmpty()) {
+            reportActionFeedback(contactNoPhoneErrorText)
+        } else {
+            val templateHandler = latestOnInsertQuickReplyTemplate
+            if (templateHandler != null) {
+                templateHandler(formatted)
+            } else {
+                val next = QuickReplyDefaults.insertTemplate(latestReplyDraft, formatted)
+                latestOnReplyDraftChanged(next)
+            }
+        }
+    }
     val localMultiMediaPickerLauncher =
         rememberLauncherForActivityResult(
             ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CONVERSATION_MULTI_PHOTO_ITEMS),
@@ -1627,12 +1649,38 @@ fun ConversationMoveRuleScreen(
                 }
             }
         }
+    val localContactTextLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { contactUri ->
+            if (contactUri != null) {
+                coroutineScope.launch {
+                    val matches = resolveInboxContactPhoneNumbers(context, contactUri)
+                    when {
+                        matches.isEmpty() -> reportActionFeedback(contactNoPhoneErrorText)
+                        matches.size == 1 -> appendContactAsPlainText(matches.first())
+                        else -> multiNumberContactTextChoices = matches
+                    }
+                }
+            }
+        }
     val localContactsPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val action = pendingInboxContactAction
+            pendingInboxContactAction = PendingInboxContactAction.NONE
             if (granted) {
-                localContactVCardLauncher.launch(null)
+                when (action) {
+                    PendingInboxContactAction.INSERT_TEXT -> localContactTextLauncher.launch(null)
+                    PendingInboxContactAction.ATTACH_VCARD,
+                    PendingInboxContactAction.NONE,
+                    -> localContactVCardLauncher.launch(null)
+                }
             } else {
-                reportActionFeedback(contactPermissionDeniedText)
+                val deniedText =
+                    if (action == PendingInboxContactAction.INSERT_TEXT) {
+                        contactTextPermissionDeniedText
+                    } else {
+                        contactPermissionDeniedText
+                    }
+                reportActionFeedback(deniedText)
             }
         }
     val effectiveAttachVisualMediaClick: (() -> Unit)? =
@@ -1655,6 +1703,24 @@ fun ConversationMoveRuleScreen(
                     if (hasContactsPermission) {
                         localContactVCardLauncher.launch(null)
                     } else {
+                        pendingInboxContactAction = PendingInboxContactAction.ATTACH_VCARD
+                        localContactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    }
+                }
+            }
+    val effectiveInsertContactTextClick: (() -> Unit)? =
+        onInsertContactTextClick
+            ?: onAddAttachments?.let {
+                {
+                    val hasContactsPermission =
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.READ_CONTACTS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    if (hasContactsPermission) {
+                        localContactTextLauncher.launch(null)
+                    } else {
+                        pendingInboxContactAction = PendingInboxContactAction.INSERT_TEXT
                         localContactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                     }
                 }
@@ -3059,6 +3125,7 @@ fun ConversationMoveRuleScreen(
                 onAttachClick = onAttachClick,
                 onAttachVisualMediaClick = effectiveAttachVisualMediaClick,
                 onAttachContactClick = effectiveAttachContactClick,
+                onInsertContactTextClick = effectiveInsertContactTextClick,
                 onAttachDocumentClick = onAttachDocumentClick,
                 onRemoveAttachment = onRemoveAttachment,
                 onSelectSim = onSelectSim,
@@ -3078,6 +3145,17 @@ fun ConversationMoveRuleScreen(
                 onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
                 quotedReplyTarget = effectiveQuotedReply,
                 onDismissQuotedReply = handleDismissQuotedReply,
+            )
+        }
+
+        if (multiNumberContactTextChoices.isNotEmpty()) {
+            ConversationMultiNumberContactDialog(
+                choices = multiNumberContactTextChoices,
+                onSelect = { selected ->
+                    multiNumberContactTextChoices = emptyList()
+                    appendContactAsPlainText(selected)
+                },
+                onDismiss = { multiNumberContactTextChoices = emptyList() },
             )
         }
 
@@ -6472,12 +6550,16 @@ private fun ConversationReplyAttachButton(
     onAttachClick: () -> Unit,
     onAttachVisualMediaClick: (() -> Unit)?,
     onAttachContactClick: (() -> Unit)? = null,
+    onInsertContactTextClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     var attachMenuExpanded by remember { mutableStateOf(false) }
     val hasSplitPickers =
-        onAttachVisualMediaClick != null || onAttachContactClick != null || onAttachDocumentClick != null
+        onAttachVisualMediaClick != null ||
+            onAttachContactClick != null ||
+            onInsertContactTextClick != null ||
+            onAttachDocumentClick != null
     Box {
         Surface(
             color = colors.surfaceContainerLow,
@@ -6513,6 +6595,7 @@ private fun ConversationReplyAttachButton(
                 onAttachVisualMediaClick = onAttachVisualMediaClick,
                 onAttachContactClick = onAttachContactClick,
                 onAttachDocumentClick = onAttachDocumentClick,
+                onInsertContactTextClick = onInsertContactTextClick,
             )
         }
     }
@@ -7102,6 +7185,7 @@ private fun ConversationReplyBar(
     onAttachClick: () -> Unit,
     onAttachVisualMediaClick: (() -> Unit)? = null,
     onAttachContactClick: (() -> Unit)? = null,
+    onInsertContactTextClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit,
     onSelectSim: (Int) -> Unit,
@@ -7319,6 +7403,7 @@ private fun ConversationReplyBar(
                         onAttachClick = onAttachClick,
                         onAttachVisualMediaClick = onAttachVisualMediaClick,
                         onAttachContactClick = onAttachContactClick,
+                        onInsertContactTextClick = onInsertContactTextClick,
                         onAttachDocumentClick = onAttachDocumentClick,
                     )
 

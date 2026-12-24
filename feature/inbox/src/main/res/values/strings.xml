@@ -74,6 +74,10 @@
     <string name="inbox_date_yesterday">Yesterday</string>
     <string name="inbox_attach_contact_vcard_error">Could not attach the selected contact card.</string>
     <string name="inbox_attach_contact_permission_denied">Allow Contacts access to attach a contact card.</string>
+    <string name="inbox_contact_no_phone_number">Selected contact has no phone number.</string>
+    <string name="inbox_insert_contact_permission_denied">Allow Contacts access to insert a contact.</string>
+    <string name="inbox_choose_phone_number_title">Choose phone number</string>
+    <string name="inbox_cancel_action">Cancel</string>
     <string name="inbox_smart_replies_cd">Suggested replies</string>
     <string name="inbox_message_details_title">Message details</string>
     <string name="inbox_message_details_type">Type</string>

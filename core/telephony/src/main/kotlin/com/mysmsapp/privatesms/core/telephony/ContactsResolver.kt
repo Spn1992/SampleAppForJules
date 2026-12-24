@@ -48,8 +48,24 @@ data class ContactSummary(
                 phoneNumber
             }
 
+    fun formatAsPlainText(): String = formatAsPlainText(displayName = displayName, phoneNumber = phoneNumber)
+
     companion object {
         private val INITIALS_WORD_SPLIT_REGEX = Regex("[\\s\\-_]+")
+
+        fun formatAsPlainText(
+            displayName: String,
+            phoneNumber: String,
+        ): String {
+            val cleanNumber = phoneNumber.trim()
+            if (cleanNumber.isEmpty()) return ""
+            val cleanName = displayName.trim()
+            return if (cleanName.isNotEmpty() && cleanName != cleanNumber) {
+                "$cleanName: $cleanNumber"
+            } else {
+                cleanNumber
+            }
+        }
 
         fun computeContactInitials(name: String): String {
             val cleaned = name.trim()
