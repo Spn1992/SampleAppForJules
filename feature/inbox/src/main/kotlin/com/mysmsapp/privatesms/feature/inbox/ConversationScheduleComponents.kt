@@ -59,6 +59,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenc
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
+import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
+import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
@@ -479,8 +481,33 @@ internal fun EditScheduledMessageDialog(
     var validationError by remember(scheduled.scheduleUuid) { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var showDiscardConfirmDialog by remember(scheduled.scheduleUuid) { mutableStateOf(false) }
     val emptyBodyError = stringResource(R.string.inbox_inline_scheduled_edit_empty_error)
     val pastTimeError = stringResource(R.string.inbox_schedule_future_time_error)
+    val hasUnsavedChanges =
+        hasUnsavedScheduledEditChanges(
+            scheduled = scheduled,
+            draft =
+                InlineScheduledEditDraft(
+                    bodyText = bodyText,
+                    targetEpochMillis = targetEpochMillis,
+                    selectedRecurrenceOption = selectedRecurrenceOption,
+                    selectedRecurrenceEndEpochMillis = selectedRecurrenceEndEpochMillis,
+                    selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
+                ),
+        )
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirmDialog = true
+        } else {
+            onDismiss()
+        }
+    }
+    val sheetState =
+        rememberDiscardGuardedSheetState(
+            hasUnsavedChanges = hasUnsavedChanges,
+            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
+        )
 
     ScheduleSendPickerModals(
         showDatePicker = showDatePicker,
@@ -501,7 +528,8 @@ internal fun EditScheduledMessageDialog(
         }
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
+        sheetState = sheetState,
         modifier = Modifier.testTag("inline_scheduled_edit_dialog"),
     ) {
         Column(
@@ -654,11 +682,70 @@ internal fun EditScheduledMessageDialog(
                 }
             }
             EditScheduledMessageActionButtons(
-                onDismiss = onDismiss,
+                onDismiss = requestDismiss,
                 onSaveClick = onSaveClick,
             )
         }
     }
+
+    if (showDiscardConfirmDialog && hasUnsavedChanges) {
+        UnsavedChangesDiscardDialog(
+            dialogTestTag = "inline_scheduled_edit_discard_dialog",
+            confirmTestTag = "inline_scheduled_edit_discard_confirm_btn",
+            dismissTestTag = "inline_scheduled_edit_discard_keep_btn",
+            onConfirmDiscard = {
+                showDiscardConfirmDialog = false
+                onDismiss()
+            },
+            onKeepEditing = {
+                showDiscardConfirmDialog = false
+            },
+        )
+    }
+}
+
+internal data class InlineScheduledEditDraft(
+    val bodyText: String,
+    val targetEpochMillis: Long,
+    val selectedRecurrenceOption: ScheduleSendRecurrenceOption,
+    val selectedRecurrenceEndEpochMillis: Long?,
+    val selectedRecurrenceMaxOccurrences: Int?,
+)
+
+internal fun hasUnsavedScheduledEditChanges(
+    scheduled: InlineScheduledMessageUiModel,
+    draft: InlineScheduledEditDraft,
+): Boolean {
+    val initialRecurrenceOption = ScheduleSendRecurrenceOption.fromRule(scheduled.recurrenceRule)
+    val initialEffectiveEndEpochMillis =
+        if (initialRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+            null
+        } else {
+            scheduled.recurrenceEndEpochMillis
+        }
+    val initialEffectiveMaxOccurrences =
+        if (initialRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+            null
+        } else {
+            scheduled.recurrenceMaxOccurrences
+        }
+    val currentEffectiveEndEpochMillis =
+        if (draft.selectedRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+            null
+        } else {
+            draft.selectedRecurrenceEndEpochMillis
+        }
+    val currentEffectiveMaxOccurrences =
+        if (draft.selectedRecurrenceOption == ScheduleSendRecurrenceOption.NEVER) {
+            null
+        } else {
+            draft.selectedRecurrenceMaxOccurrences
+        }
+    return draft.bodyText != scheduled.bodyText ||
+        draft.targetEpochMillis != scheduled.scheduledForEpochMillis ||
+        draft.selectedRecurrenceOption != initialRecurrenceOption ||
+        currentEffectiveEndEpochMillis != initialEffectiveEndEpochMillis ||
+        currentEffectiveMaxOccurrences != initialEffectiveMaxOccurrences
 }
 
 @Composable
@@ -710,7 +797,10 @@ private fun EditScheduledMessageActionButtons(
         firstButton = { buttonModifier, _ ->
             PrivateSmsOutlinedButton(
                 onClick = onDismiss,
-                modifier = buttonModifier.heightIn(min = 48.dp),
+                modifier =
+                    buttonModifier
+                        .heightIn(min = 48.dp)
+                        .testTag("inline_scheduled_edit_cancel_btn"),
             ) {
                 Text(stringResource(DesignSystemR.string.schedule_send_cancel_label))
             }
