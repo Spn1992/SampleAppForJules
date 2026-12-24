@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.annotation.StringRes
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -412,8 +413,9 @@ fun CustomDateRangeDialog(
     }
 }
 
+@VisibleForTesting
 @Composable
-private fun CustomDateRangeDialogHeadline(
+internal fun CustomDateRangeDialogHeadline(
     startDayUtcMs: Long?,
     endDayUtcMs: Long?,
     validation: CustomDateRangeValidation,
@@ -438,26 +440,31 @@ private fun CustomDateRangeDialogHeadline(
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CustomDateBoundChip(
-                label = startLabel,
-                clearContentDescription = copy.clearStartContentDescription,
-                isClearable = startDayUtcMs != null,
-                onClear = onClearStart,
-                modifier = Modifier.weight(1f).testTag(tags.startChipTag),
-            )
-            CustomDateBoundChip(
-                label = endLabel,
-                clearContentDescription = copy.clearEndContentDescription,
-                isClearable = endDayUtcMs != null,
-                onClear = onClearEnd,
-                modifier = Modifier.weight(1f).testTag(tags.endChipTag),
-            )
-        }
+        AdaptiveEqualButtonRow(
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+            minWidthForInline = 300.dp,
+            maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+            reverseOrderWhenStacked = false,
+            firstButton = { chipModifier, _ ->
+                CustomDateBoundChip(
+                    label = startLabel,
+                    clearContentDescription = copy.clearStartContentDescription,
+                    isClearable = startDayUtcMs != null,
+                    onClear = onClearStart,
+                    modifier = chipModifier.testTag(tags.startChipTag),
+                )
+            },
+            secondButton = { chipModifier, _ ->
+                CustomDateBoundChip(
+                    label = endLabel,
+                    clearContentDescription = copy.clearEndContentDescription,
+                    isClearable = endDayUtcMs != null,
+                    onClear = onClearEnd,
+                    modifier = chipModifier.testTag(tags.endChipTag),
+                )
+            },
+        )
         when (validation) {
             CustomDateRangeValidation.Inverted -> {
                 Text(
@@ -540,7 +547,7 @@ private fun CustomDateBoundChip(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
