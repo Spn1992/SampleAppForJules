@@ -61,6 +61,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
@@ -895,6 +896,29 @@ internal class StreamingDeviceBackupDataSource(
                         cadenceOverride = entity.cadenceOverride,
                         commitmentKindOverride = entity.commitmentKindOverride,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookSmartReminders(): Flow<PassbookSmartReminderBackupRecord> =
+        flow {
+            for (entity in database.passbookDao().getRemindersSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookSmartReminderBackupRecord(
+                        reminderId = entity.reminderId,
+                        sourceSmsId = entity.sourceSmsId,
+                        linkedTransactionId = entity.linkedTransactionId,
+                        title = entity.title,
+                        provider = entity.provider,
+                        amountPaise = entity.amountPaise,
+                        dueAtEpochMillis = entity.dueAtEpochMillis,
+                        umnOrMandateRef = entity.umnOrMandateRef,
+                        accountLast4 = entity.accountLast4,
+                        state = entity.state.name,
+                        createdAt = entity.createdAt,
+                        updatedAt = entity.updatedAt,
                     ),
                 )
             }

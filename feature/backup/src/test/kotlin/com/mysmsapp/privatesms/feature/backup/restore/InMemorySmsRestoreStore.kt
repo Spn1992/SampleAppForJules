@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
@@ -79,6 +80,7 @@ class InMemorySmsRestoreStore(
     private val passbookHiddenAccounts = mutableListOf<PassbookHiddenAccountBackupRecord>()
     private val passbookAccountNicknames = mutableListOf<PassbookAccountNicknameBackupRecord>()
     private val passbookRecurringCommitments = mutableListOf<PassbookRecurringCommitmentBackupRecord>()
+    private val passbookSmartReminders = mutableListOf<PassbookSmartReminderBackupRecord>()
     private val savedOfferBookmarks = mutableListOf<SavedOfferBookmarkBackupRecord>()
 
     override suspend fun currentMessages(): List<SmsMessageRecord> = messages.toList()
@@ -361,6 +363,14 @@ class InMemorySmsRestoreStore(
     override suspend fun restorePassbookRecurringCommitmentsBatch(commitments: List<PassbookRecurringCommitmentBackupRecord>): Int {
         passbookRecurringCommitments.addAll(commitments)
         return commitments.size
+    }
+
+    override suspend fun restorePassbookSmartRemindersBatch(
+        reminders: List<PassbookSmartReminderBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        passbookSmartReminders.addAll(reminders)
+        return reminders.size
     }
 
     override suspend fun restoreSavedOfferBookmarksBatch(

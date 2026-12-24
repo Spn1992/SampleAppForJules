@@ -38,6 +38,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
+import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
@@ -47,6 +48,7 @@ import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -61,6 +63,7 @@ import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -105,6 +108,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRec
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
@@ -2662,6 +2666,133 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             restored
         }
+    }
+
+    override suspend fun restorePassbookSmartRemindersBatch(
+        reminders: List<PassbookSmartReminderBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        if (reminders.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookDao()
+            val existingRows = dao.getRemindersSnapshot()
+            val persistedIds = existingRows.mapTo(HashSet(existingRows.size)) { it.reminderId }
+            val existingById = existingRows.associateByTo(mutableMapOf()) { it.reminderId }
+            val existingByLinkedTx = existingRows.associateByTo(mutableMapOf()) { it.linkedTransactionId }
+            val pendingById = LinkedHashMap<String, SmartReminderEntity>()
+            for (record in reminders) {
+                val candidate =
+                    buildValidSmartReminderCandidate(
+                        record = record,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    ) ?: continue
+                mergeSmartReminderCandidate(
+                    candidate = candidate,
+                    persistedIds = persistedIds,
+                    existingById = existingById,
+                    existingByLinkedTx = existingByLinkedTx,
+                    pendingById = pendingById,
+                )
+            }
+            if (pendingById.isNotEmpty()) {
+                for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                    dao.upsertReminders(chunk)
+                }
+            }
+            pendingById.size
+        }
+    }
+
+    private fun buildValidSmartReminderCandidate(
+        record: PassbookSmartReminderBackupRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): SmartReminderEntity? {
+        val reminderId = record.reminderId.trim()
+        val originalSourceSmsId = record.sourceSmsId.trim()
+        val originalLinkedTxId = record.linkedTransactionId.trim()
+        if (reminderId.isEmpty() || originalSourceSmsId.isEmpty() || originalLinkedTxId.isEmpty()) {
+            return null
+        }
+        val parsedState =
+            ReminderLifecycleState.entries.firstOrNull {
+                it.name.equals(record.state.trim(), ignoreCase = true)
+            } ?: return null
+        val validatedLast4 =
+            runCatching { AccountMaskValidator.requireMaskedLast4(record.accountLast4.trim()) }
+                .getOrNull() ?: return null
+        val resolvedSourceSmsId =
+            resolveRelinkedMessageId(
+                originalMessageId = originalSourceSmsId,
+                fingerprint = record.sourceMessageFingerprint,
+                protocol = record.protocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        val resolvedLinkedTxId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = originalLinkedTxId,
+                fingerprint = record.sourceMessageFingerprint,
+                protocol = record.protocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        return SmartReminderEntity(
+            reminderId = reminderId,
+            sourceSmsId = resolvedSourceSmsId,
+            linkedTransactionId = resolvedLinkedTxId,
+            title = record.title,
+            provider = record.provider,
+            amountPaise = record.amountPaise,
+            dueAtEpochMillis = record.dueAtEpochMillis,
+            umnOrMandateRef = record.umnOrMandateRef,
+            accountLast4 = validatedLast4,
+            state = parsedState,
+            createdAt = record.createdAt,
+            updatedAt = record.updatedAt,
+        )
+    }
+
+    private fun mergeSmartReminderCandidate(
+        candidate: SmartReminderEntity,
+        persistedIds: Set<String>,
+        existingById: MutableMap<String, SmartReminderEntity>,
+        existingByLinkedTx: MutableMap<String, SmartReminderEntity>,
+        pendingById: LinkedHashMap<String, SmartReminderEntity>,
+    ) {
+        val existingLinked = existingByLinkedTx[candidate.linkedTransactionId]
+        if (existingLinked != null && existingLinked.updatedAt > candidate.updatedAt) {
+            return
+        }
+        val existingSameId = existingById[candidate.reminderId]
+        if (existingSameId != null && existingSameId.updatedAt > candidate.updatedAt) {
+            return
+        }
+        val effectiveReminderId =
+            if (existingLinked != null && existingLinked.reminderId != candidate.reminderId) {
+                if (existingLinked.reminderId in persistedIds) {
+                    existingLinked.reminderId
+                } else {
+                    pendingById.remove(existingLinked.reminderId)
+                    existingById.remove(existingLinked.reminderId)
+                    candidate.reminderId
+                }
+            } else {
+                candidate.reminderId
+            }
+        val previousForEffectiveId = existingById[effectiveReminderId]
+        if (previousForEffectiveId != null && previousForEffectiveId.linkedTransactionId != candidate.linkedTransactionId) {
+            val mapped = existingByLinkedTx[previousForEffectiveId.linkedTransactionId]
+            if (mapped?.reminderId == effectiveReminderId) {
+                existingByLinkedTx.remove(previousForEffectiveId.linkedTransactionId)
+            }
+        }
+        val entity =
+            if (effectiveReminderId == candidate.reminderId) {
+                candidate
+            } else {
+                candidate.copy(reminderId = effectiveReminderId)
+            }
+        existingById[effectiveReminderId] = entity
+        existingByLinkedTx[entity.linkedTransactionId] = entity
+        pendingById[effectiveReminderId] = entity
     }
 
     private suspend fun restorePassbookMetadataBatch(

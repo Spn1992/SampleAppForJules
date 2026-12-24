@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 
 internal fun collectReferencedProviderId(
     parsed: ParsedCanonicalMessageId?,
@@ -189,5 +190,39 @@ internal fun enrichRefundLinkRecord(
         refundProtocol = refundProtocol,
         debitSourceMessageFingerprint = debitFp,
         debitProtocol = debitProtocol,
+    )
+}
+
+internal fun collectSmartReminderReferencedProviderIds(
+    reminder: PassbookSmartReminderBackupRecord,
+    referencedSmsProviderIds: MutableSet<Long>,
+    referencedMmsProviderIds: MutableSet<Long>,
+) {
+    if (!reminder.sourceMessageFingerprint.isNullOrBlank()) return
+    val parsed =
+        CanonicalMessageIdCodec.parse(reminder.sourceSmsId)
+            ?: CanonicalMessageIdCodec.parseTransactionId(reminder.linkedTransactionId)
+    collectReferencedProviderId(parsed, referencedSmsProviderIds, referencedMmsProviderIds)
+}
+
+internal fun enrichSmartReminderRecord(
+    reminder: PassbookSmartReminderBackupRecord,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): PassbookSmartReminderBackupRecord {
+    val parsed =
+        CanonicalMessageIdCodec.parse(reminder.sourceSmsId)
+            ?: CanonicalMessageIdCodec.parseTransactionId(reminder.linkedTransactionId)
+    val (resolvedFp, resolvedProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = reminder.sourceMessageFingerprint,
+            existingProtocol = reminder.protocol,
+            parsed = parsed,
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    return reminder.copy(
+        sourceMessageFingerprint = resolvedFp,
+        protocol = resolvedProtocol,
     )
 }
