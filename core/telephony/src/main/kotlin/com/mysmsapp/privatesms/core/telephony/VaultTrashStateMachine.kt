@@ -1328,30 +1328,38 @@ class VaultTrashStateMachine(
         deferred: DeferredCleanupBuffers,
     ): MessageMetaRecord =
         when (current.storageState) {
-            MessageStorageState.PROVIDER_BACKED ->
-                snapshotAndHideFromProvider(
-                    meta = current,
+            MessageStorageState.PROVIDER_BACKED -> {
+                val scopedPrefetch =
+                    if (useProviderPrefetch) {
+                        val providerId = current.providerMessageId
+                        when {
+                            providerId == null -> PrefetchedProviderRecords()
+                            current.protocol == MessageProtocol.SMS ->
+                                PrefetchedProviderRecords(
+                                    smsByProviderId =
+                                        providerPrefetch.smsByProviderId[providerId]
+                                            ?.let { mapOf(providerId to it) }
+                                            ?: emptyMap(),
+                                )
+                            else ->
+                                PrefetchedProviderRecords(
+                                    mmsByProviderId =
+                                        providerPrefetch.mmsByProviderId[providerId]
+                                            ?.let { mapOf(providerId to it) }
+                                            ?: emptyMap(),
+                                )
+                        }
+                    } else {
+                        PrefetchedProviderRecords()
+                    }
+                snapshotAndHideBatchFromProvider(
+                    metas = listOf(current),
                     transition = providerTransition,
                     targetState = targetState,
-                    prefetchedSms =
-                        if (useProviderPrefetch) {
-                            current.providerMessageId?.let { providerPrefetch.smsByProviderId[it] }
-                        } else {
-                            null
-                        },
-                    prefetchedMms =
-                        if (useProviderPrefetch) {
-                            current.providerMessageId?.let { providerPrefetch.mmsByProviderId[it] }
-                        } else {
-                            null
-                        },
-                    deferredPassbookIds = deferred.passbookIds,
-                    deferredOfferSourceSmsIds = deferred.offerSourceSmsIds,
-                    deferredPinnedMessageIds = deferred.pinnedMessageIds,
-                    deferredReminderSmsIds = deferred.reminderSmsIds,
-                    deferredVaultedThreadIds = deferred.vaultedThreadIds,
-                    deferredVaultedAddresses = deferred.vaultedAddresses,
-                )
+                    providerPrefetch = scopedPrefetch,
+                    deferred = deferred,
+                ).single()
+            }
             expectedEncryptedSource ->
                 moveEncryptedInternal(
                     meta = current,
@@ -1366,302 +1374,6 @@ class VaultTrashStateMachine(
                 )
             else -> current.toDomainModel()
         }
-
-    @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
-    private suspend fun snapshotAndHideFromProvider(
-        meta: MessageMetaEntity,
-        transition: VaultTrashTransition,
-        targetState: MessageStorageState,
-        prefetchedSms: SmsEnvelope? = null,
-        prefetchedMms: ProviderMmsRecord? = null,
-        deferredPassbookIds: MutableSet<String>? = null,
-        deferredOfferSourceSmsIds: MutableSet<String>? = null,
-        deferredPinnedMessageIds: MutableSet<String>? = null,
-        deferredReminderSmsIds: MutableSet<Long>? = null,
-        deferredVaultedThreadIds: MutableSet<Long>? = null,
-        deferredVaultedAddresses: MutableSet<String>? = null,
-    ): MessageMetaRecord {
-        require(transition.requiresProviderSnapshotAndDelete)
-        val providerId =
-            meta.providerMessageId
-                ?: throw VaultTrashTransitionException(
-                    "Message ${meta.messageMetaId} is PROVIDER_BACKED but missing providerMessageId.",
-                )
-        val now = clockMillis()
-        val newlyEncryptedPaths = mutableListOf<String>()
-        val recycleBinRetentionMillis =
-            if (targetState == MessageStorageState.TRASH_OWNED) {
-                resolveRecycleBinRetentionMillis()
-            } else {
-                0L
-            }
-
-        val updatedMeta =
-            meta.copy(
-                providerMessageId = null,
-                storageState = targetState,
-                originBeforeTrash =
-                    if (targetState == MessageStorageState.TRASH_OWNED) {
-                        MessageStorageState.PROVIDER_BACKED
-                    } else {
-                        null
-                    },
-                trashedAtMillis = if (targetState == MessageStorageState.TRASH_OWNED) now else null,
-                purgeEligibleAtMillis =
-                    if (targetState == MessageStorageState.TRASH_OWNED) {
-                        now + recycleBinRetentionMillis
-                    } else {
-                        null
-                    },
-                updatedAtMillis = now,
-            )
-
-        val vaultRule =
-            if (targetState == MessageStorageState.VAULT_OWNED) {
-                VaultedThreadEntity(
-                    threadId = meta.threadId,
-                    normalizedAddressKey = SenderAddressNormalizer.DEFAULT.normalize(meta.address),
-                    lockedAtMillis = now,
-                )
-            } else {
-                null
-            }
-
-        val savedFts =
-            MessageSearchFtsEntity(
-                rowId = meta.messageMetaId,
-                senderAddress = meta.address,
-                displayTitle = meta.displayTitle,
-                searchableBody = meta.previewSummary,
-            )
-
-        // Phase 1 & 2: Read full provider envelope, encrypt + fsync + checksum-verify attachments,
-        // and commit SQLCipher transaction + tombstone BEFORE deleting from TelephonyProvider.
-        val committedMeta =
-            try {
-                when (meta.protocol) {
-                    MessageProtocol.SMS -> {
-                        val smsEnvelope =
-                            prefetchedSms
-                                ?: providerGateway.readSmsEnvelope(providerId)
-                                ?: throw VaultTrashTransitionException(
-                                    "SMS $providerId not found in TelephonyProvider; aborting transition.",
-                                )
-                        val tombstone =
-                            SuppressionTombstoneEntity(
-                                messageMetaId = meta.messageMetaId,
-                                protocol = MessageProtocol.SMS,
-                                suppressedProviderId = providerId,
-                                suppressedProviderUri = providerGateway.canonicalUri(MessageProtocol.SMS, providerId),
-                                envelopeFingerprint = computeSmsFingerprint(smsEnvelope),
-                                ownershipState = targetState,
-                                createdAtMillis = now,
-                            )
-                        databaseCommitInterceptor.beforeDatabaseCommit(transition, meta.messageMetaId)
-                        dao.commitSmsSnapshotAndSuppressBeforeProviderDelete(
-                            updatedMeta = updatedMeta,
-                            smsEnvelope = ArchivedSmsEnvelopeEntity.fromDomain(meta.messageMetaId, smsEnvelope),
-                            tombstone = tombstone,
-                            vaultThreadRule = vaultRule,
-                        )
-                        updatedMeta
-                    }
-
-                    MessageProtocol.MMS -> {
-                        val mmsRecord =
-                            prefetchedMms
-                                ?: providerGateway.readMmsRecord(providerId)
-                                ?: throw VaultTrashTransitionException(
-                                    "MMS PDU $providerId not found in TelephonyProvider; aborting transition.",
-                                )
-                        if (mmsRecord.addresses.isEmpty()) {
-                            throw VaultTrashTransitionException(
-                                "MMS PDU $providerId has zero addr rows; refusing unsafe snapshot.",
-                            )
-                        }
-
-                        val archivedParts =
-                            mmsRecord.parts.sortedBy { it.seqOrder }.map { part ->
-                                val encryptedMeta =
-                                    if (part.hasBinaryDataStream) {
-                                        val aad = "mms:${meta.messageMetaId}:pdu:$providerId:part:${part.seqOrder}:${part.contentType}"
-                                        val fileStem = "${meta.messageMetaId}_${part.seqOrder}_${UUID.randomUUID()}"
-                                        providerGateway
-                                            .openMmsPartInputStream(part.partId)
-                                            .use { input ->
-                                                attachmentCrypto.encryptAndVerifyAttachment(
-                                                    plaintextSource = input,
-                                                    associatedData = aad,
-                                                    attachmentFileStem = fileStem,
-                                                )
-                                            }.also { receipt ->
-                                                newlyEncryptedPaths += receipt.relativeFilePath
-                                            }
-                                    } else {
-                                        null
-                                    }
-
-                                ArchivedMmsPartEntity(
-                                    messageMetaId = meta.messageMetaId,
-                                    seqOrder = part.seqOrder,
-                                    seq = part.seq,
-                                    contentType = part.contentType,
-                                    name = part.name,
-                                    charset = part.charset,
-                                    contentDisposition = part.contentDisposition,
-                                    fileName = part.fileName,
-                                    contentId = part.contentId,
-                                    contentLocation = part.contentLocation,
-                                    contentTransferEncoding = part.contentTransferEncoding,
-                                    textContent = if (encryptedMeta == null) part.textContent else null,
-                                    originalPartId = part.partId,
-                                    encryptedFileRelativePath = encryptedMeta?.relativeFilePath,
-                                    plaintextSha256 = encryptedMeta?.plaintextSha256,
-                                    ciphertextSha256 = encryptedMeta?.ciphertextSha256,
-                                    plaintextByteSize = encryptedMeta?.plaintextByteSize,
-                                    associatedData = encryptedMeta?.associatedData,
-                                )
-                            }
-
-                        val archivedAddrs =
-                            mmsRecord.addresses.sortedBy { it.seqOrder }.map { addr ->
-                                ArchivedMmsAddrEntity(
-                                    messageMetaId = meta.messageMetaId,
-                                    seqOrder = addr.seqOrder,
-                                    address = addr.address,
-                                    addrType = addr.addrType,
-                                    charset = addr.charset,
-                                )
-                            }
-
-                        val photoCount =
-                            archivedParts.count {
-                                it.encryptedFileRelativePath != null &&
-                                    it.contentType.startsWith("image/", ignoreCase = true)
-                            }
-                        val binaryCount = archivedParts.count { it.encryptedFileRelativePath != null }
-                        val enrichedMeta =
-                            updatedMeta.copy(
-                                attachmentCount = binaryCount,
-                                mmsPhotoCount = photoCount,
-                            )
-
-                        val tombstone =
-                            SuppressionTombstoneEntity(
-                                messageMetaId = meta.messageMetaId,
-                                protocol = MessageProtocol.MMS,
-                                suppressedProviderId = providerId,
-                                suppressedProviderUri = providerGateway.canonicalUri(MessageProtocol.MMS, providerId),
-                                envelopeFingerprint = computeMmsFingerprint(mmsRecord),
-                                ownershipState = targetState,
-                                createdAtMillis = now,
-                            )
-
-                        databaseCommitInterceptor.beforeDatabaseCommit(transition, meta.messageMetaId)
-                        dao.commitMmsSnapshotAndSuppressBeforeProviderDelete(
-                            updatedMeta = enrichedMeta,
-                            pdu = ArchivedMmsPduEntity.fromDomain(meta.messageMetaId, mmsRecord.pdu),
-                            addrs = archivedAddrs,
-                            parts = archivedParts,
-                            tombstone = tombstone,
-                            vaultThreadRule = vaultRule,
-                        )
-                        enrichedMeta
-                    }
-                }
-            } catch (e: VaultTrashTransitionException) {
-                // Abort BEFORE any TelephonyProvider delete! Clean up any staged ciphertext files.
-                newlyEncryptedPaths.forEach { attachmentCrypto.deleteCiphertextAttachment(it) }
-                throw e
-            } catch (t: Throwable) {
-                // Abort BEFORE any TelephonyProvider delete! Clean up any staged ciphertext files.
-                newlyEncryptedPaths.forEach { attachmentCrypto.deleteCiphertextAttachment(it) }
-                throw VaultTrashTransitionException(
-                    "Aborted provider delete because local SQLCipher or Tink encryption failed.",
-                    t,
-                )
-            }
-
-        // Phase 3: Delete cleartext rows from TelephonyProvider now that encrypted snapshot & tombstone are durable.
-        val deletedOk =
-            try {
-                when (meta.protocol) {
-                    MessageProtocol.SMS -> providerGateway.deleteSms(providerId)
-                    MessageProtocol.MMS -> providerGateway.deleteMms(providerId)
-                }
-            } catch (t: Throwable) {
-                dao.rollbackToProviderBackedAfterProviderDeleteFailure(meta, savedFts)
-                newlyEncryptedPaths.forEach { attachmentCrypto.deleteCiphertextAttachment(it) }
-                throw VaultTrashTransitionException(
-                    "TelephonyProvider delete threw an error; rolled back SQLCipher state.",
-                    t,
-                )
-            }
-
-        if (!deletedOk) {
-            dao.rollbackToProviderBackedAfterProviderDeleteFailure(meta, savedFts)
-            newlyEncryptedPaths.forEach { attachmentCrypto.deleteCiphertextAttachment(it) }
-            throw VaultTrashTransitionException(
-                "TelephonyProvider refused to delete ${meta.protocol} $providerId; rolled back SQLCipher state.",
-            )
-        }
-
-        // Phase 4: Cascade-delete derived Passbook, offer, reminder, pin, and star rows only after provider deletion succeeded.
-        val passbookId = formatPassbookSmsId(meta.protocol, providerId)
-        val reminderId = if (meta.protocol == MessageProtocol.SMS && providerId > 0L) providerId else null
-        runCleanupHooksIndependently(
-            {
-                if (deferredPassbookIds == null && deletionCleanupCoordinator != null) {
-                    deletionCleanupCoordinator.cleanupDeletedMessages(
-                        canonicalMessageIds = listOf(passbookId),
-                        includePassbook = true,
-                        includeOffers = true,
-                    )
-                }
-            },
-            {
-                if (deferredPassbookIds != null) {
-                    deferredPassbookIds += passbookId
-                } else {
-                    passbookCleanupHook.onMessagesHiddenOrPurged(listOf(passbookId))
-                }
-            },
-            {
-                if (deferredOfferSourceSmsIds != null) {
-                    deferredOfferSourceSmsIds += passbookId
-                } else {
-                    offerCleanupHook.onMessagesHiddenOrPurged(listOf(passbookId))
-                }
-            },
-            {
-                if (deferredPinnedMessageIds != null) {
-                    deferredPinnedMessageIds += passbookId
-                } else {
-                    pinnedMessageCleanupHook.onMessagesHiddenOrPurged(listOf(passbookId))
-                }
-            },
-            {
-                if (reminderId != null) {
-                    if (deferredReminderSmsIds != null) {
-                        deferredReminderSmsIds += reminderId
-                    } else {
-                        reminderCleanupHook.onMessagesHiddenOrPurged(listOf(reminderId))
-                    }
-                }
-            },
-            {
-                if (targetState == MessageStorageState.VAULT_OWNED) {
-                    recordOrDispatchScheduledMessageCleanup(
-                        metas = listOf(meta),
-                        deferredVaultedThreadIds = deferredVaultedThreadIds,
-                        deferredVaultedAddresses = deferredVaultedAddresses,
-                    )
-                }
-            },
-        )
-
-        return committedMeta.toDomainModel()
-    }
 
     private data class PreparedRematerialization(
         val batchItem: RematerializationBatchItem,
