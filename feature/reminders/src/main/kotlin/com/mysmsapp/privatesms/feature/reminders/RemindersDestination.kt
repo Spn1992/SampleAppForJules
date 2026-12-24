@@ -120,6 +120,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextB
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
+import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -739,11 +740,16 @@ fun RemindersScreen(
 
                 if (hasErrorMessage && !showFullErrorState) {
                     item(key = "reminders_error_banner") {
-                        RemindersErrorBanner(
+                        RetryDismissErrorBanner(
                             message = resolvedErrorMessage,
                             canRetry = state.canRetryError,
                             onRetry = onRetryErrorClick,
                             onDismiss = onDismissErrorClick,
+                            retryLabel = stringResource(R.string.reminders_error_retry_action),
+                            dismissLabel = stringResource(R.string.reminders_error_dismiss_action),
+                            bannerTestTag = RemindersTestTags.ERROR_BANNER,
+                            retryButtonTestTag = RemindersTestTags.ERROR_RETRY_BUTTON,
+                            dismissButtonTestTag = RemindersTestTags.ERROR_DISMISS_BUTTON,
                         )
                     }
                 }

@@ -74,14 +74,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
+import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SimBadgePill
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
@@ -744,11 +743,16 @@ fun SchedulerScreen(
             ) {
                 if (!resolvedErrorMessage.isNullOrBlank() && !showFullErrorState) {
                     item(key = "scheduler_error_banner") {
-                        SchedulerErrorBanner(
+                        RetryDismissErrorBanner(
                             message = resolvedErrorMessage,
                             canRetry = state.canRetryError,
                             onRetry = onRetryErrorClick,
                             onDismiss = onDismissErrorClick,
+                            retryLabel = stringResource(R.string.scheduler_error_retry_cta),
+                            dismissLabel = stringResource(R.string.scheduler_error_dismiss_cta),
+                            bannerTestTag = "scheduler_error_banner",
+                            retryButtonTestTag = "scheduler_error_retry_button",
+                            dismissButtonTestTag = "scheduler_error_dismiss_button",
                         )
                     }
                 }
@@ -1311,49 +1315,4 @@ private fun ScheduledQueueCardContent(
             modifier = Modifier.size(22.dp),
         )
     }
-}
-
-@Composable
-private fun SchedulerErrorBanner(
-    message: String,
-    canRetry: Boolean,
-    onRetry: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    AccessibleStatusBanner(
-        message = message,
-        severity = AccessibleStatusBannerSeverity.Error,
-        modifier = modifier.testTag("scheduler_error_banner"),
-        actionsContent = {
-            if (canRetry) {
-                TextButton(
-                    onClick = onRetry,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("scheduler_error_retry_button"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.scheduler_error_retry_cta),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-            }
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("scheduler_error_dismiss_button"),
-            ) {
-                Text(
-                    text = stringResource(R.string.scheduler_error_dismiss_cta),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-        },
-    )
 }

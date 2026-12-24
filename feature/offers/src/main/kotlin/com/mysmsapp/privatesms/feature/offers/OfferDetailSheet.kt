@@ -39,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -551,51 +550,6 @@ internal fun OffersEmptyState(
             }
         }
     }
-}
-
-@Composable
-internal fun OffersErrorBanner(
-    message: String,
-    canRetry: Boolean,
-    onRetry: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    AccessibleStatusBanner(
-        message = message,
-        severity = AccessibleStatusBannerSeverity.Error,
-        modifier = modifier.testTag(OffersTestTags.ERROR_BANNER),
-        actionsContent = {
-            if (canRetry) {
-                TextButton(
-                    onClick = onRetry,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(OffersTestTags.ERROR_RETRY_BUTTON),
-                ) {
-                    Text(
-                        text = stringResource(R.string.offers_error_retry),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-            }
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(OffersTestTags.ERROR_DISMISS_BUTTON),
-            ) {
-                Text(
-                    text = stringResource(R.string.offers_error_dismiss),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
-        },
-    )
 }
 
 @Composable
