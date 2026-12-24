@@ -54,12 +54,22 @@ internal class ActiveArchiveViewerSession(
     val displayName: String,
 ) {
     private val closed = AtomicBoolean(false)
+    private val resourcesClosed = AtomicBoolean(false)
 
     val isClosed: Boolean
         get() = closed.get()
 
-    fun close(preserveHandoff: Boolean) {
+    fun invalidate(preserveHandoff: Boolean) {
         if (!closed.compareAndSet(false, true)) return
+        indexed.store.markClosed()
+        if (!preserveHandoff) {
+            zeroizeBackupCredential(handoffPreviewTemplate?.credential)
+        }
+    }
+
+    fun closeResources(preserveHandoff: Boolean) {
+        invalidate(preserveHandoff = preserveHandoff)
+        if (!resourcesClosed.compareAndSet(false, true)) return
         try {
             indexed.close()
         } finally {
@@ -67,6 +77,10 @@ internal class ActiveArchiveViewerSession(
                 clearPendingRestorePreview(handoffPreviewTemplate)
             }
         }
+    }
+
+    fun close(preserveHandoff: Boolean) {
+        closeResources(preserveHandoff = preserveHandoff)
     }
 }
 

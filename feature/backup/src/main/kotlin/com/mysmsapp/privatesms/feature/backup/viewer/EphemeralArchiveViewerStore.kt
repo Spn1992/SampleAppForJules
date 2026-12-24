@@ -51,6 +51,7 @@ class EphemeralArchiveViewerStore private constructor(
     private val ftsEnabled: Boolean,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
+    private val resourcesClosed = AtomicBoolean(false)
     private val lifecycleLock = ReentrantReadWriteLock()
 
     @Volatile
@@ -517,8 +518,13 @@ class EphemeralArchiveViewerStore private constructor(
         )
     }
 
+    fun markClosed() {
+        closed.set(true)
+    }
+
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        closed.set(true)
+        if (!resourcesClosed.compareAndSet(false, true)) return
         lifecycleLock.writeLock().withLock {
             try {
                 helper.close()

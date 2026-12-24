@@ -45,7 +45,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -173,6 +175,7 @@ class BackupSettingsViewModel
 
         @Volatile
         private var activeArchiveViewerSession: ActiveArchiveViewerSession? = null
+        private val archiveViewerCleanupScope = CoroutineScope(SupervisorJob())
         private var archiveViewerSessionJob: Job? = null
         private var archiveViewerJob: Job? = null
         private var archiveViewerSearchJob: Job? = null
@@ -2823,7 +2826,10 @@ class BackupSettingsViewModel
                 _uiState.update { it.copy(archiveViewer = overview) }
             } finally {
                 if (!activated) {
-                    session.close(preserveHandoff = false)
+                    session.invalidate(preserveHandoff = false)
+                    withContext(NonCancellable + effectiveIoDispatcher) {
+                        session.closeResources(preserveHandoff = false)
+                    }
                 }
             }
         }
@@ -3271,7 +3277,12 @@ class BackupSettingsViewModel
             archiveViewerHandoffJob = null
             val sessionToClose = activeArchiveViewerSession
             activeArchiveViewerSession = null
-            sessionToClose?.close(preserveHandoff = preserveHandoff)
+            if (sessionToClose != null) {
+                sessionToClose.invalidate(preserveHandoff = preserveHandoff)
+                archiveViewerCleanupScope.launch(effectiveIoDispatcher) {
+                    sessionToClose.closeResources(preserveHandoff = preserveHandoff)
+                }
+            }
         }
 
         override fun onCleared() {
