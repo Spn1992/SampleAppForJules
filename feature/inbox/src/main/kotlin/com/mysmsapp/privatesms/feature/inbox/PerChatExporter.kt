@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -45,9 +44,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,10 +58,9 @@ import com.mysmsapp.privatesms.core.common.HtmlTranscriptWriter
 import com.mysmsapp.privatesms.core.common.PdfTextEncoder
 import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
+import com.mysmsapp.privatesms.core.designsystem.component.ExportMatchCountBanner
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -1158,10 +1154,25 @@ private fun ChatExportDialogFooter(
 ) {
     val colors = MaterialTheme.colorScheme
     if (isCountingMatches || matchedMessageCount != null) {
-        ChatExportMatchCountBanner(
+        ExportMatchCountBanner(
             matchedMessageCount = matchedMessageCount,
             isCountingMatches = isCountingMatches,
+            countingText = stringResource(R.string.inbox_export_counting_matches),
+            zeroMatchText = stringResource(R.string.inbox_export_zero_match_notice),
+            matchCountText =
+                matchedMessageCount
+                    ?.takeIf { it > 0 }
+                    ?.let { count ->
+                        pluralStringResource(
+                            R.plurals.inbox_export_match_count_preview,
+                            count,
+                            count,
+                        )
+                    }.orEmpty(),
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            loadingTestTag = "export_match_count_loading",
+            zeroMatchTestTag = "export_zero_match_notice",
+            matchCountTestTag = "export_match_count_preview",
         )
     }
     HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
@@ -1187,89 +1198,6 @@ private fun ChatExportDialogFooter(
                     .testTag("export_format_confirm_button"),
         ) {
             Text(confirmCtaLabel)
-        }
-    }
-}
-
-@Composable
-private fun ChatExportMatchCountBanner(
-    matchedMessageCount: Int?,
-    isCountingMatches: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    when {
-        isCountingMatches -> {
-            val countingText = stringResource(R.string.inbox_export_counting_matches)
-            Row(
-                modifier =
-                    modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("export_match_count_loading"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AccessibleProgressIndicator(
-                    contentDescription = countingText,
-                    variant = AccessibleProgressIndicatorVariant.Circular,
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                )
-                Text(
-                    text = countingText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-        }
-
-        matchedMessageCount == 0 -> {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = colors.errorContainer,
-                modifier =
-                    modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("export_zero_match_notice"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = null,
-                        tint = colors.onErrorContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.inbox_export_zero_match_notice),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onErrorContainer,
-                    )
-                }
-            }
-        }
-
-        matchedMessageCount != null -> {
-            Text(
-                text =
-                    pluralStringResource(
-                        R.plurals.inbox_export_match_count_preview,
-                        matchedMessageCount,
-                        matchedMessageCount,
-                    ),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                modifier =
-                    modifier
-                        .fillMaxWidth()
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("export_match_count_preview"),
-            )
         }
     }
 }

@@ -2,6 +2,12 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.content.Context
 import android.content.pm.ActivityInfo
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -54,6 +60,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -109,10 +116,36 @@ class WaveN491ZeroMatchBackupExportGuardTest {
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING)
-            .performScrollTo()
-            .assertIsDisplayed()
+        val loadingNode =
+            composeRule
+                .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertEquals(
+            "Counting banner must expose counting text once in merged semantics",
+            1,
+            loadingNode.config[SemanticsProperties.Text].size,
+        )
+        assertNull(
+            "Counting banner must not duplicate counting text via ContentDescription",
+            loadingNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        val loadingDescendants =
+            collectDescendants(
+                composeRule
+                    .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING, useUnmergedTree = true)
+                    .fetchSemanticsNode(),
+            )
+        assertTrue(
+            "Counting spinner must not create a nested live region",
+            loadingDescendants.none { it.config.getOrNull(SemanticsProperties.LiveRegion) != null },
+        )
+        assertTrue(
+            "Counting spinner must not duplicate ContentDescription",
+            loadingDescendants.none { it.config.getOrNull(SemanticsProperties.ContentDescription) != null },
+        )
         composeRule
             .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN)
             .assertIsNotEnabled()
@@ -143,10 +176,21 @@ class WaveN491ZeroMatchBackupExportGuardTest {
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE)
-            .performScrollTo()
-            .assertIsDisplayed()
+        val zeroMatchNode =
+            composeRule
+                .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertTrue(
+            "Zero-match banner must merge warning text onto the polite live-region node",
+            zeroMatchNode.config[SemanticsProperties.Text].isNotEmpty(),
+        )
+        assertNull(
+            "Zero-match warning icon must remain decorative",
+            zeroMatchNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
         composeRule
             .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN)
             .assertIsNotEnabled()
@@ -178,6 +222,7 @@ class WaveN491ZeroMatchBackupExportGuardTest {
             .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT)
             .performScrollTo()
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
             .assertTextContains("7 messages match")
         composeRule
             .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN)
@@ -458,6 +503,9 @@ class WaveN491ZeroMatchBackupExportGuardTest {
                 Dispatchers.resetMain()
             }
         }
+
+    private fun collectDescendants(node: SemanticsNode): List<SemanticsNode> =
+        node.children.flatMap { child -> listOf(child) + collectDescendants(child) }
 
     private fun buildDataSource(sms: List<SmsMessageRecord>): StreamingBackupDataSource =
         object : StreamingBackupDataSource {
