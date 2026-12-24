@@ -24,7 +24,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
 @Suppress("LongParameterList")
 @Composable
-internal fun InboxConfirmationDialog(
+fun InboxConfirmationDialog(
     title: String,
     body: String,
     confirmLabel: String,

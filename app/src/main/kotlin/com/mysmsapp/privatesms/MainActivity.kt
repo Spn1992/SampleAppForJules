@@ -175,14 +175,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
-import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -245,6 +243,7 @@ import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.feature.inbox.DefaultSmsRoleBanner
+import com.mysmsapp.privatesms.feature.inbox.InboxConfirmationDialog
 import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensity
 import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensityStore
 import com.mysmsapp.privatesms.feature.inbox.InboxSimColorResolver
@@ -5129,9 +5128,17 @@ fun InboxHomeScreen(
     }
 
     if (pendingVaultLockConfirmThreads.isNotEmpty()) {
-        InboxVaultLockConfirmDialog(
-            threadCount = pendingVaultLockConfirmThreads.size,
-            onConfirmLock = {
+        val threadCount = pendingVaultLockConfirmThreads.size
+        InboxConfirmationDialog(
+            title = pluralStringResource(R.plurals.inbox_vault_lock_confirm_title, threadCount, threadCount),
+            body = pluralStringResource(R.plurals.inbox_vault_lock_confirm_body, threadCount, threadCount),
+            confirmLabel = stringResource(R.string.inbox_action_lock_to_vault),
+            cancelLabel = stringResource(R.string.action_cancel),
+            dialogTestTag = InboxTestTags.VAULT_LOCK_CONFIRM_DIALOG,
+            cancelTestTag = InboxTestTags.VAULT_LOCK_CANCEL_BUTTON,
+            confirmTestTag = InboxTestTags.VAULT_LOCK_CONFIRM_BUTTON,
+            isDestructive = false,
+            onConfirm = {
                 val targets = pendingVaultLockConfirmThreads
                 val shouldClearSelection = clearSelectionOnVaultLockConfirm
                 pendingVaultLockConfirmThreads = emptyList()
@@ -5441,63 +5448,6 @@ private fun InboxTopBarOverflowMenu(
                         .semantics { contentDescription = settingsCd }
                         .testTag(InboxTestTags.OPEN_SETTINGS_BUTTON),
             )
-        }
-    }
-}
-
-@Composable
-private fun InboxVaultLockConfirmDialog(
-    threadCount: Int,
-    onConfirmLock: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    MySmsModalDialog(
-        onDismissRequest = onDismiss,
-        testTag = InboxTestTags.VAULT_LOCK_CONFIRM_DIALOG,
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = pluralStringResource(R.plurals.inbox_vault_lock_confirm_title, threadCount, threadCount),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
-            Text(
-                text = pluralStringResource(R.plurals.inbox_vault_lock_confirm_body, threadCount, threadCount),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(InboxTestTags.VAULT_LOCK_CANCEL_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.action_cancel))
-                }
-                Button(
-                    onClick = onConfirmLock,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(InboxTestTags.VAULT_LOCK_CONFIRM_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.inbox_action_lock_to_vault))
-                }
-            }
         }
     }
 }
