@@ -7,10 +7,12 @@ import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -18,7 +20,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -27,9 +34,12 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -183,6 +193,102 @@ class AccessibleStatusBannerTest {
 
         assertEquals(1, retryClicks)
         assertEquals(1, dismissClicks)
+    }
+
+    @Test
+    fun retryDismissErrorBanner_enforcesAssertiveSemanticsTouchTargetsCanRetryAndCallbacks() {
+        var canRetry by mutableStateOf(true)
+        var retryClicks = 0
+        var dismissClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                RetryDismissErrorBanner(
+                    message = "Unable to complete action right now.",
+                    canRetry = canRetry,
+                    onRetry = { retryClicks += 1 },
+                    onDismiss = { dismissClicks += 1 },
+                    retryLabel = "Go",
+                    dismissLabel = "OK",
+                    bannerTestTag = "shared_error_banner",
+                    retryButtonTestTag = "shared_error_retry",
+                    dismissButtonTestTag = "shared_error_dismiss",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("shared_error_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+
+        composeRule
+            .onNodeWithTag("shared_error_retry")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        composeRule
+            .onNodeWithTag("shared_error_dismiss")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertEquals(1, retryClicks)
+        assertEquals(1, dismissClicks)
+
+        composeRule.runOnIdle { canRetry = false }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("shared_error_retry").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("shared_error_dismiss")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(2, dismissClicks)
+    }
+
+    @Test
+    fun retryDismissErrorBanner_reflowsActionsCleanlyAt200PercentFontScaleOnNarrowWidth() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme(darkTheme = false) {
+                    Box(modifier = Modifier.width(240.dp)) {
+                        RetryDismissErrorBanner(
+                            message = "Unable to sync updates right now. Please try again.",
+                            canRetry = true,
+                            onRetry = {},
+                            onDismiss = {},
+                            retryLabel = "Retry",
+                            dismissLabel = "Dismiss",
+                            bannerTestTag = "reflow_error_banner",
+                            retryButtonTestTag = "reflow_error_retry",
+                            dismissButtonTestTag = "reflow_error_dismiss",
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bannerBounds = composeRule.onNodeWithTag("reflow_error_banner").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val retryBounds = composeRule.onNodeWithTag("reflow_error_retry").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val dismissBounds = composeRule.onNodeWithTag("reflow_error_dismiss").assertIsDisplayed().getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Retry button clipped past banner right edge: $retryBounds vs $bannerBounds",
+            retryBounds.right <= bannerBounds.right,
+        )
+        assertTrue(
+            "Dismiss button clipped past banner right edge: $dismissBounds vs $bannerBounds",
+            dismissBounds.right <= bannerBounds.right,
+        )
     }
 
     @androidx.compose.runtime.Composable

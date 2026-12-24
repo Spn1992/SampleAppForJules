@@ -944,6 +944,7 @@ class PassbookDerivedCache {
                 categorizer = buildResolvedCategorizer(state, key),
                 annotations = state.transactionAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
+                customCategories = key.customCategories,
             )
         return CategoryTotalsResult(
             key = key,
@@ -1245,8 +1246,10 @@ class PassbookDerivedCache {
         merchantCategoryRules: Map<String, PassbookCategoryKey>,
         customCategories: List<PassbookCustomCategory>,
         transactionAnnotations: Map<String, TransactionAnnotation>,
-    ): List<FinancialTransaction> =
-        source.filter { txn ->
+    ): List<FinancialTransaction> {
+        val customCategoriesById =
+            if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
+        return source.filter { txn ->
             if (
                 !matchesCheapTransactionFilters(
                     txn = txn,
@@ -1262,9 +1265,10 @@ class PassbookDerivedCache {
             ) {
                 return@filter false
             }
+            val annotation = transactionAnnotations[txn.id]
             if (selectedTag != null) {
                 val hasExactTag =
-                    transactionAnnotations[txn.id]?.tags?.any { tag ->
+                    annotation?.tags?.any { tag ->
                         tag.trim().equals(selectedTag, ignoreCase = true)
                     } == true
                 if (!hasExactTag) return@filter false
@@ -1272,8 +1276,50 @@ class PassbookDerivedCache {
             if (selectedCategoryKey == null && trimmedQuery.isEmpty()) {
                 return@filter true
             }
-            val cachedResolved =
-                if (selectedCategoryKey != null) {
+            matchesCategoryAndSearch(
+                txn = txn,
+                annotation = annotation,
+                selectedCategoryKey = selectedCategoryKey,
+                trimmedQuery = trimmedQuery,
+                summary = summary,
+                categoryKeyOverrides = categoryKeyOverrides,
+                manualCategories = manualCategories,
+                merchantCategoryRules = merchantCategoryRules,
+                customCategories = customCategories,
+                customCategoriesById = customCategoriesById,
+            )
+        }
+    }
+
+    @Suppress("LongParameterList", "ReturnCount")
+    private fun matchesCategoryAndSearch(
+        txn: FinancialTransaction,
+        annotation: TransactionAnnotation?,
+        selectedCategoryKey: PassbookCategoryKey?,
+        trimmedQuery: String,
+        summary: MonthlyPassbookSummary,
+        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        manualCategories: Map<String, PassbookExpenseCategory>,
+        merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        customCategories: List<PassbookCustomCategory>,
+        customCategoriesById: Map<String, PassbookCustomCategory>,
+    ): Boolean {
+        val activeSplits =
+            if (txn.direction == TransactionDirection.DEBIT && annotation?.excludedFromSpend != true) {
+                annotation?.categorySplits.orEmpty().filter { it.amountPaise > 0L }
+            } else {
+                emptyList()
+            }
+        val cachedResolved =
+            if (selectedCategoryKey != null) {
+                if (activeSplits.isNotEmpty()) {
+                    val matchesSplit =
+                        activeSplits.any { split ->
+                            resolvePassbookCategory(split.categoryKey, customCategoriesById).key == selectedCategoryKey
+                        }
+                    if (!matchesSplit) return false
+                    null
+                } else {
                     categorizeResolved(
                         summary = summary,
                         categoryKeyOverrides = categoryKeyOverrides,
@@ -1282,25 +1328,34 @@ class PassbookDerivedCache {
                         customCategories = customCategories,
                         txn = txn,
                     ).also { resolved ->
-                        if (resolved.key != selectedCategoryKey) return@filter false
+                        if (resolved.key != selectedCategoryKey) return false
                     }
-                } else {
-                    null
                 }
-            if (trimmedQuery.isEmpty() || matchesCheapSearchFields(txn, trimmedQuery, transactionAnnotations[txn.id])) {
-                return@filter true
+            } else {
+                null
             }
-            val effectiveResolved =
-                cachedResolved ?: categorizeResolved(
-                    summary = summary,
-                    categoryKeyOverrides = categoryKeyOverrides,
-                    manualCategories = manualCategories,
-                    merchantCategoryRules = merchantCategoryRules,
-                    customCategories = customCategories,
-                    txn = txn,
-                )
-            effectiveResolved.label.contains(trimmedQuery, ignoreCase = true)
+        if (trimmedQuery.isEmpty() || matchesCheapSearchFields(txn, trimmedQuery, annotation)) {
+            return true
         }
+        val matchesSplitSearch =
+            activeSplits.any { split ->
+                resolvePassbookCategory(split.categoryKey, customCategoriesById)
+                    .label
+                    .contains(trimmedQuery, ignoreCase = true) ||
+                    split.note.contains(trimmedQuery, ignoreCase = true)
+            }
+        if (matchesSplitSearch) return true
+        val effectiveResolved =
+            cachedResolved ?: categorizeResolved(
+                summary = summary,
+                categoryKeyOverrides = categoryKeyOverrides,
+                manualCategories = manualCategories,
+                merchantCategoryRules = merchantCategoryRules,
+                customCategories = customCategories,
+                txn = txn,
+            )
+        return effectiveResolved.label.contains(trimmedQuery, ignoreCase = true)
+    }
 
     override fun equals(other: Any?): Boolean = other is PassbookDerivedCache
 
@@ -1497,6 +1552,7 @@ data class PassbookUiState(
     val minAmountPaise: Long? = null,
     val maxAmountPaise: Long? = null,
     val showExportCsvDialog: Boolean = false,
+    val fullSettledExportCount: Int? = null,
     val isExportingCsv: Boolean = false,
     val csvExportFeedbackMessage: String? = null,
     val csvExportFeedback: PassbookCsvExportFeedback? = null,
@@ -1901,6 +1957,7 @@ class PassbookViewModel(
     private var ledgerLoadJob: Job? = null
     private var sourceSmsLookupJob: Job? = null
     private var allMessagesLoadJob: Job? = null
+    private var fullSettledExportCountJob: Job? = null
 
     private val _uiState: MutableStateFlow<PassbookUiState> =
         MutableStateFlow(
@@ -2078,6 +2135,8 @@ class PassbookViewModel(
             ledgerLoadJob = null
             allMessagesLoadJob?.cancel()
             sourceSmsLookupJob?.cancel()
+            fullSettledExportCountJob?.cancel()
+            fullSettledExportCountJob = null
         }
         val shouldStartLedger = !locked && repository != null && ledgerLoadJob?.isActive != true
         val shouldShowLoadingOnUnlock = shouldStartLedger && !baseSummaryFlow.value.isHydrated
@@ -2100,6 +2159,8 @@ class PassbookViewModel(
                     loadedSelectedTransaction = null,
                     loadedSelectedSourceSms = null,
                     highlightedSmsId = null,
+                    showExportCsvDialog = false,
+                    fullSettledExportCount = null,
                     messages = emptyList(),
                     precomputedAnalytics = null,
                 )
@@ -3334,12 +3395,14 @@ class PassbookViewModel(
         localMetadataStore.deleteManualCashExpense(expenseId)
     }
 
+    @Suppress("LongParameterList")
     fun setTransactionAnnotation(
         transactionId: String,
         note: String,
         tags: List<String>,
         excludedFromSpend: Boolean = false,
         personalSharePaise: Long? = null,
+        categorySplits: List<TransactionCategorySplit> = emptyList(),
     ) {
         localMetadataStore.setAnnotation(
             transactionId = transactionId,
@@ -3347,6 +3410,7 @@ class PassbookViewModel(
             tags = tags,
             excludedFromSpend = excludedFromSpend,
             personalSharePaise = personalSharePaise,
+            categorySplits = categorySplits,
         )
     }
 
@@ -3984,23 +4048,87 @@ class PassbookViewModel(
             loadErrorMessageRes = if (ingestedMessages != null) null else current.loadErrorMessageRes,
         )
 
+    private fun isFinanceCurrentlyLocked(): Boolean {
+        if (_uiState.value.isFinanceLocked) return true
+        val hydrated = financeAuthSessionManager.isAuthStateHydrated.value
+        val lockEnabled =
+            financeAuthSessionManager.isFinanceLockEnabled.value ||
+                financeAuthSessionManager.hasPinStorageReadError.value
+        return !hydrated || (lockEnabled && !financeAuthSessionManager.isFinanceUnlocked.value)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
     fun openExportCsvDialog() {
-        if (_uiState.value.isFinanceLocked) return
+        if (isFinanceCurrentlyLocked()) return
+        fullSettledExportCountJob?.cancel()
+        fullSettledExportCountJob = null
         _uiState.update {
             it.copy(
                 showExportCsvDialog = true,
+                fullSettledExportCount = null,
                 csvExportFeedbackMessage = null,
                 csvExportFeedback = null,
             )
         }
+        if (repository != null) {
+            val snapshot = _uiState.value
+            fullSettledExportCountJob =
+                viewModelScope.launch(ioDispatcher) {
+                    try {
+                        val fullSettled = loadFullSettledTransactionsForExport(snapshot)
+                        _uiState.update { current ->
+                            if (current.isFinanceLocked || isFinanceCurrentlyLocked() || !current.showExportCsvDialog) {
+                                current
+                            } else {
+                                current.copy(fullSettledExportCount = fullSettled.size)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Keep fallback count from summary.settledActivity.size if snapshot loading fails.
+                    }
+                }
+        }
     }
 
     fun dismissExportCsvDialog() {
-        _uiState.update { it.copy(showExportCsvDialog = false) }
+        fullSettledExportCountJob?.cancel()
+        fullSettledExportCountJob = null
+        _uiState.update {
+            it.copy(
+                showExportCsvDialog = false,
+                fullSettledExportCount = null,
+            )
+        }
     }
 
     fun dismissCsvExportFeedback() {
         _uiState.update { it.copy(csvExportFeedbackMessage = null, csvExportFeedback = null) }
+    }
+
+    private suspend fun loadFullSettledTransactionsForExport(snapshot: PassbookUiState): List<FinancialTransaction> {
+        val repo = repository ?: return snapshot.summary.settledActivity
+        return withContext(ioDispatcher) {
+            val allTransactions = repo.getTransactionsSnapshot()
+            val allOverrides = repo.getUserOverridesSnapshot()
+            val baseSummary =
+                engine.buildSummaryFromPersistedRows(
+                    transactions = allTransactions,
+                    userOverrides = allOverrides,
+                    referenceTimeEpochMillis = snapshot.referenceTimeMillis,
+                )
+            val (adjustedSummary, _) =
+                applyLocalAdjustmentsToSummary(
+                    baseSummary = baseSummary,
+                    manualExpenses = localMetadataStore.manualCashExpenses.value,
+                    hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
+                    referenceTimeMillis = snapshot.referenceTimeMillis,
+                    monthLabelOverride = null,
+                    financialMonthStartDay = localMetadataStore.financialMonthStartDay.value,
+                )
+            adjustedSummary.settledActivity
+        }
     }
 
     fun transactionsForCsvExport(scope: PassbookCsvExportScope): List<FinancialTransaction> {
@@ -4016,8 +4144,9 @@ class PassbookViewModel(
         scope: PassbookCsvExportScope,
         openOutputStream: () -> OutputStream?,
     ) {
-        if (_uiState.value.isFinanceLocked || _uiState.value.isExportingCsv) return
-        val transactions = transactionsForCsvExport(scope)
+        if (isFinanceCurrentlyLocked() || _uiState.value.isExportingCsv) return
+        fullSettledExportCountJob?.cancel()
+        fullSettledExportCountJob = null
         val snapshot = _uiState.value
         val categoryOverrides = snapshot.categoryOverrides
         val categoryKeyOverrides = snapshot.effectiveCategoryKeyOverrides
@@ -4028,6 +4157,7 @@ class PassbookViewModel(
         _uiState.update {
             it.copy(
                 showExportCsvDialog = false,
+                fullSettledExportCount = null,
                 isExportingCsv = true,
                 csvExportFeedbackMessage = null,
                 csvExportFeedback = null,
@@ -4037,6 +4167,14 @@ class PassbookViewModel(
             try {
                 val exportedCount =
                     withContext(ioDispatcher) {
+                        val transactions =
+                            when (scope) {
+                                PassbookCsvExportScope.ACTIVE_FILTERED -> snapshot.filteredSettledActivity
+                                PassbookCsvExportScope.FULL_SETTLED -> loadFullSettledTransactionsForExport(snapshot)
+                            }
+                        if (isFinanceCurrentlyLocked()) {
+                            return@withContext EXPORT_ABORTED_LOCKED
+                        }
                         val output = openOutputStream()
                         if (output == null) {
                             return@withContext null
@@ -4054,22 +4192,28 @@ class PassbookViewModel(
                             )
                         }
                     }
-                if (exportedCount == null) {
-                    _uiState.update {
-                        it.copy(
-                            isExportingCsv = false,
-                            csvExportFeedbackMessage = "Could not open CSV export file",
-                            csvExportFeedback = PassbookCsvExportFeedback.OpenFileError,
-                        )
+                when (exportedCount) {
+                    EXPORT_ABORTED_LOCKED -> {
+                        _uiState.update { it.copy(isExportingCsv = false) }
                     }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            isExportingCsv = false,
-                            csvExportFeedbackMessage =
-                                "Exported $exportedCount settled entries to unencrypted CSV (${scope.label}).",
-                            csvExportFeedback = PassbookCsvExportFeedback.Success(exportedCount, scope),
-                        )
+                    null -> {
+                        _uiState.update {
+                            it.copy(
+                                isExportingCsv = false,
+                                csvExportFeedbackMessage = "Could not open CSV export file",
+                                csvExportFeedback = PassbookCsvExportFeedback.OpenFileError,
+                            )
+                        }
+                    }
+                    else -> {
+                        _uiState.update {
+                            it.copy(
+                                isExportingCsv = false,
+                                csvExportFeedbackMessage =
+                                    "Exported $exportedCount settled entries to unencrypted CSV (${scope.label}).",
+                                csvExportFeedback = PassbookCsvExportFeedback.Success(exportedCount, scope),
+                            )
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -4229,6 +4373,7 @@ class PassbookViewModel(
         private const val MONTH_TREND_LOOKBACK_OFFSET: Long =
             (PassbookSpendTrendComparison.MAX_TREND_MONTHS - 1).toLong()
         internal const val RECURRING_CADENCE_LOOKBACK_MONTHS: Long = 25L
+        private const val EXPORT_ABORTED_LOCKED: Int = -1
     }
 }
 

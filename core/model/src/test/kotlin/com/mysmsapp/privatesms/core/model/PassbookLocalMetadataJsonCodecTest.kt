@@ -469,6 +469,93 @@ class PassbookLocalMetadataJsonCodecTest {
 
     @Test
     @Suppress("LongMethod")
+    fun decodeAndEncodeAnnotations_roundTripsCategorySplitsAndPreservesLegacyCompatibility() {
+        val records =
+            listOf(
+                PassbookTransactionAnnotationWireRecord(
+                    transactionId = "txn_split_only",
+                    note = "",
+                    tags = emptyList(),
+                    updatedAtEpochMillis = 4000L,
+                    categorySplits =
+                        listOf(
+                            PassbookCategorySplitWireRecord(
+                                categoryKey = "builtin:GROCERIES",
+                                amountPaise = 70000L,
+                                note = "  Weekly produce  ",
+                            ),
+                            PassbookCategorySplitWireRecord(
+                                categoryKey = "custom:household",
+                                amountPaise = 30000L,
+                                note = "",
+                            ),
+                            PassbookCategorySplitWireRecord(
+                                categoryKey = "builtin:FOOD",
+                                amountPaise = 0L,
+                                note = "ignored zero",
+                            ),
+                            PassbookCategorySplitWireRecord(
+                                categoryKey = "   ",
+                                amountPaise = 5000L,
+                                note = "ignored blank key",
+                            ),
+                        ),
+                ),
+                PassbookTransactionAnnotationWireRecord(
+                    transactionId = "txn_excluded_clears_splits",
+                    note = "",
+                    tags = emptyList(),
+                    updatedAtEpochMillis = 5000L,
+                    excludedFromSpend = true,
+                    categorySplits =
+                        listOf(
+                            PassbookCategorySplitWireRecord(
+                                categoryKey = "builtin:FOOD",
+                                amountPaise = 10000L,
+                            ),
+                        ),
+                ),
+            )
+
+        val encoded = PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(records)
+        val parsed = Json.parseToJsonElement(encoded).jsonArray
+        assertEquals(2, parsed.size)
+
+        val decoded = PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(encoded)
+        val byId = decoded.associateBy { it.transactionId }
+        assertEquals(2, byId.size)
+
+        val splitOnly = byId.getValue("txn_split_only")
+        assertEquals(2, splitOnly.categorySplits.size)
+        assertEquals("builtin:GROCERIES", splitOnly.categorySplits[0].categoryKey)
+        assertEquals(70000L, splitOnly.categorySplits[0].amountPaise)
+        assertEquals("Weekly produce", splitOnly.categorySplits[0].note)
+        assertEquals("custom:household", splitOnly.categorySplits[1].categoryKey)
+        assertEquals(30000L, splitOnly.categorySplits[1].amountPaise)
+        assertEquals("", splitOnly.categorySplits[1].note)
+
+        val excluded = byId.getValue("txn_excluded_clears_splits")
+        assertTrue(excluded.excludedFromSpend)
+        assertTrue(excluded.categorySplits.isEmpty())
+
+        // Legacy JSON without categorySplits decodes cleanly with empty list
+        val legacyDecoded =
+            PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(
+                """[{"transactionId":"txn_legacy","note":"Old","tags":["food"],"updatedAtEpochMillis":123}]""",
+            )
+        assertEquals(1, legacyDecoded.size)
+        assertTrue(legacyDecoded.single().categorySplits.isEmpty())
+
+        // Annotation with only invalid splits is dropped on decode
+        val invalidSplits =
+            PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(
+                """[{"transactionId":"txn_bad_splits","categorySplits":[{"categoryKey":"builtin:FOOD","amountPaise":0},{"categoryKey":"","amountPaise":100}]}]""",
+            )
+        assertTrue(invalidSplits.isEmpty())
+    }
+
+    @Test
+    @Suppress("LongMethod")
     fun cashWalletOpeningBalance_codecRoundTripsValidRecordsAndRejectsInvalidPayloads() {
         assertEquals(
             "passbook_local_cash_wallet_opening_balance_json",
