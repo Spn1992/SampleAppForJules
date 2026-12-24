@@ -240,6 +240,7 @@ class WaveAm1AppTest {
                         "file:///data/local/tmp/x",
                     ),
                 )
+                ComposeAttachmentHandoff.attachToken(this)
             }
 
         val draft =

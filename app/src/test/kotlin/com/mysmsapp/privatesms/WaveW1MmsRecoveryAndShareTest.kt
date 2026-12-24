@@ -337,6 +337,7 @@ class WaveW1MmsRecoveryAndShareTest {
                         "   ",
                     ),
                 )
+                ComposeAttachmentHandoff.attachToken(this)
             }
 
         val draft = requireNotNull(extractComposeDraftFromActivityIntent(listIntent))
@@ -365,6 +366,7 @@ class WaveW1MmsRecoveryAndShareTest {
             Intent(context, MainActivity::class.java).apply {
                 putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
                 putExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS, encodedPayload)
+                ComposeAttachmentHandoff.attachToken(this)
             }
 
         val draft = requireNotNull(extractComposeDraftFromActivityIntent(encodedIntent))

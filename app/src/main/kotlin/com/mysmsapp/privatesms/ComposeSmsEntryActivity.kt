@@ -59,6 +59,7 @@ class ComposeSmsEntryActivity : ComponentActivity() {
                         ComposeDestination.EXTRA_ATTACHMENT_URIS,
                         ArrayList(attachmentUris),
                     )
+                    ComposeAttachmentHandoff.attachToken(this)
                     if (forwardedGrantFlags != 0) {
                         clipData = buildReadGrantClipData(attachmentUris)
                         addFlags(forwardedGrantFlags)
