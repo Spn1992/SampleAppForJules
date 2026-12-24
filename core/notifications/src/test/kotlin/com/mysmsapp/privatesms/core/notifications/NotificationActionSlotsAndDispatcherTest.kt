@@ -89,10 +89,10 @@ class NotificationActionSlotsAndDispatcherTest {
     }
 
     @Test
-    fun `withSlot prevents duplicate active actions by swapping slots`() {
+    fun `assignSlot prevents duplicate active actions by swapping slots`() {
         val initial = NotificationActionSlotsConfig.DEFAULT
         // Selecting MARK_AS_READ (currently in slot 2) for slot 1 swaps slot 1 and slot 2.
-        val swapped = initial.withSlot(0, NotificationActionSlotOption.MARK_AS_READ)
+        val swapped = initial.assignSlot(0, NotificationActionSlotOption.MARK_AS_READ).config
         assertEquals(
             listOf(
                 NotificationActionSlotOption.MARK_AS_READ,
@@ -103,7 +103,7 @@ class NotificationActionSlotsAndDispatcherTest {
         )
 
         // Assigning NONE to slot 3 leaves slots 1 and 2 intact.
-        val twoButtons = initial.withSlot(2, NotificationActionSlotOption.NONE)
+        val twoButtons = initial.assignSlot(2, NotificationActionSlotOption.NONE).config
         assertEquals(
             listOf(
                 NotificationActionSlotOption.REPLY,
@@ -141,7 +141,7 @@ class NotificationActionSlotsAndDispatcherTest {
         assertTrue(assignedMute.config.hasMuteAction)
 
         // Assigning NONE does not swap even when another slot already has NONE.
-        val withOneNone = initial.withSlot(1, NotificationActionSlotOption.NONE)
+        val withOneNone = initial.assignSlot(1, NotificationActionSlotOption.NONE).config
         val withTwoNones = withOneNone.assignSlot(2, NotificationActionSlotOption.NONE)
         assertFalse(withTwoNones.didSwap)
         assertEquals(null, withTwoNones.swappedSlotIndex)

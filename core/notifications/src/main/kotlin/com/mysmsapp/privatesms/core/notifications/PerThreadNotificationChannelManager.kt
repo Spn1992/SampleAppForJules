@@ -678,13 +678,6 @@ class PerThreadNotificationChannelManager
                 }
             }
 
-            fun deletePerThreadChannel(
-                context: Context,
-                threadKey: String,
-            ) {
-                deleteChannelById(context = context, channelId = channelIdForThreadKey(threadKey))
-            }
-
             fun deleteChannelById(
                 context: Context,
                 channelId: String,

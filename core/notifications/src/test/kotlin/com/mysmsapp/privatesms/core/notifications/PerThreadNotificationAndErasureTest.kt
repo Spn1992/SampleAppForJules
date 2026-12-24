@@ -83,7 +83,7 @@ class PerThreadNotificationAndErasureTest {
         assertEquals(Notification.VISIBILITY_PRIVATE, channel.lockscreenVisibility)
         assertFalse(channel.name.toString().contains("9820144120"))
 
-        PerThreadNotificationChannelManager.deletePerThreadChannel(context, threadKey)
+        PerThreadNotificationChannelManager.deleteChannelById(context, createdId)
         assertNull(notificationManager.getNotificationChannel(createdId))
     }
 

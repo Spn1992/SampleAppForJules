@@ -175,15 +175,6 @@ data class NotificationActionSlotsConfig(
         )
     }
 
-    /**
-     * Assigns [action] to [slotIndex] (0, 1, or 2). If [action] is active (non-NONE) and already
-     * assigned to another slot, swaps the two slots so active actions remain unique.
-     */
-    fun withSlot(
-        slotIndex: Int,
-        action: NotificationActionSlotOption,
-    ): NotificationActionSlotsConfig = assignSlot(slotIndex, action).config
-
     companion object {
         const val MAX_SLOTS: Int = 3
         const val SLOT_INDEX_1: Int = 0
