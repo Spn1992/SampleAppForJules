@@ -35,8 +35,10 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.ProviderMessageMetadata
+import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.RetentionPolicy
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -127,6 +129,40 @@ class RetentionCleanupCoordinator(
         val providerMessageId: Long?,
     )
 
+    private data class PendingKeywordRescueCandidate(
+        val entity: MessageMetaEntity,
+        val resolution: CategoryResolution,
+        val isBlocked: Boolean,
+        val isTrustedSender: Boolean,
+        val threadAutoDeleteWindowMillis: Long?,
+    ) {
+        fun toExpiredCandidate(): ExpiredCandidate =
+            ExpiredCandidate(
+                messageMetaId = entity.messageMetaId,
+                protocol = entity.protocol,
+                providerMessageId = entity.providerMessageId,
+            )
+
+        fun extractFullBody(
+            smsEnvelopesById: Map<Long, SmsEnvelope>,
+            mmsRecordsById: Map<Long, ProviderMmsRecord>,
+        ): String? {
+            val providerId = entity.providerMessageId ?: return null
+            return when (entity.protocol) {
+                MessageProtocol.SMS -> smsEnvelopesById[providerId]?.body
+                MessageProtocol.MMS -> {
+                    val record = mmsRecordsById[providerId] ?: return null
+                    record.parts
+                        .asSequence()
+                        .filter { it.contentType.startsWith("text/plain", ignoreCase = true) }
+                        .mapNotNull { it.textContent?.trim()?.takeIf { text -> text.isNotEmpty() } }
+                        .joinToString("\n")
+                        .ifBlank { record.pdu.subject }
+                }
+            }
+        }
+    }
+
     @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
     suspend fun runCleanup(): RetentionCleanupReport {
         if (!isSmsRoleHeld()) {
@@ -181,6 +217,7 @@ class RetentionCleanupCoordinator(
                         .getByMessageIdsChunked(distinctCanonicalIds)
                         .associateBy { it.messageId }
                 }
+            val pendingRescueCandidates = ArrayList<PendingKeywordRescueCandidate>()
 
             for (entity in page) {
                 if (entity.storageState != MessageStorageState.PROVIDER_BACKED) continue
@@ -243,20 +280,21 @@ class RetentionCleanupCoordinator(
                         keepUnread = preferences.keepUnread,
                     )
                 if (eligible) {
-                    val rescuedByFullBody =
+                    val needsFullBodyKeywordCheck =
                         !resolution.resolvedByHigherPrecedenceRule &&
                             !rules.compiledKeywordRules.isEmpty &&
-                            isRescuedByFullBodyKeywordRule(
+                            telephonyProviderGateway != null &&
+                            entity.providerMessageId != null
+                    if (needsFullBodyKeywordCheck) {
+                        pendingRescueCandidates +=
+                            PendingKeywordRescueCandidate(
                                 entity = entity,
                                 resolution = resolution,
                                 isBlocked = isBlocked,
                                 isTrustedSender = isTrustedSender,
-                                compiledKeywordRules = rules.compiledKeywordRules,
-                                preferences = preferences,
                                 threadAutoDeleteWindowMillis = threadAutoDeleteWindowMillis,
-                                now = now,
                             )
-                    if (!rescuedByFullBody) {
+                    } else {
                         expiredCandidates +=
                             ExpiredCandidate(
                                 messageMetaId = entity.messageMetaId,
@@ -267,6 +305,17 @@ class RetentionCleanupCoordinator(
                 } else if (preferences.keepUnread && !entity.isRead) {
                     skippedUnreadCount++
                 }
+            }
+
+            if (pendingRescueCandidates.isNotEmpty() && telephonyProviderGateway != null) {
+                expiredCandidates +=
+                    resolveUnrescuedCandidates(
+                        pendingCandidates = pendingRescueCandidates,
+                        gateway = telephonyProviderGateway,
+                        compiledKeywordRules = rules.compiledKeywordRules,
+                        preferences = preferences,
+                        now = now,
+                    )
             }
 
             afterMetaId = page.last().messageMetaId
@@ -464,60 +513,70 @@ class RetentionCleanupCoordinator(
         return candidateWindows.minOrNull()
     }
 
-    @Suppress("LongParameterList")
-    private fun isRescuedByFullBodyKeywordRule(
-        entity: MessageMetaEntity,
-        resolution: CategoryResolution,
-        isBlocked: Boolean,
-        isTrustedSender: Boolean,
+    private fun resolveUnrescuedCandidates(
+        pendingCandidates: List<PendingKeywordRescueCandidate>,
+        gateway: TelephonyProviderGateway,
         compiledKeywordRules: CompiledKeywordRuleMatcher,
         preferences: RetentionPreferences,
-        threadAutoDeleteWindowMillis: Long?,
         now: EpochMillis,
-    ): Boolean {
-        val gateway = telephonyProviderGateway ?: return false
-        val providerId = entity.providerMessageId ?: return false
-        if (!isSmsRoleHeld()) return false
+    ): List<ExpiredCandidate> {
+        if (!isSmsRoleHeld()) {
+            return pendingCandidates.map { it.toExpiredCandidate() }
+        }
+        val smsIds =
+            pendingCandidates
+                .asSequence()
+                .filter { it.entity.protocol == MessageProtocol.SMS }
+                .mapNotNull { it.entity.providerMessageId }
+                .distinct()
+                .toList()
+        val mmsIds =
+            pendingCandidates
+                .asSequence()
+                .filter { it.entity.protocol == MessageProtocol.MMS }
+                .mapNotNull { it.entity.providerMessageId }
+                .distinct()
+                .toList()
+        val smsEnvelopesById =
+            if (smsIds.isEmpty()) emptyMap() else gateway.readSmsEnvelopesByIds(smsIds).associateBy { it.originalProviderId }
+        val mmsRecordsById =
+            if (mmsIds.isEmpty()) emptyMap() else gateway.readMmsRecordsByIds(mmsIds).associateBy { it.pdu.originalPduId }
 
-        val fullBody =
-            when (entity.protocol) {
-                MessageProtocol.SMS -> gateway.readSmsEnvelope(providerId)?.body
-                MessageProtocol.MMS -> {
-                    val record = gateway.readMmsRecord(providerId) ?: return false
-                    record.parts
-                        .asSequence()
-                        .filter { it.contentType.startsWith("text/plain", ignoreCase = true) }
-                        .mapNotNull { it.textContent?.trim()?.takeIf { text -> text.isNotEmpty() } }
-                        .joinToString("\n")
-                        .ifBlank { record.pdu.subject }
+        return pendingCandidates
+            .filterNot { candidate ->
+                val fullBody = candidate.extractFullBody(smsEnvelopesById, mmsRecordsById)
+                val matchedRule =
+                    if (fullBody == null || fullBody == candidate.entity.previewSummary) {
+                        null
+                    } else {
+                        compiledKeywordRules.findFirstMatch(fullBody)
+                    }
+                if (matchedRule == null || matchedRule.targetCategory == candidate.resolution.effectiveCategory) {
+                    false
+                } else {
+                    val updatedWindowMillis =
+                        resolveEffectiveRetentionWindowMillis(
+                            entity = candidate.entity,
+                            hasOtpLabel = candidate.resolution.hasOtpLabel,
+                            isOtpRetentionExempt = candidate.resolution.isOtpRetentionExempt,
+                            effectiveCategory = matchedRule.targetCategory,
+                            isBlocked = candidate.isBlocked,
+                            isTrustedSender = candidate.isTrustedSender,
+                            hasNonSpamOverride = candidate.resolution.hasNonSpamOverride,
+                            preferences = preferences,
+                            threadAutoDeleteWindowMillis = candidate.threadAutoDeleteWindowMillis,
+                        )
+                    updatedWindowMillis == null ||
+                        !RetentionPolicy.isEligibleForCleanup(
+                            messageTimestamp = EpochMillis(candidate.entity.timestampMillis),
+                            now = now,
+                            retentionWindowMillis = updatedWindowMillis,
+                            isStarred = false,
+                            isRead = candidate.entity.isRead,
+                            keepUnread = preferences.keepUnread,
+                        )
                 }
-            }
-        if (fullBody == null || fullBody == entity.previewSummary) return false
-
-        val matchedRule = compiledKeywordRules.findFirstMatch(fullBody) ?: return false
-        if (matchedRule.targetCategory == resolution.effectiveCategory) return false
-
-        val updatedWindowMillis =
-            resolveEffectiveRetentionWindowMillis(
-                entity = entity,
-                hasOtpLabel = resolution.hasOtpLabel,
-                isOtpRetentionExempt = resolution.isOtpRetentionExempt,
-                effectiveCategory = matchedRule.targetCategory,
-                isBlocked = isBlocked,
-                isTrustedSender = isTrustedSender,
-                hasNonSpamOverride = resolution.hasNonSpamOverride,
-                preferences = preferences,
-                threadAutoDeleteWindowMillis = threadAutoDeleteWindowMillis,
-            ) ?: return true
-
-        return !RetentionPolicy.isEligibleForCleanup(
-            messageTimestamp = EpochMillis(entity.timestampMillis),
-            now = now,
-            retentionWindowMillis = updatedWindowMillis,
-            isStarred = false,
-            isRead = entity.isRead,
-            keepUnread = preferences.keepUnread,
-        )
+            }.map { it.toExpiredCandidate() }
     }
 
     private fun filterOutLiveUnreadCandidates(
