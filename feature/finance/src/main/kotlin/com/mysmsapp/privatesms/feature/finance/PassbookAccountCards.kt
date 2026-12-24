@@ -27,8 +27,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,7 +35,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1306,8 +1303,11 @@ internal fun PassbookManageAccountsSheet(
     }
 
     if (showCashDatePicker) {
-        CashWalletEffectiveDatePickerModal(
+        CashDatePickerModal(
             initialEpochMillis = cashEffectiveDateDraft,
+            confirmButtonTestTag = PassbookAccountCardsTestTags.CASH_EFFECTIVE_DATE_CONFIRM,
+            cancelButtonTestTag = PassbookAccountCardsTestTags.CASH_EFFECTIVE_DATE_CANCEL,
+            mapSelectedUtcMillis = ::fromUtcCashDatePickerStartOfDayMillis,
             onDismiss = { showCashDatePicker = false },
             onConfirmEpochMillis = { chosen ->
                 cashEffectiveDateDraft = chosen
@@ -1851,51 +1851,6 @@ private fun CashWalletOpeningBalanceEditorRow(
                 Text(text = stringResource(R.string.passbook_cancel))
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CashWalletEffectiveDatePickerModal(
-    initialEpochMillis: Long,
-    onDismiss: () -> Unit,
-    onConfirmEpochMillis: (Long) -> Unit,
-) {
-    val initialUtcMillis = remember(initialEpochMillis) { toUtcCashDatePickerInitialMillis(initialEpochMillis) }
-    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
-    DatePickerDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val selectedUtc = datePickerState.selectedDateMillis
-                    if (selectedUtc != null) {
-                        onConfirmEpochMillis(fromUtcCashDatePickerStartOfDayMillis(selectedUtc))
-                    } else {
-                        onDismiss()
-                    }
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookAccountCardsTestTags.CASH_EFFECTIVE_DATE_CONFIRM),
-            ) {
-                Text(stringResource(R.string.passbook_cash_date_picker_ok))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookAccountCardsTestTags.CASH_EFFECTIVE_DATE_CANCEL),
-            ) {
-                Text(stringResource(R.string.passbook_cancel))
-            }
-        },
-    ) {
-        DatePicker(state = datePickerState)
     }
 }
 
