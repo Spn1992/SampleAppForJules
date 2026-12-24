@@ -2217,6 +2217,7 @@ fun ConversationMoveRuleScreen(
     val currentHandleOpenInMaps by rememberUpdatedState(handleOpenInMaps)
     val currentHandleStartQuotedReply by rememberUpdatedState(handleStartQuotedReply)
     val currentHandleJumpToMessage by rememberUpdatedState(handleJumpToMessageFromGallery)
+    val currentReportActionFeedback by rememberUpdatedState(reportActionFeedback)
     val quotedOriginalMessageIdByMessageId =
         remember(state.messages, state.mmsMetaByMessageId, quoteAttachmentFallbackLabel) {
             SmsInlineQuoteSupport.resolveQuotedOriginalMessageIds(
@@ -2282,12 +2283,26 @@ fun ConversationMoveRuleScreen(
                             ReferenceCodeKind.TRACKING -> resources.getString(R.string.inbox_clip_label_tracking)
                             ReferenceCodeKind.UPI_RRN -> resources.getString(R.string.inbox_clip_label_upi_ref)
                         }
-                    copyTextToClipboard(
-                        context = context,
-                        label = clipLabel,
-                        text = referenceCode.code,
-                        isSensitive = referenceCode.isSensitive,
-                    )
+                    val copied =
+                        copyTextToClipboard(
+                            context = context,
+                            label = clipLabel,
+                            text = referenceCode.code,
+                            isSensitive = referenceCode.isSensitive,
+                        )
+                    if (!copied) {
+                        currentReportActionFeedback(
+                            resources.getString(R.string.inbox_reference_code_copy_failed),
+                        )
+                    } else if (referenceCode.isSensitive) {
+                        currentReportActionFeedback(
+                            resources.getString(
+                                R.string.inbox_reference_code_copied_sensitive_auto_clear,
+                                DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                            ),
+                        )
+                    }
+                    copied
                 },
                 onReactionClick = { id -> localReactionDetailMessageId = id },
             )
@@ -4237,7 +4252,7 @@ private data class ConversationRowCallbacks(
     val onEmailClick: (String, Boolean) -> Unit,
     val onAddToCalendar: (ExtractedCalendarEvent) -> Unit = {},
     val onOpenInMaps: (String) -> Unit = {},
-    val onCopyReferenceCode: (ExtractedReferenceCode) -> Unit = {},
+    val onCopyReferenceCode: (ExtractedReferenceCode) -> Boolean = { false },
     val onReactionClick: (String) -> Unit,
 )
 
@@ -8819,7 +8834,7 @@ internal fun copyTextToClipboard(
     text: String,
     isSensitive: Boolean,
     autoClearDelaySeconds: Int = if (isSensitive) DEFAULT_SENSITIVE_CLIPBOARD_AUTO_CLEAR_SECONDS else 0,
-) {
+): Boolean =
     SensitiveClipboardCopier.copyText(
         context = context,
         label = label,
@@ -8827,7 +8842,6 @@ internal fun copyTextToClipboard(
         isSensitive = isSensitive,
         autoClearDelaySeconds = autoClearDelaySeconds.coerceAtLeast(0),
     )
-}
 
 private fun Long.toLocalDateOrNull(): LocalDate? =
     runCatching {

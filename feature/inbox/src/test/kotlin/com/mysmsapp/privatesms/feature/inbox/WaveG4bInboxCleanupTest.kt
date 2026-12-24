@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
@@ -18,6 +19,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DateTimePickerMath
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -150,17 +152,33 @@ class WaveG4bInboxCleanupTest {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         assertNotNull(clipboard)
 
-        copyTextToClipboard(
-            context = context,
-            label = SensitiveClipboardCopier.OTP_CLIP_LABEL,
-            text = "654321",
-            isSensitive = true,
-        )
+        val copied =
+            copyTextToClipboard(
+                context = context,
+                label = SensitiveClipboardCopier.OTP_CLIP_LABEL,
+                text = "654321",
+                isSensitive = true,
+            )
 
+        assertTrue(copied)
         val clip = clipboard.primaryClip
         assertNotNull(clip)
         assertEquals("654321", clip?.getItemAt(0)?.text?.toString())
         assertTrue(clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true)
+
+        val contextWithoutClipboard =
+            object : ContextWrapper(context) {
+                override fun getSystemService(name: String): Any? =
+                    if (name == Context.CLIPBOARD_SERVICE) null else super.getSystemService(name)
+            }
+        assertFalse(
+            copyTextToClipboard(
+                context = contextWithoutClipboard,
+                label = SensitiveClipboardCopier.OTP_CLIP_LABEL,
+                text = "654321",
+                isSensitive = true,
+            ),
+        )
     }
 
     @Test

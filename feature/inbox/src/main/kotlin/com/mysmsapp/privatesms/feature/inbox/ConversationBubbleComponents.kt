@@ -61,6 +61,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -878,7 +879,7 @@ internal fun MessageEntityActionChipsRow(
     onAddToCalendarClick: (ExtractedCalendarEvent) -> Unit,
     onOpenInMapsClick: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onCopyReferenceCodeClick: (ExtractedReferenceCode) -> Unit = {},
+    onCopyReferenceCodeClick: (ExtractedReferenceCode) -> Boolean = { false },
 ) {
     if (candidates.isEmpty) return
     val chipColors = PrivateSmsBubbleActionChipDefaults.colors(isOutbound = isOutbound)
@@ -900,18 +901,17 @@ internal fun MessageEntityActionChipsRow(
                     copied = false
                 }
             }
-            val label = referenceCodeChipLabel(kind = ref.kind, copied = copied)
+            val label = referenceCodeChipLabel(kind = ref.kind, code = ref.code, copied = copied)
             BubbleEntityActionChip(
                 label = label,
-                supplementalContext = ref.code,
+                supplementalContext = null,
                 icon = if (copied) Icons.Outlined.Done else Icons.Outlined.ContentCopy,
                 containerColor = containerColor,
                 contentColor = contentColor,
                 border = borderStroke,
                 testTagValue = "copy_reference_code_chip_$messageId",
                 onClick = {
-                    copied = true
-                    onCopyReferenceCodeClick(ref)
+                    copied = onCopyReferenceCodeClick(ref)
                 },
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
@@ -951,20 +951,24 @@ internal fun MessageEntityActionChipsRow(
 @Composable
 private fun referenceCodeChipLabel(
     kind: ReferenceCodeKind,
+    code: String,
     copied: Boolean,
 ): String =
     when (kind) {
         ReferenceCodeKind.PNR ->
             stringResource(
                 if (copied) R.string.inbox_action_chip_copied_pnr else R.string.inbox_action_chip_copy_pnr,
+                code,
             )
         ReferenceCodeKind.TRACKING ->
             stringResource(
                 if (copied) R.string.inbox_action_chip_copied_tracking else R.string.inbox_action_chip_copy_tracking,
+                code,
             )
         ReferenceCodeKind.UPI_RRN ->
             stringResource(
                 if (copied) R.string.inbox_action_chip_copied_upi_ref else R.string.inbox_action_chip_copy_upi_ref,
+                code,
             )
     }
 
@@ -1016,6 +1020,8 @@ private fun BubbleEntityActionChip(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
