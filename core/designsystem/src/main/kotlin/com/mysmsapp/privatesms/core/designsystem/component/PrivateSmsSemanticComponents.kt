@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -390,6 +391,9 @@ fun PrivateSmsSelectionTopBar(
     modifier: Modifier = Modifier,
     closeButtonModifier: Modifier = Modifier,
     countTextModifier: Modifier = Modifier,
+    onSelectAll: (() -> Unit)? = null,
+    allSelected: Boolean = false,
+    selectAllButtonModifier: Modifier = Modifier,
     bottomContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -401,7 +405,7 @@ fun PrivateSmsSelectionTopBar(
         modifier = modifier.fillMaxWidth(),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackActions = fontScale >= 1.5f || maxWidth < 360.dp
+            val stackActions = fontScale >= 1.5f || maxWidth < 360.dp || (onSelectAll != null && maxWidth < 440.dp)
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (stackActions) {
                     Column(
@@ -432,6 +436,14 @@ fun PrivateSmsSelectionTopBar(
                                 color = barColors.content,
                                 modifier = countTextModifier.weight(1f),
                             )
+                            if (onSelectAll != null) {
+                                SelectionTopBarSelectAllButton(
+                                    onSelectAll = onSelectAll,
+                                    allSelected = allSelected,
+                                    tint = barColors.content,
+                                    modifier = selectAllButtonModifier,
+                                )
+                            }
                         }
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -476,12 +488,47 @@ fun PrivateSmsSelectionTopBar(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            content = actions,
-                        )
+                        ) {
+                            if (onSelectAll != null) {
+                                SelectionTopBarSelectAllButton(
+                                    onSelectAll = onSelectAll,
+                                    allSelected = allSelected,
+                                    tint = barColors.content,
+                                    modifier = selectAllButtonModifier,
+                                )
+                            }
+                            actions()
+                        }
                     }
                 }
                 bottomContent?.invoke()
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionTopBarSelectAllButton(
+    onSelectAll: () -> Unit,
+    allSelected: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(
+        onClick = onSelectAll,
+        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.SelectAll,
+            contentDescription =
+                stringResource(
+                    if (allSelected) {
+                        R.string.selection_top_bar_deselect_all_cd
+                    } else {
+                        R.string.selection_top_bar_select_all_cd
+                    },
+                ),
+            tint = tint,
+        )
     }
 }
