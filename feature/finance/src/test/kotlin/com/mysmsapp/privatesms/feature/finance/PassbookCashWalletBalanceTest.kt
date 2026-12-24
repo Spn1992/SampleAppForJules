@@ -122,12 +122,14 @@ class PassbookCashWalletBalanceTest {
             lastSmsId = "sms_$id",
         )
 
+    @Suppress("LongParameterList")
     private fun manualCashEntry(
         id: String,
         merchant: String,
         amountPaise: Long,
         occurredAtEpochMillis: Long,
         direction: TransactionDirection = TransactionDirection.DEBIT,
+        state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
     ): ManualCashExpense =
         ManualCashExpense(
             id = id,
@@ -138,7 +140,7 @@ class PassbookCashWalletBalanceTest {
             note = "",
             tags = emptyList(),
             updatedAtEpochMillis = occurredAtEpochMillis,
-            state = FinancialTransactionState.POSTED_EXPENSE,
+            state = state,
             direction = direction,
         )
 
@@ -176,6 +178,289 @@ class PassbookCashWalletBalanceTest {
 
         // Null opening balance returns null
         assertNull(computeCashWalletRunningBalancePaise(null, entries))
+    }
+
+    @Test
+    fun runningBalance_includesPostedExpenseAndInternalTransferDebitsAndCredits() {
+        val nov1 = utcEpoch(2026, 11, 1, 0)
+        val nov10 = utcEpoch(2026, 11, 10, 12)
+        val opening = CashWalletOpeningBalance(500_000L, nov1, nov1)
+
+        // POSTED_EXPENSE: 500,000 - 100,000 + 20,000 = 420,000
+        assertEquals(
+            420_000L,
+            computeCashWalletRunningBalancePaise(
+                opening,
+                listOf(
+                    manualCashEntry(
+                        "posted_debit",
+                        "Cafe",
+                        100_000L,
+                        nov10,
+                        TransactionDirection.DEBIT,
+                        FinancialTransactionState.POSTED_EXPENSE,
+                    ),
+                    manualCashEntry(
+                        "posted_credit",
+                        "Refund",
+                        20_000L,
+                        nov10,
+                        TransactionDirection.CREDIT,
+                        FinancialTransactionState.POSTED_EXPENSE,
+                    ),
+                ),
+            ),
+        )
+
+        // INTERNAL_TRANSFER: 500,000 + 150,000 - 80,000 = 570,000
+        assertEquals(
+            570_000L,
+            computeCashWalletRunningBalancePaise(
+                opening,
+                listOf(
+                    manualCashEntry(
+                        "transfer_credit",
+                        "ATM Withdrawal",
+                        150_000L,
+                        nov10,
+                        TransactionDirection.CREDIT,
+                        FinancialTransactionState.INTERNAL_TRANSFER,
+                    ),
+                    manualCashEntry(
+                        "transfer_debit",
+                        "Cash Deposit",
+                        80_000L,
+                        nov10,
+                        TransactionDirection.DEBIT,
+                        FinancialTransactionState.INTERNAL_TRANSFER,
+                    ),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun runningBalance_skipsMandateAndCreditCardUpiStates() {
+        val nov1 = utcEpoch(2026, 11, 1, 0)
+        val nov10 = utcEpoch(2026, 11, 10, 12)
+        val opening = CashWalletOpeningBalance(500_000L, nov1, nov1)
+
+        val skippedStates =
+            listOf(
+                FinancialTransactionState.MANDATE_REGISTRATION,
+                FinancialTransactionState.UPCOMING_MANDATE,
+                FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+            )
+        for (state in skippedStates) {
+            val entries =
+                listOf(
+                    manualCashEntry("${state.name}_debit", "Debit", 125_000L, nov10, TransactionDirection.DEBIT, state),
+                    manualCashEntry(
+                        "${state.name}_credit",
+                        "Credit",
+                        45_000L,
+                        nov10,
+                        TransactionDirection.CREDIT,
+                        state,
+                    ),
+                )
+            assertEquals(
+                "State $state must not mutate Cash Wallet running balance",
+                500_000L,
+                computeCashWalletRunningBalancePaise(opening, entries),
+            )
+        }
+    }
+
+    @Test
+    fun runningBalance_combinedAllFiveStates_appliesOnlyPostedExpenseAndInternalTransfer() {
+        val nov1 = utcEpoch(2026, 11, 1, 0)
+        val nov10 = utcEpoch(2026, 11, 10, 12)
+        val opening = CashWalletOpeningBalance(500_000L, nov1, nov1)
+        val combined =
+            listOf(
+                manualCashEntry(
+                    "c1",
+                    "Groceries",
+                    100_000L,
+                    nov10,
+                    TransactionDirection.DEBIT,
+                    FinancialTransactionState.POSTED_EXPENSE,
+                ),
+                manualCashEntry(
+                    "c2",
+                    "ATM Load",
+                    60_000L,
+                    nov10,
+                    TransactionDirection.CREDIT,
+                    FinancialTransactionState.INTERNAL_TRANSFER,
+                ),
+                manualCashEntry(
+                    "c3",
+                    "Mandate Cap",
+                    1_500_000L,
+                    nov10,
+                    TransactionDirection.DEBIT,
+                    FinancialTransactionState.MANDATE_REGISTRATION,
+                ),
+                manualCashEntry(
+                    "c4",
+                    "Upcoming AutoPay",
+                    200_000L,
+                    nov10,
+                    TransactionDirection.DEBIT,
+                    FinancialTransactionState.UPCOMING_MANDATE,
+                ),
+                manualCashEntry(
+                    "c5",
+                    "RuPay Credit UPI",
+                    90_000L,
+                    nov10,
+                    TransactionDirection.DEBIT,
+                    FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                ),
+            )
+        // 500,000 - 100,000 + 60,000 = 460,000
+        assertEquals(460_000L, computeCashWalletRunningBalancePaise(opening, combined))
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun liquidPositionSummary_respectsManualCashTransactionStateOverridesForAllFiveStates() {
+        val nov1 = utcEpoch(2026, 11, 1, 0)
+        val nov15 = utcEpoch(2026, 11, 15, 12)
+        val opening = CashWalletOpeningBalance(500_000L, nov1, nov1)
+        val creditCard =
+            FinancialAccountRef(
+                accountId = "card_1",
+                institution = "Axis Card",
+                displayName = "Axis Card ··9012",
+                accountKind = AccountKind.CREDIT_CARD,
+                last4 = "9012",
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = 10_000_000L,
+                lastSmsTimestampMillis = nov15,
+                lastSmsId = "sms_card_1",
+            )
+        val base = emptyBaseSummary(accounts = listOf(bankAccount(balancePaise = 1_000_000L), creditCard))
+        val cardDues =
+            mapOf(
+                "card_1" to
+                    CardBillDueSummary(
+                        accountId = "card_1",
+                        reminderId = "rem_1",
+                        totalDuePaise = 200_000L,
+                        dueEpochMillis = utcEpoch(2026, 12, 10),
+                        providerName = "Axis Card",
+                        maskedLast4 = "9012",
+                    ),
+            )
+
+        // POSTED_EXPENSE debit (-100,000) + INTERNAL_TRANSFER credit (+50,000) -> Cash = 450,000;
+        // Total Liquid = 1,450,000; Net Liquid = 1,250,000
+        val mixedEntries =
+            listOf(
+                manualCashEntry(
+                    "cash_posted",
+                    "Market",
+                    100_000L,
+                    nov15,
+                    TransactionDirection.DEBIT,
+                    FinancialTransactionState.POSTED_EXPENSE,
+                ),
+                manualCashEntry(
+                    "cash_transfer",
+                    "ATM Cash Load",
+                    50_000L,
+                    nov15,
+                    TransactionDirection.CREDIT,
+                    FinancialTransactionState.INTERNAL_TRANSFER,
+                ),
+                manualCashEntry(
+                    "cash_mandate_reg",
+                    "Mandate Cap",
+                    300_000L,
+                    nov15,
+                    TransactionDirection.DEBIT,
+                    FinancialTransactionState.MANDATE_REGISTRATION,
+                ),
+                manualCashEntry(
+                    "cash_upcoming",
+                    "Upcoming AutoPay",
+                    250_000L,
+                    nov15,
+                    TransactionDirection.DEBIT,
+                    FinancialTransactionState.UPCOMING_MANDATE,
+                ),
+                manualCashEntry(
+                    "cash_rupay_upi",
+                    "RuPay UPI",
+                    150_000L,
+                    nov15,
+                    TransactionDirection.DEBIT,
+                    FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                ),
+            )
+        val mixedMerged =
+            mergeManualCashIntoSummary(
+                baseSummary = base,
+                manualExpenses = mixedEntries,
+                referenceTimeMillis = nov15,
+                monthLabelOverride = null,
+                cashWalletOpeningBalance = opening,
+            )
+        assertEquals(
+            450_000L,
+            mixedMerged.accounts.first { it.accountId == MANUAL_CASH_ACCOUNT_ID }.reportedBalancePaise,
+        )
+        val mixedLiquid = computeLiquidPositionSummary(mixedMerged.accounts, emptySet(), cardDues)
+        assertEquals(1_450_000L, mixedLiquid.totalLiquidBalancePaise)
+        assertEquals(1_250_000L, mixedLiquid.netLiquidPositionPaise)
+
+        // Verify each non-balance-affecting state individually leaves Cash Wallet & Liquid Position unchanged
+        val excludedStates =
+            listOf(
+                FinancialTransactionState.MANDATE_REGISTRATION,
+                FinancialTransactionState.UPCOMING_MANDATE,
+                FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+            )
+        for (state in excludedStates) {
+            val overridden =
+                listOf(
+                    manualCashEntry(
+                        "cash_override_${state.name}",
+                        "Overridden Entry",
+                        100_000L,
+                        nov15,
+                        TransactionDirection.DEBIT,
+                        state,
+                    ),
+                )
+            val merged =
+                mergeManualCashIntoSummary(
+                    baseSummary = base,
+                    manualExpenses = overridden,
+                    referenceTimeMillis = nov15,
+                    monthLabelOverride = null,
+                    cashWalletOpeningBalance = opening,
+                )
+            assertEquals(
+                "Cash Wallet balance should stay at opening for $state",
+                500_000L,
+                merged.accounts.first { it.accountId == MANUAL_CASH_ACCOUNT_ID }.reportedBalancePaise,
+            )
+            val liquid = computeLiquidPositionSummary(merged.accounts, emptySet(), cardDues)
+            assertEquals(
+                "Total liquid balance should stay unchanged for $state",
+                1_500_000L,
+                liquid.totalLiquidBalancePaise,
+            )
+            assertEquals(
+                "Net liquid position should stay unchanged for $state",
+                1_300_000L,
+                liquid.netLiquidPositionPaise,
+            )
+        }
     }
 
     @Test

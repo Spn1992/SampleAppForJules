@@ -5453,6 +5453,17 @@ internal fun computeCashWalletRunningBalancePaise(
     var balance = config.openingBalancePaise
     for (entry in manualExpenses) {
         if (entry.occurredAtEpochMillis < config.effectiveDateEpochMillis) continue
+        val affectsCashWalletBalance =
+            when (entry.state) {
+                FinancialTransactionState.POSTED_EXPENSE,
+                FinancialTransactionState.INTERNAL_TRANSFER,
+                -> true
+                FinancialTransactionState.MANDATE_REGISTRATION,
+                FinancialTransactionState.UPCOMING_MANDATE,
+                FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                -> false
+            }
+        if (!affectsCashWalletBalance) continue
         when (entry.direction) {
             TransactionDirection.CREDIT -> balance += entry.amountPaise
             TransactionDirection.DEBIT -> balance -= entry.amountPaise
