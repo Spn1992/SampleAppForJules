@@ -64,6 +64,8 @@ object SmilDocumentBuilder {
     const val REGION_IMAGE: String = "Image"
     const val REGION_TEXT: String = "Text"
 
+    private val UNSAFE_FILENAME_CHARS_REGEX = Regex("[^A-Za-z0-9._-]")
+
     fun buildSmilXml(
         slides: List<SmilSlide>,
         rootWidth: Int = 1080,
@@ -241,7 +243,7 @@ object SmilDocumentBuilder {
             raw
                 .substringAfterLast('/')
                 .substringAfterLast('\\')
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .replace(UNSAFE_FILENAME_CHARS_REGEX, "_")
                 .trim('_')
         return cleaned.ifBlank { fallback }
     }

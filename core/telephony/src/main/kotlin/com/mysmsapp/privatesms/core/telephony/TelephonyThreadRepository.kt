@@ -2240,7 +2240,7 @@ class AndroidTelephonyThreadRepository(
                         val rawIds = cursor.getStringOrEmpty(Telephony.ThreadsColumns.RECIPIENT_IDS).trim()
                         if (rawIds.isNotEmpty()) {
                             return@use rawIds
-                                .split(Regex("\\s+"))
+                                .split(WHITESPACE_SPLIT_REGEX)
                                 .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0L } }
                                 .distinct()
                         }
@@ -2658,5 +2658,6 @@ class AndroidTelephonyThreadRepository(
             SenderAddressNormalizer.normalizeForGrouping(address, blankFallback = "")
 
         private const val BULK_PROVIDER_IN_CHUNK_SIZE = 500
+        private val WHITESPACE_SPLIT_REGEX = Regex("\\s+")
     }
 }

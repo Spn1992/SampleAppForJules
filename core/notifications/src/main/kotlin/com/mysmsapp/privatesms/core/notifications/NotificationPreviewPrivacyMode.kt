@@ -151,10 +151,7 @@ internal object NotificationPreviewPrivacyModeResolver {
     ): String {
         val code = otpCode?.trim().orEmpty()
         if (code.isEmpty() || text.isEmpty()) return text
-        val boundedRegex = Regex("(?<![A-Za-z0-9])${Regex.escape(code)}(?![A-Za-z0-9])")
-        if (boundedRegex.containsMatchIn(text)) {
-            return boundedRegex.replace(text, mask)
-        }
+        replaceBoundedExact(text, code, mask)?.let { return it }
         if (text.contains(code)) {
             return text.replace(code, mask)
         }
@@ -171,4 +168,39 @@ internal object NotificationPreviewPrivacyModeResolver {
             text
         }
     }
+
+    private fun replaceBoundedExact(
+        text: String,
+        code: String,
+        mask: String,
+    ): String? {
+        var searchIndex = 0
+        var lastCopiedIndex = 0
+        var sb: StringBuilder? = null
+        val codeLength = code.length
+        val textLength = text.length
+
+        while (searchIndex <= textLength - codeLength) {
+            val matchIndex = text.indexOf(code, searchIndex)
+            if (matchIndex < 0) break
+            val endIndex = matchIndex + codeLength
+            val boundedLeft = matchIndex == 0 || !text[matchIndex - 1].isAsciiAlphanumeric()
+            val boundedRight = endIndex == textLength || !text[endIndex].isAsciiAlphanumeric()
+            if (boundedLeft && boundedRight) {
+                val builder = sb ?: StringBuilder(textLength).also { sb = it }
+                builder.append(text, lastCopiedIndex, matchIndex)
+                builder.append(mask)
+                lastCopiedIndex = endIndex
+                searchIndex = endIndex
+            } else {
+                searchIndex = matchIndex + 1
+            }
+        }
+
+        val builder = sb ?: return null
+        builder.append(text, lastCopiedIndex, textLength)
+        return builder.toString()
+    }
+
+    private fun Char.isAsciiAlphanumeric(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
 }

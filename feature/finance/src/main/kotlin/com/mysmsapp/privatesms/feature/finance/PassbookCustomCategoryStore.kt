@@ -460,6 +460,9 @@ private fun validateNewCustomCategory(
     return null
 }
 
+private val CATEGORY_SLUG_SEPARATOR_REGEX = Regex("[^a-z0-9]+")
+private val CATEGORY_ID_NON_ALNUM_REGEX = Regex("[^a-z0-9]")
+
 private fun generateUniqueCustomCategoryId(
     label: String,
     existing: List<PassbookCustomCategory>,
@@ -468,11 +471,11 @@ private fun generateUniqueCustomCategoryId(
     val slug =
         label
             .lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9]+"), "_")
+            .replace(CATEGORY_SLUG_SEPARATOR_REGEX, "_")
             .trim('_')
             .take(18)
     val existingIds = existing.mapTo(HashSet(existing.size)) { it.id }
-    val suffix = idGenerator().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "").ifEmpty { "cat" }
+    val suffix = idGenerator().lowercase(Locale.ROOT).replace(CATEGORY_ID_NON_ALNUM_REGEX, "").ifEmpty { "cat" }
     val candidate = if (slug.isNotEmpty()) "${slug}_$suffix" else suffix
     if (candidate !in existingIds) return candidate
     var counter = 2

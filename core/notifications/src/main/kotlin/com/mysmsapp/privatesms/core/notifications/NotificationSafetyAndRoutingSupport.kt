@@ -203,6 +203,7 @@ internal object NotificationSafetyAndRoutingResolver {
         )
 
     private val PERSONAL_PHONE_PATTERN = Regex("""^\+?\d{10,15}$""")
+    private val PHONE_FORMAT_CHARS_PATTERN = Regex("""[\s\-()]""")
 
     private val baselineScorer: JointSmsScorer by lazy { JointSmsScorer() }
 
@@ -287,7 +288,7 @@ internal object NotificationSafetyAndRoutingResolver {
     private fun isPersonalPhoneSender(sender: String): Boolean {
         val trimmed = sender.trim()
         if (trimmed.isEmpty()) return false
-        val digitsOnly = trimmed.replace(Regex("""[\s\-()]"""), "")
+        val digitsOnly = trimmed.replace(PHONE_FORMAT_CHARS_PATTERN, "")
         return PERSONAL_PHONE_PATTERN.matches(digitsOnly)
     }
 
