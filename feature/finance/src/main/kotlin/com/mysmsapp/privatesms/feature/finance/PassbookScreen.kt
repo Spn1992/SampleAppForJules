@@ -207,6 +207,8 @@ fun PassbookScreen(
     onRestoreAllHiddenAccounts: (() -> Unit)? = null,
     onSetAccountNickname: ((String, String) -> Unit)? = null,
     onSetCreditCardConfig: ((String, Long?, Int?) -> Unit)? = null,
+    onSetCashWalletOpeningBalance: ((Long, Long) -> Unit)? = null,
+    onClearCashWalletOpeningBalance: (() -> Unit)? = null,
     onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
     onSetCategoryKeyOverride: ((String, PassbookCategoryKey?) -> Unit)? = null,
     onSetMerchantCategoryRule: ((String, PassbookCategoryKey?) -> Unit)? = null,
@@ -451,6 +453,19 @@ fun PassbookScreen(
         }
     val effectiveOnSetCreditCardConfig: (String, Long?, Int?) -> Unit =
         onSetCreditCardConfig ?: { _, _, _ -> }
+    val effectiveOnSetCashWalletOpeningBalance: (Long, Long) -> Unit =
+        onSetCashWalletOpeningBalance ?: { openingBalancePaise, effectiveDateEpochMillis ->
+            PassbookLocalMetadataStoreRegistry
+                .getOrCreate(context)
+                .setCashWalletOpeningBalance(
+                    openingBalancePaise = openingBalancePaise,
+                    effectiveDateEpochMillis = effectiveDateEpochMillis,
+                )
+        }
+    val effectiveOnClearCashWalletOpeningBalance: () -> Unit =
+        onClearCashWalletOpeningBalance ?: {
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).clearCashWalletOpeningBalance()
+        }
     val effectiveOnLinkRefund: (String, String, Long) -> Unit =
         onLinkRefund ?: { refundTxnId, debitTxnId, appliedAmountPaise ->
             PassbookLocalMetadataStoreRegistry
@@ -1637,6 +1652,10 @@ fun PassbookScreen(
                 onSetAccountNickname = effectiveOnSetAccountNickname,
                 onSetCreditCardConfig = effectiveOnSetCreditCardConfig,
                 onDismiss = { showManageAccountsSheet = false },
+                cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+                referenceTimeMillis = effectiveState.referenceTimeMillis,
+                onSetCashWalletOpeningBalance = effectiveOnSetCashWalletOpeningBalance,
+                onClearCashWalletOpeningBalance = effectiveOnClearCashWalletOpeningBalance,
             )
         }
 

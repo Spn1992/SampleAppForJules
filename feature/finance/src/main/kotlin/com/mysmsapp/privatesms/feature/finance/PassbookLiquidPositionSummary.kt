@@ -36,6 +36,7 @@ data class PassbookLiquidPositionSummary(
     val totalLiquidAccountCount: Int,
     val reportingCardDueCount: Int,
     val oldestBalanceSmsTimestampMillis: Long?,
+    val includesManualCash: Boolean = false,
 ) {
     val hasLiquidBalance: Boolean
         get() = reportingLiquidAccountCount > 0 && totalLiquidBalancePaise != null
@@ -75,10 +76,15 @@ internal fun computeLiquidPositionSummary(
 ): PassbookLiquidPositionSummary {
     val visibleAccounts = accounts.filterNot { it.accountId in hiddenAccountIds }
     val liquidAccounts =
-        visibleAccounts.filter {
-            it.accountKind == AccountKind.BANK_ACCOUNT || it.accountKind == AccountKind.WALLET
+        visibleAccounts.filter { account ->
+            val isLiquidKind =
+                account.accountKind == AccountKind.BANK_ACCOUNT || account.accountKind == AccountKind.WALLET
+            val isUnconfiguredCashWallet =
+                account.accountId == MANUAL_CASH_ACCOUNT_ID && account.reportedBalancePaise == null
+            isLiquidKind && !isUnconfiguredCashWallet
         }
     val reportingLiquidAccounts = liquidAccounts.filter { it.reportedBalancePaise != null }
+    val includesManualCash = reportingLiquidAccounts.any { it.accountId == MANUAL_CASH_ACCOUNT_ID }
     val totalLiquidBalance =
         if (reportingLiquidAccounts.isNotEmpty()) {
             reportingLiquidAccounts.sumOf { it.reportedBalancePaise ?: 0L }
@@ -88,6 +94,7 @@ internal fun computeLiquidPositionSummary(
     val oldestBalanceTimestamp =
         reportingLiquidAccounts
             .asSequence()
+            .filterNot { it.accountId == MANUAL_CASH_ACCOUNT_ID }
             .map { it.lastSmsTimestampMillis }
             .filter { it > 0L }
             .minOrNull()
@@ -109,6 +116,7 @@ internal fun computeLiquidPositionSummary(
         totalLiquidAccountCount = liquidAccounts.size,
         reportingCardDueCount = cardDues.size,
         oldestBalanceSmsTimestampMillis = oldestBalanceTimestamp,
+        includesManualCash = includesManualCash,
     )
 }
 
@@ -270,13 +278,19 @@ private fun formatLiquidPositionCoverageSubtitle(summary: PassbookLiquidPosition
             summary.reportingCardDueCount,
         )
     }
-    val coverageText =
+    val baseCoverageText =
         pluralStringResource(
             id = R.plurals.passbook_liquid_position_coverage,
             count = summary.totalLiquidAccountCount,
             summary.reportingLiquidAccountCount,
             summary.totalLiquidAccountCount,
         )
+    val coverageText =
+        if (summary.includesManualCash) {
+            stringResource(R.string.passbook_liquid_position_coverage_incl_cash, baseCoverageText)
+        } else {
+            baseCoverageText
+        }
     val oldestTimestamp = summary.oldestBalanceSmsTimestampMillis ?: return coverageText
     val oldestDate = PassbookDateFormatters.formatDayMonth(oldestTimestamp)
     return stringResource(
