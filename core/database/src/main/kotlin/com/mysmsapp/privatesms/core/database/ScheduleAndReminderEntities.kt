@@ -1313,15 +1313,25 @@ interface ScheduledMessageLedgerDao : VaultedThreadLookupDao {
         dispatchedAtEpochMillis: Long,
     ): ScheduledMessageWithParts? {
         val current = getWithParts(scheduleUuid) ?: return null
-        if (current.message.state != ScheduledMessageState.SCHEDULED.name) return null
-        if (current.parts.isEmpty()) return null
-        if (current.parts.any { it.state != ScheduledMessagePartState.QUEUED.name }) return null
+        if (current.message.isMms || current.parts.isEmpty()) return null
+        val isScheduledQueued =
+            current.message.state == ScheduledMessageState.SCHEDULED.name &&
+                current.parts.all { it.state == ScheduledMessagePartState.QUEUED.name }
+        val isNeverDispatchedFailed =
+            current.message.state == ScheduledMessageState.FAILED.name &&
+                current.message.attemptCount == 0 &&
+                current.parts.all { part ->
+                    part.state == ScheduledMessagePartState.FAILED.name &&
+                        part.attemptCount == 0 &&
+                        part.dispatchedAtEpochMillis == null
+                }
+        if (!isScheduledQueued && !isNeverDispatchedFailed) return null
 
         val nextAttemptCount = current.message.attemptCount + 1
         val claimedMessageRows =
             promoteMessageToMmsAndMarkSending(
                 scheduleUuid = scheduleUuid,
-                expectedState = ScheduledMessageState.SCHEDULED.name,
+                expectedState = current.message.state,
                 state = ScheduledMessageState.SENDING.name,
                 attemptCount = nextAttemptCount,
                 updatedAtEpochMillis = dispatchedAtEpochMillis,

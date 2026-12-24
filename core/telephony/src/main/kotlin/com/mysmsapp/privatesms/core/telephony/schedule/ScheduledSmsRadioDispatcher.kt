@@ -1221,7 +1221,17 @@ class ScheduledSmsRadioDispatcher(
     ): Boolean {
         val coordinator = outgoingSendModeCoordinator ?: return false
         if (mmsTransportCoordinatorProvider == null) return false
-        if (current.orderedParts.any { it.state != ScheduledMessagePartState.QUEUED.name }) {
+        val parts = current.orderedParts
+        val hasPriorDispatch =
+            current.message.attemptCount > 0 ||
+                parts.any { it.attemptCount > 0 || it.dispatchedAtEpochMillis != null }
+        val hasEligibleStates =
+            parts.isNotEmpty() &&
+                (
+                    parts.all { it.state == ScheduledMessagePartState.QUEUED.name } ||
+                        parts.all { it.state == ScheduledMessagePartState.FAILED.name }
+                )
+        if (hasPriorDispatch || !hasEligibleStates) {
             return false
         }
         val resolvedSubId = effectiveSubId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
@@ -1474,6 +1484,16 @@ class ScheduledSmsRadioDispatcher(
             return 0
         }
         val effectiveSubId = subIdResolution.subscriptionId
+        if (shouldConvertScheduledSmsToMms(current = current, effectiveSubId = effectiveSubId)) {
+            val dispatched =
+                dispatchConvertedSmsAsMmsLocked(
+                    dao = dao,
+                    canonicalUuid = canonicalUuid,
+                    effectiveSubId = effectiveSubId,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            return if (dispatched) 1 else 0
+        }
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
         val outboxUri =

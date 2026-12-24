@@ -270,6 +270,103 @@ class ScheduledMessageLedgerAtomicClaimTest {
         }
 
     @Test
+    fun promoteScheduledSmsToMmsBeforeSend_promotesNeverDispatchedFailedMessageAndRejectsSecondClaim() =
+        runTest {
+            val uuid = "6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a"
+            seedScheduledMessage(
+                scheduleUuid = uuid,
+                messageState = ScheduledMessageState.FAILED,
+                partStates =
+                    listOf(
+                        ScheduledMessagePartState.FAILED,
+                        ScheduledMessagePartState.FAILED,
+                        ScheduledMessagePartState.FAILED,
+                    ),
+            )
+
+            val promoted =
+                dao.promoteScheduledSmsToMmsBeforeSend(
+                    scheduleUuid = uuid,
+                    requestCode = 4444,
+                    dispatchedAtEpochMillis = 7_500L,
+                )
+            assertNotNull("Never-dispatched FAILED message must promote atomically", promoted)
+            val secondPromotion =
+                dao.promoteScheduledSmsToMmsBeforeSend(
+                    scheduleUuid = uuid,
+                    requestCode = 4444,
+                    dispatchedAtEpochMillis = 7_600L,
+                )
+            assertNull("Second promotion on already-SENDING message must be rejected", secondPromotion)
+
+            val persisted = dao.getWithParts(uuid)!!
+            assertTrue(persisted.message.isMms)
+            assertEquals(ScheduledMessageState.SENDING.name, persisted.message.state)
+            assertEquals(1, persisted.message.attemptCount)
+            assertEquals(7_500L, persisted.message.updatedAtEpochMillis)
+            assertEquals(1, persisted.orderedParts.size)
+            val part = persisted.orderedParts.single()
+            assertEquals(0, part.partIndex)
+            assertEquals(1, part.totalParts)
+            assertEquals(ScheduledMessagePartState.DISPATCHED_TO_RADIO.name, part.state)
+            assertEquals(4444, part.requestCode)
+            assertEquals(1, part.attemptCount)
+            assertEquals(7_500L, part.dispatchedAtEpochMillis)
+        }
+
+    @Test
+    fun promoteScheduledSmsToMmsBeforeSend_rejectsDispatchedPartiallySentOrAlreadyMmsFailedRows() =
+        runTest {
+            val cases =
+                listOf(
+                    "6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b" to
+                        SeedOptions(
+                            messageState = ScheduledMessageState.FAILED,
+                            partStates = listOf(ScheduledMessagePartState.FAILED, ScheduledMessagePartState.FAILED),
+                            messageAttemptCount = 1,
+                        ),
+                    "6c6c6c6c-6c6c-4c6c-8c6c-6c6c6c6c6c6c" to
+                        SeedOptions(
+                            messageState = ScheduledMessageState.FAILED,
+                            partStates = listOf(ScheduledMessagePartState.FAILED, ScheduledMessagePartState.FAILED),
+                            partAttemptCount = 1,
+                        ),
+                    "6d6d6d6d-6d6d-4d6d-8d6d-6d6d6d6d6d6d" to
+                        SeedOptions(
+                            messageState = ScheduledMessageState.FAILED,
+                            partStates = listOf(ScheduledMessagePartState.FAILED, ScheduledMessagePartState.FAILED),
+                            dispatchedAtEpochMillis = 5_000L,
+                        ),
+                    "6e6e6e6e-6e6e-4e6e-8e6e-6e6e6e6e6e6e" to
+                        SeedOptions(
+                            messageState = ScheduledMessageState.NEEDS_ATTENTION,
+                            partStates = listOf(ScheduledMessagePartState.SENT, ScheduledMessagePartState.FAILED),
+                        ),
+                    "6f6f6f6f-6f6f-4f6f-8f6f-6f6f6f6f6f6f" to
+                        SeedOptions(
+                            messageState = ScheduledMessageState.FAILED,
+                            partStates = listOf(ScheduledMessagePartState.FAILED),
+                            isMms = true,
+                        ),
+                )
+
+            cases.forEach { (uuid, options) ->
+                seedScheduledMessage(scheduleUuid = uuid, options = options)
+                val promoted =
+                    dao.promoteScheduledSmsToMmsBeforeSend(
+                        scheduleUuid = uuid,
+                        requestCode = 4545,
+                        dispatchedAtEpochMillis = 7_700L,
+                    )
+                assertNull("Expected promotion to be rejected for $uuid", promoted)
+                val persisted = dao.getWithParts(uuid)!!
+                assertEquals(options.isMms, persisted.message.isMms)
+                assertEquals(options.messageState.name, persisted.message.state)
+                assertEquals(options.partStates.size, persisted.orderedParts.size)
+            }
+        }
+
+    @Test
     fun updateAllPartsRadioOutcome_updatesEveryPartOfTargetScheduleOnly() =
         runTest {
             val targetUuid = "77777777-7777-4777-8777-777777777777"
@@ -310,10 +407,27 @@ class ScheduledMessageLedgerAtomicClaimTest {
             )
         }
 
+    private data class SeedOptions(
+        val messageState: ScheduledMessageState,
+        val partStates: List<ScheduledMessagePartState>,
+        val isMms: Boolean = false,
+        val messageAttemptCount: Int = 0,
+        val partAttemptCount: Int = 0,
+        val dispatchedAtEpochMillis: Long? = null,
+    )
+
     private suspend fun seedScheduledMessage(
         scheduleUuid: String,
         messageState: ScheduledMessageState,
         partStates: List<ScheduledMessagePartState>,
+    ) = seedScheduledMessage(
+        scheduleUuid = scheduleUuid,
+        options = SeedOptions(messageState = messageState, partStates = partStates),
+    )
+
+    private suspend fun seedScheduledMessage(
+        scheduleUuid: String,
+        options: SeedOptions,
     ) {
         val message =
             ScheduledMessageEntity(
@@ -324,23 +438,25 @@ class ScheduledMessageLedgerAtomicClaimTest {
                 bodyText = "Scheduled message body",
                 scheduledForEpochMillis = 1_500L,
                 subId = null,
-                state = messageState.name,
+                state = options.messageState.name,
                 exactAlarmGranted = true,
-                attemptCount = 0,
+                attemptCount = options.messageAttemptCount,
                 createdAtEpochMillis = 1_000L,
                 updatedAtEpochMillis = 1_000L,
+                isMms = options.isMms,
             )
         val parts =
-            partStates.mapIndexed { index, partState ->
+            options.partStates.mapIndexed { index, partState ->
                 ScheduledMessagePartEntity(
                     scheduleUuid = scheduleUuid,
                     partIndex = index,
-                    totalParts = partStates.size,
+                    totalParts = options.partStates.size,
                     charStartOffset = 0,
                     charEndOffset = message.bodyText.length,
                     state = partState.name,
                     requestCode = 1000 + index,
-                    attemptCount = 0,
+                    attemptCount = options.partAttemptCount,
+                    dispatchedAtEpochMillis = options.dispatchedAtEpochMillis,
                     createdAtEpochMillis = 1_000L,
                     updatedAtEpochMillis = 1_000L,
                 )
