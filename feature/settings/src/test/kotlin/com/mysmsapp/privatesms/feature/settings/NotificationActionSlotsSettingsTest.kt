@@ -2,13 +2,27 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,8 +30,14 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -43,6 +63,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -164,8 +185,10 @@ class NotificationActionSlotsSettingsTest {
             .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PICKER_SHEET)
             .assertDoesNotExist()
         composeRule
-            .onNodeWithTag(SettingsTestTags.notificationActionPreviewButton(2, NotificationActionSlotOption.MUTE))
-            .performScrollTo()
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(2, NotificationActionSlotOption.MUTE),
+                useUnmergedTree = true,
+            ).performScrollTo()
             .assertIsDisplayed()
         composeRule
             .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_MUTE_DURATION_SECTION)
@@ -184,15 +207,20 @@ class NotificationActionSlotsSettingsTest {
             .performScrollTo()
             .assertIsDisplayed()
         composeRule
-            .onNodeWithTag(SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.REPLY))
-            .assertIsDisplayed()
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.REPLY),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
         composeRule
             .onNodeWithTag(
                 SettingsTestTags.notificationActionPreviewButton(1, NotificationActionSlotOption.MARK_AS_READ),
+                useUnmergedTree = true,
             ).assertIsDisplayed()
         composeRule
-            .onNodeWithTag(SettingsTestTags.notificationActionPreviewButton(2, NotificationActionSlotOption.DELETE))
-            .assertIsDisplayed()
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(2, NotificationActionSlotOption.DELETE),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
 
         composeRule
             .onNodeWithTag(SettingsTestTags.notificationActionSlotRow(0))
@@ -277,11 +305,14 @@ class NotificationActionSlotsSettingsTest {
         composeRule
             .onNodeWithTag(
                 SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.MARK_AS_READ),
+                useUnmergedTree = true,
             ).performScrollTo()
             .assertIsDisplayed()
         composeRule
-            .onNodeWithTag(SettingsTestTags.notificationActionPreviewButton(1, NotificationActionSlotOption.REPLY))
-            .assertIsDisplayed()
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(1, NotificationActionSlotOption.REPLY),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
     }
 
     @Test
@@ -307,17 +338,254 @@ class NotificationActionSlotsSettingsTest {
         }
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.REPLY))
-            .assertIsDisplayed()
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(0, NotificationActionSlotOption.REPLY),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
         composeRule
-            .onNodeWithTag(SettingsTestTags.notificationActionPreviewButton(1, NotificationActionSlotOption.NONE))
-            .assertDoesNotExist()
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(1, NotificationActionSlotOption.NONE),
+                useUnmergedTree = true,
+            ).assertDoesNotExist()
         composeRule
-            .onNodeWithTag(SettingsTestTags.notificationActionPreviewButton(2, NotificationActionSlotOption.ARCHIVE))
-            .assertIsDisplayed()
+            .onNodeWithTag(
+                SettingsTestTags.notificationActionPreviewButton(2, NotificationActionSlotOption.ARCHIVE),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
         composeRule
             .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_MUTE_DURATION_SECTION)
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun `Preview card exposes polite live region, merged summary, and hides decorative dot`() {
+        var config by mutableStateOf(NotificationActionSlotsConfig.DEFAULT)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsNotificationActionSlotsSection(
+                        config = config,
+                        onSelectSlotAction = { slotIndex, action ->
+                            config = config.assignSlot(slotIndex, action).config
+                        },
+                        onSelectShadeMuteDuration = {},
+                        onResetToDefaults = {},
+                    )
+                }
+            }
+        }
+
+        val previewCard =
+            composeRule
+                .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .assertContentDescriptionContains("Reply, Mark as read, Delete", substring = true)
+
+        val mergedTexts =
+            previewCard
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        assertFalse("Expected decorative middle dot to be excluded from merged preview text", mergedTexts.contains("·"))
+        composeRule.onNodeWithText("·", useUnmergedTree = true).assertDoesNotExist()
+
+        val hiddenNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+        assertTrue("Expected decorative middle dot to be marked hidden from accessibility", hiddenNodes.isNotEmpty())
+
+        config =
+            NotificationActionSlotsConfig(
+                slot1 = NotificationActionSlotOption.NONE,
+                slot2 = NotificationActionSlotOption.NONE,
+                slot3 = NotificationActionSlotOption.NONE,
+            )
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertContentDescriptionContains(
+                context.getString(R.string.settings_notification_actions_preview_no_actions),
+                substring = true,
+            )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h1180dp-xxhdpi")
+    fun `Slot rows render side by side without ellipsis clipping at 1_0x font scale`() {
+        val config =
+            NotificationActionSlotsConfig(
+                slot1 = NotificationActionSlotOption.MARK_AS_READ,
+                slot2 = NotificationActionSlotOption.BLOCK_SENDER,
+                slot3 = NotificationActionSlotOption.DELETE,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(412.dp)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        SettingsNotificationActionSlotsSection(
+                            config = config,
+                            onSelectSlotAction = { _, _ -> },
+                            onSelectShadeMuteDuration = {},
+                            onResetToDefaults = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rowBounds =
+            composeRule
+                .onNodeWithTag(SettingsTestTags.notificationActionSlotRow(1))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(52.dp)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val slotLabelNode = composeRule.onNodeWithText("Button 2", useUnmergedTree = true).assertIsDisplayed()
+        val actionLabelNode =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.Text,
+                        listOf(AnnotatedString("Block sender")),
+                    ),
+                    useUnmergedTree = true,
+                )
+        val slotActionTextNode =
+            actionLabelNode.fetchSemanticsNodes().first { node ->
+                node.boundsInRoot.top >= rowBounds.top - 1f && node.boundsInRoot.bottom <= rowBounds.bottom + 1f
+            }
+
+        assertTextWrapsWithoutEllipsis(slotLabelNode, "Button 2 at 1.0x")
+        val slotLabelBounds = slotLabelNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected action label to the right of slot label at 1.0x",
+            slotActionTextNode.boundsInRoot.left >= slotLabelBounds.right - 1f,
+        )
+        assertTrue(
+            "Expected slot label and action label on same row at 1.0x",
+            slotActionTextNode.boundsInRoot.top < slotLabelBounds.bottom &&
+                slotLabelBounds.top < slotActionTextNode.boundsInRoot.bottom,
+        )
+        assertNodeTextWrapsWithoutEllipsis(slotActionTextNode, "Block sender at 1.0x")
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun `Slot rows stack cleanly without ellipsis clipping at 2_0x font scale`() {
+        val config =
+            NotificationActionSlotsConfig(
+                slot1 = NotificationActionSlotOption.MARK_AS_READ,
+                slot2 = NotificationActionSlotOption.BLOCK_SENDER,
+                slot3 = NotificationActionSlotOption.DELETE,
+            )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                            SettingsNotificationActionSlotsSection(
+                                config = config,
+                                onSelectSlotAction = { _, _ -> },
+                                onSelectShadeMuteDuration = {},
+                                onResetToDefaults = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        listOf(
+            Triple(0, "Button 1", "Mark as read"),
+            Triple(1, "Button 2", "Block sender"),
+        ).forEach { (slotIndex, slotLabelText, actionLabelText) ->
+            assertStackedSlotRowAtLargeFontScale(slotIndex, slotLabelText, actionLabelText)
+        }
+    }
+
+    private fun assertStackedSlotRowAtLargeFontScale(
+        slotIndex: Int,
+        slotLabelText: String,
+        actionLabelText: String,
+    ) {
+        val rowBounds =
+            composeRule
+                .onNodeWithTag(SettingsTestTags.notificationActionSlotRow(slotIndex))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(52.dp)
+                .fetchSemanticsNode()
+                .boundsInRoot
+
+        val slotLabelNode = composeRule.onNodeWithText(slotLabelText, useUnmergedTree = true).assertIsDisplayed()
+        assertTextWrapsWithoutEllipsis(slotLabelNode, "$slotLabelText at 2.0x")
+
+        val slotActionTextNode =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.Text,
+                        listOf(AnnotatedString(actionLabelText)),
+                    ),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+                .first { node ->
+                    node.boundsInRoot.top >= rowBounds.top - 1f && node.boundsInRoot.bottom <= rowBounds.bottom + 1f
+                }
+        assertNodeTextWrapsWithoutEllipsis(slotActionTextNode, "$actionLabelText at 2.0x")
+
+        val slotLabelBounds = slotLabelNode.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Expected $actionLabelText to stack below $slotLabelText at 2.0x",
+            slotActionTextNode.boundsInRoot.top >= slotLabelBounds.bottom - 1f,
+        )
+        assertTrue(
+            "Expected $actionLabelText to stay within row bounds at 2.0x",
+            slotActionTextNode.boundsInRoot.right <= rowBounds.right + 1f,
+        )
+    }
+
+    private fun assertTextWrapsWithoutEllipsis(
+        node: SemanticsNodeInteraction,
+        label: String,
+    ) {
+        assertNodeTextWrapsWithoutEllipsis(node.fetchSemanticsNode(), label)
+    }
+
+    private fun assertNodeTextWrapsWithoutEllipsis(
+        node: SemanticsNode,
+        label: String,
+    ) {
+        val layoutResults = mutableListOf<TextLayoutResult>()
+        val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)
+        assertTrue("Expected GetTextLayoutResult semantics action for $label", action != null)
+        action?.action?.invoke(layoutResults)
+        assertTrue("Expected non-empty TextLayoutResult for $label", layoutResults.isNotEmpty())
+        val layout = layoutResults.first()
+        assertTrue("Expected $label to allow multi-line wrapping", layout.layoutInput.maxLines > 1)
+        assertFalse(
+            "Expected $label not to use TextOverflow.Ellipsis",
+            layout.layoutInput.overflow == TextOverflow.Ellipsis,
+        )
+        val lastLine = (layout.lineCount - 1).coerceAtLeast(0)
+        assertFalse("Expected $label not to ellipsize on line $lastLine", layout.isLineEllipsized(lastLine))
     }
 
     @Test
