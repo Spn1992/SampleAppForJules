@@ -124,6 +124,25 @@ fun Modifier.accessibleLabelWithContext(
 }
 
 /**
+ * Exposes localized disclosure state (`Expanded` / `Collapsed`) via `stateDescription`
+ * to satisfy WCAG 2.2 SC 4.1.2 (Technique G135) on expandable/collapsible controls.
+ */
+@Composable
+fun Modifier.disclosureState(expanded: Boolean): Modifier {
+    val description =
+        stringResource(
+            if (expanded) {
+                R.string.unlock_state_expanded
+            } else {
+                R.string.unlock_state_collapsed
+            },
+        )
+    return semantics {
+        stateDescription = description
+    }
+}
+
+/**
  * Hides purely decorative UI (such as contact avatars, fallback initials, or ornament containers)
  * from assistive technologies (WCAG 2.2 SC 1.1.1) by clearing descendant semantics and marking the
  * node hidden from accessibility.

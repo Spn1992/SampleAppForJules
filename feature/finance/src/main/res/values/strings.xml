@@ -13,9 +13,10 @@
     <string name="passbook_balances_state_visible">Balances visible</string>
     <string name="passbook_lock_active_banner">Finance lock active · Biometrics or PIN on exit</string>
     <string name="passbook_intrusion_log_chip">Log (%1$d)</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated passbook_intrusion_log_chip text. -->
     <plurals name="passbook_intrusion_log_chip_cd">
-        <item quantity="one">Open local PIN intrusion log, %1$d failed attempt recorded</item>
-        <item quantity="other">Open local PIN intrusion log, %1$d failed attempts recorded</item>
+        <item quantity="one">Log (%1$d), open local PIN intrusion log, %1$d failed attempt recorded</item>
+        <item quantity="other">Log (%1$d), open local PIN intrusion log, %1$d failed attempts recorded</item>
     </plurals>
     <string name="passbook_locked_title">Passbook Locked</string>
     <string name="passbook_locked_body">Balances and transactions stay encrypted on your device. Authenticate to view your passbook.</string>
@@ -554,8 +555,10 @@
     <!-- Activity multi-select and bulk actions -->
     <string name="passbook_activity_select_button">Select</string>
     <string name="passbook_activity_done_button">Done</string>
-    <string name="passbook_activity_select_enter_cd">Enter multi-select mode</string>
-    <string name="passbook_activity_select_exit_cd">Exit multi-select mode</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated passbook_activity_select_button text. -->
+    <string name="passbook_activity_select_enter_cd">Select, enter multi-select mode</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated passbook_activity_done_button text. -->
+    <string name="passbook_activity_select_exit_cd">Done, exit multi-select mode</string>
     <string name="passbook_txn_long_press_select_action">Select transaction</string>
     <string name="passbook_txn_select_action">Select transaction</string>
     <string name="passbook_txn_deselect_action">Deselect transaction</string>

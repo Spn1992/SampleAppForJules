@@ -41,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -189,8 +190,7 @@ internal fun PassbookBulkCategorySheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PrivateSmsFilterChip(
-                    selected = false,
+                PrivateSmsActionChip(
                     onClick = { onSelectCategory(null, null) },
                     label = { Text(stringResource(R.string.passbook_bulk_category_auto_clear)) },
                     modifier = Modifier.testTag(PassbookBulkSelectionTestTags.CATEGORY_AUTO_OPTION),
@@ -198,8 +198,7 @@ internal fun PassbookBulkCategorySheet(
                 PassbookExpenseCategory.entries.forEach { category ->
                     val key = PassbookCategoryKey.of(category)
                     val label = stringResource(category.labelResId)
-                    PrivateSmsFilterChip(
-                        selected = false,
+                    PrivateSmsActionChip(
                         onClick = { onSelectCategory(key, label) },
                         label = { Text(label) },
                         modifier = Modifier.testTag(PassbookBulkSelectionTestTags.categoryOptionTag(key)),
@@ -207,8 +206,7 @@ internal fun PassbookBulkCategorySheet(
                 }
                 customCategories.forEach { custom ->
                     val key = PassbookCategoryKey.custom(custom.id)
-                    PrivateSmsFilterChip(
-                        selected = false,
+                    PrivateSmsActionChip(
                         onClick = { onSelectCategory(key, custom.label) },
                         label = { Text(custom.label) },
                         modifier = Modifier.testTag(PassbookBulkSelectionTestTags.categoryOptionTag(key)),
