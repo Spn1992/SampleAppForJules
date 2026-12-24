@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SqlCipherLegacyDatabaseOpener
+import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -156,6 +157,42 @@ class SettingsDataErasureRegressionTest {
 
             assertFalse("Unmigrated passbook_local_metadata.xml must be deleted on cold start", legacyXml.exists())
             assertFalse("Unmigrated passbook_local_metadata.xml.bak must be deleted on cold start", legacyBak.exists())
+        }
+
+    @Test
+    fun `eraseAllAppManagedData clears all per-thread auto-delete timers`() =
+        runTest {
+            database.threadAutoDeleteDao().upsertAll(
+                listOf(
+                    ThreadAutoDeleteEntity(
+                        threadKey = "thread:42",
+                        retentionDays = 7,
+                        updatedAtEpochMillis = 1_766_000_000_000L,
+                    ),
+                    ThreadAutoDeleteEntity(
+                        threadKey = "sender:+919876543210",
+                        retentionDays = 30,
+                        updatedAtEpochMillis = 1_766_000_001_000L,
+                    ),
+                ),
+            )
+            assertEquals(2, database.threadAutoDeleteDao().getAll().size)
+
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                )
+
+            controller.eraseAllAppManagedData()
+
+            assertTrue(
+                "All per-thread auto-delete timers must be cleared by eraseAllAppManagedData",
+                database.threadAutoDeleteDao().getAll().isEmpty(),
+            )
         }
 
     private fun seedColdStartStores(): SeededColdStartStores {

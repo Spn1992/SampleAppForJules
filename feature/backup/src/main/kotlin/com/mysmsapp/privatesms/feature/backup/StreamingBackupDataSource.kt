@@ -139,6 +139,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun threadCustomizations(): Flow<ThreadCustomizationBackupRecord> = emptyFlow()
 
+    fun threadAutoDeleteTimers(): Flow<ThreadAutoDeleteTimerBackupRecord> = emptyFlow()
+
     fun pendingScheduledSms(): Flow<PendingScheduledSmsBackupRecord> = emptyFlow()
 
     fun reminders(): Flow<ReminderRecord> = emptyFlow()

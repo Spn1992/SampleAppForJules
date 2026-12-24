@@ -73,6 +73,7 @@ import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SmsRecordWithThread
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.ThreadAutoDeleteTimerBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
@@ -470,6 +471,43 @@ internal class StreamingDeviceBackupDataSource(
                         vibrationEnabled = entity.vibrationEnabled,
                         bypassDnd = entity.bypassDnd,
                         customChannelId = entity.customChannelId,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        normalizedAddressKey = normalizedAddressKey,
+                    ),
+                )
+            }
+        }
+
+    override fun threadAutoDeleteTimers(): Flow<ThreadAutoDeleteTimerBackupRecord> =
+        flow {
+            val entities =
+                database
+                    .threadAutoDeleteDao()
+                    .getAll()
+                    .filter { it.toWindow().isEnabled }
+            if (entities.isEmpty()) return@flow
+            val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
+            val addressByThreadId =
+                if (hasThreadIdKeys) {
+                    getOrLoadNormalizedAddressByThreadId()
+                } else {
+                    emptyMap()
+                }
+            for (entity in entities) {
+                currentCoroutineContext().ensureActive()
+                val normalizedAddressKey =
+                    if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
+                        entity.threadKey
+                            .removePrefix(THREAD_KEY_PREFIX)
+                            .toLongOrNull()
+                            ?.let { addressByThreadId[it] }
+                    } else {
+                        null
+                    }
+                emit(
+                    ThreadAutoDeleteTimerBackupRecord(
+                        threadKey = entity.threadKey,
+                        retentionDays = entity.retentionDays,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
                         normalizedAddressKey = normalizedAddressKey,
                     ),

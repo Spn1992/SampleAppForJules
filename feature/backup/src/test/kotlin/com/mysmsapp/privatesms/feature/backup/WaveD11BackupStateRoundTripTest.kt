@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceE
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
+import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
@@ -196,6 +197,22 @@ class WaveD11BackupStateRoundTripTest {
                 ),
             )
 
+            // Seed per-thread auto-delete timers
+            database.threadAutoDeleteDao().upsertAll(
+                listOf(
+                    ThreadAutoDeleteEntity(
+                        threadKey = "sender:+919876543210",
+                        retentionDays = 7,
+                        updatedAtEpochMillis = 1_766_000_003_500L,
+                    ),
+                    ThreadAutoDeleteEntity(
+                        threadKey = "sender:vk-promo",
+                        retentionDays = 30,
+                        updatedAtEpochMillis = 1_766_000_004_500L,
+                    ),
+                ),
+            )
+
             // Seed one pending scheduled SMS with 2 parts, plus one SENT and one CANCELLED that must NOT be exported
             val pendingUuid = "sched-pending-001"
             val sentUuid = "sched-sent-002"
@@ -356,6 +373,12 @@ class WaveD11BackupStateRoundTripTest {
             assertNotNull(promoPref)
             assertTrue(promoPref!!.isMuted)
             assertEquals(false, promoPref.vibrationEnabled)
+
+            // Verify per-thread auto-delete timers round-tripped
+            val restoredTimers = database.threadAutoDeleteDao().getAll().associateBy { it.threadKey }
+            assertEquals(2, restoredTimers.size)
+            assertEquals(7, restoredTimers["sender:+919876543210"]?.retentionDays)
+            assertEquals(30, restoredTimers["sender:vk-promo"]?.retentionDays)
 
             // Verify pending scheduled SMS (and that SENT/CANCELLED were not exported)
             val restoredScheduled = database.scheduledMessageLedgerDao().getAllWithParts()

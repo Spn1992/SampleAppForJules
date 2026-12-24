@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
@@ -39,7 +40,7 @@ internal class ConversationVaultTrashCoordinator(
             )
         val transitioned = executeVaultTrashTransition(matchingIds, moveToTrash)
         if (transitioned.isNotEmpty()) {
-            cleanupPrivacySurfacesForThreads(threads)
+            cleanupPrivacySurfacesForThreads(threads, clearAutoDeleteTimers = moveToTrash)
         }
         backgroundInboxSorter.refreshInboxIfAuthorized()
         return transitioned
@@ -64,6 +65,7 @@ internal class ConversationVaultTrashCoordinator(
             cleanupPrivacySurfacesForConversation(
                 threadId = threadId.takeIf { it > 0L },
                 senderAddress = normalized.takeIf { it.isNotEmpty() },
+                clearAutoDeleteTimer = moveToTrash,
             )
         }
         backgroundInboxSorter.refreshInboxIfAuthorized()
@@ -145,14 +147,28 @@ internal class ConversationVaultTrashCoordinator(
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun cleanupPrivacySurfacesForThreads(threads: List<InboxThreadSummary>) {
+    private suspend fun cleanupPrivacySurfacesForThreads(
+        threads: List<InboxThreadSummary>,
+        clearAutoDeleteTimers: Boolean = false,
+    ) {
         val threadIds = LinkedHashSet<Long>()
         val senderAddresses = LinkedHashSet<String>()
+        val autoDeleteCandidateKeys = LinkedHashSet<String>()
         for (thread in threads) {
             val validThreadId = thread.threadId.takeIf { it > 0L }
             val trimmedSender = thread.senderAddress.trim().takeIf { it.isNotEmpty() }
             if (validThreadId != null) threadIds.add(validThreadId)
             if (trimmedSender != null) senderAddresses.add(trimmedSender)
+            if (clearAutoDeleteTimers) {
+                autoDeleteCandidateKeys.addAll(
+                    SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+                        threadId = validThreadId ?: -1L,
+                        senderAddress = trimmedSender.orEmpty(),
+                        includeSenderKeysWithThreadId = true,
+                        includeLowercaseRawSender = true,
+                    ),
+                )
+            }
             runCatching {
                 smsNotificationDispatcher
                     ?.get()
@@ -160,6 +176,9 @@ internal class ConversationVaultTrashCoordinator(
             }
         }
         clearPinnedMessagesForThreads(threadIds)
+        if (clearAutoDeleteTimers) {
+            clearThreadAutoDeleteTimers(privateSmsDatabase, autoDeleteCandidateKeys)
+        }
         ConversationShortcutManager.revokeConversationShortcuts(
             context = context,
             threadIds = threadIds,
@@ -170,6 +189,7 @@ internal class ConversationVaultTrashCoordinator(
     private suspend fun cleanupPrivacySurfacesForConversation(
         threadId: Long?,
         senderAddress: String?,
+        clearAutoDeleteTimer: Boolean = false,
     ) {
         runCatching {
             smsNotificationDispatcher
@@ -177,6 +197,17 @@ internal class ConversationVaultTrashCoordinator(
                 ?.cancelConversationNotification(threadId = threadId, sender = senderAddress)
         }
         clearPinnedMessagesForThreads(listOfNotNull(threadId))
+        if (clearAutoDeleteTimer) {
+            clearThreadAutoDeleteTimers(
+                privateSmsDatabase,
+                SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+                    threadId = threadId ?: -1L,
+                    senderAddress = senderAddress.orEmpty(),
+                    includeSenderKeysWithThreadId = true,
+                    includeLowercaseRawSender = true,
+                ),
+            )
+        }
         ConversationShortcutManager.revokeConversationShortcuts(
             context = context,
             threadIds = listOfNotNull(threadId),
@@ -194,6 +225,16 @@ internal class ConversationVaultTrashCoordinator(
                 }
             }
         }
+    }
+}
+
+private suspend fun clearThreadAutoDeleteTimers(
+    privateSmsDatabase: Lazy<PrivateSmsDatabase>,
+    candidateKeys: Collection<String>,
+) {
+    if (candidateKeys.isEmpty()) return
+    runCatchingNonCancellation {
+        privateSmsDatabase.get().threadAutoDeleteDao().deleteByThreadKeys(candidateKeys.toList())
     }
 }
 
