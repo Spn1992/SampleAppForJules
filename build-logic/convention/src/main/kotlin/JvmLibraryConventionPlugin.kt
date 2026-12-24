@@ -16,6 +16,7 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
         with(target) {
             pluginManager.apply("org.jetbrains.kotlin.jvm")
             pluginManager.apply("privatesms.isolation.verification")
+            pluginManager.apply("privatesms.verification.dependencies")
             pluginManager.apply("org.gradle.test-retry")
 
             extensions.configure<JavaPluginExtension> {

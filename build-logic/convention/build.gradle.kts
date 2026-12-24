@@ -118,5 +118,9 @@ gradlePlugin {
             id = "privatesms.isolation.verification"
             implementationClass = "IsolationVerificationConventionPlugin"
         }
+        register("verificationDependencies") {
+            id = "privatesms.verification.dependencies"
+            implementationClass = "VerificationDependenciesConventionPlugin"
+        }
     }
 }

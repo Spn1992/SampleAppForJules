@@ -158,6 +158,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
             }
 
             pluginManager.apply("privatesms.isolation.verification")
+            pluginManager.apply("privatesms.verification.dependencies")
         }
     }
 }

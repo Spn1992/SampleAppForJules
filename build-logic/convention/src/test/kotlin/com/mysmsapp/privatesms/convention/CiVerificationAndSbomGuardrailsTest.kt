@@ -116,22 +116,11 @@ class CiVerificationAndSbomGuardrailsTest {
         assertEquals(25, activeModules.size, "Expected 25 active modules in settings.gradle.kts")
 
         val rootGradle = File(repoRoot, "build.gradle.kts").readText()
-        assertTrue(
-            rootGradle.contains("abstract class ResolveVerificationDependenciesTask : DefaultTask()"),
-            "build.gradle.kts must define a typed DefaultTask subclass ResolveVerificationDependenciesTask",
+        assertFalse(
+            rootGradle.contains("allprojects {") || rootGradle.contains("subprojects {"),
+            "build.gradle.kts must not use legacy allprojects { } or subprojects { } mutation blocks",
         )
-        assertTrue(
-            rootGradle.contains("@get:InputFiles") &&
-                rootGradle.contains("tasks.register<ResolveVerificationDependenciesTask>(\"resolveVerificationDependencies\")"),
-            "build.gradle.kts must wire ResolveVerificationDependenciesTask using @get:InputFiles for configuration-cache safety",
-        )
-        assertTrue(
-            rootGradle.contains("dependsOn(subprojects.map { \"\${it.path}:resolveVerificationDependencies\" })") &&
-                rootGradle.contains(
-                    "dependsOn(gradle.includedBuild(\"build-logic\").task(\":convention:resolveVerificationDependencies\"))",
-                ),
-            "Root resolveVerificationDependencies must cover all 25 subprojects and the build-logic included build",
-        )
+        assertVerificationDependenciesConventionPluginWiring(repoRoot)
         listOf(
             "nativeAlignmentAudit",
             "androidLintVerificationAudit",
@@ -1102,4 +1091,52 @@ class CiVerificationAndSbomGuardrailsTest {
                 ?: lines.size
         return lines.subList(startIndex, endIndex).joinToString("\n")
     }
+}
+
+private fun assertVerificationDependenciesConventionPluginWiring(repoRoot: File) {
+    val resolveTaskSource =
+        File(
+            repoRoot,
+            "build-logic/convention/src/main/kotlin/com/mysmsapp/privatesms/convention/ResolveVerificationDependenciesTask.kt",
+        ).readText()
+    assertTrue(
+        resolveTaskSource.contains("abstract class ResolveVerificationDependenciesTask : DefaultTask()") &&
+            resolveTaskSource.contains("@get:InputFiles"),
+        "ResolveVerificationDependenciesTask.kt must define a configuration-cache-safe DefaultTask with @get:InputFiles",
+    )
+
+    val verificationPluginSource =
+        File(repoRoot, "build-logic/convention/src/main/kotlin/VerificationDependenciesConventionPlugin.kt").readText()
+    assertTrue(
+        verificationPluginSource.contains("tasks.register<ResolveVerificationDependenciesTask>(TASK_NAME)") &&
+            verificationPluginSource.contains("const val TASK_NAME = \"resolveVerificationDependencies\"") &&
+            verificationPluginSource.contains(
+                "root.gradle.includedBuild(\"build-logic\").task(\":convention:resolveVerificationDependencies\")",
+            ) &&
+            verificationPluginSource.contains("rootResolveTask.configure"),
+        "VerificationDependenciesConventionPlugin must register resolveVerificationDependencies and aggregate all subprojects and build-logic",
+    )
+
+    listOf(
+        "build-logic/convention/src/main/kotlin/AndroidApplicationConventionPlugin.kt",
+        "build-logic/convention/src/main/kotlin/AndroidLibraryConventionPlugin.kt",
+        "build-logic/convention/src/main/kotlin/JvmLibraryConventionPlugin.kt",
+    ).forEach { pluginPath ->
+        val pluginText = File(repoRoot, pluginPath).readText()
+        assertTrue(
+            pluginText.contains("pluginManager.apply(\"privatesms.verification.dependencies\")"),
+            "$pluginPath must apply privatesms.verification.dependencies so all 25 active modules are covered",
+        )
+    }
+
+    val isolationPluginSource =
+        File(repoRoot, "build-logic/convention/src/main/kotlin/IsolationVerificationConventionPlugin.kt").readText()
+    assertFalse(
+        isolationPluginSource.contains("afterEvaluate"),
+        "IsolationVerificationConventionPlugin.kt must not use afterEvaluate",
+    )
+    assertTrue(
+        isolationPluginSource.contains("AndroidComponentsExtension") && isolationPluginSource.contains(".onVariants"),
+        "IsolationVerificationConventionPlugin.kt must register Android verification via AndroidComponentsExtension.onVariants",
+    )
 }
