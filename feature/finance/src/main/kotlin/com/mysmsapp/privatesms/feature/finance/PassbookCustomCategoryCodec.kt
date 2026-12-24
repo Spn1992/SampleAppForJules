@@ -38,6 +38,24 @@ internal object PassbookCustomCategoryCodec {
         )
     }
 
+    fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookCustomCategoryMetadata {
+        val valuesByKey = entities.associate { it.metadataKey to it.metadataValue }
+        val categories =
+            decodeCustomCategories(
+                valuesByKey[METADATA_KEY_CUSTOM_CATEGORIES],
+            )
+        val validCustomIds = categories.mapTo(HashSet(categories.size)) { it.id }
+        val rules =
+            decodeMerchantRules(
+                rawJson = valuesByKey[METADATA_KEY_MERCHANT_CATEGORY_RULES],
+                validCustomCategoryIds = validCustomIds,
+            )
+        return PersistedPassbookCustomCategoryMetadata(
+            customCategories = categories,
+            merchantRules = rules,
+        )
+    }
+
     suspend fun writeSnapshot(
         appMetadataDao: AppMetadataDao,
         customCategories: List<PassbookCustomCategory>,
