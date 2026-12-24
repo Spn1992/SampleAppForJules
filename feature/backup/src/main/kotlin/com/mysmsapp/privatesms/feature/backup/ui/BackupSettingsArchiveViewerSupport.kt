@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Runtime dependencies for opening an ephemeral archive viewer database.
@@ -52,12 +53,13 @@ internal class ActiveArchiveViewerSession(
     val handoffPreviewTemplate: PendingRestorePreview?,
     val displayName: String,
 ) {
-    @Volatile
-    private var closed: Boolean = false
+    private val closed = AtomicBoolean(false)
+
+    val isClosed: Boolean
+        get() = closed.get()
 
     fun close(preserveHandoff: Boolean) {
-        if (closed) return
-        closed = true
+        if (!closed.compareAndSet(false, true)) return
         try {
             indexed.close()
         } finally {

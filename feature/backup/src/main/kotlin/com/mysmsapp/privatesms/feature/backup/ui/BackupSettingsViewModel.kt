@@ -45,6 +45,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -163,7 +164,10 @@ class BackupSettingsViewModel
         private var preBackupEstimateJob: Job? = null
         private var conversationPickerJob: Job? = null
         private var restoreArchiveMetadataJob: Job? = null
+
+        @Volatile
         private var activeArchiveViewerSession: ActiveArchiveViewerSession? = null
+        private var archiveViewerSessionJob: Job? = null
         private var archiveViewerJob: Job? = null
         private var archiveViewerSearchJob: Job? = null
         private var archiveViewerHandoffJob: Job? = null
@@ -2584,6 +2588,8 @@ class BackupSettingsViewModel
                         )
                     }
                 currentCoroutineContext().ensureActive()
+                archiveViewerSessionJob?.cancel()
+                archiveViewerSessionJob = SupervisorJob(viewModelScope.coroutineContext[Job])
                 activeArchiveViewerSession = session
                 activated = true
                 _uiState.update { it.copy(archiveViewer = overview) }
@@ -2594,8 +2600,28 @@ class BackupSettingsViewModel
             }
         }
 
+        private fun launchArchiveViewerQuery(
+            session: ActiveArchiveViewerSession,
+            block: suspend () -> Unit,
+        ): Job? {
+            val sessionJob = archiveViewerSessionJob ?: return null
+            if (!isArchiveViewerSessionActive(session)) return null
+            return viewModelScope.launch(sessionJob) {
+                if (!isArchiveViewerSessionActive(session)) return@launch
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    if (isArchiveViewerSessionActive(session)) {
+                        throw e
+                    }
+                }
+            }
+        }
+
         fun onArchiveViewerSearchQueryChange(query: String) {
-            val session = activeArchiveViewerSession ?: return
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
             _uiState.update { state ->
                 val viewer = state.archiveViewer ?: return@update state
                 state.copy(
@@ -2612,7 +2638,7 @@ class BackupSettingsViewModel
             archiveViewerSearchJob?.cancel()
             if (query.isBlank()) return
             archiveViewerSearchJob =
-                viewModelScope.launch {
+                launchArchiveViewerQuery(session) {
                     val includeProtected = archiveViewerVaultUnlocked
                     val page =
                         withContext(effectiveIoDispatcher) {
@@ -2623,7 +2649,9 @@ class BackupSettingsViewModel
                                 limit = ARCHIVE_VIEWER_SEARCH_PAGE_SIZE,
                             )
                         }
+                    if (!isArchiveViewerSessionActive(session)) return@launchArchiveViewerQuery
                     _uiState.update { state ->
+                        if (!isArchiveViewerSessionActive(session)) return@update state
                         val viewer = state.archiveViewer ?: return@update state
                         if (viewer.searchQuery != query) return@update state
                         state.copy(
@@ -2640,7 +2668,7 @@ class BackupSettingsViewModel
         }
 
         fun onArchiveViewerLoadMoreConversations() {
-            val session = activeArchiveViewerSession ?: return
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
             val viewer = _uiState.value.archiveViewer ?: return
             if (viewer.isLoadingMoreConversations || !viewer.hasMoreConversations) return
             val nextOffset = viewer.conversations.size
@@ -2648,7 +2676,7 @@ class BackupSettingsViewModel
                 val current = state.archiveViewer ?: return@update state
                 state.copy(archiveViewer = current.copy(isLoadingMoreConversations = true))
             }
-            viewModelScope.launch {
+            launchArchiveViewerQuery(session) {
                 val includeProtected = archiveViewerVaultUnlocked
                 val page =
                     withContext(effectiveIoDispatcher) {
@@ -2658,7 +2686,9 @@ class BackupSettingsViewModel
                             includeProtected = includeProtected,
                         )
                     }
+                if (!isArchiveViewerSessionActive(session)) return@launchArchiveViewerQuery
                 _uiState.update { state ->
+                    if (!isArchiveViewerSessionActive(session)) return@update state
                     val current = state.archiveViewer ?: return@update state
                     state.copy(
                         archiveViewer =
@@ -2674,7 +2704,7 @@ class BackupSettingsViewModel
         }
 
         fun onArchiveViewerLoadMoreSearchHits() {
-            val session = activeArchiveViewerSession ?: return
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
             val viewer = _uiState.value.archiveViewer ?: return
             if (viewer.isSearching || !viewer.hasMoreSearchHits || viewer.searchQuery.isBlank()) return
             val query = viewer.searchQuery
@@ -2683,7 +2713,7 @@ class BackupSettingsViewModel
                 val current = state.archiveViewer ?: return@update state
                 state.copy(archiveViewer = current.copy(isSearching = true))
             }
-            viewModelScope.launch {
+            launchArchiveViewerQuery(session) {
                 val includeProtected = archiveViewerVaultUnlocked
                 val page =
                     withContext(effectiveIoDispatcher) {
@@ -2694,7 +2724,9 @@ class BackupSettingsViewModel
                             limit = ARCHIVE_VIEWER_SEARCH_PAGE_SIZE,
                         )
                     }
+                if (!isArchiveViewerSessionActive(session)) return@launchArchiveViewerQuery
                 _uiState.update { state ->
+                    if (!isArchiveViewerSessionActive(session)) return@update state
                     val current = state.archiveViewer ?: return@update state
                     if (current.searchQuery != query) return@update state
                     state.copy(
@@ -2714,7 +2746,7 @@ class BackupSettingsViewModel
             conversationKey: String,
             highlightQuery: String? = null,
         ) {
-            val session = activeArchiveViewerSession ?: return
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
             val currentViewer = _uiState.value.archiveViewer ?: return
             val fallbackLabel =
                 currentViewer.conversations.firstOrNull { it.conversationKey == conversationKey }?.displayLabel
@@ -2735,7 +2767,7 @@ class BackupSettingsViewModel
                         ),
                 )
             }
-            viewModelScope.launch {
+            launchArchiveViewerQuery(session) {
                 val includeProtected = archiveViewerVaultUnlocked
                 val page =
                     withContext(effectiveIoDispatcher) {
@@ -2746,7 +2778,9 @@ class BackupSettingsViewModel
                             limit = ARCHIVE_VIEWER_MESSAGE_PAGE_SIZE,
                         )
                     }
+                if (!isArchiveViewerSessionActive(session)) return@launchArchiveViewerQuery
                 _uiState.update { state ->
+                    if (!isArchiveViewerSessionActive(session)) return@update state
                     val viewer = state.archiveViewer ?: return@update state
                     if (viewer.selectedConversationKey != conversationKey) return@update state
                     state.copy(
@@ -2763,7 +2797,7 @@ class BackupSettingsViewModel
         }
 
         fun onArchiveViewerLoadMoreMessages() {
-            val session = activeArchiveViewerSession ?: return
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
             val viewer = _uiState.value.archiveViewer ?: return
             val conversationKey = viewer.selectedConversationKey ?: return
             if (viewer.isLoadingMoreMessages || !viewer.hasMoreThreadMessages) return
@@ -2772,7 +2806,7 @@ class BackupSettingsViewModel
                 val current = state.archiveViewer ?: return@update state
                 state.copy(archiveViewer = current.copy(isLoadingMoreMessages = true))
             }
-            viewModelScope.launch {
+            launchArchiveViewerQuery(session) {
                 val includeProtected = archiveViewerVaultUnlocked
                 val page =
                     withContext(effectiveIoDispatcher) {
@@ -2783,7 +2817,9 @@ class BackupSettingsViewModel
                             limit = ARCHIVE_VIEWER_MESSAGE_PAGE_SIZE,
                         )
                     }
+                if (!isArchiveViewerSessionActive(session)) return@launchArchiveViewerQuery
                 _uiState.update { state ->
+                    if (!isArchiveViewerSessionActive(session)) return@update state
                     val current = state.archiveViewer ?: return@update state
                     if (current.selectedConversationKey != conversationKey) return@update state
                     state.copy(
@@ -2827,55 +2863,76 @@ class BackupSettingsViewModel
             archiveViewerVaultUnlocked = isVaultUnlocked
             archiveViewerShowVaultUnlockBanner = showUnlockBanner
             if (!changed) return
-            val session = activeArchiveViewerSession ?: return
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
             val currentViewer = _uiState.value.archiveViewer ?: return
             if (currentViewer.isIndexing) return
-            val selectedKey = currentViewer.selectedConversationKey
-            val highlightQuery = currentViewer.threadHighlightQuery
-            viewModelScope.launch {
-                val overview =
-                    withContext(effectiveIoDispatcher) {
-                        buildArchiveViewerOverviewState(
-                            session = session,
-                            isVaultUnlocked = isVaultUnlocked,
-                            showVaultUnlockBanner = showUnlockBanner,
-                            existingSearchQuery = currentViewer.searchQuery,
-                        )
-                    }
-                if (selectedKey != null) {
-                    val threadPage =
-                        withContext(effectiveIoDispatcher) {
-                            session.indexed.store.getMessagesPage(
-                                conversationKey = selectedKey,
-                                includeProtected = isVaultUnlocked,
-                                offset = 0,
-                                limit = ARCHIVE_VIEWER_MESSAGE_PAGE_SIZE,
-                            )
-                        }
-                    if (threadPage.totalCount > 0) {
-                        _uiState.update { state ->
-                            if (activeArchiveViewerSession !== session || state.archiveViewer == null) return@update state
-                            state.copy(
-                                archiveViewer =
-                                    overview.copy(
-                                        selectedConversationKey = selectedKey,
-                                        selectedConversationLabel = currentViewer.selectedConversationLabel,
-                                        threadHighlightQuery = highlightQuery,
-                                        threadMessages = threadPage.items,
-                                        threadTotalMessageCount = threadPage.totalCount,
-                                        hasMoreThreadMessages = threadPage.hasMore,
-                                        isLoadingMoreMessages = false,
-                                    ),
-                            )
-                        }
-                        return@launch
-                    }
-                }
-                _uiState.update { state ->
-                    if (activeArchiveViewerSession !== session || state.archiveViewer == null) return@update state
-                    state.copy(archiveViewer = overview)
-                }
+            launchArchiveViewerQuery(session) {
+                refreshArchiveViewerAfterVaultAccessChange(
+                    session = session,
+                    currentViewer = currentViewer,
+                    isVaultUnlocked = isVaultUnlocked,
+                    showUnlockBanner = showUnlockBanner,
+                )
             }
+        }
+
+        private suspend fun refreshArchiveViewerAfterVaultAccessChange(
+            session: ActiveArchiveViewerSession,
+            currentViewer: BackupArchiveViewerUiState,
+            isVaultUnlocked: Boolean,
+            showUnlockBanner: Boolean,
+        ) {
+            val overview =
+                withContext(effectiveIoDispatcher) {
+                    buildArchiveViewerOverviewState(
+                        session = session,
+                        isVaultUnlocked = isVaultUnlocked,
+                        showVaultUnlockBanner = showUnlockBanner,
+                        existingSearchQuery = currentViewer.searchQuery,
+                    )
+                }
+            if (!isArchiveViewerSessionActive(session)) return
+            val refreshedViewer =
+                refreshSelectedThreadForVaultAccess(
+                    session = session,
+                    currentViewer = currentViewer,
+                    overview = overview,
+                    isVaultUnlocked = isVaultUnlocked,
+                ) ?: return
+            if (!isArchiveViewerSessionActive(session)) return
+            _uiState.update { state ->
+                if (!isArchiveViewerSessionActive(session) || state.archiveViewer == null) return@update state
+                state.copy(archiveViewer = refreshedViewer)
+            }
+        }
+
+        private suspend fun refreshSelectedThreadForVaultAccess(
+            session: ActiveArchiveViewerSession,
+            currentViewer: BackupArchiveViewerUiState,
+            overview: BackupArchiveViewerUiState,
+            isVaultUnlocked: Boolean,
+        ): BackupArchiveViewerUiState? {
+            val selectedKey = currentViewer.selectedConversationKey ?: return overview
+            val threadPage =
+                withContext(effectiveIoDispatcher) {
+                    session.indexed.store.getMessagesPage(
+                        conversationKey = selectedKey,
+                        includeProtected = isVaultUnlocked,
+                        offset = 0,
+                        limit = ARCHIVE_VIEWER_MESSAGE_PAGE_SIZE,
+                    )
+                }
+            if (!isArchiveViewerSessionActive(session)) return null
+            if (threadPage.totalCount <= 0) return overview
+            return overview.copy(
+                selectedConversationKey = selectedKey,
+                selectedConversationLabel = currentViewer.selectedConversationLabel,
+                threadHighlightQuery = currentViewer.threadHighlightQuery,
+                threadMessages = threadPage.items,
+                threadTotalMessageCount = threadPage.totalCount,
+                hasMoreThreadMessages = threadPage.hasMore,
+                isLoadingMoreMessages = false,
+            )
         }
 
         fun onArchiveViewerRestoreConversation(conversationKey: String) {
@@ -2926,7 +2983,7 @@ class BackupSettingsViewModel
         }
 
         private fun isArchiveViewerSessionActive(session: ActiveArchiveViewerSession): Boolean =
-            activeArchiveViewerSession === session && !session.indexed.store.isClosed
+            activeArchiveViewerSession === session && !session.isClosed && !session.indexed.store.isClosed
 
         private fun clearArchiveViewerHandoffJobIfCurrent(job: Job?) {
             if (archiveViewerHandoffJob === job) {
@@ -2978,12 +3035,15 @@ class BackupSettingsViewModel
         private fun closeActiveArchiveViewerSession(preserveHandoff: Boolean) {
             archiveViewerJob?.cancel()
             archiveViewerJob = null
+            archiveViewerSessionJob?.cancel()
+            archiveViewerSessionJob = null
             archiveViewerSearchJob?.cancel()
             archiveViewerSearchJob = null
             archiveViewerHandoffJob?.cancel()
             archiveViewerHandoffJob = null
-            activeArchiveViewerSession?.close(preserveHandoff = preserveHandoff)
+            val sessionToClose = activeArchiveViewerSession
             activeArchiveViewerSession = null
+            sessionToClose?.close(preserveHandoff = preserveHandoff)
         }
 
         override fun onCleared() {
