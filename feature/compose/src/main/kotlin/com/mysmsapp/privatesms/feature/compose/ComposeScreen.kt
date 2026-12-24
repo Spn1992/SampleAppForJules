@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -107,6 +108,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSettings
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
@@ -4157,6 +4159,107 @@ fun ComposeScreen(
                     isEditingScheduledMms = uiState.isEditingScheduledMms,
                 )
             },
+            bottomBar = {
+                val scheduleSendLabel = stringResource(R.string.compose_schedule_send_cta)
+                val fontScale = LocalDensity.current.fontScale
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .imePadding(),
+                    ) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = LocalPrivateSmsExtendedColors.current.cardBorder,
+                        )
+                        BoxWithConstraints(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            val stackActions = fontScale >= 1.3f || maxWidth < 260.dp
+                            if (stackActions) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onScheduleClick,
+                                        enabled = uiState.canSchedule,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag(ComposeTestTags.SCHEDULE_BUTTON)
+                                                .semantics { contentDescription = scheduleSendLabel },
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Schedule,
+                                            contentDescription = null,
+                                            modifier =
+                                                Modifier
+                                                    .padding(end = 6.dp)
+                                                    .size(18.dp),
+                                        )
+                                        Text(scheduleSendLabel)
+                                    }
+
+                                    ComposeSendActionButton(
+                                        uiState = uiState,
+                                        onSendClick = onSendClick,
+                                        onScheduleLongPress = onScheduleClick,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onScheduleClick,
+                                        enabled = uiState.canSchedule,
+                                        modifier =
+                                            Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag(ComposeTestTags.SCHEDULE_BUTTON)
+                                                .semantics { contentDescription = scheduleSendLabel },
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Schedule,
+                                            contentDescription = null,
+                                            modifier =
+                                                Modifier
+                                                    .padding(end = 6.dp)
+                                                    .size(18.dp),
+                                        )
+                                        Text(scheduleSendLabel)
+                                    }
+
+                                    ComposeSendActionButton(
+                                        uiState = uiState,
+                                        onSendClick = onSendClick,
+                                        onScheduleLongPress = onScheduleClick,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
         ) { innerPadding ->
             Column(
                 modifier =
@@ -4164,7 +4267,6 @@ fun ComposeScreen(
                         .fillMaxSize()
                         .padding(innerPadding)
                         .consumeWindowInsets(innerPadding)
-                        .imePadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -4513,83 +4615,6 @@ fun ComposeScreen(
                     ComposeScheduleAttachmentsNote()
                 } else if (uiState.hasSubject) {
                     ComposeScheduleSubjectNote()
-                }
-                val scheduleSendLabel = stringResource(R.string.compose_schedule_send_cta)
-                val fontScale = LocalDensity.current.fontScale
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val stackActions = fontScale >= 1.3f || maxWidth < 260.dp
-                    if (stackActions) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = onScheduleClick,
-                                enabled = uiState.canSchedule,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag(ComposeTestTags.SCHEDULE_BUTTON)
-                                        .semantics { contentDescription = scheduleSendLabel },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Schedule,
-                                    contentDescription = null,
-                                    modifier =
-                                        Modifier
-                                            .padding(end = 6.dp)
-                                            .size(18.dp),
-                                )
-                                Text(scheduleSendLabel)
-                            }
-
-                            ComposeSendActionButton(
-                                uiState = uiState,
-                                onSendClick = onSendClick,
-                                onScheduleLongPress = onScheduleClick,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedButton(
-                                onClick = onScheduleClick,
-                                enabled = uiState.canSchedule,
-                                modifier =
-                                    Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag(ComposeTestTags.SCHEDULE_BUTTON)
-                                        .semantics { contentDescription = scheduleSendLabel },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Schedule,
-                                    contentDescription = null,
-                                    modifier =
-                                        Modifier
-                                            .padding(end = 6.dp)
-                                            .size(18.dp),
-                                )
-                                Text(scheduleSendLabel)
-                            }
-
-                            ComposeSendActionButton(
-                                uiState = uiState,
-                                onSendClick = onSendClick,
-                                onScheduleLongPress = onScheduleClick,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
                 }
 
                 Text(

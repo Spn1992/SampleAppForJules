@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
@@ -450,6 +451,7 @@ class ComposeSavedListsAndGroupsTest {
             .assertSubtreeVoiceLabelAndToggleSemantics()
         composeRule
             .onNodeWithTag(ComposeTestTags.SAVE_LIST_BUTTON)
+            .performScrollTo()
             .assertIsDisplayed()
             .assertContentDescriptionEquals("Save list, current recipients for reuse")
             .performClick()
