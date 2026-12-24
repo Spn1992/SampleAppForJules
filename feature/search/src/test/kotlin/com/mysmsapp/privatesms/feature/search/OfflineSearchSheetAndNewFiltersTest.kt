@@ -15,12 +15,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -437,6 +439,7 @@ class OfflineSearchSheetAndNewFiltersTest {
         composeRule.onNodeWithTag("search_filters_trigger").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("offline_search_filters_sheet").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Done").assertCountEquals(1)
         composeRule.onNodeWithTag("search_filter_media_videos").performScrollTo().performClick()
         composeRule.onNodeWithTag("search_filter_sender_type_known").performScrollTo().performClick()
         composeRule.onNodeWithTag("search_sender_type_permission_guidance").performScrollTo().assertIsDisplayed()
@@ -444,20 +447,13 @@ class OfflineSearchSheetAndNewFiltersTest {
         composeRule.onNodeWithTag("search_filter_date_90d").performScrollTo().performClick()
         composeRule.onNodeWithTag("search_filter_sim_2").performScrollTo().performClick()
 
-        // Pick Start date via Material 3 DatePickerDialog -> applies immediately
-        composeRule.onNodeWithTag("search_custom_date_start_button").performScrollTo().performClick()
+        // Pick Start and End dates in a single shared CustomDateRangeDialog modal
+        composeRule.onNodeWithTag("search_custom_date_range_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_custom_date_range_picker").assertIsDisplayed()
         composeRule.onAllNodes(hasText(" 10,", substring = true) and hasClickAction()).onFirst().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_custom_date_picker_confirm").assertIsEnabled().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertDoesNotExist()
-
-        // Pick End date via Material 3 DatePickerDialog -> applies immediately
-        composeRule.onNodeWithTag("search_custom_date_end_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertIsDisplayed()
         composeRule.onAllNodes(hasText(" 20,", substring = true) and hasClickAction()).onFirst().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_custom_date_picker_confirm").assertIsEnabled().performClick()
@@ -472,41 +468,55 @@ class OfflineSearchSheetAndNewFiltersTest {
     @Test
     fun datePicker_clearDatesResetsBoundsAndTimezoneConversionPreservesCalendarDay() {
         val zone = ZoneId.of("America/Los_Angeles")
-        val utcJan10 =
-            LocalDate
-                .of(2026, 1, 10)
-                .atStartOfDay(ZoneOffset.UTC)
-                .toInstant()
-                .toEpochMilli()
-        val utcJan20 =
-            LocalDate
-                .of(2026, 1, 20)
-                .atStartOfDay(ZoneOffset.UTC)
-                .toInstant()
-                .toEpochMilli()
+        val utcJan10Start = utcStartOfDayMillis(2026, 1, 10)
+        val utcJan20Start = utcStartOfDayMillis(2026, 1, 20)
+        val utcJan20End = utcStartOfDayMillis(2026, 1, 21) - 1L
 
-        val (onlyStart, noEnd) = resolvePickedCustomDateBounds(CustomDatePickerTarget.START, utcJan10, null, null, zone)
+        val (onlyStart, noEnd) = resolveAppliedCustomDateRange(utcJan10Start, null, zone)
         val localStart = checkNotNull(onlyStart)
         assertNull(noEnd)
         assertEquals(LocalDate.of(2026, 1, 10), Instant.ofEpochMilli(localStart).atZone(zone).toLocalDate())
-        assertEquals(utcJan10, toUtcDatePickerInitialMillis(localStart, zone))
+        assertEquals(utcJan10Start, toUtcDatePickerInitialMillis(localStart, zone))
 
-        val (startWithEnd, resolvedEnd) = resolvePickedCustomDateBounds(CustomDatePickerTarget.END, utcJan20, localStart, null, zone)
-        val localEnd = checkNotNull(resolvedEnd)
-        assertEquals(localStart, startWithEnd)
+        val (noStart, onlyEnd) = resolveAppliedCustomDateRange(null, utcJan20End, zone)
+        val localEnd = checkNotNull(onlyEnd)
+        assertNull(noStart)
         assertEquals(LocalDate.of(2026, 1, 20), Instant.ofEpochMilli(localEnd).atZone(zone).toLocalDate())
-        assertEquals(utcJan20, toUtcDatePickerInitialMillis(localEnd, zone))
+        assertEquals(utcJan20Start, toUtcDatePickerInitialMillis(localEnd, zone))
 
-        val (jan20Start, _) = resolvePickedCustomDateBounds(CustomDatePickerTarget.START, utcJan20, null, null, zone)
-        val (invStart, invEnd) = resolvePickedCustomDateBounds(CustomDatePickerTarget.END, utcJan10, jan20Start, null, zone)
-        assertEquals(localStart, invStart)
-        assertEquals(localEnd, invEnd)
+        assertEquals(localStart to localEnd, resolveAppliedCustomDateRange(utcJan10Start, utcJan20End, zone))
+        assertEquals(localStart to localEnd, resolveAppliedCustomDateRange(utcJan20Start, utcJan10Start, zone))
+        assertEquals(null to null, resolveAppliedCustomDateRange(null, null, zone))
+
+        // Positive-offset timezone also preserves calendar day on round-trip
+        val tokyoZone = ZoneId.of("Asia/Tokyo")
+        val (tokyoStart, tokyoEnd) = resolveAppliedCustomDateRange(utcJan10Start, utcJan20End, tokyoZone)
+        assertEquals(
+            LocalDate.of(2026, 1, 10),
+            Instant.ofEpochMilli(checkNotNull(tokyoStart)).atZone(tokyoZone).toLocalDate(),
+        )
+        assertEquals(
+            LocalDate.of(2026, 1, 20),
+            Instant.ofEpochMilli(checkNotNull(tokyoEnd)).atZone(tokyoZone).toLocalDate(),
+        )
+        assertEquals(utcJan10Start, toUtcDatePickerInitialMillis(tokyoStart, tokyoZone))
+        assertEquals(utcJan20Start, toUtcDatePickerInitialMillis(tokyoEnd, tokyoZone))
 
         // Locale-aware formatting does not emit raw ISO YYYY-MM-DD
         val formattedUs = formatLocalizedDate(localStart, zoneId = zone, locale = Locale.US)
         assertFalse("Expected locale date instead of ISO format, got: $formattedUs", formattedUs == "2026-01-10")
+    }
 
-        // Clear dates action in sheet invokes onSetCustomDateRange(null, null) immediately
+    @Test
+    fun datePicker_dialogAnyTimeAndSheetClearActionResetCustomBounds() {
+        val zone = ZoneId.of("America/Los_Angeles")
+        val (localStart, localEnd) =
+            resolveAppliedCustomDateRange(
+                appliedStartUtcMillis = utcStartOfDayMillis(2026, 1, 10),
+                appliedEndUtcMillis = utcStartOfDayMillis(2026, 1, 21) - 1L,
+                zoneId = zone,
+            )
+
         var customBounds by mutableStateOf<Pair<Long?, Long?>>(localStart to localEnd)
         composeRule.setContent {
             MySmsTheme {
@@ -526,6 +536,17 @@ class OfflineSearchSheetAndNewFiltersTest {
         }
         composeRule.onNodeWithTag("search_filters_trigger").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_range_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_custom_date_picker_all").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertDoesNotExist()
+        assertNull(customBounds.first)
+        assertNull(customBounds.second)
+
+        customBounds = localStart to localEnd
+        composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("search_custom_date_clear")
             .performScrollTo()
@@ -535,6 +556,17 @@ class OfflineSearchSheetAndNewFiltersTest {
         assertNull(customBounds.first)
         assertNull(customBounds.second)
     }
+
+    private fun utcStartOfDayMillis(
+        year: Int,
+        month: Int,
+        day: Int,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .atStartOfDay(ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli()
 
     @Test
     @Suppress("LongMethod")

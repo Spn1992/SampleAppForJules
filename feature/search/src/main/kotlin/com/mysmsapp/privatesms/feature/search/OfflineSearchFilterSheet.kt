@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -22,8 +23,6 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,7 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +48,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialog
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogCopy
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogTags
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -121,6 +122,7 @@ internal fun OfflineSearchFiltersBottomSheet(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -128,7 +130,6 @@ internal fun OfflineSearchFiltersBottomSheet(
             FilterSheetHeader(
                 hasActiveFilters = filters.hasActiveFilters,
                 onClearFilters = callbacks.onClearFilters,
-                onDismissRequest = onDismissRequest,
             )
 
             CategoryFilterSection(
@@ -197,7 +198,6 @@ internal fun OfflineSearchFiltersBottomSheet(
 private fun FilterSheetHeader(
     hasActiveFilters: Boolean,
     onClearFilters: (() -> Unit)?,
-    onDismissRequest: () -> Unit,
 ) {
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -211,27 +211,15 @@ private fun FilterSheetHeader(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.semantics { heading() },
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (hasActiveFilters && onClearFilters != null) {
-                TextButton(
-                    onClick = onClearFilters,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("search_sheet_reset_filters"),
-                ) {
-                    Text(stringResource(R.string.offline_search_filter_reset))
-                }
-            }
+        if (hasActiveFilters && onClearFilters != null) {
             TextButton(
-                onClick = onDismissRequest,
-                modifier = Modifier.heightIn(min = 48.dp),
+                onClick = onClearFilters,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("search_sheet_reset_filters"),
             ) {
-                Text(stringResource(R.string.offline_search_filters_sheet_done))
+                Text(stringResource(R.string.offline_search_filter_reset))
             }
         }
     }
@@ -415,11 +403,6 @@ internal fun ContactsPermissionGuidanceNote(
     }
 }
 
-internal enum class CustomDatePickerTarget {
-    START,
-    END,
-}
-
 @Composable
 private fun DateRangeFilterSection(
     selectedDateRange: SearchDateRange,
@@ -477,22 +460,27 @@ private fun CustomDateBoundsPickerControls(
     onSetCustomDateRange: (Long?, Long?) -> Unit,
 ) {
     val locale = LocalLocale.current.platformLocale
-    val hasCustomDates = customStartMillis != null || customEndMillis != null
-    var activePickerTarget by rememberSaveable { mutableStateOf<CustomDatePickerTarget?>(null) }
+    val (normalizedStart, normalizedEnd) = normalizeDateBounds(customStartMillis, customEndMillis)
+    val hasCustomDates = normalizedStart != null || normalizedEnd != null
+    var showDateRangeDialog by rememberSaveable { mutableStateOf(false) }
 
-    val startButtonLabel =
-        if (customStartMillis != null) {
-            val formatted = remember(customStartMillis, locale) { formatLocalizedDate(customStartMillis, locale = locale) }
-            stringResource(R.string.offline_search_custom_date_start_value, formatted)
-        } else {
-            stringResource(R.string.offline_search_custom_date_start_label)
+    val startText =
+        normalizedStart?.let { millis ->
+            remember(millis, locale) { formatLocalizedDate(millis, locale = locale) }
         }
-    val endButtonLabel =
-        if (customEndMillis != null) {
-            val formatted = remember(customEndMillis, locale) { formatLocalizedDate(customEndMillis, locale = locale) }
-            stringResource(R.string.offline_search_custom_date_end_value, formatted)
-        } else {
-            stringResource(R.string.offline_search_custom_date_end_label)
+    val endText =
+        normalizedEnd?.let { millis ->
+            remember(millis, locale) { formatLocalizedDate(millis, locale = locale) }
+        }
+    val rangeButtonLabel =
+        when {
+            startText != null && endText != null ->
+                stringResource(R.string.offline_search_custom_date_summary_range, startText, endText)
+            startText != null ->
+                stringResource(R.string.offline_search_custom_date_summary_from, startText)
+            endText != null ->
+                stringResource(R.string.offline_search_custom_date_summary_until, endText)
+            else -> stringResource(R.string.offline_search_filter_custom_dates)
         }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -501,26 +489,15 @@ private fun CustomDateBoundsPickerControls(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PrivateSmsOutlinedButton(
-                onClick = { activePickerTarget = CustomDatePickerTarget.START },
-                modifier = Modifier.testTag("search_custom_date_start_button"),
+                onClick = { showDateRangeDialog = true },
+                modifier = Modifier.testTag("search_custom_date_range_button"),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.DateRange,
                     contentDescription = null,
                     modifier = Modifier.padding(end = 6.dp).size(18.dp),
                 )
-                Text(startButtonLabel)
-            }
-            PrivateSmsOutlinedButton(
-                onClick = { activePickerTarget = CustomDatePickerTarget.END },
-                modifier = Modifier.testTag("search_custom_date_end_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DateRange,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 6.dp).size(18.dp),
-                )
-                Text(endButtonLabel)
+                Text(rangeButtonLabel)
             }
             if (hasCustomDates) {
                 TextButton(
@@ -536,60 +513,78 @@ private fun CustomDateBoundsPickerControls(
         }
     }
 
-    val target = activePickerTarget
-    if (target != null) {
-        val activeBoundMillis =
-            when (target) {
-                CustomDatePickerTarget.START -> customStartMillis
-                CustomDatePickerTarget.END -> customEndMillis
+    if (showDateRangeDialog) {
+        val initialStartUtcMillis =
+            remember(customStartMillis) {
+                customStartMillis?.let { toUtcDatePickerInitialMillis(it) }
             }
-        val initialSelectedUtcMillis =
-            remember(target, activeBoundMillis) {
-                activeBoundMillis?.let { toUtcDatePickerInitialMillis(it) }
+        val initialEndUtcMillis =
+            remember(customEndMillis) {
+                customEndMillis?.let { toUtcDatePickerInitialMillis(it) }
             }
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialSelectedUtcMillis)
-        DatePickerDialog(
-            onDismissRequest = { activePickerTarget = null },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        datePickerState.selectedDateMillis?.let { pickedUtcMillis ->
-                            val (nextStart, nextEnd) =
-                                resolvePickedCustomDateBounds(
-                                    target = target,
-                                    pickedUtcDateMillis = pickedUtcMillis,
-                                    currentStartMillis = customStartMillis,
-                                    currentEndMillis = customEndMillis,
-                                )
-                            onSetCustomDateRange(nextStart, nextEnd)
-                        }
-                        activePickerTarget = null
-                    },
-                    enabled = datePickerState.selectedDateMillis != null,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("search_custom_date_picker_confirm"),
-                ) {
-                    Text(stringResource(R.string.offline_search_custom_date_picker_ok))
-                }
+        SearchCustomDateRangeDialog(
+            initialStartUtcMillis = initialStartUtcMillis,
+            initialEndUtcMillis = initialEndUtcMillis,
+            onDismiss = { showDateRangeDialog = false },
+            onSelectAll = {
+                showDateRangeDialog = false
+                onSetCustomDateRange(null, null)
             },
-            dismissButton = {
-                TextButton(
-                    onClick = { activePickerTarget = null },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("search_custom_date_picker_cancel"),
-                ) {
-                    Text(stringResource(R.string.offline_search_custom_date_picker_cancel))
-                }
+            onApply = { appliedStartUtcMillis, appliedEndUtcMillis ->
+                showDateRangeDialog = false
+                val (nextStart, nextEnd) =
+                    resolveAppliedCustomDateRange(
+                        appliedStartUtcMillis = appliedStartUtcMillis,
+                        appliedEndUtcMillis = appliedEndUtcMillis,
+                    )
+                onSetCustomDateRange(nextStart, nextEnd)
             },
-            modifier = Modifier.testTag("search_custom_date_picker_dialog"),
-        ) {
-            DatePicker(state = datePickerState)
-        }
+        )
     }
+}
+
+@Composable
+private fun SearchCustomDateRangeDialog(
+    initialStartUtcMillis: Long?,
+    initialEndUtcMillis: Long?,
+    onDismiss: () -> Unit,
+    onSelectAll: () -> Unit,
+    onApply: (Long?, Long?) -> Unit,
+) {
+    CustomDateRangeDialog(
+        initialStartEpochMs = initialStartUtcMillis,
+        initialEndEpochMs = initialEndUtcMillis,
+        onDismiss = onDismiss,
+        onApply = onApply,
+        onSelectAll = onSelectAll,
+        tags =
+            CustomDateRangeDialogTags(
+                dialogTag = "search_custom_date_picker_dialog",
+                pickerTag = "search_custom_date_range_picker",
+                startChipTag = "search_custom_date_start_chip",
+                endChipTag = "search_custom_date_end_chip",
+                errorTextTag = "search_custom_date_error_text",
+                helperTextTag = "search_custom_date_helper_text",
+                allButtonTag = "search_custom_date_picker_all",
+                cancelButtonTag = "search_custom_date_picker_cancel",
+                applyButtonTag = "search_custom_date_picker_confirm",
+            ),
+        copy =
+            CustomDateRangeDialogCopy(
+                title = stringResource(R.string.offline_search_custom_date_dialog_title),
+                openBoundLabel = stringResource(R.string.offline_search_custom_date_open_bound),
+                startChipFormatRes = R.string.offline_search_custom_date_start_value,
+                endChipFormatRes = R.string.offline_search_custom_date_end_value,
+                clearStartContentDescription = stringResource(R.string.offline_search_custom_date_clear_start),
+                clearEndContentDescription = stringResource(R.string.offline_search_custom_date_clear_end),
+                invertedErrorText = stringResource(R.string.offline_search_custom_date_inverted_error),
+                emptyHintText = stringResource(R.string.offline_search_custom_date_empty_hint),
+                validHintText = stringResource(R.string.offline_search_custom_date_valid_hint),
+                allButtonLabel = stringResource(R.string.offline_search_filter_date_any),
+                cancelButtonLabel = stringResource(R.string.offline_search_custom_date_picker_cancel),
+                applyButtonLabel = stringResource(R.string.offline_search_custom_date_picker_apply),
+            ),
+    )
 }
 
 @Composable
@@ -759,53 +754,28 @@ internal fun toUtcDatePickerInitialMillis(
         .toInstant()
         .toEpochMilli()
 
-internal fun resolvePickedCustomDateBounds(
-    target: CustomDatePickerTarget,
-    pickedUtcDateMillis: Long,
-    currentStartMillis: Long?,
-    currentEndMillis: Long?,
+internal fun resolveAppliedCustomDateRange(
+    appliedStartUtcMillis: Long?,
+    appliedEndUtcMillis: Long?,
     zoneId: ZoneId = ZoneId.systemDefault(),
 ): Pair<Long?, Long?> {
-    val pickedDate = Instant.ofEpochMilli(pickedUtcDateMillis).atZone(ZoneOffset.UTC).toLocalDate()
-    return when (target) {
-        CustomDatePickerTarget.START -> {
-            val startMillis = pickedDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-            if (currentEndMillis != null && startMillis > currentEndMillis) {
-                val earlierDate = Instant.ofEpochMilli(currentEndMillis).atZone(zoneId).toLocalDate()
-                val normalizedStart = earlierDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-                val normalizedEnd =
-                    pickedDate
-                        .plusDays(1)
-                        .atStartOfDay(zoneId)
-                        .toInstant()
-                        .toEpochMilli() - 1L
-                normalizedStart to normalizedEnd
-            } else {
-                startMillis to currentEndMillis
-            }
+    val startDate = appliedStartUtcMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+    val endDate = appliedEndUtcMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+    val (normalizedStartDate, normalizedEndDate) =
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
+            endDate to startDate
+        } else {
+            startDate to endDate
         }
-        CustomDatePickerTarget.END -> {
-            val endMillis =
-                pickedDate
-                    .plusDays(1)
-                    .atStartOfDay(zoneId)
-                    .toInstant()
-                    .toEpochMilli() - 1L
-            if (currentStartMillis != null && endMillis < currentStartMillis) {
-                val laterDate = Instant.ofEpochMilli(currentStartMillis).atZone(zoneId).toLocalDate()
-                val normalizedStart = pickedDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
-                val normalizedEnd =
-                    laterDate
-                        .plusDays(1)
-                        .atStartOfDay(zoneId)
-                        .toInstant()
-                        .toEpochMilli() - 1L
-                normalizedStart to normalizedEnd
-            } else {
-                currentStartMillis to endMillis
-            }
-        }
-    }
+    val startMillis = normalizedStartDate?.atStartOfDay(zoneId)?.toInstant()?.toEpochMilli()
+    val endMillis =
+        normalizedEndDate
+            ?.plusDays(1)
+            ?.atStartOfDay(zoneId)
+            ?.toInstant()
+            ?.toEpochMilli()
+            ?.minus(1L)
+    return startMillis to endMillis
 }
 
 private val SearchMediaFilter.testTag: String
