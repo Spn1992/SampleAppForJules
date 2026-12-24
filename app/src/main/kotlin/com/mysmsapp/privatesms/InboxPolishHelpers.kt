@@ -15,7 +15,6 @@ import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeResult
 import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeSuppression
 import com.mysmsapp.privatesms.feature.inbox.normalizeCustomGroupName
 import com.mysmsapp.privatesms.feature.inbox.parseUnansweredNudgesPreference
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -95,21 +94,6 @@ private fun MutableMap<String, String>.putCustomGroupNames(
         }
     }
 }
-
-/**
- * Reads all custom group chat names stored in `app_metadata` using indexed primary-key prefix
- * queries. Supports both `group_custom_name:<threadKey>` (authoritative key written by
- * `feature/inbox`'s `saveCustomGroupName`) and `custom_group_name:<threadKey>` alias.
- */
-internal suspend fun loadCustomGroupNamesByThreadKey(database: PrivateSmsDatabase): Map<String, String> =
-    runCatching {
-        val dao = database.appMetadataDao()
-        val primaryRows = dao.getByKeyPrefix(GROUP_CUSTOM_NAME_PREFIX)
-        val legacyRows = dao.getByKeyPrefix(LEGACY_CUSTOM_GROUP_NAME_PREFIX)
-        mapCustomGroupNamesByThreadKey(primaryRows = primaryRows, legacyRows = legacyRows)
-    }.onFailure { throwable ->
-        if (throwable is CancellationException) throw throwable
-    }.getOrDefault(emptyMap())
 
 internal fun observeCustomGroupNamesByThreadKey(
     database: PrivateSmsDatabase,

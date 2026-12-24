@@ -495,7 +495,7 @@ class WaveG16AppInboxPolishTest {
                 dao.upsertValue("group_custom_name;boundary", "Excluded Boundary", 1_000L)
                 dao.upsertValue("custom_group_name;boundary", "Excluded Legacy Boundary", 1_000L)
 
-                val loaded = loadCustomGroupNamesByThreadKey(db)
+                val loaded = observeCustomGroupNamesByThreadKey(db, Dispatchers.Unconfined).first()
                 assertEquals(
                     mapOf(
                         "thread:10" to "Authoritative Team",
@@ -552,8 +552,6 @@ class WaveG16AppInboxPolishTest {
         )
         assertTrue(source.contains("observeByKeyPrefixIndexed(GROUP_CUSTOM_NAME_PREFIX)"))
         assertTrue(source.contains("observeByKeyPrefixIndexed(LEGACY_CUSTOM_GROUP_NAME_PREFIX)"))
-        assertTrue(source.contains("getByKeyPrefix(GROUP_CUSTOM_NAME_PREFIX)"))
-        assertTrue(source.contains("getByKeyPrefix(LEGACY_CUSTOM_GROUP_NAME_PREFIX)"))
     }
 
     @Test

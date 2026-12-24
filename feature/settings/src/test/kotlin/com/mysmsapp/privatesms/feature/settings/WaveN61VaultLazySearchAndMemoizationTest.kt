@@ -347,7 +347,7 @@ class WaveN61VaultLazySearchAndMemoizationTest {
             assertEquals(smsIds.size + mmsIds.size, items.size)
 
             val projectedStartNs = System.nanoTime()
-            val projectedMap = loadArchivedVaultSearchableText(countingDao, items)
+            val projectedMap = loadFullCorpusVaultSearchableText(countingDao, items)
             val projectedElapsedMs = (System.nanoTime() - projectedStartNs) / 1_000_000L
 
             assertEquals(1, countingDao.projectedSmsSearchCalls.get())
@@ -560,7 +560,7 @@ class WaveN61VaultLazySearchAndMemoizationTest {
             // Baseline ("before"): full-corpus HashMap hydration + filterPrivateVaultMessages
             val legacyDao = SearchQueryCountingDao(baseDao)
             val legacyStartNs = System.nanoTime()
-            val legacyMap = loadArchivedVaultSearchableText(legacyDao, items)
+            val legacyMap = loadFullCorpusVaultSearchableText(legacyDao, items)
             val legacyAsciiIds =
                 filterPrivateVaultMessages(items, legacyMap, "quarterly token_3").map { it.messageMetaId }.toSet()
             val legacyMixedIds =
@@ -596,6 +596,52 @@ class WaveN61VaultLazySearchAndMemoizationTest {
                 legacyElapsedMs >= 0L && boundedElapsedMs >= 0L,
             )
         }
+}
+
+private suspend fun loadFullCorpusVaultSearchableText(
+    dao: VaultTrashDao,
+    items: List<MessageMetaRecord>,
+): Map<Long, String> {
+    if (items.isEmpty()) return emptyMap()
+    val smsIds = items.filter { it.protocol == MessageProtocol.SMS }.map { it.messageMetaId }
+    val mmsIds = items.filter { it.protocol == MessageProtocol.MMS }.map { it.messageMetaId }
+    val result = HashMap<Long, String>(items.size)
+
+    if (smsIds.isNotEmpty()) {
+        dao.getArchivedSmsSearchTextByIds(smsIds).forEach { sms ->
+            result[sms.messageMetaId] =
+                buildString {
+                    append(sms.address)
+                    sms.subject?.let {
+                        append(' ')
+                        append(it)
+                    }
+                    append(' ')
+                    append(sms.body)
+                }
+        }
+    }
+    if (mmsIds.isNotEmpty()) {
+        val subjectsById =
+            dao.getArchivedMmsSubjectsByIds(mmsIds).associateBy(
+                keySelector = { it.messageMetaId },
+                valueTransform = { it.subject },
+            )
+        val textPartsById =
+            dao.getArchivedMmsTextPartsByIds(mmsIds).groupBy(
+                keySelector = { it.messageMetaId },
+                valueTransform = { it.textContent },
+            )
+        mmsIds.forEach { id ->
+            val subject = subjectsById[id].orEmpty()
+            val textParts = textPartsById[id].orEmpty().joinToString(" ")
+            val combined = "$subject $textParts".trim()
+            if (combined.isNotEmpty()) {
+                result[id] = combined
+            }
+        }
+    }
+    return result
 }
 
 private suspend fun seedVaultedSms(

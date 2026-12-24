@@ -230,7 +230,7 @@ class UnknownSenderQuarantineContractTest {
                     trustedSenderDao = database.trustedSenderDao(),
                     inboxThreadSummaryDao = database.inboxThreadSummaryDao(),
                 )
-            repository.setQuarantineUnknownSenders(true)
+            repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
             val blockingQuarantinedIds =
                 repository
                     .observeQuarantinedMessages()

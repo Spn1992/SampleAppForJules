@@ -173,56 +173,6 @@ internal suspend fun loadArchivedVaultMessageContent(
     }
 
 /**
- * Batch-loads full archived SMS bodies and MMS subjects/text parts from SQLCipher
- * for in-memory search while Private Vault is unlocked. Never persists or logs queries.
- */
-internal suspend fun loadArchivedVaultSearchableText(
-    dao: VaultTrashDao,
-    items: List<MessageMetaRecord>,
-): Map<Long, String> {
-    if (items.isEmpty()) return emptyMap()
-    val smsIds = items.filter { it.protocol == MessageProtocol.SMS }.map { it.messageMetaId }
-    val mmsIds = items.filter { it.protocol == MessageProtocol.MMS }.map { it.messageMetaId }
-    val result = HashMap<Long, String>(items.size)
-
-    if (smsIds.isNotEmpty()) {
-        dao.getArchivedSmsSearchTextByIds(smsIds).forEach { sms ->
-            result[sms.messageMetaId] =
-                buildString {
-                    append(sms.address)
-                    sms.subject?.let {
-                        append(' ')
-                        append(it)
-                    }
-                    append(' ')
-                    append(sms.body)
-                }
-        }
-    }
-    if (mmsIds.isNotEmpty()) {
-        val subjectsById =
-            dao.getArchivedMmsSubjectsByIds(mmsIds).associateBy(
-                keySelector = { it.messageMetaId },
-                valueTransform = { it.subject },
-            )
-        val textPartsById =
-            dao.getArchivedMmsTextPartsByIds(mmsIds).groupBy(
-                keySelector = { it.messageMetaId },
-                valueTransform = { it.textContent },
-            )
-        mmsIds.forEach { id ->
-            val subject = subjectsById[id].orEmpty()
-            val textParts = textPartsById[id].orEmpty().joinToString(" ")
-            val combined = "$subject $textParts".trim()
-            if (combined.isNotEmpty()) {
-                result[id] = combined
-            }
-        }
-    }
-    return result
-}
-
-/**
  * Query-scoped Private Vault search that avoids hydrating all vaulted bodies into memory.
  *
  * 1. Matches in-memory [MessageMetaRecord] fields first.

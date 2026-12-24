@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -15,6 +17,11 @@ import org.junit.Test
 class PassbookExtractorTest {
     private val scorer = JointSmsScorer()
     private val engine = PassbookLedgerEngine(scorer = scorer)
+
+    private fun extractSingleClassified(
+        sms: IncomingSms,
+        decision: ClassificationDecision,
+    ): FinancialTransaction? = engine.processClassifiedBatch(listOf(sms to decision)).allTransactions.singleOrNull()
 
     private val twelveServiceExplicitOffers =
         listOf(
@@ -92,7 +99,7 @@ class PassbookExtractorTest {
                 SmsCategory.PROMOTIONS,
                 decision.category,
             )
-            val entry = engine.extractGated(offer, decision)
+            val entry = extractSingleClassified(offer, decision)
             assertNull(
                 "Offer ${offer.messageId} must be rejected by PassbookLedgerEngine",
                 entry,
@@ -102,7 +109,7 @@ class PassbookExtractorTest {
             val forcedTxDecision = decision.copy(category = SmsCategory.TRANSACTIONS)
             assertNull(
                 "Offer ${offer.messageId} without verified financial anchor must still be rejected",
-                engine.extractGated(offer, forcedTxDecision),
+                extractSingleClassified(offer, forcedTxDecision),
             )
         }
     }
@@ -171,7 +178,7 @@ class PassbookExtractorTest {
                 body = "INR 15,000.50 credited to A/c 0011223344559901 on 05-Dec-2026 by IMPS Ref 634099887766. Avl Bal: INR 55,000.50",
                 timestampEpochMs = 1_764_930_000_000L,
             )
-        val creditEntry = engine.extractGated(creditSms, scorer.classify(creditSms, includeTemplateHash = false))
+        val creditEntry = extractSingleClassified(creditSms, scorer.classify(creditSms, includeTemplateHash = false))
         assertNotNull(creditEntry)
         assertEquals(TransactionDirection.CREDIT, creditEntry!!.direction)
         assertEquals(1_500_050L, creditEntry.amountPaise)
@@ -185,7 +192,7 @@ class PassbookExtractorTest {
                 body = "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to wrong PIN.",
                 timestampEpochMs = 1_764_931_000_000L,
             )
-        assertNull(engine.extractGated(declinedSms, scorer.classify(declinedSms, includeTemplateHash = false)))
+        assertNull(extractSingleClassified(declinedSms, scorer.classify(declinedSms, includeTemplateHash = false)))
     }
 
     @Test
@@ -197,7 +204,7 @@ class PassbookExtractorTest {
                 body = "INR 1,250.00 debited from PNB A/c XX6712 to Swiggy via UPI Ref 643000000001. Avl Bal: INR 18,750.00.",
                 timestampEpochMs = 1_764_940_000_000L,
             )
-        val pnbTxn = engine.extractGated(pnbSms, scorer.classify(pnbSms, includeTemplateHash = false))
+        val pnbTxn = extractSingleClassified(pnbSms, scorer.classify(pnbSms, includeTemplateHash = false))
         assertNotNull(pnbTxn)
         assertEquals("PNB Bank", pnbTxn!!.institution)
         assertEquals("6712", pnbTxn.last4)
@@ -211,7 +218,7 @@ class PassbookExtractorTest {
                 body = "INR 6,500.00 spent on Amex Credit Card XX7701 at Taj Hotels. Avl Limit: INR 2,93,500.00.",
                 timestampEpochMs = 1_764_941_000_000L,
             )
-        val amexTxn = engine.extractGated(amexSms, scorer.classify(amexSms, includeTemplateHash = false))
+        val amexTxn = extractSingleClassified(amexSms, scorer.classify(amexSms, includeTemplateHash = false))
         assertNotNull(amexTxn)
         assertEquals("Amex Credit Card", amexTxn!!.institution)
         assertEquals(FinancialTransactionState.POSTED_EXPENSE, amexTxn.state)
@@ -225,7 +232,7 @@ class PassbookExtractorTest {
                 body = "INR 320.00 debited from Amazon Pay Wallet at Uber India. Ref 643000000009. Avl Bal: INR 1,180.00.",
                 timestampEpochMs = 1_764_942_000_000L,
             )
-        val amazonTxn = engine.extractGated(amazonWalletSms, scorer.classify(amazonWalletSms, includeTemplateHash = false))
+        val amazonTxn = extractSingleClassified(amazonWalletSms, scorer.classify(amazonWalletSms, includeTemplateHash = false))
         assertNotNull(amazonTxn)
         assertEquals("Amazon Pay Wallet", amazonTxn!!.institution)
         assertEquals(IndianFinancialSmsExtractor.UNKNOWN_LAST4, amazonTxn.last4)
@@ -401,8 +408,8 @@ class PassbookExtractorTest {
             assertEquals("Expected TRANSACTIONS for $id", SmsCategory.TRANSACTIONS, decision.category)
             assertEquals("Expected passbookEligible=true for $id", true, decision.passbookEligible)
 
-            val gated = engine.extractGated(sms, decision)
-            assertNotNull("Expected extractGated to recover $id", gated)
+            val gated = extractSingleClassified(sms, decision)
+            assertNotNull("Expected processClassifiedBatch to recover $id", gated)
             assertEquals("Expected CREDIT direction for $id", TransactionDirection.CREDIT, gated!!.direction)
             assertEquals("Expected amount $expectedPaise for $id", expectedPaise, gated.amountPaise)
 
@@ -449,7 +456,7 @@ class PassbookExtractorTest {
                 )
             val decision = scorer.classify(sms, includeTemplateHash = false)
             assertEquals("Expected passbookEligible=false for $id", false, decision.passbookEligible)
-            assertNull("Expected extractGated to reject $id", engine.extractGated(sms, decision))
+            assertNull("Expected processClassifiedBatch to reject $id", extractSingleClassified(sms, decision))
             assertNull(
                 "Expected direct extractor parity rejection for $id",
                 directExtractor.extract(

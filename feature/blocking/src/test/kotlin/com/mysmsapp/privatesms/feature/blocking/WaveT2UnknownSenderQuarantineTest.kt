@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -135,17 +136,17 @@ class WaveT2UnknownSenderQuarantineTest {
                     scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
                 )
 
-            assertFalse(repository.observeQuarantineUnknownSenders().first())
+            assertEquals(UnknownSenderQuarantineMode.OFF, repository.observeUnknownSenderQuarantineMode().first())
 
-            repository.setQuarantineUnknownSenders(true)
-            assertTrue(repository.observeQuarantineUnknownSenders().first())
+            repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
+            assertEquals(UnknownSenderQuarantineMode.ALL, repository.observeUnknownSenderQuarantineMode().first())
             assertEquals(
                 "true",
                 metadataDao.getByKey(BlockingRepository.KEY_QUARANTINE_UNKNOWN_SENDERS)?.metadataValue,
             )
 
-            repository.setQuarantineUnknownSenders(false)
-            assertFalse(repository.observeQuarantineUnknownSenders().first())
+            repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.OFF)
+            assertEquals(UnknownSenderQuarantineMode.OFF, repository.observeUnknownSenderQuarantineMode().first())
             assertEquals(
                 "false",
                 metadataDao.getByKey(BlockingRepository.KEY_QUARANTINE_UNKNOWN_SENDERS)?.metadataValue,
@@ -153,7 +154,7 @@ class WaveT2UnknownSenderQuarantineTest {
         }
 
     @Test
-    fun repository_setQuarantineUnknownSenders_usesUpsertValueAndPreservesCreatedAt() =
+    fun repository_setUnknownSenderQuarantineMode_usesUpsertValueAndPreservesCreatedAt() =
         runTest(testDispatcher) {
             val metadataDao = InMemoryAppMetadataDao()
             val blockRuleDao = InMemoryBlockRuleDao()
@@ -167,8 +168,8 @@ class WaveT2UnknownSenderQuarantineTest {
                     scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
                 )
 
-            repository.setQuarantineUnknownSenders(enabled = true, nowEpochMillis = 1_000L)
-            repository.setQuarantineUnknownSenders(enabled = false, nowEpochMillis = 5_000L)
+            repository.setUnknownSenderQuarantineMode(mode = UnknownSenderQuarantineMode.ALL, nowEpochMillis = 1_000L)
+            repository.setUnknownSenderQuarantineMode(mode = UnknownSenderQuarantineMode.OFF, nowEpochMillis = 5_000L)
 
             assertEquals(
                 listOf(

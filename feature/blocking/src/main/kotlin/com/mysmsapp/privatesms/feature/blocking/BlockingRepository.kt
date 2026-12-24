@@ -300,21 +300,6 @@ class BlockingRepository internal constructor(
         fallbackUnknownSenderQuarantineMode.value = mode
     }
 
-    fun observeQuarantineUnknownSenders(): Flow<Boolean> =
-        observeUnknownSenderQuarantineMode()
-            .map { mode -> mode.isEnabled }
-            .distinctUntilChanged()
-
-    suspend fun setQuarantineUnknownSenders(
-        enabled: Boolean,
-        nowEpochMillis: Long = System.currentTimeMillis(),
-    ) {
-        setUnknownSenderQuarantineMode(
-            mode = if (enabled) UnknownSenderQuarantineMode.ALL else UnknownSenderQuarantineMode.OFF,
-            nowEpochMillis = nowEpochMillis,
-        )
-    }
-
     fun observeRules(): Flow<List<BlockRuleItem>> =
         blockRuleDao
             .observeAllRules()
