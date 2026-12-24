@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +19,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
@@ -29,7 +27,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -269,7 +266,12 @@ private fun ArchiveViewerConversationListContent(
         )
 
         if (state.showVaultUnlockBanner && !state.isVaultUnlocked && state.hiddenProtectedMessageCount > 0) {
-            ArchiveViewerVaultLockedBanner(onRequestUnlockVault = onRequestUnlockVault)
+            BackupVaultLockedBanner(
+                message = stringResource(R.string.backup_viewer_vault_locked_banner),
+                onRequestUnlockVault = onRequestUnlockVault,
+                bannerTestTag = BackupArchiveViewerTestTags.VAULT_LOCKED_BANNER,
+                unlockButtonTestTag = BackupArchiveViewerTestTags.UNLOCK_VAULT_BTN,
+            )
         }
     }
 
@@ -290,36 +292,6 @@ private fun ArchiveViewerConversationListContent(
             onOpenConversation = { convKey -> onOpenConversation(convKey, null) },
         )
     }
-}
-
-@Composable
-private fun ArchiveViewerVaultLockedBanner(onRequestUnlockVault: () -> Unit) {
-    AccessibleStatusBanner(
-        message = stringResource(R.string.backup_viewer_vault_locked_banner),
-        severity = AccessibleStatusBannerSeverity.Info,
-        leadingIcon = Icons.Filled.Lock,
-        modifier = Modifier.testTag(BackupArchiveViewerTestTags.VAULT_LOCKED_BANNER),
-        actionsContent = {
-            OutlinedButton(
-                onClick = onRequestUnlockVault,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondaryContainer),
-                colors =
-                    ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(BackupArchiveViewerTestTags.UNLOCK_VAULT_BTN),
-            ) {
-                Text(
-                    text = stringResource(R.string.backup_viewer_unlock_vault_btn),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-        },
-    )
 }
 
 @Composable

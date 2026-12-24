@@ -210,6 +210,11 @@ private enum class PendingBackupAuthAction(
         promptSubtitleRes = R.string.backup_auth_unlock_vault_viewer_subtitle,
         actionDescriptionRes = R.string.backup_auth_unlock_vault_viewer_action,
     ),
+    UNLOCK_VAULT_FOR_RESTORE_PREVIEW(
+        promptTitleRes = R.string.backup_auth_unlock_vault_restore_preview_title,
+        promptSubtitleRes = R.string.backup_auth_unlock_vault_restore_preview_subtitle,
+        actionDescriptionRes = R.string.backup_auth_unlock_vault_restore_preview_action,
+    ),
 }
 
 private fun PendingBackupAuthAction.requiresFinanceLockCheck(): Boolean =
@@ -374,7 +379,9 @@ fun BackupSettingsRoute(
             PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS -> {
                 viewModel.onConfirmDeleteAllDriveBackupsAuthenticated(financeVerified = financeVerified)
             }
-            PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER -> {
+            PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER,
+            PendingBackupAuthAction.UNLOCK_VAULT_FOR_RESTORE_PREVIEW,
+            -> {
                 if (vaultSessionMode != VaultSessionMode.UNLOCKED_REAL) {
                     authSessionManager.unlockVaultWithBiometricSuccess()
                 }
@@ -760,10 +767,21 @@ fun BackupSettingsRoute(
             onUpdateRestorePreviewSelection = viewModel::onUpdateRestorePreviewSelection,
             onUpdateRestorePreviewConflictPolicy = viewModel::onUpdateRestorePreviewConflictPolicy,
             onConfirmRestorePreview = viewModel::onConfirmRestorePreview,
-            onCancelRestorePreview = viewModel::onCancelRestorePreview,
+            onCancelRestorePreview = {
+                if (pendingAuthAction == PendingBackupAuthAction.UNLOCK_VAULT_FOR_RESTORE_PREVIEW) {
+                    pendingAuthAction = null
+                }
+                recoveryAuthError = null
+                offerPinSetupInBanner = false
+                viewModel.onCancelRestorePreview()
+            },
             onRequestRestorePhonePermission = {
                 requestPhoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
             },
+            onRequestRestorePreviewUnlockVault = {
+                launchBackupAuth(PendingBackupAuthAction.UNLOCK_VAULT_FOR_RESTORE_PREVIEW)
+            },
+            suspendRestorePreviewSheet = showRecoveryPinSheet,
             onDismissRestoreSummary = viewModel::onDismissRestoreSummary,
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
             onViewSafArchive = viewModel::onViewSafArchive,
@@ -908,7 +926,9 @@ fun BackupSettingsRoute(
                             authOrchestrator.submitPin(
                                 pin = pin,
                                 verify = { chars ->
-                                    if (targetAction == PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER) {
+                                    if (targetAction == PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER ||
+                                        targetAction == PendingBackupAuthAction.UNLOCK_VAULT_FOR_RESTORE_PREVIEW
+                                    ) {
                                         authSessionManager.unlockVaultWithPin(chars)
                                     } else {
                                         authSessionManager.verifyPinForAction(chars)
@@ -1038,6 +1058,8 @@ fun BackupSettingsScreen(
     onConfirmRestorePreview: () -> Unit = {},
     onCancelRestorePreview: () -> Unit = {},
     onRequestRestorePhonePermission: (() -> Unit)? = null,
+    onRequestRestorePreviewUnlockVault: (() -> Unit)? = null,
+    suspendRestorePreviewSheet: Boolean = false,
     onDismissRestoreSummary: () -> Unit = {},
     onDismissStatusMessage: () -> Unit = {},
     onRetryFailedOperation: (() -> Unit)? = null,
@@ -1154,7 +1176,8 @@ fun BackupSettingsScreen(
                         )
                     }
 
-                    if (!recoveryAuthError.isNullOrBlank()) {
+                    val isRestorePreviewOpen = state.pendingRestorePreview != null && !suspendRestorePreviewSheet
+                    if (!recoveryAuthError.isNullOrBlank() && !isRestorePreviewOpen) {
                         RecoveryAuthErrorBanner(
                             recoveryAuthError = recoveryAuthError,
                             onSetupVaultPinForRecovery = onSetupVaultPinForRecovery,
@@ -1681,7 +1704,7 @@ fun BackupSettingsScreen(
         )
     }
     val pendingPreview = state.pendingRestorePreview
-    if (pendingPreview != null) {
+    if (pendingPreview != null && !suspendRestorePreviewSheet) {
         RestorePreviewBottomSheet(
             pending = pendingPreview,
             isRestoring = state.isRestoring,
@@ -1691,8 +1714,12 @@ fun BackupSettingsScreen(
             onViewBackup = onViewPendingRestorePreview,
             onDismiss = onCancelRestorePreview,
             onRequestPhoneStatePermission = onRequestRestorePhonePermission,
+            onRequestUnlockVault = onRequestRestorePreviewUnlockVault,
             isVaultUnlocked = canExportRealVault,
             showProtectedVaultNotice = showVaultPlaintextExportOption,
+            vaultAuthError = recoveryAuthError,
+            onSetupVaultPinForRecovery = onSetupVaultPinForRecovery,
+            onDismissVaultAuthError = onDismissRecoveryAuthError,
         )
     }
     if (state.showDeleteAllDriveDialog && state.isDriveSupportedInFlavor) {

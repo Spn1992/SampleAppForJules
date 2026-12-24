@@ -619,6 +619,9 @@
     <string name="backup_auth_unlock_vault_viewer_title">Unlock Private Vault</string>
     <string name="backup_auth_unlock_vault_viewer_subtitle">Authenticate to view archived Private Vault and Recycle Bin threads.</string>
     <string name="backup_auth_unlock_vault_viewer_action">view archived Private Vault messages</string>
+    <string name="backup_auth_unlock_vault_restore_preview_title">Unlock Private Vault</string>
+    <string name="backup_auth_unlock_vault_restore_preview_subtitle">Authenticate to preview and select Private Vault items for restore.</string>
+    <string name="backup_auth_unlock_vault_restore_preview_action">preview Private Vault items for restore</string>
     <plurals name="backup_viewer_conversation_summary">
         <item quantity="one">%1$d conversation</item>
         <item quantity="other">%1$d conversations</item>
