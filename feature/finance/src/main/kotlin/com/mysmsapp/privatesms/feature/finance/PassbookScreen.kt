@@ -85,6 +85,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -924,6 +925,25 @@ fun PassbookScreen(
                 selectedAccount?.let { resolveAccountDisplayName(it, state.accountNicknames) }
             val activePrecomputedAnalytics =
                 if (effectiveState === state) effectiveState.precomputedAnalytics else null
+            val combinedSettledActivity =
+                if (effectiveSelectedTab == PassbookTab.ACTIVITY) {
+                    val filteredSettledActivity = state.filteredSettledActivity
+                    val filteredMandateCaps = effectiveState.filteredMandateCaps
+                    remember(filteredSettledActivity, filteredMandateCaps) {
+                        if (filteredMandateCaps.isEmpty()) {
+                            filteredSettledActivity
+                        } else {
+                            filteredSettledActivity + filteredMandateCaps
+                        }
+                    }
+                } else {
+                    emptyList()
+                }
+            val selectedTransactionIdsState = rememberUpdatedState(effectiveSelectedTransactionIds)
+            val onSettledActivityRowClick =
+                remember(onSelectTransaction) {
+                    { txn: FinancialTransaction -> onSelectTransaction(txn.id) }
+                }
             LazyColumn(
                 state = listState,
                 modifier =
@@ -1292,14 +1312,6 @@ fun PassbookScreen(
                     }
 
                     PassbookTab.ACTIVITY -> {
-                        val filteredSettledActivity = state.filteredSettledActivity
-                        val filteredMandateCaps = effectiveState.filteredMandateCaps
-                        val combinedSettledActivity =
-                            if (filteredMandateCaps.isEmpty()) {
-                                filteredSettledActivity
-                            } else {
-                                filteredSettledActivity + filteredMandateCaps
-                            }
                         settledActivityItems(
                             combined = combinedSettledActivity,
                             selectedAccount = selectedAccount,
@@ -1373,7 +1385,7 @@ fun PassbookScreen(
                                 }
                             },
                             isSelectionMode = effectiveIsSelectionMode,
-                            selectedTransactionIds = effectiveSelectedTransactionIds,
+                            selectedTransactionIdsState = selectedTransactionIdsState,
                             onToggleSelectionMode = effectiveOnToggleSelectionMode,
                             onToggleTransactionSelection = effectiveOnToggleTransactionSelection,
                             onSelectAllVisible = effectiveOnSelectAllVisible,
@@ -1381,7 +1393,7 @@ fun PassbookScreen(
                             onBulkRecategorizeClick = { showBulkCategorySheet = true },
                             onBulkAddTagClick = { showBulkTagSheet = true },
                             onBulkToggleExcludeSpendClick = {
-                                val targetIds = effectiveSelectedTransactionIds
+                                val targetIds = selectedTransactionIdsState.value
                                 if (targetIds.isNotEmpty()) {
                                     val allExcluded =
                                         targetIds.all { txnId ->
@@ -1414,7 +1426,7 @@ fun PassbookScreen(
                                     }
                                 }
                             },
-                            onRowClick = { onSelectTransaction(it.id) },
+                            onRowClick = onSettledActivityRowClick,
                         )
                     }
 

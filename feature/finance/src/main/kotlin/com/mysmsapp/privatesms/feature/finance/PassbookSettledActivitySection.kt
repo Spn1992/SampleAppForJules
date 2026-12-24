@@ -32,10 +32,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +71,14 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import java.time.YearMonth
 import java.util.Locale
+
+private val EmptySelectedTransactionIdsState: State<Set<String>> =
+    object : State<Set<String>> {
+        override val value: Set<String> = emptySet()
+    }
+
+internal val LocalSettledActivityRowCompositionObserver =
+    staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 @Suppress("LongMethod", "LongParameterList")
 internal fun LazyListScope.settledActivityItems(
@@ -119,7 +130,7 @@ internal fun LazyListScope.settledActivityItems(
     onAddManualCashClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
-    selectedTransactionIds: Set<String> = emptySet(),
+    selectedTransactionIdsState: State<Set<String>> = EmptySelectedTransactionIdsState,
     onToggleSelectionMode: (() -> Unit)? = null,
     onToggleTransactionSelection: ((String) -> Unit)? = null,
     onSelectAllVisible: (() -> Unit)? = null,
@@ -207,7 +218,7 @@ internal fun LazyListScope.settledActivityItems(
 
     settledActivityBulkSelectionBarItem(
         isSelectionMode = isSelectionMode,
-        selectedTransactionIds = selectedTransactionIds,
+        selectedTransactionIdsState = selectedTransactionIdsState,
         transactionAnnotations = transactionAnnotations,
         onSelectAllVisible = onSelectAllVisible,
         onClearSelection = onClearSelection,
@@ -230,47 +241,103 @@ internal fun LazyListScope.settledActivityItems(
             items = combined,
             key = { _, txn -> txn.id },
         ) { index, txn ->
-            val explicitKey =
-                categoryKeyOverrides[txn.id]
-                    ?: merchantCategoryRules[normalizeMerchantRuleKey(txn.merchantNormalized)]
-            val customLabel =
-                explicitKey?.let { key ->
-                    if (key.builtInOrNull == null) {
-                        resolvePassbookCategory(key, customCategories).label
-                    } else {
-                        null
-                    }
-                }
-            val builtInOverride = categoryOverrides[txn.id] ?: explicitKey?.builtInOrNull
-            val isRowSelected = txn.id in selectedTransactionIds
-            SettledActivityRowSurface(
+            SettledActivityRowSelectionSlot(
                 txn = txn,
                 index = index,
                 totalCount = totalCount,
                 hideBalances = hideBalances,
-                categoryOverride = builtInOverride,
-                customCategoryLabel = customLabel,
+                customCategories = customCategories,
+                categoryOverrides = categoryOverrides,
+                categoryKeyOverrides = categoryKeyOverrides,
+                merchantCategoryRules = merchantCategoryRules,
                 annotation = transactionAnnotations[txn.id],
                 refundDisplayInfo = refundDisplayInfoByTxnId[txn.id],
                 isSelectionMode = isSelectionMode,
-                isSelected = isRowSelected,
-                onClick = {
-                    if (isSelectionMode && onToggleTransactionSelection != null) {
-                        onToggleTransactionSelection(txn.id)
-                    } else {
-                        onRowClick(txn)
-                    }
-                },
-                onLongClick = onToggleTransactionSelection?.let { toggle -> { toggle(txn.id) } },
+                selectedTransactionIdsState = selectedTransactionIdsState,
+                onToggleTransactionSelection = onToggleTransactionSelection,
+                onRowClick = onRowClick,
             )
         }
     }
 }
 
 @Suppress("LongParameterList")
+@Composable
+private fun SettledActivityRowSelectionSlot(
+    txn: FinancialTransaction,
+    index: Int,
+    totalCount: Int,
+    hideBalances: Boolean,
+    customCategories: List<PassbookCustomCategory>,
+    categoryOverrides: Map<String, PassbookExpenseCategory>,
+    categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    merchantCategoryRules: Map<String, PassbookCategoryKey>,
+    annotation: TransactionAnnotation?,
+    refundDisplayInfo: TransactionRefundDisplayInfo?,
+    isSelectionMode: Boolean,
+    selectedTransactionIdsState: State<Set<String>>,
+    onToggleTransactionSelection: ((String) -> Unit)?,
+    onRowClick: (FinancialTransaction) -> Unit,
+) {
+    val isSelected by remember(txn.id, selectedTransactionIdsState) {
+        derivedStateOf { txn.id in selectedTransactionIdsState.value }
+    }
+    val normalizedMerchantKey =
+        remember(txn.id, txn.merchantNormalized) {
+            normalizeMerchantRuleKey(txn.merchantNormalized)
+        }
+    val explicitKey =
+        remember(txn.id, normalizedMerchantKey, categoryKeyOverrides, merchantCategoryRules) {
+            categoryKeyOverrides[txn.id] ?: merchantCategoryRules[normalizedMerchantKey]
+        }
+    val customLabel =
+        remember(explicitKey, customCategories) {
+            explicitKey?.let { key ->
+                if (key.builtInOrNull == null) {
+                    resolvePassbookCategory(key, customCategories).label
+                } else {
+                    null
+                }
+            }
+        }
+    val builtInOverride =
+        remember(txn.id, explicitKey, categoryOverrides) {
+            categoryOverrides[txn.id] ?: explicitKey?.builtInOrNull
+        }
+    val onClick =
+        remember(txn, isSelectionMode, onToggleTransactionSelection, onRowClick) {
+            {
+                if (isSelectionMode && onToggleTransactionSelection != null) {
+                    onToggleTransactionSelection(txn.id)
+                } else {
+                    onRowClick(txn)
+                }
+            }
+        }
+    val onLongClick: (() -> Unit)? =
+        remember(txn.id, onToggleTransactionSelection) {
+            onToggleTransactionSelection?.let { toggle -> { toggle(txn.id) } }
+        }
+    SettledActivityRowSurface(
+        txn = txn,
+        index = index,
+        totalCount = totalCount,
+        hideBalances = hideBalances,
+        categoryOverride = builtInOverride,
+        customCategoryLabel = customLabel,
+        annotation = annotation,
+        refundDisplayInfo = refundDisplayInfo,
+        isSelectionMode = isSelectionMode,
+        isSelected = isSelected,
+        onClick = onClick,
+        onLongClick = onLongClick,
+    )
+}
+
+@Suppress("LongParameterList")
 private fun LazyListScope.settledActivityBulkSelectionBarItem(
     isSelectionMode: Boolean,
-    selectedTransactionIds: Set<String>,
+    selectedTransactionIdsState: State<Set<String>>,
     transactionAnnotations: Map<String, TransactionAnnotation>,
     onSelectAllVisible: (() -> Unit)?,
     onClearSelection: (() -> Unit)?,
@@ -279,12 +346,13 @@ private fun LazyListScope.settledActivityBulkSelectionBarItem(
     onBulkToggleExcludeSpendClick: (() -> Unit)?,
 ) {
     if (!isSelectionMode || onSelectAllVisible == null || onClearSelection == null) return
-    val allSelectedExcluded =
-        selectedTransactionIds.isNotEmpty() &&
-            selectedTransactionIds.all { txnId ->
-                transactionAnnotations[txnId]?.excludedFromSpend == true
-            }
     item(key = "settled_activity_bulk_selection_bar") {
+        val selectedTransactionIds = selectedTransactionIdsState.value
+        val allSelectedExcluded =
+            selectedTransactionIds.isNotEmpty() &&
+                selectedTransactionIds.all { txnId ->
+                    transactionAnnotations[txnId]?.excludedFromSpend == true
+                }
         PassbookActivityBulkSelectionBar(
             selectedCount = selectedTransactionIds.size,
             allSelectedExcludedFromSpend = allSelectedExcluded,
@@ -820,6 +888,7 @@ private fun SettledActivityRowSurface(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
+    LocalSettledActivityRowCompositionObserver.current?.invoke(txn.id)
     val isFirst = index == 0
     val isLast = index == totalCount - 1
     val rowShape =
