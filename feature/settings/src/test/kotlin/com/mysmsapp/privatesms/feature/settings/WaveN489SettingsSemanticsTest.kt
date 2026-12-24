@@ -92,6 +92,32 @@ class WaveN489SettingsSemanticsTest {
     }
 
     @Test
+    fun decoyPinSubsectionTitle_exposesHeadingSemantics() {
+        composeRule.setContent {
+            MySmsTheme {
+                VaultStealthAndDecoyControlsCard(
+                    hideVaultEntryPoints = false,
+                    isPinConfigured = true,
+                    isDecoyPinConfigured = false,
+                    onToggleHideVaultEntryPoints = {},
+                    onConfigureDecoyPinClick = {},
+                    onRemoveDecoyPinClick = {},
+                    selectedLauncherIconPreset = LauncherIconPreset.DEFAULT,
+                    onSelectLauncherIconPreset = {},
+                )
+            }
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val decoyTitleText = context.getString(R.string.vault_decoy_pin_title)
+
+        composeRule
+            .onNodeWithText(decoyTitleText)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
     fun notificationActionSlotsSection_exposesHeadingSemanticsOnTitle() {
         composeRule.setContent {
             MySmsTheme {

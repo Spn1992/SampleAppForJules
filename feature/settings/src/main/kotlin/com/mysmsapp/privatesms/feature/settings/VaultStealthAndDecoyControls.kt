@@ -103,8 +103,8 @@ internal fun VaultStealthAndDecoyControlsCard(
             )
             HorizontalDivider(color = extended.cardBorder)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.vault_decoy_pin_title),
+                SectionHeader(
+                    title = stringResource(R.string.vault_decoy_pin_title),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
