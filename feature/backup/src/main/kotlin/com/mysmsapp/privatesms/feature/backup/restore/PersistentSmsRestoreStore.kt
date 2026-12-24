@@ -50,6 +50,7 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
@@ -2679,11 +2680,26 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val excludedFromSpend = record.excludedFromSpend
         val personalSharePaise =
             if (excludedFromSpend) null else record.personalSharePaise?.takeIf { it > 0L }
+        val categorySplits =
+            if (excludedFromSpend) {
+                emptyList()
+            } else {
+                PassbookLocalMetadataJsonCodec.normalizeCategorySplits(
+                    record.categorySplits.map { split ->
+                        PassbookCategorySplitWireRecord(
+                            categoryKey = split.categoryKey,
+                            amountPaise = split.amountPaise,
+                            note = split.note,
+                        )
+                    },
+                )
+            }
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
                 excludedFromSpend ||
-                personalSharePaise != null
+                personalSharePaise != null ||
+                categorySplits.isNotEmpty()
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txId,
@@ -2692,6 +2708,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             updatedAtEpochMillis = record.updatedAtEpochMillis,
             excludedFromSpend = excludedFromSpend,
             personalSharePaise = personalSharePaise,
+            categorySplits = categorySplits,
         )
     }
 
