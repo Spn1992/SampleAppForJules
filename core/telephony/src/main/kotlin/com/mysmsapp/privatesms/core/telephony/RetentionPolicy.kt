@@ -1,7 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
 /**
- * Retention cutoff and chronological ordering rules operating on normalized [EpochMillis] values.
+ * Retention cutoff and cleanup eligibility rules operating on normalized [EpochMillis] values.
  *
  * Normalizing `Telephony.Mms.DATE` into [EpochMillis] prevents the ~56.87-year age miscalculation
  * where epoch-second MMS rows (`~1.79e9`) appear to date from January 1970 and would otherwise be
@@ -10,12 +10,6 @@ package com.mysmsapp.privatesms.core.telephony
 object RetentionPolicy {
     /** Milliseconds in 24 hours, used by OTP (`1/3/7/30` days) and folder (`7/30/365` days) rules. */
     const val MILLIS_PER_DAY: Long = 24L * 60L * 60L * 1_000L
-
-    /**
-     * Chronological comparator for unified SMS + MMS inbox and conversation lists (newest first).
-     */
-    val INBOX_DESCENDING_COMPARATOR: Comparator<EpochMillis> =
-        compareByDescending { it.value }
 
     /**
      * Computes the inclusive retention cutoff (`now - retentionWindowMillis`) when retention is

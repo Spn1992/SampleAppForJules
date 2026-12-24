@@ -23,12 +23,6 @@ value class EpochMillis(
         get() = value > 0L
 
     /**
-     * Whole epoch seconds (`value / 1000L`), matching AOSP `MmsProvider` storage units.
-     */
-    val epochSeconds: Long
-        get() = value / MILLIS_PER_SECOND
-
-    /**
      * Converts this millisecond timestamp to whole epoch seconds for writing to `content://mms`
      * (`Telephony.Mms.DATE` and `Telephony.Mms.DATE_SENT`), matching `MmsProvider.java:L479`.
      */

@@ -115,28 +115,6 @@ data class DualSimSelectionState(
         const val ASK_EVERY_TIME_LABEL: String = "Ask every time"
         const val METADATA_KEY_ASK_SIM_EVERY_TIME: String = "dual_sim_ask_every_time"
 
-        fun loadInitial(
-            activeSimProvider: ActiveSimProvider,
-            askEveryTime: Boolean = false,
-        ): DualSimSelectionState {
-            val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
-            val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
-            val effectiveAskEveryTime = askEveryTime && hasPerm && sims.size >= 2
-            val defaultSubId =
-                resolveRetainedSubscriptionId(
-                    availableSims = sims,
-                    currentSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
-                    askEveryTime = effectiveAskEveryTime,
-                )
-            return DualSimSelectionState(
-                availableSims = sims,
-                selectedSubscriptionId = defaultSubId,
-                hasReadPhoneStatePermission = hasPerm,
-                showSimPermissionRationale = false,
-                askEveryTime = askEveryTime,
-            )
-        }
-
         fun resolveSelectedSim(
             availableSims: List<ActiveSimSlot>,
             selectedSubscriptionId: Int,

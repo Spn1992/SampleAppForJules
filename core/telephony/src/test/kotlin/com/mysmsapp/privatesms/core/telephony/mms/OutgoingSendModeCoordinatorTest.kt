@@ -140,10 +140,9 @@ class OutgoingSendModeCoordinatorTest {
                         }
                 }
             val coordinator = OutgoingSendModeCoordinator(dao, resolver, context)
-            val subIdFlow = MutableStateFlow(11)
-            val snapshotFlow = coordinator.observeSendMode(subIdFlow)
+            val preferencesFlow = coordinator.observePreferences()
 
-            val initial = snapshotFlow.first()
+            val initial = coordinator.resolveSnapshot(subscriptionId = 11, preferences = preferencesFlow.first())
             assertEquals(LongSmsToMmsConversionMode.CarrierDefault, initial.preferences.longSmsToMmsMode)
             assertEquals(OutgoingMultiRecipientSendMode.GROUP_MMS, initial.effectiveDefaultMultiRecipientSendMode)
             assertTrue(initial.evaluateLongSms("a".repeat(200)).shouldConvertToMms)
@@ -152,7 +151,9 @@ class OutgoingSendModeCoordinatorTest {
             dao.upsertValue(OutgoingSendModeContract.KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD, "3", 11L)
             dao.upsertValue(OutgoingSendModeContract.KEY_MULTI_RECIPIENT_SEND_MODE, "MASS_SMS", 12L)
 
-            val updated = snapshotFlow.first { it.preferences.defaultMultiRecipientSendMode == OutgoingMultiRecipientSendMode.MASS_SMS }
+            val updatedPreferences =
+                preferencesFlow.first { it.defaultMultiRecipientSendMode == OutgoingMultiRecipientSendMode.MASS_SMS }
+            val updated = coordinator.resolveSnapshot(subscriptionId = 11, preferences = updatedPreferences)
             assertEquals(LongSmsToMmsConversionMode.CustomSegmentThreshold(3), updated.preferences.longSmsToMmsMode)
             assertFalse(updated.evaluateLongSms("a".repeat(200)).shouldConvertToMms)
             val threeSegDecision = updated.evaluateLongSms("a".repeat(360))
@@ -160,8 +161,9 @@ class OutgoingSendModeCoordinatorTest {
             assertEquals(LongSmsToMmsConversionReason.CUSTOM_SEGMENT_THRESHOLD, threeSegDecision.reason)
 
             dao.upsertValue(OutgoingSendModeContract.KEY_MULTI_RECIPIENT_SEND_MODE, "GROUP_MMS", 13L)
-            subIdFlow.value = 22
-            val sim2Snapshot = snapshotFlow.first { it.subscriptionId == 22 }
+            val groupPreferences =
+                preferencesFlow.first { it.defaultMultiRecipientSendMode == OutgoingMultiRecipientSendMode.GROUP_MMS }
+            val sim2Snapshot = coordinator.resolveSnapshot(subscriptionId = 22, preferences = groupPreferences)
             assertFalse(sim2Snapshot.isCarrierGroupMmsEnabled)
             assertEquals(OutgoingMultiRecipientSendMode.MASS_SMS, sim2Snapshot.effectiveDefaultMultiRecipientSendMode)
             assertEquals(5, sim2Snapshot.carrierConfig.smsToMmsTextThreshold)
