@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -90,6 +92,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1946,13 +1949,11 @@ fun PassbookScreen(
                 onDismiss = { onSelectTransaction(null) },
                 onSaveOverride = { newState, newMerchant ->
                     onApplyOverride(selectedTxn.id, newState, newMerchant)
-                    onSelectTransaction(null)
                 },
                 onSaveOverrideWithAmount =
                     if (onApplyOverrideWithAmount != null) {
                         { newState, newMerchant, newAmountPaise ->
                             onApplyOverrideWithAmount(selectedTxn.id, newState, newMerchant, newAmountPaise)
-                            onSelectTransaction(null)
                         }
                     } else {
                         null
@@ -3622,6 +3623,12 @@ private enum class PendingDetailUnsavedAction {
     OPEN_SOURCE_SMS,
 }
 
+private enum class DetailValidationScrollTarget {
+    CATEGORY_SPLITS,
+    PERSONAL_SHARE,
+    AMOUNT_OVERRIDE,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
@@ -3892,11 +3899,38 @@ private fun TransactionDetailOverlay(
         selectedState != transaction.state ||
             merchantInput.trim() != transaction.merchantDisplayName.trim() ||
             amountOverrideChanged
-    val hasUnsavedChanges = categoryChanged || merchantRuleChanged || annotationChanged || overrideChanged
     val canSaveDetailChanges = personalShareError == null && amountOverrideError == null && splitValidation.isValid
+    val hasUnsavedChanges =
+        categoryChanged || merchantRuleChanged || annotationChanged || overrideChanged || !canSaveDetailChanges
+    val unsavedValidationIssues =
+        buildList {
+            when (splitValidation.error) {
+                PassbookCategorySplitValidationError.MIN_LEGS ->
+                    add(stringResource(R.string.passbook_detail_unsaved_issue_split_min_legs))
+                PassbookCategorySplitValidationError.INVALID_AMOUNT ->
+                    add(stringResource(R.string.passbook_detail_unsaved_issue_split_invalid_amount))
+                PassbookCategorySplitValidationError.TOTAL_MISMATCH ->
+                    add(stringResource(R.string.passbook_detail_unsaved_issue_split_total_mismatch))
+                null -> Unit
+            }
+            if (personalShareError != null) {
+                val shareIssueRes =
+                    if (personalShareResolution == PassbookOptionalAmountResolution.Invalid) {
+                        R.string.passbook_detail_unsaved_issue_personal_share_invalid
+                    } else {
+                        R.string.passbook_detail_unsaved_issue_personal_share_exceeds
+                    }
+                add(stringResource(shareIssueRes))
+            }
+            if (amountOverrideError != null) {
+                add(stringResource(R.string.passbook_detail_unsaved_issue_amount_override))
+            }
+        }
 
-    val commitBufferedChanges: (dismissAfter: Boolean) -> Unit = { dismissAfter ->
-        if (canSaveDetailChanges) {
+    val commitBufferedChanges: (dismissAfter: Boolean) -> Boolean = { dismissAfter ->
+        if (!canSaveDetailChanges) {
+            false
+        } else {
             if (categoryChanged) {
                 onSelectCategoryKeyOverride(selectedCategoryKeyOverride)
             }
@@ -3924,9 +3958,11 @@ private fun TransactionDetailOverlay(
                 } else {
                     onSaveOverride(selectedState, merchantInput)
                 }
-            } else if (dismissAfter) {
+            }
+            if (dismissAfter) {
                 onDismiss()
             }
+            true
         }
     }
 
@@ -3991,6 +4027,31 @@ private fun TransactionDetailOverlay(
             tagCount = parsedTags.size,
         )
 
+    val detailScrollState = rememberScrollState()
+    val splitsBringIntoViewRequester = remember(transaction.id) { BringIntoViewRequester() }
+    val personalShareBringIntoViewRequester = remember(transaction.id) { BringIntoViewRequester() }
+    val amountOverrideBringIntoViewRequester = remember(transaction.id) { BringIntoViewRequester() }
+    var pendingScrollTarget by remember(transaction.id) {
+        mutableStateOf<DetailValidationScrollTarget?>(null)
+    }
+    var scrollRequestNonce by remember(transaction.id) { mutableIntStateOf(0) }
+    LaunchedEffect(pendingScrollTarget, scrollRequestNonce, isMoreDetailsExpanded) {
+        val target = pendingScrollTarget ?: return@LaunchedEffect
+        val requiresMoreDetails =
+            target == DetailValidationScrollTarget.PERSONAL_SHARE ||
+                target == DetailValidationScrollTarget.AMOUNT_OVERRIDE
+        if (requiresMoreDetails && !isMoreDetailsExpanded) {
+            return@LaunchedEffect
+        }
+        withFrameNanos {}
+        when (target) {
+            DetailValidationScrollTarget.CATEGORY_SPLITS -> splitsBringIntoViewRequester.bringIntoView()
+            DetailValidationScrollTarget.PERSONAL_SHARE -> personalShareBringIntoViewRequester.bringIntoView()
+            DetailValidationScrollTarget.AMOUNT_OVERRIDE -> amountOverrideBringIntoViewRequester.bringIntoView()
+        }
+        pendingScrollTarget = null
+    }
+
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
         allowScrimDismiss = true,
@@ -4019,7 +4080,7 @@ private fun TransactionDetailOverlay(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(detailScrollState)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -4046,44 +4107,51 @@ private fun TransactionDetailOverlay(
                 val showCategorySplitEditor =
                     isSplitModeActive && isDebitTransaction && !excludedFromSpendInput && targetEffectiveSpendPaise > 0L
                 if (showCategorySplitEditor) {
-                    PassbookCategorySplitEditor(
-                        legs = splitDraftLegs,
-                        validation = splitValidation,
-                        targetEffectiveSpendPaise = targetEffectiveSpendPaise,
-                        currencyCode = transaction.currencyCode,
-                        customCategories = customCategories,
-                        isEffectivelyMasked = isEffectivelyMasked,
-                        onAddLeg = {
-                            val existingKeys = splitDraftLegs.mapTo(HashSet()) { it.categoryKey }
-                            val defaultKey =
-                                PassbookExpenseCategory.entries
-                                    .map(PassbookCategoryKey::of)
-                                    .firstOrNull { it !in existingKeys }
-                                    ?: PassbookCategoryKey.of(PassbookExpenseCategory.OTHER)
-                            val initialLegPaise = splitValidation.remainingPaise.takeIf { it > 0L }
-                            val legState =
-                                PassbookPrivacyAmountState(
-                                    savedPaise = initialLegPaise,
-                                    hideBalances = hideBalances,
-                                ).apply { syncRevealState(isSheetRevealed) }
-                            splitDraftLegs.add(
-                                PassbookCategorySplitDraftLeg(
-                                    id = nextSplitLegId++,
-                                    initialCategoryKey = defaultKey,
-                                    amountState = legState,
-                                ),
-                            )
-                        },
-                        onRemoveLeg = { indexToRemove ->
-                            if (splitDraftLegs.size > 2 && indexToRemove in splitDraftLegs.indices) {
-                                splitDraftLegs.removeAt(indexToRemove)
-                            }
-                        },
-                        onClearSplits = {
-                            splitDraftLegs.clear()
-                            isSplitModeActive = false
-                        },
-                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(splitsBringIntoViewRequester),
+                    ) {
+                        PassbookCategorySplitEditor(
+                            legs = splitDraftLegs,
+                            validation = splitValidation,
+                            targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+                            currencyCode = transaction.currencyCode,
+                            customCategories = customCategories,
+                            isEffectivelyMasked = isEffectivelyMasked,
+                            onAddLeg = {
+                                val existingKeys = splitDraftLegs.mapTo(HashSet()) { it.categoryKey }
+                                val defaultKey =
+                                    PassbookExpenseCategory.entries
+                                        .map(PassbookCategoryKey::of)
+                                        .firstOrNull { it !in existingKeys }
+                                        ?: PassbookCategoryKey.of(PassbookExpenseCategory.OTHER)
+                                val initialLegPaise = splitValidation.remainingPaise.takeIf { it > 0L }
+                                val legState =
+                                    PassbookPrivacyAmountState(
+                                        savedPaise = initialLegPaise,
+                                        hideBalances = hideBalances,
+                                    ).apply { syncRevealState(isSheetRevealed) }
+                                splitDraftLegs.add(
+                                    PassbookCategorySplitDraftLeg(
+                                        id = nextSplitLegId++,
+                                        initialCategoryKey = defaultKey,
+                                        amountState = legState,
+                                    ),
+                                )
+                            },
+                            onRemoveLeg = { indexToRemove ->
+                                if (splitDraftLegs.size > 2 && indexToRemove in splitDraftLegs.indices) {
+                                    splitDraftLegs.removeAt(indexToRemove)
+                                }
+                            },
+                            onClearSplits = {
+                                splitDraftLegs.clear()
+                                isSplitModeActive = false
+                            },
+                        )
+                    }
                 } else {
                     CategoryOverrideSelector(
                         transaction = transaction,
@@ -4229,6 +4297,8 @@ private fun TransactionDetailOverlay(
                     onOpenPairedTransaction = onOpenPairedTransaction,
                     onSetSheetRevealed = { isSheetRevealed = it },
                     onRequestOpenSourceSms = requestOpenSourceSms,
+                    personalShareBringIntoViewRequester = personalShareBringIntoViewRequester,
+                    amountOverrideBringIntoViewRequester = amountOverrideBringIntoViewRequester,
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -4242,7 +4312,27 @@ private fun TransactionDetailOverlay(
     val activeUnsavedAction = pendingUnsavedAction
     if (activeUnsavedAction != null) {
         TransactionDetailUnsavedChangesDialog(
-            onKeepEditing = { pendingUnsavedAction = null },
+            canSave = canSaveDetailChanges,
+            validationIssues = unsavedValidationIssues,
+            onKeepEditing = {
+                pendingUnsavedAction = null
+                if (!canSaveDetailChanges) {
+                    val target =
+                        when {
+                            !splitValidation.isValid -> DetailValidationScrollTarget.CATEGORY_SPLITS
+                            personalShareError != null -> DetailValidationScrollTarget.PERSONAL_SHARE
+                            amountOverrideError != null -> DetailValidationScrollTarget.AMOUNT_OVERRIDE
+                            else -> null
+                        }
+                    if (hasMoreDetailsError) {
+                        isMoreDetailsExpanded = true
+                    }
+                    if (target != null) {
+                        pendingScrollTarget = target
+                        scrollRequestNonce++
+                    }
+                }
+            },
             onDiscard = {
                 pendingUnsavedAction = null
                 when (activeUnsavedAction) {
@@ -4260,28 +4350,33 @@ private fun TransactionDetailOverlay(
                 }
             },
             onSaveAndContinue = {
+                if (!canSaveDetailChanges) {
+                    return@TransactionDetailUnsavedChangesDialog
+                }
                 pendingUnsavedAction = null
                 when (activeUnsavedAction) {
                     PendingDetailUnsavedAction.DISMISS -> commitBufferedChanges(true)
                     PendingDetailUnsavedAction.EDIT_MANUAL_CASH -> {
-                        commitBufferedChanges(false)
-                        if (manualCashExpense != null && onEditManualCash != null) {
-                            val updatedExpense =
-                                manualCashExpense.copy(
-                                    merchantName = merchantInput.trim().ifBlank { manualCashExpense.merchantName },
-                                    category = selectedCategoryKeyOverride?.builtInOrNull,
-                                    note = noteInput.trim(),
-                                    tags = parsedTags,
-                                    state = selectedState,
-                                )
-                            onEditManualCash(updatedExpense)
-                        } else {
-                            onDismiss()
+                        if (commitBufferedChanges(false)) {
+                            if (manualCashExpense != null && onEditManualCash != null) {
+                                val updatedExpense =
+                                    manualCashExpense.copy(
+                                        merchantName = merchantInput.trim().ifBlank { manualCashExpense.merchantName },
+                                        category = selectedCategoryKeyOverride?.builtInOrNull,
+                                        note = noteInput.trim(),
+                                        tags = parsedTags,
+                                        state = selectedState,
+                                    )
+                                onEditManualCash(updatedExpense)
+                            } else {
+                                onDismiss()
+                            }
                         }
                     }
                     PendingDetailUnsavedAction.OPEN_SOURCE_SMS -> {
-                        commitBufferedChanges(false)
-                        sourceSms?.smsId?.let(onOpenSourceSms) ?: onDismiss()
+                        if (commitBufferedChanges(false)) {
+                            sourceSms?.smsId?.let(onOpenSourceSms) ?: onDismiss()
+                        }
                     }
                 }
             },
@@ -4616,6 +4711,8 @@ private fun TransactionDetailMoreDetailsSection(
     onOpenPairedTransaction: (String) -> Unit,
     onSetSheetRevealed: (Boolean) -> Unit,
     onRequestOpenSourceSms: () -> Unit,
+    personalShareBringIntoViewRequester: BringIntoViewRequester,
+    amountOverrideBringIntoViewRequester: BringIntoViewRequester,
 ) {
     val toggleActionLabel =
         stringResource(
@@ -4753,27 +4850,41 @@ private fun TransactionDetailMoreDetailsSection(
                 )
 
                 if (isDebitTransaction) {
-                    DebitSpendAdjustmentControls(
-                        transactionAmountPaise = effectiveTransactionAmountPaise,
-                        currencyCode = transaction.currencyCode,
-                        isEffectivelyMasked = isEffectivelyMasked,
-                        excludedFromSpend = excludedFromSpend,
-                        personalShareState = personalShareState,
-                        personalShareError = personalShareError,
-                        personalShareSpokenError = personalShareSpokenError,
-                        onExcludedFromSpendChange = onExcludedFromSpendChange,
-                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(personalShareBringIntoViewRequester),
+                    ) {
+                        DebitSpendAdjustmentControls(
+                            transactionAmountPaise = effectiveTransactionAmountPaise,
+                            currencyCode = transaction.currencyCode,
+                            isEffectivelyMasked = isEffectivelyMasked,
+                            excludedFromSpend = excludedFromSpend,
+                            personalShareState = personalShareState,
+                            personalShareError = personalShareError,
+                            personalShareSpokenError = personalShareSpokenError,
+                            onExcludedFromSpendChange = onExcludedFromSpendChange,
+                        )
+                    }
                 }
 
                 if (isSmsTransaction) {
-                    TransactionDetailSmsAmountEditor(
-                        transaction = transaction,
-                        amountState = amountOverrideState,
-                        errorMessage = amountOverrideError,
-                        isEffectivelyMasked = isEffectivelyMasked,
-                        onAmountUserValueChange = onAmountUserValueChange,
-                        onRevertToParsed = onRevertToParsed,
-                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .bringIntoViewRequester(amountOverrideBringIntoViewRequester),
+                    ) {
+                        TransactionDetailSmsAmountEditor(
+                            transaction = transaction,
+                            amountState = amountOverrideState,
+                            errorMessage = amountOverrideError,
+                            isEffectivelyMasked = isEffectivelyMasked,
+                            onAmountUserValueChange = onAmountUserValueChange,
+                            onRevertToParsed = onRevertToParsed,
+                        )
+                    }
                 }
 
                 PassbookRefundLinkingSection(
@@ -4978,6 +5089,8 @@ private fun TransactionDetailStickyFooter(
 
 @Composable
 private fun TransactionDetailUnsavedChangesDialog(
+    canSave: Boolean,
+    validationIssues: List<String>,
     onKeepEditing: () -> Unit,
     onDiscard: () -> Unit,
     onSaveAndContinue: () -> Unit,
@@ -4987,11 +5100,34 @@ private fun TransactionDetailUnsavedChangesDialog(
         onDismissRequest = onKeepEditing,
         title = stringResource(R.string.passbook_detail_unsaved_title),
         text = {
-            Text(
-                text = stringResource(R.string.passbook_detail_unsaved_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (canSave || validationIssues.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.passbook_detail_unsaved_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_unsaved_validation_issues"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_detail_unsaved_invalid_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    validationIssues.forEach { issue ->
+                        Text(
+                            text = "• $issue",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
         },
         neutralButton = {
             TextButton(
@@ -5007,6 +5143,7 @@ private fun TransactionDetailUnsavedChangesDialog(
         confirmButton = {
             TextButton(
                 onClick = onSaveAndContinue,
+                enabled = canSave,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
