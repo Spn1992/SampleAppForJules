@@ -12,7 +12,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -128,63 +130,79 @@ class WaveN2InboxOverflowAndSendDelayTest {
         )
 
     @Test
-    fun overflowMenu_isCompactAndConsolidatedAndSecondaryControlsLiveInOptionsSheet() {
+    fun overflowMenu_opensUnifiedOptionsSheetWithAllSectionsInSingleTap() {
         var subjectToggled = false
         var exportClicked = false
+        var trashClicked = false
         val state = createTestState(createTestBridge(onToggleSubjectField = { subjectToggled = true }))
 
         composeRule.setContent {
             MySmsTheme {
-                ConversationMoveRuleScreen(state = state, onExportChat = { exportClicked = true })
+                ConversationMoveRuleScreen(
+                    state = state,
+                    onExportChat = { exportClicked = true },
+                    onMoveConversationToTrash = { trashClicked = true },
+                )
             }
         }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
+        assertUnifiedOptionsSheetSectionsAndRows()
+
+        composeRule.onNodeWithTag("conversation_menu_export_chat").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(exportClicked)
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_toggle_subject").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(subjectToggled)
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_move_to_trash").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(trashClicked)
+    }
+
+    private fun assertUnifiedOptionsSheetSectionsAndRows() {
+        composeRule.onNodeWithTag("conversation_options_sheet").assertIsDisplayed()
+        listOf(
+            "conversation_menu_more_options",
+            "conversation_menu_starred_messages",
+        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertDoesNotExist() }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        listOf(
+            R.string.inbox_options_section_thread,
+            R.string.inbox_options_section_appearance,
+            R.string.inbox_options_section_privacy,
+        ).forEach { headerRes -> composeRule.onNodeWithText(context.getString(headerRes)).performScrollTo().assertIsDisplayed() }
 
         listOf(
             "conversation_menu_notification_settings",
             "conversation_menu_remind_me",
             "conversation_menu_media_links_files",
-            "conversation_menu_more_options",
+            "conversation_menu_contact_action",
+            "conversation_menu_select_messages",
+            "conversation_menu_export_chat",
+            "conversation_menu_text_size",
+            "conversation_menu_chat_theme",
+            "conversation_menu_toggle_subject",
             "conversation_menu_lock_to_vault",
             "conversation_menu_block_sender",
             "conversation_menu_report_1909",
             "conversation_menu_move_to_trash",
-        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed() }
-
-        listOf(
-            "conversation_menu_starred_messages",
-            "conversation_menu_text_size",
-            "conversation_menu_chat_theme",
-            "conversation_menu_toggle_subject",
-            "conversation_menu_export_chat",
-            "conversation_menu_select_messages",
-            "conversation_menu_contact_action",
-        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertDoesNotExist() }
-
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_options_sheet").assertIsDisplayed()
-
-        listOf(
-            "conversation_menu_contact_action",
-            "conversation_menu_select_messages",
-            "conversation_menu_text_size",
-            "conversation_menu_chat_theme",
-            "conversation_menu_toggle_subject",
-            "conversation_menu_export_chat",
-        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed().assertHeightIsAtLeast(48.dp) }
-
-        composeRule.onNodeWithTag("conversation_menu_export_chat").performClick()
-        composeRule.waitForIdle()
-        assertTrue(exportClicked)
-
-        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
-        composeRule.onNodeWithTag("conversation_menu_toggle_subject").performClick()
-        assertTrue(subjectToggled)
+        ).forEach { tag ->
+            composeRule
+                .onNodeWithTag(tag)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+        }
     }
 
     @Test

@@ -185,12 +185,10 @@ class ConversationHighlightAutoScrollTest {
 
         assertEquals(LocalDate.now(zone).toEpochDay(), jumpedEpochDay)
 
-        // Close search bar, open overflow -> More options sheet -> Jump to date
+        // Close search bar, open overflow -> ConversationOptionsSheet -> Jump to date
         composeRule.onNodeWithTag("conversation_thread_search_close").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_menu_jump_to_date").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
