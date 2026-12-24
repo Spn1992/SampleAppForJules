@@ -622,7 +622,7 @@ jobs:
           retention-days: 14
 
   prune-stale-caches:
-    if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event.repository != null && github.ref_name == github.event.repository.default_branch
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event.repository != null && github.ref_name == github.event.repository.default_branch }}
     needs: [build-and-verify]
     runs-on: ubuntu-latest
     timeout-minutes: 10
