@@ -7,7 +7,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -206,8 +211,10 @@ class WaveAm2OnboardingBackupRestoreTest {
 
         composeRule.onNodeWithText("Step 4 of 5 · Optional").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Go back").assertIsDisplayed()
-        composeRule.onNodeWithText("Encrypted .psmsbak archives").assertIsDisplayed()
-        composeRule.onNodeWithText("SMS Backup & Restore .xml import").assertIsDisplayed()
+        composeRule.onNodeWithText("Encrypted app backups").assertIsDisplayed()
+        composeRule.onNodeWithText("SMS Backup & Restore imports").assertIsDisplayed()
+        composeRule.onNodeWithText(".psmsbak", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText(".xml", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Google Drive encrypted restore").assertDoesNotExist()
         composeRule.onNodeWithTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON).assertIsDisplayed()
         composeRule.onNodeWithTag(OnboardingTestTags.BACKUP_RESTORE_SKIP_BUTTON).assertIsDisplayed()
@@ -257,11 +264,45 @@ class WaveAm2OnboardingBackupRestoreTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Step 4 of 5 · Optional").assertIsDisplayed()
-        composeRule.onNodeWithText("Encrypted .psmsbak archives").assertIsDisplayed()
-        composeRule.onNodeWithText("SMS Backup & Restore .xml import").assertIsDisplayed()
+        composeRule.onNodeWithText("Encrypted app backups").assertIsDisplayed()
+        composeRule.onNodeWithText("SMS Backup & Restore imports").assertIsDisplayed()
         composeRule.onNodeWithText("Google Drive encrypted restore").assertIsDisplayed()
 
         saveDecorScreenshot("/tmp/onboarding_backup_restore_standard.png")
+    }
+
+    @Test
+    fun `backupRestoreStep_usesCustomAppNameInEncryptedBackupBody`() {
+        val source = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2)
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                OnboardingScreen(
+                    uiState =
+                        OnboardingUiState(
+                            appName = "VaultSMS",
+                            step = OnboardingStep.BACKUP_RESTORE,
+                            installSource = source,
+                            cloudBackupEnabled = false,
+                        ),
+                    onRequestInitialSmsRoleClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onBackFromUnlockClick = {},
+                    onPrimaryNotificationsClick = {},
+                    onSkipNotificationsClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText(
+                "Restore a password-protected backup created by VaultSMS, including messages, vault items, and reminders.",
+            ).assertIsDisplayed()
+        composeRule.onNodeWithText("MySMSApp", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -298,9 +339,10 @@ class WaveAm2OnboardingBackupRestoreTest {
     }
 
     @Test
-    fun `completedStep_doesNotFlashNotificationsStepScreen`() {
+    fun `completedStep_showsHandoffStatusWithPoliteLiveRegion_andHidesPriorStepControls`() {
         val source = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2)
 
+        composeRule.activityRule.scenario.onActivity { it.actionBar?.hide() }
         composeRule.setContent {
             MySmsTheme(darkTheme = false) {
                 OnboardingScreen(
@@ -325,6 +367,49 @@ class WaveAm2OnboardingBackupRestoreTest {
         composeRule.onNodeWithTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(OnboardingTestTags.NOTIFICATIONS_SKIP_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(OnboardingTestTags.COMPLETED_STATUS)
+            .assertIsDisplayed()
+            .assertTextContains("Setup complete. Organizing your inbox offline.")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag(OnboardingTestTags.COMPLETED_PROGRESS_INDICATOR, useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        saveDecorScreenshot("/tmp/onboarding_completed_handoff.png")
+    }
+
+    @Test
+    fun `completedStep_prefersCustomStatusAnnouncementWhenPresent`() {
+        val source = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2)
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                OnboardingScreen(
+                    uiState =
+                        OnboardingUiState(
+                            step = OnboardingStep.COMPLETED,
+                            installSource = source,
+                            statusAnnouncement = OnboardingUiText.Plain("Opening your private inbox now."),
+                        ),
+                    onRequestInitialSmsRoleClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onBackFromUnlockClick = {},
+                    onPrimaryNotificationsClick = {},
+                    onSkipNotificationsClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(OnboardingTestTags.COMPLETED_STATUS)
+            .assertIsDisplayed()
+            .assertTextContains("Opening your private inbox now.")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     private fun saveDecorScreenshot(path: String) {
