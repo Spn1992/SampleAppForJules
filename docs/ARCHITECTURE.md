@@ -108,7 +108,7 @@ stateDiagram-v2
 | `privatesms.android.library` | Android `:core:*` & `:intelligence:*` | `compileSdk = 35`, `minSdk = 26`, `standard`/`offline` flavors, Java/Kotlin 17, JUnit 5 (`useJUnitPlatform()`), consumer ProGuard rules. |
 | `privatesms.android.compose` | `:app`, `:core:designsystem`, `:core:security`, `:feature:*` | Kotlin Compose Compiler plugin + Compose BOM (`2025.05.01`) + Material 3. |
 | `privatesms.android.hilt` | DI-enabled Android modules | KSP + Dagger Hilt (`2.56.2`). |
-| `privatesms.android.room` | `:core:database` | KSP Room compiler (`room.schemaLocation` committed under `core/database/schemas`) + `net.zetetic:sqlcipher-android` + `androidx.sqlite:sqlite-ktx`. |
+| `privatesms.android.room` | `:core:database` | KSP Room compiler (`room.schemaLocation` committed under `core/database/schemas`) + `net.zetetic:sqlcipher-android` + `androidx.sqlite:sqlite`. |
 | `privatesms.android.feature` | All 13 `:feature:*` modules | Combines `android.library` + `compose` + `hilt` + standard navigation/lifecycle/domain dependencies. |
 | `privatesms.jvm.library` | `:core:model`, `:domain` | Pure Kotlin JVM 17 + Coroutines + `javax.inject` + JUnit 5. |
 
