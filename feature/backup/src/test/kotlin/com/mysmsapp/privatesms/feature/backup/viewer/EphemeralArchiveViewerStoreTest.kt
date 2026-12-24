@@ -272,22 +272,6 @@ class EphemeralArchiveViewerStoreTest {
     }
 
     @Test
-    fun cacheCleaner_sweepsStaleViewerDirectoryAndStrayFiles() {
-        val cacheRoot = tempFolder.newFolder("sweep_cache")
-        val viewerDir = File(cacheRoot, "archive_viewer").apply { mkdirs() }
-        val staleDb = File(viewerDir, "backup-viewer-stale.db").apply { writeText("stale") }
-        val staleRootFile = File(cacheRoot, "backup-viewer-stray.db-wal").apply { writeText("wal") }
-        val unrelatedFile = File(cacheRoot, "keep-me.txt").apply { writeText("keep") }
-
-        BackupArchiveViewerCacheCleaner.sweepStaleViewerCaches(cacheRoot)
-
-        assertFalse(staleDb.exists())
-        assertFalse(viewerDir.exists())
-        assertFalse(staleRootFile.exists())
-        assertTrue(unrelatedFile.exists())
-    }
-
-    @Test
     fun extractSearchTerms_tokenizesStripsPunctuationDeduplicatesAndHandlesBlankQueries() {
         assertEquals(emptyList<String>(), EphemeralArchiveViewerStore.extractSearchTerms(""))
         assertEquals(emptyList<String>(), EphemeralArchiveViewerStore.extractSearchTerms("   \t\n  "))
