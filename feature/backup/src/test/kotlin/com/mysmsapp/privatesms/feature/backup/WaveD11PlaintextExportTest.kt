@@ -285,34 +285,8 @@ class WaveD11PlaintextExportTest {
                         threadId = 999_999L,
                     )
                 assertEquals(0, emptyResult.exportedCount)
-                val emptyText = emptyOut.toString(StandardCharsets.ISO_8859_1.name())
-                when (format) {
-                    PlaintextExportFormat.JSON ->
-                        assertEquals(
-                            "{\"format\":\"mysmsapp_plaintext_v1\",\"otpRedacted\":true,\"messages\":[]}",
-                            emptyText,
-                        )
-                    PlaintextExportFormat.CSV ->
-                        assertEquals("Timestamp,Direction,Sender,Category,Body\r\n", emptyText)
-                    PlaintextExportFormat.PDF -> {
-                        assertTrue(emptyText.startsWith("%PDF-1.4\n"))
-                        assertTrue(emptyText.trimEnd().endsWith("%%EOF"))
-                    }
-                    PlaintextExportFormat.TXT -> {
-                        assertTrue(emptyText.startsWith("MySMSApp Plaintext Message Export (OTPs Redacted)"))
-                        assertFalse(emptyText.contains("Primary chat msg"))
-                    }
-                    PlaintextExportFormat.XML -> {
-                        assertTrue(emptyText.contains("<smses"))
-                        assertFalse(emptyText.contains("<sms "))
-                        assertFalse(emptyText.contains("<mms "))
-                    }
-                    PlaintextExportFormat.HTML -> {
-                        assertTrue(emptyText.startsWith("<!DOCTYPE html>"))
-                        assertTrue(emptyText.contains("Total messages: 0"))
-                        assertFalse(emptyText.contains("Primary chat msg"))
-                    }
-                }
+                assertTrue("Expected abortedNoMatches=true for $format", emptyResult.abortedNoMatches)
+                assertEquals("Expected zero bytes written for $format", 0, emptyOut.size())
             }
 
             val fullOut = ByteArrayOutputStream()

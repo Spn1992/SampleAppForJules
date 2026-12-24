@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -44,7 +45,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,6 +61,8 @@ import com.mysmsapp.privatesms.core.common.HtmlTranscriptWriter
 import com.mysmsapp.privatesms.core.common.PdfTextEncoder
 import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -104,6 +109,8 @@ sealed interface ChatShareResult {
     data class Launched(
         val exportResult: ChatExportResult,
     ) : ChatShareResult
+
+    data object NoMatches : ChatShareResult
 
     data object NoTargetApp : ChatShareResult
 
@@ -161,6 +168,7 @@ data class ChatExportResult(
     val exportedMessageCount: Int,
     val redactedOtpMessageCount: Int,
     val format: ChatExportFormat,
+    val abortedNoMatches: Boolean = false,
 )
 
 private val UNSAFE_FILENAME_CHARS_REGEX = Regex("[^A-Za-z0-9._-]+")
@@ -262,6 +270,16 @@ object PerChatExporter {
         withContext(ioDispatcher) {
             currentCoroutineContext().ensureActive()
             val resolver = context.contentResolver
+            val filteredMessages = ChatExportScope.FULL_CONVERSATION.filterMessages(messages, dateRangeFilter)
+            if (filteredMessages.isEmpty()) {
+                runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+                return@withContext ChatExportResult(
+                    exportedMessageCount = 0,
+                    redactedOtpMessageCount = 0,
+                    format = format,
+                    abortedNoMatches = true,
+                )
+            }
             val outputStream =
                 resolver.openOutputStream(uri, "wt")
                     ?: throw IllegalStateException("Unable to open output stream for export URI")
@@ -269,7 +287,7 @@ object PerChatExporter {
                 outputStream.use { stream ->
                     exportToStream(
                         conversationTitle = conversationTitle,
-                        messages = messages,
+                        messages = filteredMessages,
                         format = format,
                         outputStream = stream,
                         dateRangeFilter = dateRangeFilter,
@@ -307,6 +325,14 @@ object PerChatExporter {
         withContext(ioDispatcher) {
             currentCoroutineContext().ensureActive()
             val filteredMessages = ChatExportScope.FULL_CONVERSATION.filterMessages(messages, dateRangeFilter)
+            if (filteredMessages.isEmpty()) {
+                return@withContext ChatExportResult(
+                    exportedMessageCount = 0,
+                    redactedOtpMessageCount = 0,
+                    format = format,
+                    abortedNoMatches = true,
+                )
+            }
             when (format) {
                 ChatExportFormat.TXT -> streamTxt(conversationTitle, filteredMessages, outputStream, zoneId, exportedAtEpochMs)
                 ChatExportFormat.CSV -> streamCsv(filteredMessages, outputStream, zoneId)
@@ -345,6 +371,14 @@ object PerChatExporter {
         mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
         activityStarter: (Intent) -> Unit = { intent -> context.startActivity(intent) },
     ): ChatShareResult {
+        val filteredMessages =
+            withContext(ioDispatcher) {
+                currentCoroutineContext().ensureActive()
+                ChatExportScope.FULL_CONVERSATION.filterMessages(messages, dateRangeFilter)
+            }
+        if (filteredMessages.isEmpty()) {
+            return ChatShareResult.NoMatches
+        }
         var exportResult: ChatExportResult? = null
         val stagedSlot =
             try {
@@ -355,7 +389,7 @@ object PerChatExporter {
                             exportResult =
                                 exportToStream(
                                     conversationTitle = conversationTitle,
-                                    messages = messages,
+                                    messages = filteredMessages,
                                     format = format,
                                     outputStream = out,
                                     dateRangeFilter = dateRangeFilter,
@@ -378,16 +412,38 @@ object PerChatExporter {
             }
 
         val resolvedResult = exportResult ?: return ChatShareResult.Failed
+        if (resolvedResult.abortedNoMatches || resolvedResult.exportedMessageCount == 0) {
+            return ChatShareResult.NoMatches
+        }
+        return launchTranscriptShareIntent(
+            context = context,
+            contentUri = stagedSlot.contentUri,
+            format = format,
+            exportResult = resolvedResult,
+            mainDispatcher = mainDispatcher,
+            activityStarter = activityStarter,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun launchTranscriptShareIntent(
+        context: Context,
+        contentUri: Uri,
+        format: ChatExportFormat,
+        exportResult: ChatExportResult,
+        mainDispatcher: CoroutineDispatcher,
+        activityStarter: (Intent) -> Unit,
+    ): ChatShareResult {
         val shareIntent =
             buildChatTranscriptShareIntent(
                 context = context,
-                contentUri = stagedSlot.contentUri,
+                contentUri = contentUri,
                 format = format,
             )
         return withContext(mainDispatcher) {
             try {
                 activityStarter(shareIntent)
-                ChatShareResult.Launched(resolvedResult)
+                ChatShareResult.Launched(exportResult)
             } catch (_: ActivityNotFoundException) {
                 ChatShareResult.NoTargetApp
             } catch (_: SecurityException) {
@@ -818,9 +874,12 @@ internal fun ChatExportFormatDialog(
     onSelectDelivery: (ChatExportDelivery) -> Unit = {},
     selectedDateRange: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
     onSelectDateRange: (ExportDateRangeFilter) -> Unit = {},
+    matchedMessageCount: Int? = null,
+    isCountingMatches: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val effectiveDelivery = if (allowShare) selectedDelivery else ChatExportDelivery.SAVE_TO_DEVICE
+    val canConfirmExport = !isCountingMatches && (matchedMessageCount == null || matchedMessageCount > 0)
     val options =
         listOf(
             Triple(
@@ -1075,30 +1134,142 @@ internal fun ChatExportFormatDialog(
             }
 
             // Sticky Footer
-            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-            AdaptiveActionRow(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            ChatExportDialogFooter(
+                matchedMessageCount = matchedMessageCount,
+                isCountingMatches = isCountingMatches,
+                canConfirmExport = canConfirmExport,
+                confirmCtaLabel = confirmCtaLabel,
+                onDismiss = onDismiss,
+                onConfirmExport = onConfirmExport,
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ChatExportDialogFooter(
+    matchedMessageCount: Int?,
+    isCountingMatches: Boolean,
+    canConfirmExport: Boolean,
+    confirmCtaLabel: String,
+    onDismiss: () -> Unit,
+    onConfirmExport: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    if (isCountingMatches || matchedMessageCount != null) {
+        ChatExportMatchCountBanner(
+            matchedMessageCount = matchedMessageCount,
+            isCountingMatches = isCountingMatches,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+        )
+    }
+    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+    AdaptiveActionRow(
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+    ) {
+        TextButton(
+            onClick = onDismiss,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("export_format_cancel_button"),
+        ) {
+            Text(stringResource(R.string.inbox_export_cancel_cta))
+        }
+        Button(
+            onClick = onConfirmExport,
+            enabled = canConfirmExport,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("export_format_confirm_button"),
+        ) {
+            Text(confirmCtaLabel)
+        }
+    }
+}
+
+@Composable
+private fun ChatExportMatchCountBanner(
+    matchedMessageCount: Int?,
+    isCountingMatches: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    when {
+        isCountingMatches -> {
+            val countingText = stringResource(R.string.inbox_export_counting_matches)
+            Row(
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("export_match_count_loading"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("export_format_cancel_button"),
+                AccessibleProgressIndicator(
+                    contentDescription = countingText,
+                    variant = AccessibleProgressIndicatorVariant.Circular,
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = countingText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+
+        matchedMessageCount == 0 -> {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = colors.errorContainer,
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("export_zero_match_notice"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.inbox_export_cancel_cta))
-                }
-                Button(
-                    onClick = onConfirmExport,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("export_format_confirm_button"),
-                ) {
-                    Text(confirmCtaLabel)
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = colors.onErrorContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.inbox_export_zero_match_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onErrorContainer,
+                    )
                 }
             }
+        }
+
+        matchedMessageCount != null -> {
+            Text(
+                text =
+                    pluralStringResource(
+                        R.plurals.inbox_export_match_count_preview,
+                        matchedMessageCount,
+                        matchedMessageCount,
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("export_match_count_preview"),
+            )
         }
     }
 }

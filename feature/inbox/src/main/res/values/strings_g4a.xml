@@ -114,4 +114,11 @@
     </plurals>
     <string name="inbox_export_failed_feedback">Couldn\'t export conversation. Please try again.</string>
     <string name="inbox_export_empty_feedback">No messages to export in this conversation.</string>
+    <string name="inbox_export_date_range_empty_feedback">No messages match the selected date range.</string>
+    <string name="inbox_export_counting_matches">Checking matching messages…</string>
+    <plurals name="inbox_export_match_count_preview">
+        <item quantity="one">1 message matches</item>
+        <item quantity="other">%1$d messages match</item>
+    </plurals>
+    <string name="inbox_export_zero_match_notice">No messages match this date range. Choose a wider range to export.</string>
 </resources>
