@@ -32,6 +32,7 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -43,8 +44,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
@@ -344,5 +349,104 @@ class PassbookActivityCalendarComposeTest {
             .onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MONTH_LABEL)
             .assertIsDisplayed()
             .assertTextEquals("Mar 2026")
+    }
+
+    @Test
+    @Config(qualifiers = "fr-rFR-w390dp-h1180dp-xxhdpi")
+    fun calendarWeekdayHeadersLocalizeUsingComposeLocalLocale() {
+        val baseIndex =
+            PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
+                settledTransactions = emptyList(),
+                openUpcomingMandates = emptyList(),
+                recurringBills = emptyList(),
+                cardBillDueByAccountId = emptyMap(),
+                zoneId = indiaZone,
+            )
+        val calendarMonth =
+            PassbookActivityCalendarCalculator.projectCalendarMonth(
+                baseIndex = baseIndex,
+                periodScope = PassbookPeriodScope.Month,
+                selectedYearMonth = YearMonth.of(2026, 3),
+                referenceTimeMillis = istNoon(2026, 3, 14),
+                zoneId = indiaZone,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookActivityCalendarCard(
+                    calendarMonth = calendarMonth,
+                    hideBalances = false,
+                    onSelectDate = {},
+                    onNavigateMonth = {},
+                    onReturnToMonthScope = {},
+                )
+            }
+        }
+
+        DayOfWeek.entries.forEach { dayOfWeek ->
+            val frenchLabel = dayOfWeek.getDisplayName(TextStyle.SHORT_STANDALONE, Locale.FRANCE)
+            composeRule.onNodeWithText(frenchLabel).assertIsDisplayed()
+        }
+        assertTrue(composeRule.onAllNodesWithText("Sun").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Wed").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun calendarBillStripRowGuardsBlankUnknownNonNumericAndFourDigitAccountSuffixes() {
+        val dueDate = LocalDate.of(2026, 3, 15)
+        val bills =
+            listOf(
+                PassbookCalendarBillItem(
+                    id = "bill_digits",
+                    source = PassbookCalendarBillSource.UPCOMING_MANDATE,
+                    dueDate = dueDate,
+                    title = "Netflix",
+                    amountPaise = 64_900L,
+                    accountLast4 = "4321",
+                ),
+                PassbookCalendarBillItem(
+                    id = "bill_blank",
+                    source = PassbookCalendarBillSource.RECURRING_COMMITMENT,
+                    dueDate = dueDate,
+                    title = "Spotify",
+                    amountPaise = 11_900L,
+                    accountLast4 = "   ",
+                ),
+                PassbookCalendarBillItem(
+                    id = "bill_unknown",
+                    source = PassbookCalendarBillSource.RECURRING_COMMITMENT,
+                    dueDate = dueDate,
+                    title = "Broadband",
+                    amountPaise = 99_900L,
+                    accountLast4 = IndianFinancialSmsExtractor.UNKNOWN_LAST4,
+                ),
+                PassbookCalendarBillItem(
+                    id = "bill_label",
+                    source = PassbookCalendarBillSource.CARD_BILL_DUE,
+                    dueDate = dueDate,
+                    title = "Paytm Postpaid",
+                    amountPaise = 150_000L,
+                    accountLast4 = "UPI Wallet",
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCalendarSelectedDayBillsStrip(
+                    selectedDate = dueDate,
+                    bills = bills,
+                    hideBalances = false,
+                    onClearDate = {},
+                    onBillClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("••4321").assertIsDisplayed()
+        composeRule.onNodeWithText("UPI Wallet").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("••").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("••0000").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("0000").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("••UPI Wallet").fetchSemanticsNodes().isEmpty())
     }
 }

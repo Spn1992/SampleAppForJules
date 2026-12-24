@@ -261,8 +261,14 @@ object PassbookActivityCalendarCalculator {
         recurringBills
             .asSequence()
             .filter { it.isActiveCommitment && it.projectedNextDebitEpochMillis != null }
-            .filter { selectedAccount == null || it.accountLast4 == selectedAccount.last4 }
-            .forEach { item ->
+            .filter { item ->
+                selectedAccount == null ||
+                    if (item.accountId.isNotBlank()) {
+                        item.accountId == selectedAccount.accountId
+                    } else {
+                        item.accountLast4.isNotBlank() && item.accountLast4 == selectedAccount.last4
+                    }
+            }.forEach { item ->
                 val dueDate = localDateOf(item.projectedNextDebitEpochMillis!!, zoneId)
                 val existingMandates = mandateKeysByDate[dueDate].orEmpty()
                 val isDuplicateOfMandate =

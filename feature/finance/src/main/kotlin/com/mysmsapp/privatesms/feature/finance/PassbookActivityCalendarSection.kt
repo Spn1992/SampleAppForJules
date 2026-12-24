@@ -55,10 +55,10 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
+import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.TextStyle
-import java.util.Locale
 
 object PassbookActivityCalendarTestTags {
     const val MODE_TOGGLE = "passbook_activity_mode_toggle"
@@ -297,10 +297,11 @@ private fun CalendarCardHeader(
 
 @Composable
 private fun CalendarWeekdayHeaderRow() {
+    val locale = LocalLocale.current.platformLocale
     val weekdayShortLabels =
-        remember {
+        remember(locale) {
             CALENDAR_WEEKDAYS.map { dayOfWeek ->
-                dayOfWeek.getDisplayName(TextStyle.SHORT_STANDALONE, Locale.ENGLISH)
+                dayOfWeek.getDisplayName(TextStyle.SHORT_STANDALONE, locale)
             }
         }
     Row(
@@ -748,11 +749,14 @@ private fun CalendarBillStripRow(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
-                Text(
-                    text = "••${bill.accountLast4}",
-                    style = MaterialTheme.typography.labelSmall.merge(TabularDisplayStyle),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val formattedAccountSuffix = formatCalendarBillAccountSuffix(bill.accountLast4)
+                if (formattedAccountSuffix != null) {
+                    Text(
+                        text = formattedAccountSuffix,
+                        style = MaterialTheme.typography.labelSmall.merge(TabularDisplayStyle),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             Text(
                 text = bill.title,
@@ -775,5 +779,17 @@ private fun CalendarBillStripRow(
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
+    }
+}
+
+internal fun formatCalendarBillAccountSuffix(rawAccountLast4: String): String? {
+    val trimmed = rawAccountLast4.trim()
+    if (trimmed.isEmpty() || trimmed == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+        return null
+    }
+    return if (trimmed.length == 4 && trimmed.all { it.isDigit() }) {
+        "••$trimmed"
+    } else {
+        trimmed
     }
 }

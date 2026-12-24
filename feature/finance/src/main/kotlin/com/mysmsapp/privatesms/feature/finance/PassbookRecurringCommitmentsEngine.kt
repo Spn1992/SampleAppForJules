@@ -555,6 +555,7 @@ object PassbookRecurringCommitmentsEngine {
             remainingInstallments = remainingInstallments,
             monthlyEquivalentPaise = cadence.monthlyEquivalentPaise(latestCycleAmountPaise),
             annualizedPaise = cadence.annualizedPaise(latestCycleAmountPaise),
+            accountId = anchorTxn.accountId,
         )
     }
 

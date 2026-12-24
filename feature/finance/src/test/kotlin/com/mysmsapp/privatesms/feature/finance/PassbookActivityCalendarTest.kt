@@ -9,9 +9,11 @@ import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -231,6 +233,26 @@ class PassbookActivityCalendarTest {
             accountLast4 = "1234",
             lifecycleState = lifecycleState,
             projectedNextDebitEpochMillis = dueDateMillis,
+            accountId = "acc_hdfc_1234",
+        )
+
+    private fun sampleAccountRef(
+        accountId: String,
+        institution: String,
+        last4: String,
+        timestampMillis: Long,
+        accountKind: AccountKind = AccountKind.BANK_ACCOUNT,
+    ): FinancialAccountRef =
+        FinancialAccountRef(
+            accountId = accountId,
+            institution = institution,
+            displayName = if (last4.isBlank()) institution else "$institution ••$last4",
+            accountKind = accountKind,
+            last4 = last4,
+            reportedBalancePaise = 1_000_000L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = timestampMillis,
+            lastSmsId = "sms_$accountId",
         )
 
     private fun sampleSbiCardBill(cardDueMillis: Long): CardBillDueSummary =
@@ -297,6 +319,154 @@ class PassbookActivityCalendarTest {
             )
         assertTrue(cardOnlyMerged[LocalDate.of(2026, 3, 20)].isNullOrEmpty())
         assertEquals(1, cardOnlyMerged[LocalDate.of(2026, 3, 22)]?.size)
+    }
+
+    @Test
+    fun recurringBillFilteringMatchesByAccountIdEvenWhenAccountsShareLast4Digits() {
+        val dueDateMillis = istNoon(2026, 3, 25)
+        val hdfcAccount = sampleAccountRef("acc_hdfc_1234", "HDFC Bank", "1234", dueDateMillis)
+        val iciciAccount = sampleAccountRef("acc_icici_1234", "ICICI Bank", "1234", dueDateMillis)
+        val hdfcRecurring =
+            sampleRecurringBill("netflix", "Netflix", 64_900L, dueDateMillis)
+                .copy(accountLast4 = "1234", accountId = hdfcAccount.accountId)
+        val iciciRecurring =
+            sampleRecurringBill("bescom", "BESCOM", 185_000L, dueDateMillis)
+                .copy(accountLast4 = "1234", accountId = iciciAccount.accountId)
+
+        val hdfcMerged =
+            PassbookActivityCalendarCalculator.mergeUpcomingBills(
+                openUpcomingMandates = emptyList(),
+                recurringBills = listOf(hdfcRecurring, iciciRecurring),
+                cardBillDueByAccountId = emptyMap(),
+                selectedAccount = hdfcAccount,
+                zoneId = indiaZone,
+            )
+        assertEquals(
+            listOf("Netflix"),
+            hdfcMerged[LocalDate.of(2026, 3, 25)].orEmpty().map { it.title },
+        )
+
+        val iciciMerged =
+            PassbookActivityCalendarCalculator.mergeUpcomingBills(
+                openUpcomingMandates = emptyList(),
+                recurringBills = listOf(hdfcRecurring, iciciRecurring),
+                cardBillDueByAccountId = emptyMap(),
+                selectedAccount = iciciAccount,
+                zoneId = indiaZone,
+            )
+        assertEquals(
+            listOf("BESCOM"),
+            iciciMerged[LocalDate.of(2026, 3, 25)].orEmpty().map { it.title },
+        )
+    }
+
+    @Test
+    fun recurringBillFilteringFallsBackToNonBlankLast4AndNeverLeaksBlankSuffixes() {
+        val dueDateMillis = istNoon(2026, 3, 26)
+        val unknownLast4Account =
+            sampleAccountRef(
+                accountId = "acc_wallet_unknown",
+                institution = "Wallet",
+                last4 = IndianFinancialSmsExtractor.UNKNOWN_LAST4,
+                timestampMillis = dueDateMillis,
+                accountKind = AccountKind.WALLET,
+            )
+        val hdfcAccount = sampleAccountRef("acc_hdfc_1234", "HDFC Bank", "1234", dueDateMillis)
+        val legacyMatchingLast4 =
+            sampleRecurringBill("spotify", "Spotify", 11_900L, dueDateMillis)
+                .copy(accountLast4 = "1234", accountId = "")
+        val legacyBlankLast4 =
+            sampleRecurringBill("unknownbill", "Unknown Bill", 20_000L, dueDateMillis)
+                .copy(accountLast4 = "", accountId = "")
+        val bills = listOf(legacyMatchingLast4, legacyBlankLast4)
+
+        val hdfcMerged =
+            PassbookActivityCalendarCalculator.mergeUpcomingBills(
+                openUpcomingMandates = emptyList(),
+                recurringBills = bills,
+                cardBillDueByAccountId = emptyMap(),
+                selectedAccount = hdfcAccount,
+                zoneId = indiaZone,
+            )
+        assertEquals(listOf("Spotify"), hdfcMerged[LocalDate.of(2026, 3, 26)].orEmpty().map { it.title })
+
+        val unknownAccountMerged =
+            PassbookActivityCalendarCalculator.mergeUpcomingBills(
+                openUpcomingMandates = emptyList(),
+                recurringBills = bills,
+                cardBillDueByAccountId = emptyMap(),
+                selectedAccount = unknownLast4Account,
+                zoneId = indiaZone,
+            )
+        assertTrue(unknownAccountMerged[LocalDate.of(2026, 3, 26)].isNullOrEmpty())
+
+        val unfilteredMerged =
+            PassbookActivityCalendarCalculator.mergeUpcomingBills(
+                openUpcomingMandates = emptyList(),
+                recurringBills = bills,
+                cardBillDueByAccountId = emptyMap(),
+                selectedAccount = null,
+                zoneId = indiaZone,
+            )
+        assertEquals(2, unfilteredMerged[LocalDate.of(2026, 3, 26)]?.size)
+    }
+
+    @Test
+    fun recurringCommitmentsEnginePopulatesAccountIdFromAnchorTransaction() {
+        val febDebit =
+            sampleDebit(
+                id = "t_feb",
+                merchant = "Spotify",
+                amountPaise = 11_900L,
+                dateMillis = istNoon(2026, 2, 10),
+            ).copy(accountId = "acc_icici_1234", institution = "ICICI Bank")
+        val marDebit =
+            sampleDebit(
+                id = "t_mar",
+                merchant = "Spotify",
+                amountPaise = 11_900L,
+                dateMillis = istNoon(2026, 3, 10),
+            ).copy(accountId = "acc_icici_1234", institution = "ICICI Bank")
+        val summary =
+            MonthlyPassbookSummary(
+                monthLabel = "Mar 2026",
+                netSpendPaise = 23_800L,
+                settledExpenseCount = 2,
+                excludedInternalTransferPaise = 0L,
+                excludedMandateCapPaise = 0L,
+                expiredOptOutMandatePaise = 0L,
+                supersededNoticeCount = 0,
+                expiredNoticeCount = 0,
+                accounts = emptyList(),
+                openUpcomingMandates = emptyList(),
+                expiredMandates = emptyList(),
+                mandateRegistrations = emptyList(),
+                settledActivity = listOf(febDebit, marDebit),
+                allTransactions = listOf(febDebit, marDebit),
+                syncedReminders = emptyList(),
+                spendChartBuckets = emptyList(),
+            )
+        val recurringSummary =
+            PassbookRecurringCommitmentsEngine.computeSummary(
+                summary = summary,
+                periodBounds = null,
+                selectedAccountId = null,
+                categorizer = { PassbookResolvedCategory.ofBuiltIn(PassbookExpenseCategory.SUBSCRIPTIONS) },
+            )
+        assertEquals(1, recurringSummary.items.size)
+        assertEquals("acc_icici_1234", recurringSummary.items.first().accountId)
+    }
+
+    @Test
+    fun formatCalendarBillAccountSuffixGuardsBlankUnknownAndNonNumericValues() {
+        assertNull(formatCalendarBillAccountSuffix(""))
+        assertNull(formatCalendarBillAccountSuffix("   "))
+        assertNull(formatCalendarBillAccountSuffix(IndianFinancialSmsExtractor.UNKNOWN_LAST4))
+        assertNull(formatCalendarBillAccountSuffix(" ${IndianFinancialSmsExtractor.UNKNOWN_LAST4} "))
+        assertEquals("••4321", formatCalendarBillAccountSuffix("4321"))
+        assertEquals("••4321", formatCalendarBillAccountSuffix(" 4321 "))
+        assertEquals("UPI Wallet", formatCalendarBillAccountSuffix("UPI Wallet"))
+        assertEquals("123", formatCalendarBillAccountSuffix("123"))
     }
 
     @Test
