@@ -79,13 +79,40 @@ data class PassbookActivityCalendarMonth(
         }
 }
 
+internal data class PassbookCalendarDayBucket(
+    val inrNetSpendPaise: Long = 0L,
+    val foreignSpendByCode: Map<String, Long> = emptyMap(),
+    val incomePaise: Long = 0L,
+    val hasCredit: Boolean = false,
+    val transactionCount: Int = 0,
+)
+
+internal data class PassbookCalendarBaseIndex(
+    val bucketsByDate: Map<LocalDate, PassbookCalendarDayBucket>,
+    val billsByDate: Map<LocalDate, List<PassbookCalendarBillItem>>,
+)
+
 private data class MutableDayBucket(
     var inrNetSpendPaise: Long = 0L,
     val foreignSpendByCode: LinkedHashMap<String, Long> = LinkedHashMap(),
     var incomePaise: Long = 0L,
     var hasCredit: Boolean = false,
     var transactionCount: Int = 0,
-)
+) {
+    fun toImmutable(): PassbookCalendarDayBucket =
+        PassbookCalendarDayBucket(
+            inrNetSpendPaise = inrNetSpendPaise,
+            foreignSpendByCode =
+                if (foreignSpendByCode.isEmpty()) {
+                    emptyMap()
+                } else {
+                    LinkedHashMap(foreignSpendByCode)
+                },
+            incomePaise = incomePaise,
+            hasCredit = hasCredit,
+            transactionCount = transactionCount,
+        )
+}
 
 @Suppress("TooManyFunctions")
 object PassbookActivityCalendarCalculator {
@@ -286,24 +313,55 @@ object PassbookActivityCalendarCalculator {
             }
     }
 
-    @Suppress("LongParameterList", "LongMethod")
-    fun buildCalendarMonth(
+    @Suppress("LongParameterList")
+    internal fun buildCalendarBaseIndex(
         settledTransactions: List<FinancialTransaction>,
         openUpcomingMandates: List<FinancialTransaction>,
         recurringBills: List<PassbookRecurringBillItem>,
         cardBillDueByAccountId: Map<String, CardBillDueSummary>,
-        periodScope: PassbookPeriodScope,
-        selectedYearMonth: YearMonth?,
-        requestedDisplayedYearMonth: YearMonth? = null,
-        selectedDate: LocalDate? = null,
         selectedAccount: FinancialAccountRef? = null,
-        selectedCurrencyCode: String? = null,
-        selectedTrendYearMonth: YearMonth? = null,
-        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         excludedIncomeSmsIds: Set<String> = emptySet(),
         linkedRefundCreditIds: Set<String> = emptySet(),
+        zoneId: ZoneId = INDIA_ZONE,
+    ): PassbookCalendarBaseIndex {
+        val bucketsByDate =
+            aggregateTransactionsByDate(
+                transactions = settledTransactions,
+                context =
+                    SpendAggregationContext(
+                        annotations = annotations,
+                        refundTotalsByDebitId = refundTotalsByDebitId,
+                        excludedIncomeSmsIds = excludedIncomeSmsIds,
+                        linkedRefundCreditIds = linkedRefundCreditIds,
+                    ),
+                zoneId = zoneId,
+            )
+        val billsByDate =
+            mergeUpcomingBills(
+                openUpcomingMandates = openUpcomingMandates,
+                recurringBills = recurringBills,
+                cardBillDueByAccountId = cardBillDueByAccountId,
+                selectedAccount = selectedAccount,
+                zoneId = zoneId,
+            )
+        return PassbookCalendarBaseIndex(
+            bucketsByDate = bucketsByDate,
+            billsByDate = billsByDate,
+        )
+    }
+
+    @Suppress("LongParameterList", "LongMethod")
+    internal fun projectCalendarMonth(
+        baseIndex: PassbookCalendarBaseIndex,
+        periodScope: PassbookPeriodScope,
+        selectedYearMonth: YearMonth?,
+        requestedDisplayedYearMonth: YearMonth? = null,
+        selectedDate: LocalDate? = null,
+        selectedCurrencyCode: String? = null,
+        selectedTrendYearMonth: YearMonth? = null,
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         referenceTimeMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = INDIA_ZONE,
     ): PassbookActivityCalendarMonth {
@@ -337,33 +395,13 @@ object PassbookActivityCalendarCalculator {
                     financialMonthStartDay = financialMonthStartDay,
                 )
             }
-        val bucketsByDate =
-            aggregateTransactionsByDate(
-                transactions = settledTransactions,
-                context =
-                    SpendAggregationContext(
-                        annotations = annotations,
-                        refundTotalsByDebitId = refundTotalsByDebitId,
-                        excludedIncomeSmsIds = excludedIncomeSmsIds,
-                        linkedRefundCreditIds = linkedRefundCreditIds,
-                    ),
-                zoneId = zoneId,
-            )
-        val billsByDate =
-            mergeUpcomingBills(
-                openUpcomingMandates = openUpcomingMandates,
-                recurringBills = recurringBills,
-                cardBillDueByAccountId = cardBillDueByAccountId,
-                selectedAccount = selectedAccount,
-                zoneId = zoneId,
-            )
         val today = localDateOf(referenceTimeMillis, zoneId)
         val normalizedCurrencyFilter = selectedCurrencyCode?.let(InrCurrencyFormatter::normalizeCurrencyCode)
         val daysInMonth = displayedYearMonth.lengthOfMonth()
         val days =
             (1..daysInMonth).map { dayOfMonth ->
                 val date = displayedYearMonth.atDay(dayOfMonth)
-                val bucket = bucketsByDate[date]
+                val bucket = baseIndex.bucketsByDate[date]
                 val (displayCurrency, displaySpendMinor) =
                     resolveDisplaySpend(bucket, normalizedCurrencyFilter)
                 val inPeriod = activeDateRange == null || date in activeDateRange.first..activeDateRange.second
@@ -378,7 +416,7 @@ object PassbookActivityCalendarCalculator {
                     incomePaise = bucket?.incomePaise ?: 0L,
                     hasCredit = bucket?.hasCredit == true,
                     transactionCount = bucket?.transactionCount ?: 0,
-                    bills = billsByDate[date].orEmpty(),
+                    bills = baseIndex.billsByDate[date].orEmpty(),
                 )
             }
         val firstDayOfMonth = displayedYearMonth.atDay(1)
@@ -391,7 +429,55 @@ object PassbookActivityCalendarCalculator {
             leadingEmptyCellCount = leadingEmptyCellCount,
             days = days,
             selectedDate = selectedDate,
-            selectedDateBills = selectedDate?.let { billsByDate[it].orEmpty() }.orEmpty(),
+            selectedDateBills = selectedDate?.let { baseIndex.billsByDate[it].orEmpty() }.orEmpty(),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    fun buildCalendarMonth(
+        settledTransactions: List<FinancialTransaction>,
+        openUpcomingMandates: List<FinancialTransaction>,
+        recurringBills: List<PassbookRecurringBillItem>,
+        cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+        periodScope: PassbookPeriodScope,
+        selectedYearMonth: YearMonth?,
+        requestedDisplayedYearMonth: YearMonth? = null,
+        selectedDate: LocalDate? = null,
+        selectedAccount: FinancialAccountRef? = null,
+        selectedCurrencyCode: String? = null,
+        selectedTrendYearMonth: YearMonth? = null,
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        excludedIncomeSmsIds: Set<String> = emptySet(),
+        linkedRefundCreditIds: Set<String> = emptySet(),
+        referenceTimeMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = INDIA_ZONE,
+    ): PassbookActivityCalendarMonth {
+        val baseIndex =
+            buildCalendarBaseIndex(
+                settledTransactions = settledTransactions,
+                openUpcomingMandates = openUpcomingMandates,
+                recurringBills = recurringBills,
+                cardBillDueByAccountId = cardBillDueByAccountId,
+                selectedAccount = selectedAccount,
+                annotations = annotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                excludedIncomeSmsIds = excludedIncomeSmsIds,
+                linkedRefundCreditIds = linkedRefundCreditIds,
+                zoneId = zoneId,
+            )
+        return projectCalendarMonth(
+            baseIndex = baseIndex,
+            periodScope = periodScope,
+            selectedYearMonth = selectedYearMonth,
+            requestedDisplayedYearMonth = requestedDisplayedYearMonth,
+            selectedDate = selectedDate,
+            selectedCurrencyCode = selectedCurrencyCode,
+            selectedTrendYearMonth = selectedTrendYearMonth,
+            financialMonthStartDay = financialMonthStartDay,
+            referenceTimeMillis = referenceTimeMillis,
+            zoneId = zoneId,
         )
     }
 
@@ -427,7 +513,7 @@ object PassbookActivityCalendarCalculator {
         transactions: List<FinancialTransaction>,
         context: SpendAggregationContext,
         zoneId: ZoneId,
-    ): Map<LocalDate, MutableDayBucket> {
+    ): Map<LocalDate, PassbookCalendarDayBucket> {
         val buckets = HashMap<LocalDate, MutableDayBucket>()
         transactions.forEach { txn ->
             val date = localDateOf(txn.occurredAtEpochMillis, zoneId)
@@ -454,11 +540,11 @@ object PassbookActivityCalendarCalculator {
                 }
             }
         }
-        return buckets
+        return buckets.mapValues { (_, bucket) -> bucket.toImmutable() }
     }
 
     private fun resolveDisplaySpend(
-        bucket: MutableDayBucket?,
+        bucket: PassbookCalendarDayBucket?,
         normalizedCurrencyFilter: String?,
     ): Pair<String, Long> {
         if (bucket == null) return InrCurrencyFormatter.DEFAULT_CURRENCY_CODE to 0L

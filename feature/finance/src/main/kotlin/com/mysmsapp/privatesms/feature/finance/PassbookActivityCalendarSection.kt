@@ -33,10 +33,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -181,8 +183,12 @@ internal fun PassbookActivityCalendarCard(
     modifier: Modifier = Modifier,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
-    val monthStartMillis = SmsDateFormatter.monthEpochBounds(calendarMonth.displayedYearMonth).first
-    val monthTitle = PassbookDateFormatters.formatMonthYear(monthStartMillis)
+    val locale = LocalLocale.current.platformLocale
+    val monthTitle =
+        remember(calendarMonth.displayedYearMonth, locale) {
+            val monthStartMillis = SmsDateFormatter.monthEpochBounds(calendarMonth.displayedYearMonth).first
+            PassbookDateFormatters.formatMonthYear(monthStartMillis, locale = locale)
+        }
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -291,12 +297,17 @@ private fun CalendarCardHeader(
 
 @Composable
 private fun CalendarWeekdayHeaderRow() {
+    val weekdayShortLabels =
+        remember {
+            CALENDAR_WEEKDAYS.map { dayOfWeek ->
+                dayOfWeek.getDisplayName(TextStyle.SHORT_STANDALONE, Locale.ENGLISH)
+            }
+        }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        CALENDAR_WEEKDAYS.forEach { dayOfWeek ->
-            val shortLabel = dayOfWeek.getDisplayName(TextStyle.SHORT_STANDALONE, Locale.ENGLISH)
+        weekdayShortLabels.forEach { shortLabel ->
             Text(
                 text = shortLabel,
                 style = MaterialTheme.typography.labelSmall,
@@ -399,15 +410,23 @@ private fun CalendarDayCell(
 ) {
     val hiddenLabel = passbookHiddenAmountLabel()
     val spendDisplay =
-        if (day.hasSpend) {
-            PassbookActivityCalendarCalculator.formatCompactSpendDisplay(
-                amountMinorUnits = day.displaySpendMinorUnits,
-                hideBalances = hideBalances,
-                hiddenAmountLabel = hiddenLabel,
-                currencyCode = day.displaySpendCurrencyCode,
-            )
-        } else {
-            null
+        remember(
+            day.hasSpend,
+            day.displaySpendMinorUnits,
+            day.displaySpendCurrencyCode,
+            hideBalances,
+            hiddenLabel,
+        ) {
+            if (day.hasSpend) {
+                PassbookActivityCalendarCalculator.formatCompactSpendDisplay(
+                    amountMinorUnits = day.displaySpendMinorUnits,
+                    hideBalances = hideBalances,
+                    hiddenAmountLabel = hiddenLabel,
+                    currencyCode = day.displaySpendCurrencyCode,
+                )
+            } else {
+                null
+            }
         }
     val cellCd = buildCalendarDayContentDescription(day = day, spendSpokenText = spendDisplay?.spokenText)
     val palette = rememberCalendarDayCellPalette(day)
@@ -519,7 +538,11 @@ private fun buildCalendarDayContentDescription(
     day: PassbookCalendarDayAggregate,
     spendSpokenText: String?,
 ): String {
-    val dateLabel = PassbookDateFormatters.formatLocalDate(day.date)
+    val locale = LocalLocale.current.platformLocale
+    val dateLabel =
+        remember(day.date, locale) {
+            PassbookDateFormatters.formatLocalDate(day.date, locale = locale)
+        }
     val parts = ArrayList<String>(4)
     parts.add(dateLabel)
     if (spendSpokenText != null) {
@@ -603,7 +626,11 @@ internal fun PassbookCalendarSelectedDayBillsStrip(
     modifier: Modifier = Modifier,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
-    val formattedDate = PassbookDateFormatters.formatLocalDate(selectedDate)
+    val locale = LocalLocale.current.platformLocale
+    val formattedDate =
+        remember(selectedDate, locale) {
+            PassbookDateFormatters.formatLocalDate(selectedDate, locale = locale)
+        }
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,

@@ -125,6 +125,24 @@ data class PassbookAnalyticsSnapshot(
     val spendTrendComparison: PassbookSpendTrendComparison? = null,
     val recurringBillsSummary: PassbookRecurringBillsSummary? = null,
     val cashflowTrendSummary: PassbookCashflowTrendSummary? = null,
+    val activityCalendarMonth: PassbookActivityCalendarMonth? = null,
+)
+
+internal data class PassbookCalendarAnalyticsInputKey(
+    val cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+    val searchQuery: String,
+    val directionFilter: PassbookDirectionFilter,
+    val selectedCurrencyCode: String?,
+    val selectedTag: String?,
+    val selectedCategoryKey: PassbookCategoryKey?,
+    val selectedMerchantKey: String?,
+    val selectedTrendYearMonth: YearMonth?,
+    val selectedRecurringMerchantKey: String?,
+    val minAmountPaise: Long?,
+    val maxAmountPaise: Long?,
+    val calendarDisplayedYearMonth: YearMonth?,
+    val selectedCalendarDate: LocalDate?,
+    val today: LocalDate,
 )
 
 internal data class PassbookAnalyticsInputKey(
@@ -144,6 +162,7 @@ internal data class PassbookAnalyticsInputKey(
     val excludedIncomeSmsIds: Set<String>,
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
     val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+    val calendarInputKey: PassbookCalendarAnalyticsInputKey? = null,
 )
 
 @Suppress("LargeClass", "TooManyFunctions")
@@ -216,6 +235,44 @@ class PassbookDerivedCache {
         val key: FilterKey,
         val settled: List<FinancialTransaction>,
         val mandateCaps: List<FinancialTransaction>,
+    )
+
+    private data class DateFilteredKey(
+        val filterKey: FilterKey,
+        val selectedCalendarDate: LocalDate,
+    )
+
+    private data class DateFilteredResult(
+        val key: DateFilteredKey,
+        val settled: List<FinancialTransaction>,
+        val mandateCaps: List<FinancialTransaction>,
+    )
+
+    private data class CalendarBaseIndexKey(
+        val filterKey: FilterKey,
+        val cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+        val refundLinks: List<RefundLink>,
+        val excludedIncomeSmsIds: Set<String>,
+        val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
+        val recurringCadenceHistory: List<RecurringCadenceDebitProjection>,
+        val persistedAvailableYearMonths: List<YearMonth>,
+    )
+
+    private data class CalendarBaseIndexResult(
+        val key: CalendarBaseIndexKey,
+        val index: PassbookCalendarBaseIndex,
+    )
+
+    private data class CalendarMonthKey(
+        val baseIndexKey: CalendarBaseIndexKey,
+        val calendarDisplayedYearMonth: YearMonth?,
+        val selectedCalendarDate: LocalDate?,
+        val today: LocalDate,
+    )
+
+    private data class CalendarMonthResult(
+        val key: CalendarMonthKey,
+        val month: PassbookActivityCalendarMonth,
     )
 
     internal data class CategoryTotalsKey(
@@ -355,6 +412,12 @@ class PassbookDerivedCache {
     internal val availableTagsComputeCount = AtomicInteger(0)
     internal val manualCashCategoriesComputeCount = AtomicInteger(0)
     internal val effectiveCategoryKeyOverridesComputeCount = AtomicInteger(0)
+    internal val dateFilteredResultComputeCount = AtomicInteger(0)
+    internal val dateFilteredResultCacheHitCount = AtomicInteger(0)
+    internal val calendarBaseIndexComputeCount = AtomicInteger(0)
+    internal val calendarBaseIndexCacheHitCount = AtomicInteger(0)
+    internal val calendarMonthProjectionComputeCount = AtomicInteger(0)
+    internal val calendarMonthProjectionCacheHitCount = AtomicInteger(0)
 
     @Volatile
     private var cachedMonthSummary: MonthlyPassbookSummary? = null
@@ -376,6 +439,15 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedFilteredResult: FilteredResult? = null
+
+    @Volatile
+    private var cachedDateFilteredResult: DateFilteredResult? = null
+
+    @Volatile
+    private var cachedCalendarBaseIndex: CalendarBaseIndexResult? = null
+
+    @Volatile
+    private var cachedCalendarMonth: CalendarMonthResult? = null
 
     @Volatile
     private var cachedCategoryTotals: CategoryTotalsResult? = null
@@ -788,39 +860,37 @@ class PassbookDerivedCache {
         }
     }
 
+    private fun buildFilterKey(state: PassbookUiState): FilterKey =
+        FilterKey(
+            summary = state.summary,
+            periodScope = state.periodScope,
+            selectedAccountId = state.selectedAccountId,
+            searchQuery = state.searchQuery,
+            directionFilter = state.directionFilter,
+            selectedCurrencyCode = state.selectedCurrencyCode,
+            selectedTag = state.selectedTag,
+            selectedCategoryKey = state.effectiveSelectedCategoryKey,
+            selectedMerchantKey = state.selectedMerchantKey,
+            selectedTrendYearMonth = state.selectedTrendYearMonth,
+            selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
+            minAmountPaise = state.minAmountPaise,
+            maxAmountPaise = state.maxAmountPaise,
+            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+            manualCategories = state.manualCashCategories,
+            merchantCategoryRules = state.merchantCategoryRules,
+            customCategories = state.customCategories,
+            transactionAnnotations = state.transactionAnnotations,
+            financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
+        )
+
     @Suppress("LongMethod")
     private fun filteredResult(state: PassbookUiState): FilteredResult {
-        val manualCategories = state.manualCashCategories
-        val effectiveCategoryKey = state.effectiveSelectedCategoryKey
-        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
-        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
-        val key =
-            FilterKey(
-                summary = state.summary,
-                periodScope = state.periodScope,
-                selectedAccountId = state.selectedAccountId,
-                searchQuery = state.searchQuery,
-                directionFilter = state.directionFilter,
-                selectedCurrencyCode = state.selectedCurrencyCode,
-                selectedTag = state.selectedTag,
-                selectedCategoryKey = effectiveCategoryKey,
-                selectedMerchantKey = state.selectedMerchantKey,
-                selectedTrendYearMonth = state.selectedTrendYearMonth,
-                selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
-                minAmountPaise = state.minAmountPaise,
-                maxAmountPaise = state.maxAmountPaise,
-                categoryKeyOverrides = effectiveKeyOverrides,
-                manualCategories = manualCategories,
-                merchantCategoryRules = state.merchantCategoryRules,
-                customCategories = state.customCategories,
-                transactionAnnotations = state.transactionAnnotations,
-                financialMonthStartDay = normalizedStartDay,
-            )
+        val key = buildFilterKey(state)
         cachedFilteredResult?.takeIf { it.key == key }?.let { return it }
         filteredResultComputeCount.incrementAndGet()
         val trendStartDay =
             if (state.periodScope is PassbookPeriodScope.Month) {
-                normalizedStartDay
+                key.financialMonthStartDay
             } else {
                 SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY
             }
@@ -838,14 +908,14 @@ class PassbookDerivedCache {
                 directionFilter = state.directionFilter,
                 selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedTag = state.selectedTag,
-                selectedCategoryKey = effectiveCategoryKey,
+                selectedCategoryKey = key.selectedCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
                 minAmountPaise = state.minAmountPaise,
                 maxAmountPaise = state.maxAmountPaise,
                 trimmedQuery = trimmedQuery,
-                categoryKeyOverrides = effectiveKeyOverrides,
-                manualCategories = manualCategories,
+                categoryKeyOverrides = key.categoryKeyOverrides,
+                manualCategories = key.manualCategories,
                 merchantCategoryRules = state.merchantCategoryRules,
                 customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
@@ -859,14 +929,14 @@ class PassbookDerivedCache {
                 directionFilter = state.directionFilter,
                 selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedTag = state.selectedTag,
-                selectedCategoryKey = effectiveCategoryKey,
+                selectedCategoryKey = key.selectedCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
                 minAmountPaise = state.minAmountPaise,
                 maxAmountPaise = state.maxAmountPaise,
                 trimmedQuery = trimmedQuery,
-                categoryKeyOverrides = effectiveKeyOverrides,
-                manualCategories = manualCategories,
+                categoryKeyOverrides = key.categoryKeyOverrides,
+                manualCategories = key.manualCategories,
                 merchantCategoryRules = state.merchantCategoryRules,
                 customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
@@ -876,9 +946,123 @@ class PassbookDerivedCache {
         }
     }
 
-    internal fun filteredSettledActivity(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).settled
+    private fun dateFilteredResult(
+        state: PassbookUiState,
+        targetDate: LocalDate,
+    ): DateFilteredResult {
+        val base = filteredResult(state)
+        val key = DateFilteredKey(filterKey = base.key, selectedCalendarDate = targetDate)
+        cachedDateFilteredResult?.takeIf { it.key == key }?.let {
+            dateFilteredResultCacheHitCount.incrementAndGet()
+            return it
+        }
+        dateFilteredResultComputeCount.incrementAndGet()
+        val settled =
+            base.settled.filter { txn ->
+                PassbookActivityCalendarCalculator.localDateOf(txn.occurredAtEpochMillis) == targetDate
+            }
+        val mandateCaps =
+            base.mandateCaps.filter { txn ->
+                PassbookActivityCalendarCalculator.localDateOf(txn.occurredAtEpochMillis) == targetDate
+            }
+        return DateFilteredResult(key = key, settled = settled, mandateCaps = mandateCaps).also {
+            cachedDateFilteredResult = it
+        }
+    }
 
-    internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).mandateCaps
+    internal fun calendarBaseSettledActivity(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).settled
+
+    internal fun filteredSettledActivity(state: PassbookUiState): List<FinancialTransaction> {
+        val targetDate = state.selectedCalendarDate ?: return filteredResult(state).settled
+        return dateFilteredResult(state, targetDate).settled
+    }
+
+    internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> {
+        val targetDate = state.selectedCalendarDate ?: return filteredResult(state).mandateCaps
+        return dateFilteredResult(state, targetDate).mandateCaps
+    }
+
+    private fun buildCalendarBaseIndexKey(state: PassbookUiState): CalendarBaseIndexKey =
+        CalendarBaseIndexKey(
+            filterKey = buildFilterKey(state),
+            cardBillDueByAccountId = state.cardBillDueByAccountId,
+            refundLinks = state.refundLinks,
+            excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages),
+            recurringCommitmentOverrides = state.recurringCommitmentOverrides,
+            recurringCadenceHistory = state.recurringCadenceHistory,
+            persistedAvailableYearMonths = state.persistedAvailableYearMonths,
+        )
+
+    private fun buildCalendarMonthKey(state: PassbookUiState): CalendarMonthKey =
+        CalendarMonthKey(
+            baseIndexKey = buildCalendarBaseIndexKey(state),
+            calendarDisplayedYearMonth = state.calendarDisplayedYearMonth,
+            selectedCalendarDate = state.selectedCalendarDate,
+            today = PassbookActivityCalendarCalculator.localDateOf(state.referenceTimeMillis),
+        )
+
+    private fun calendarBaseIndex(
+        state: PassbookUiState,
+        key: CalendarBaseIndexKey,
+    ): PassbookCalendarBaseIndex {
+        cachedCalendarBaseIndex?.takeIf { it.key == key }?.let {
+            calendarBaseIndexCacheHitCount.incrementAndGet()
+            return it.index
+        }
+        calendarBaseIndexComputeCount.incrementAndGet()
+        val refundTotals = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val linkedRefundCredits = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
+        val recurringItems = recurringBillsSummary(state).items
+        val computed =
+            PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
+                settledTransactions = filteredResult(state).settled,
+                openUpcomingMandates = state.summary.openUpcomingMandates,
+                recurringBills = recurringItems,
+                cardBillDueByAccountId = state.cardBillDueByAccountId,
+                selectedAccount = state.selectedAccount,
+                annotations = state.transactionAnnotations,
+                refundTotalsByDebitId = refundTotals,
+                excludedIncomeSmsIds = key.excludedIncomeSmsIds,
+                linkedRefundCreditIds = linkedRefundCredits,
+            )
+        cachedCalendarBaseIndex = CalendarBaseIndexResult(key = key, index = computed)
+        return computed
+    }
+
+    internal fun isCalendarMonthSnapshotValid(
+        state: PassbookUiState,
+        snapshot: PassbookActivityCalendarMonth,
+    ): Boolean {
+        val cached = cachedCalendarMonth ?: return false
+        if (cached.month !== snapshot) return false
+        if (cached.key != buildCalendarMonthKey(state)) return false
+        calendarMonthProjectionCacheHitCount.incrementAndGet()
+        return true
+    }
+
+    internal fun activityCalendarMonth(state: PassbookUiState): PassbookActivityCalendarMonth {
+        val monthKey = buildCalendarMonthKey(state)
+        cachedCalendarMonth?.takeIf { it.key == monthKey }?.let {
+            calendarMonthProjectionCacheHitCount.incrementAndGet()
+            return it.month
+        }
+        val baseIndex = calendarBaseIndex(state, monthKey.baseIndexKey)
+        calendarMonthProjectionComputeCount.incrementAndGet()
+        val computed =
+            PassbookActivityCalendarCalculator.projectCalendarMonth(
+                baseIndex = baseIndex,
+                periodScope = state.periodScope,
+                selectedYearMonth = state.selectedYearMonth,
+                requestedDisplayedYearMonth = state.calendarDisplayedYearMonth,
+                selectedDate = state.selectedCalendarDate,
+                selectedCurrencyCode = state.selectedCurrencyCode,
+                selectedTrendYearMonth = state.selectedTrendYearMonth,
+                financialMonthStartDay = state.financialMonthStartDay,
+                referenceTimeMillis = state.referenceTimeMillis,
+            )
+        cachedCalendarMonth = CalendarMonthResult(key = monthKey, month = computed)
+        return computed
+    }
 
     private fun buildCategoryTotalsKey(
         state: PassbookUiState,
@@ -1165,9 +1349,16 @@ class PassbookDerivedCache {
         return cached.takeIf { it.key == key }?.summary
     }
 
+    private fun cachedCalendarMonthIfValid(state: PassbookUiState): PassbookActivityCalendarMonth? {
+        val cached = cachedCalendarMonth ?: return null
+        val key = buildCalendarMonthKey(state)
+        return cached.takeIf { it.key == key }?.month
+    }
+
     private fun retainValidOverviewSlices(
         state: PassbookUiState,
         recurringBills: PassbookRecurringBillsSummary?,
+        activityCalendarMonth: PassbookActivityCalendarMonth? = null,
     ): PassbookAnalyticsSnapshot {
         val needsSpendKey =
             cachedTopMerchantSpends != null ||
@@ -1182,6 +1373,7 @@ class PassbookDerivedCache {
             spendTrendComparison = spendKey?.let { key -> cachedSpendTrendComparison?.takeIf { it.key == key }?.comparison },
             recurringBillsSummary = recurringBills,
             cashflowTrendSummary = spendKey?.let { key -> cachedCashflowTrendSummaryIfValid(state, key) },
+            activityCalendarMonth = activityCalendarMonth,
         )
     }
 
@@ -1211,18 +1403,36 @@ class PassbookDerivedCache {
                     spendTrendComparison = spendTrend,
                     recurringBillsSummary = cachedRecurringBillsSummaryIfValid(state),
                     cashflowTrendSummary = cashflowTrend,
+                    activityCalendarMonth = cachedCalendarMonthIfValid(state),
                 )
             }
             PassbookTab.BUDGETS_AND_BILLS -> {
                 onBeforeSlice()
                 val recurringBills = recurringBillsSummary(state)
-                retainValidOverviewSlices(state = state, recurringBills = recurringBills)
-            }
-            PassbookTab.ACTIVITY ->
                 retainValidOverviewSlices(
                     state = state,
-                    recurringBills = cachedRecurringBillsSummaryIfValid(state),
+                    recurringBills = recurringBills,
+                    activityCalendarMonth = cachedCalendarMonthIfValid(state),
                 )
+            }
+            PassbookTab.ACTIVITY ->
+                if (state.activityViewMode == PassbookActivityViewMode.CALENDAR) {
+                    onBeforeSlice()
+                    val recurringBills = recurringBillsSummary(state)
+                    onBeforeSlice()
+                    val calendarMonth = activityCalendarMonth(state)
+                    retainValidOverviewSlices(
+                        state = state,
+                        recurringBills = recurringBills,
+                        activityCalendarMonth = calendarMonth,
+                    )
+                } else {
+                    retainValidOverviewSlices(
+                        state = state,
+                        recurringBills = cachedRecurringBillsSummaryIfValid(state),
+                        activityCalendarMonth = cachedCalendarMonthIfValid(state),
+                    )
+                }
         }
     }
 
@@ -1716,47 +1926,19 @@ data class PassbookUiState(
         get() = activeActivityFilterCount > 0
 
     internal val calendarBaseSettledActivity: List<FinancialTransaction>
-        get() = derivedCache.filteredSettledActivity(this)
+        get() = derivedCache.calendarBaseSettledActivity(this)
 
     val filteredSettledActivity: List<FinancialTransaction>
-        get() {
-            val base = calendarBaseSettledActivity
-            val targetDate = selectedCalendarDate ?: return base
-            return base.filter { PassbookActivityCalendarCalculator.localDateOf(it.occurredAtEpochMillis) == targetDate }
-        }
+        get() = derivedCache.filteredSettledActivity(this)
 
     val filteredMandateCaps: List<FinancialTransaction>
-        get() {
-            val base = derivedCache.filteredMandateCaps(this)
-            val targetDate = selectedCalendarDate ?: return base
-            return base.filter { PassbookActivityCalendarCalculator.localDateOf(it.occurredAtEpochMillis) == targetDate }
-        }
+        get() = derivedCache.filteredMandateCaps(this)
 
-    val activityCalendarMonth: PassbookActivityCalendarMonth by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val refundTotals = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(refundLinks)
-        val linkedRefundCredits = PassbookRefundMatchRanker.linkedRefundCreditIds(refundLinks)
-        val excludedIncomeSmsIds = derivedCache.excludedIncomeSmsIds(messages)
-        val recurringItems = (precomputedAnalytics?.recurringBillsSummary ?: recurringBillsSummary).items
-        PassbookActivityCalendarCalculator.buildCalendarMonth(
-            settledTransactions = calendarBaseSettledActivity,
-            openUpcomingMandates = summary.openUpcomingMandates,
-            recurringBills = recurringItems,
-            cardBillDueByAccountId = cardBillDueByAccountId,
-            periodScope = periodScope,
-            selectedYearMonth = selectedYearMonth,
-            requestedDisplayedYearMonth = calendarDisplayedYearMonth,
-            selectedDate = selectedCalendarDate,
-            selectedAccount = selectedAccount,
-            selectedCurrencyCode = selectedCurrencyCode,
-            selectedTrendYearMonth = selectedTrendYearMonth,
-            financialMonthStartDay = financialMonthStartDay,
-            annotations = transactionAnnotations,
-            refundTotalsByDebitId = refundTotals,
-            excludedIncomeSmsIds = excludedIncomeSmsIds,
-            linkedRefundCreditIds = linkedRefundCredits,
-            referenceTimeMillis = referenceTimeMillis,
-        )
-    }
+    val activityCalendarMonth: PassbookActivityCalendarMonth
+        get() =
+            precomputedAnalytics?.activityCalendarMonth?.takeIf { precomputed ->
+                derivedCache.isCalendarMonthSnapshotValid(this, precomputed)
+            } ?: derivedCache.activityCalendarMonth(this)
 
     val visibleActivityTransactions: List<FinancialTransaction>
         get() {
@@ -1813,6 +1995,30 @@ data class PassbookUiState(
             excludedIncomeSmsIds = if (isFinanceLocked) emptySet() else derivedCache.excludedIncomeSmsIds(messages),
             recurringCommitmentOverrides = recurringCommitmentOverrides,
             recurringCadenceHistory = recurringCadenceHistory,
+            calendarInputKey =
+                if (!isFinanceLocked &&
+                    selectedTab == PassbookTab.ACTIVITY &&
+                    activityViewMode == PassbookActivityViewMode.CALENDAR
+                ) {
+                    PassbookCalendarAnalyticsInputKey(
+                        cardBillDueByAccountId = cardBillDueByAccountId,
+                        searchQuery = searchQuery,
+                        directionFilter = directionFilter,
+                        selectedCurrencyCode = selectedCurrencyCode,
+                        selectedTag = selectedTag,
+                        selectedCategoryKey = effectiveSelectedCategoryKey,
+                        selectedMerchantKey = selectedMerchantKey,
+                        selectedTrendYearMonth = selectedTrendYearMonth,
+                        selectedRecurringMerchantKey = selectedRecurringMerchantKey,
+                        minAmountPaise = minAmountPaise,
+                        maxAmountPaise = maxAmountPaise,
+                        calendarDisplayedYearMonth = calendarDisplayedYearMonth,
+                        selectedCalendarDate = selectedCalendarDate,
+                        today = PassbookActivityCalendarCalculator.localDateOf(referenceTimeMillis),
+                    )
+                } else {
+                    null
+                },
         )
 
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
