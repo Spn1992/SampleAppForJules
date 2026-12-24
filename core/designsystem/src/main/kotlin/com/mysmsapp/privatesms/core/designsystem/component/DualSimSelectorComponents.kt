@@ -26,7 +26,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 /**
  * Decoupled UI option for dual-SIM selection so `:core:designsystem` keeps zero dependency on `:core:telephony`.
@@ -59,15 +58,8 @@ fun DualSimSelectorChip(
 ) {
     var simMenuExpanded by remember { mutableStateOf(false) }
     val colorScheme = MaterialTheme.colorScheme
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     val isDarkTheme = colorScheme.surface.luminance() < 0.5f
-    val defaultColors =
-        SimChipColors(
-            containerColor = colorScheme.secondaryContainer,
-            contentColor = colorScheme.onSecondaryContainer,
-            borderColor = extendedColors.controlBorder,
-            iconTintColor = colorScheme.onSecondaryContainer,
-        )
+    val defaultColors = SimColorResolver.defaultFallbackColors(colorScheme)
     val resolvedOptionColors =
         remember(availableSims, colorScheme.surface, isDarkTheme, defaultColors) {
             SimColorResolver.resolveColorsForOptions(

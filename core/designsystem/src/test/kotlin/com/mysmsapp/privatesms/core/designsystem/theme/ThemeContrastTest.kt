@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBubbleActionChipDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -1318,6 +1319,237 @@ class NonTextContrastGuardrailTest {
     }
 
     @Test
+    fun `FAB, tonal surface, and prominent surface tokens meet WCAG 2_2 AA`() {
+        matrices.forEach { (name, scheme, extended) ->
+            val isDark = name != "Light"
+
+            // Prominent FAB & primaryContainer interactive surface border (1.dp primary)
+            val prominentBorder = PrivateSmsInteractiveSurfaceDefaults.resolveProminentBorderColor(scheme)
+            assertContrast(
+                "$name: prominentContainer text on fill",
+                extended.prominentContainer.content,
+                extended.prominentContainer.container,
+                4.5,
+            )
+            if (isDark) {
+                assertContrast(
+                    "$name: prominentBorder on primaryContainer",
+                    prominentBorder,
+                    extended.prominentContainer.container,
+                    3.0,
+                )
+            } else {
+                assertContrast(
+                    "$name: primaryContainer fill on surface",
+                    extended.prominentContainer.container,
+                    scheme.surface,
+                    3.0,
+                )
+            }
+            listOf(
+                "surface" to scheme.surface,
+                "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                "surfaceContainerLow" to scheme.surfaceContainerLow,
+                "surfaceContainer" to scheme.surfaceContainer,
+            ).forEach { (surfaceName, bg) ->
+                assertContrast("$name: prominentBorder on $surfaceName", prominentBorder, bg, 3.0)
+            }
+
+            // PrivateSmsInteractiveTonalSurface border (1.dp onSecondaryContainer)
+            val tonalBorder = PrivateSmsInteractiveSurfaceDefaults.resolveTonalBorderColor(scheme)
+            assertContrast("$name: tonal surface text on secondaryContainer", scheme.onSecondaryContainer, scheme.secondaryContainer, 4.5)
+            assertContrast("$name: tonalBorder on secondaryContainer", tonalBorder, scheme.secondaryContainer, 3.0)
+            listOf(
+                "surface" to scheme.surface,
+                "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                "surfaceContainerLow" to scheme.surfaceContainerLow,
+                "surfaceContainer" to scheme.surfaceContainer,
+                "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+            ).forEach { (surfaceName, bg) ->
+                assertContrast("$name: tonalBorder on $surfaceName", tonalBorder, bg, 3.0)
+            }
+        }
+    }
+
+    @Test
+    fun `PIN keypad, dialog row, destructive button, and SIM fallback tokens meet WCAG 2_2 AA`() {
+        matrices.forEach { (name, scheme, extended) ->
+            val isDark = name != "Light"
+            val rowBorder = PrivateSmsInteractiveSurfaceDefaults.resolveBorderColor(extended)
+            assertContrast("$name: interactive row border on surfaceContainerHigh", rowBorder, scheme.surfaceContainerHigh, 3.0)
+
+            assertContrast("$name: destructive button text on errorContainer", scheme.onErrorContainer, scheme.errorContainer, 4.5)
+            assertContrast(
+                "$name: destructiveControlBorder on errorContainer",
+                extended.destructiveControlBorder,
+                scheme.errorContainer,
+                3.0,
+            )
+            assertContrast(
+                "$name: destructiveControlBorder on surfaceContainerLow",
+                extended.destructiveControlBorder,
+                scheme.surfaceContainerLow,
+                3.0,
+            )
+
+            assertContrast("$name: PIN keypad text on surfaceContainerLow", scheme.onSurface, extended.surfaceContainerLow, 4.5)
+            assertContrast("$name: PIN keypad controlBorder on extended surfaceContainerLow", rowBorder, extended.surfaceContainerLow, 3.0)
+            assertContrast("$name: PIN keypad controlBorder on surfaceContainerLow", rowBorder, scheme.surfaceContainerLow, 3.0)
+
+            listOf(
+                "defaultFallbackColors(isDark=$isDark)" to SimColorResolver.defaultFallbackColors(isDark),
+                "defaultFallbackColors(colorScheme)" to SimColorResolver.defaultFallbackColors(scheme),
+            ).forEach { (label, simColors) ->
+                assertEquals(scheme.onSecondaryContainer, simColors.borderColor, "$name: $label must use onSecondaryContainer border")
+                assertContrast("$name: $label text on container", simColors.contentColor, simColors.containerColor, 4.5)
+                assertContrast("$name: $label border on secondaryContainer", simColors.borderColor, simColors.containerColor, 3.0)
+                assertContrast("$name: $label border on surface", simColors.borderColor, scheme.surface, 3.0)
+            }
+        }
+    }
+
+    @Test
+    fun `detectors catch raw FABs and borderless low-contrast Buttons`() {
+        assertTrue(
+            NonTextContrastDetectors.findRawFloatingActionButtons("FloatingActionButton(onClick = {}) {}").isNotEmpty(),
+            "Expected detector to catch raw FloatingActionButton(",
+        )
+        assertTrue(
+            NonTextContrastDetectors
+                .findRawFloatingActionButtons("ExtendedFloatingActionButton(onClick = {}, icon = {}, text = {})")
+                .isNotEmpty(),
+            "Expected detector to catch raw ExtendedFloatingActionButton(",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findRawFloatingActionButtons("PrivateSmsFloatingActionButton(onClick = {}) {}").isEmpty(),
+            "Expected detector to allow PrivateSmsFloatingActionButton(",
+        )
+        assertTrue(
+            NonTextContrastDetectors
+                .findRawFloatingActionButtons("PrivateSmsExtendedFloatingActionButton(onClick = {}, icon = {}, text = {})")
+                .isEmpty(),
+            "Expected detector to allow PrivateSmsExtendedFloatingActionButton(",
+        )
+
+        val borderlessErrorBtn =
+            "Button(onClick = {}, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {}"
+        val borderlessSurfaceBtn =
+            "Button(onClick = {}, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {}"
+        val borderedErrorBtn =
+            "Button(onClick = {}, border = BorderStroke(1.dp, extended.destructiveControlBorder), " +
+                "colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {}"
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessLowContrastButtons(borderlessErrorBtn).isNotEmpty(),
+            "Expected detector to catch borderless errorContainer Button",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessLowContrastButtons(borderlessSurfaceBtn).isNotEmpty(),
+            "Expected detector to catch borderless surfaceContainer Button",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessLowContrastButtons(borderedErrorBtn).isEmpty(),
+            "Expected detector to allow bordered errorContainer Button",
+        )
+    }
+
+    @Test
+    fun `detectors catch borderless interactive tonal surfaces and controlBorder on secondaryContainer`() {
+        val borderlessSecondarySurface =
+            "Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.clickable(onClick = {})) {}"
+        val nullSelectedPrimarySurface =
+            "Surface(color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer, " +
+                "border = if (isSelected) null else BorderStroke(1.dp, controlBorder), " +
+                "modifier = Modifier.selectable(selected = isSelected, onClick = {})) {}"
+        val borderedPrimarySurface =
+            "Surface(color = MaterialTheme.colorScheme.primaryContainer, " +
+                "border = PrivateSmsInteractiveSurfaceDefaults.prominentBorder(), " +
+                "modifier = Modifier.clickable(onClick = {})) {}"
+        val decorativeSecondarySurface =
+            "Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = CircleShape) {}"
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessInteractiveTonalOrProminentSurfaces(borderlessSecondarySurface).isNotEmpty(),
+            "Expected detector to catch borderless interactive secondaryContainer Surface",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessInteractiveTonalOrProminentSurfaces(nullSelectedPrimarySurface).isNotEmpty(),
+            "Expected detector to catch interactive primaryContainer Surface with null border branch",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessInteractiveTonalOrProminentSurfaces(borderedPrimarySurface).isEmpty(),
+            "Expected detector to allow bordered interactive primaryContainer Surface",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findBorderlessInteractiveTonalOrProminentSurfaces(decorativeSecondarySurface).isEmpty(),
+            "Expected detector to allow non-interactive decorative secondaryContainer Surface",
+        )
+
+        val badSimChipColors =
+            "SimChipColors(containerColor = colorScheme.secondaryContainer, contentColor = colorScheme.onSecondaryContainer, " +
+                "borderColor = extendedColors.controlBorder)"
+        val goodSimChipColors =
+            "SimChipColors(containerColor = colorScheme.secondaryContainer, contentColor = colorScheme.onSecondaryContainer, " +
+                "borderColor = colorScheme.onSecondaryContainer)"
+        assertTrue(
+            NonTextContrastDetectors.findControlBorderOnSecondaryContainer(badSimChipColors).isNotEmpty(),
+            "Expected detector to catch controlBorder paired with secondaryContainer in SimChipColors",
+        )
+        assertTrue(
+            NonTextContrastDetectors.findControlBorderOnSecondaryContainer(goodSimChipColors).isEmpty(),
+            "Expected detector to allow onSecondaryContainer border in SimChipColors",
+        )
+    }
+
+    @Test
+    fun `ui sources enforce FAB, low-contrast Button, borderless Surface, and SimChipColors guardrails`() {
+        val root = repoRoot()
+        val allMainUiFiles = mainUiKotlinFiles(root)
+        val filesOutsideDesignSystem =
+            allMainUiFiles.filterNot { file ->
+                file
+                    .relativeTo(root)
+                    .path
+                    .replace(File.separatorChar, '/')
+                    .startsWith("core/designsystem/")
+            }
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = filesOutsideDesignSystem,
+            detector = NonTextContrastDetectors::findRawFloatingActionButtons,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_RAW_FAB_COUNTS,
+            guidance =
+                "Raw FloatingActionButton / ExtendedFloatingActionButton calls outside :core:designsystem are forbidden; " +
+                    "use PrivateSmsFloatingActionButton or PrivateSmsExtendedFloatingActionButton",
+        )
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = allMainUiFiles,
+            detector = NonTextContrastDetectors::findBorderlessLowContrastButtons,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_BORDERLESS_LOW_CONTRAST_BUTTON_COUNTS,
+            guidance =
+                "Borderless Button calls using errorContainer, surfaceContainer, surfaceContainerLow, primaryContainer, " +
+                    "or secondaryContainer are forbidden; add a >= 3:1 border or use a shared PrivateSms*Button",
+        )
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = filesOutsideDesignSystem,
+            detector = NonTextContrastDetectors::findBorderlessInteractiveTonalOrProminentSurfaces,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_BORDERLESS_INTERACTIVE_TONAL_OR_PROMINENT_SURFACE_COUNTS,
+            guidance =
+                "Borderless interactive Surface calls using secondaryContainer, primaryContainer, or prominentContainer " +
+                    "outside :core:designsystem are forbidden; use PrivateSmsInteractiveTonalSurface or prominentBorder()",
+        )
+        NonTextContrastDetectors.assertRatchetedCounts(
+            root = root,
+            files = allMainUiFiles,
+            detector = NonTextContrastDetectors::findControlBorderOnSecondaryContainer,
+            legacyAllowlist = NonTextContrastDetectors.LEGACY_CONTROL_BORDER_ON_SECONDARY_CONTAINER_COUNTS,
+            guidance =
+                "Never pair controlBorder with secondaryContainer (2.96:1 in Dark/AMOLED); " +
+                    "use onSecondaryContainer or primary instead",
+        )
+    }
+
+    @Test
     fun `raw LinearProgressIndicator and alpha OutlinedButton border detectors catch violations and allow compliant code`() {
         assertTrue(
             findRawLinearProgressIndicatorCalls("LinearProgressIndicator(progress = { 0.5f })").isNotEmpty(),
@@ -1448,17 +1680,31 @@ class NonTextContrastGuardrailTest {
 
 private object NonTextContrastDetectors {
     private val interactiveSurfaceRegex =
-        Regex("""(\bonClick\s*=|\.clickable\s*\(|\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
+        Regex("""(\bonClick\s*=|\.clickable\s*\(|\.combinedClickable\s*\(|\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
     private val cardBorderRegex = Regex("""\bborder\s*=\s*BorderStroke\s*\([^)]*\bcardBorder\b""")
     private val borderParamRegex = Regex("""\bborder\s*=""")
+    private val nullableBorderBranchRegex = Regex("""\bborder\s*=\s*if\s*\([^)]*\)\s*null\b""")
     private val primaryContainerRegex = Regex("""\bprimaryContainer\b""")
+    private val prominentContainerRegex = Regex("""\bprominentContainer\b""")
     private val secondaryContainerRegex = Regex("""\bsecondaryContainer\b""")
+    private val secondaryContainerAlphaRegex = Regex("""\bsecondaryContainer\.copy\s*\(""")
+    private val lowContrastButtonContainerRegex =
+        Regex("""\b(primaryContainer|secondaryContainer|errorContainer|surfaceContainer|surfaceContainerLow)\b""")
+    private val controlBorderRegex = Regex("""\bcontrolBorder\b""")
 
     val LEGACY_INTERACTIVE_CARD_BORDER_COUNTS: Map<String, Int> = emptyMap()
 
     val LEGACY_RAW_FILLED_TONAL_BUTTON_COUNTS: Map<String, Int> = emptyMap()
 
     val LEGACY_BORDERLESS_CONTAINER_BUTTON_COUNTS: Map<String, Int> = emptyMap()
+
+    val LEGACY_RAW_FAB_COUNTS: Map<String, Int> = emptyMap()
+
+    val LEGACY_BORDERLESS_LOW_CONTRAST_BUTTON_COUNTS: Map<String, Int> = emptyMap()
+
+    val LEGACY_BORDERLESS_INTERACTIVE_TONAL_OR_PROMINENT_SURFACE_COUNTS: Map<String, Int> = emptyMap()
+
+    val LEGACY_CONTROL_BORDER_ON_SECONDARY_CONTAINER_COUNTS: Map<String, Int> = emptyMap()
 
     fun findInteractiveCardBorderSurfaces(source: String): List<String> =
         extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
@@ -1475,6 +1721,34 @@ private object NonTextContrastDetectors {
                 !borderParamRegex.containsMatchIn(args) &&
                     (primaryContainerRegex.containsMatchIn(args) || secondaryContainerRegex.containsMatchIn(args))
             }.map { "Button(..., containerColor = ...primaryContainer/secondaryContainer) without border" }
+
+    fun findRawFloatingActionButtons(source: String): List<String> =
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])(?:Extended)?FloatingActionButton\s*\("""))
+            .map { "(Extended)FloatingActionButton(...)" }
+
+    fun findBorderlessLowContrastButtons(source: String): List<String> =
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Button\s*\("""))
+            .filter { args ->
+                !borderParamRegex.containsMatchIn(args) && lowContrastButtonContainerRegex.containsMatchIn(args)
+            }.map { "Button(..., containerColor = low-contrast container) without border" }
+
+    fun findBorderlessInteractiveTonalOrProminentSurfaces(source: String): List<String> =
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\("""))
+            .filter { args ->
+                val isInteractive = interactiveSurfaceRegex.containsMatchIn(args)
+                val lacksGuaranteedBorder = !borderParamRegex.containsMatchIn(args) || nullableBorderBranchRegex.containsMatchIn(args)
+                val usesTonalOrProminent =
+                    primaryContainerRegex.containsMatchIn(args) ||
+                        prominentContainerRegex.containsMatchIn(args) ||
+                        (secondaryContainerRegex.containsMatchIn(args) && !secondaryContainerAlphaRegex.containsMatchIn(args))
+                isInteractive && lacksGuaranteedBorder && usesTonalOrProminent
+            }.map { "Interactive Surface(..., primaryContainer/secondaryContainer) without guaranteed border" }
+
+    fun findControlBorderOnSecondaryContainer(source: String): List<String> =
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])(?:SimChipColors|SimSelectorChip)\s*\("""))
+            .filter { args ->
+                controlBorderRegex.containsMatchIn(args) && secondaryContainerRegex.containsMatchIn(args)
+            }.map { "SimChipColors/SimSelectorChip pairing controlBorder with secondaryContainer" }
 
     fun assertRatchetedCounts(
         root: File,

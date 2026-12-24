@@ -37,7 +37,6 @@ import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +79,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SimBadgePill
@@ -620,11 +620,9 @@ fun SchedulerScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             floatingActionButton = {
                 val fabLabel = stringResource(R.string.scheduler_fab_label)
-                ExtendedFloatingActionButton(
+                PrivateSmsExtendedFloatingActionButton(
                     onClick = onScheduleSmsClick,
                     shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)

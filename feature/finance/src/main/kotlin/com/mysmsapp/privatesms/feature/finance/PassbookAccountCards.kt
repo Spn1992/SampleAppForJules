@@ -74,6 +74,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -314,14 +315,12 @@ private fun HiddenAccountsBanner(
     onClick: () -> Unit,
 ) {
     val bannerText = pluralStringResource(R.plurals.passbook_accounts_hidden_banner, hiddenCount, hiddenCount)
-    Surface(
+    PrivateSmsInteractiveTonalSurface(
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.secondaryContainer,
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .heightIn(min = 48.dp)
                 .clickable(onClick = onClick)
                 .semantics(mergeDescendants = true) {
                     role = Role.Button

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -16,14 +17,18 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
 
 /**
- * Shared boundary and minimum-height defaults for interactive row surfaces (e.g. sheet list rows)
- * enforcing WCAG 2.2 SC 1.4.11 (>= 3.0:1 non-text contrast) via `controlBorder` across Light,
- * Dark, AMOLED, and Dynamic Color themes.
+ * Shared boundary and minimum-height defaults for interactive surfaces (e.g. sheet list rows,
+ * tonal chips/banners, and prominent action pills) enforcing WCAG 2.2 SC 1.4.11 (>= 3.0:1
+ * non-text contrast) across Light, Dark, AMOLED, and Dynamic Color themes.
  */
 object PrivateSmsInteractiveSurfaceDefaults {
     val MinRowHeight: Dp = 56.dp
 
     fun resolveBorderColor(extendedColors: PrivateSmsExtendedColors): Color = extendedColors.controlBorder
+
+    fun resolveTonalBorderColor(colorScheme: ColorScheme): Color = colorScheme.onSecondaryContainer
+
+    fun resolveProminentBorderColor(colorScheme: ColorScheme): Color = colorScheme.primary
 
     @Composable
     fun border(
@@ -32,7 +37,25 @@ object PrivateSmsInteractiveSurfaceDefaults {
     ): BorderStroke = BorderStroke(width = width, color = color)
 
     @Composable
+    fun tonalBorder(
+        width: Dp = 1.dp,
+        color: Color = resolveTonalBorderColor(MaterialTheme.colorScheme),
+    ): BorderStroke = BorderStroke(width = width, color = color)
+
+    @Composable
+    fun prominentBorder(
+        width: Dp = 1.dp,
+        color: Color = resolveProminentBorderColor(MaterialTheme.colorScheme),
+    ): BorderStroke = BorderStroke(width = width, color = color)
+
+    @Composable
     fun containerColor(): Color = MaterialTheme.colorScheme.surfaceContainerLow
+
+    @Composable
+    fun tonalContainerColor(): Color = MaterialTheme.colorScheme.secondaryContainer
+
+    @Composable
+    fun tonalContentColor(): Color = MaterialTheme.colorScheme.onSecondaryContainer
 }
 
 /**
@@ -57,6 +80,58 @@ fun PrivateSmsInteractiveRowSurface(
         color = color,
         border = border,
         modifier = modifier.heightIn(min = PrivateSmsInteractiveSurfaceDefaults.MinRowHeight),
+        content = content,
+    )
+}
+
+/**
+ * Shared interactive tonal [Surface] binding `secondaryContainer` / `onSecondaryContainer` colors,
+ * an opaque `1.dp` `onSecondaryContainer` border (>= 7.25:1 Dark/AMOLED, >= 10.10:1 Light against
+ * `secondaryContainer`, and >= 3.0:1 against outer neutral surfaces), and a `48.dp` minimum height.
+ */
+@Composable
+@Suppress("LongParameterList")
+fun PrivateSmsInteractiveTonalSurface(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = CircleShape,
+    color: Color = PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor(),
+    contentColor: Color = PrivateSmsInteractiveSurfaceDefaults.tonalContentColor(),
+    border: BorderStroke = PrivateSmsInteractiveSurfaceDefaults.tonalBorder(),
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        color = color,
+        contentColor = contentColor,
+        border = border,
+        modifier = modifier.heightIn(min = 48.dp),
+        content = content,
+    )
+}
+
+/**
+ * Modifier-driven overload of [PrivateSmsInteractiveTonalSurface] for clickable tonal chips and
+ * banners that configure custom `clickable` / `semantics` modifiers directly.
+ */
+@Composable
+fun PrivateSmsInteractiveTonalSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    color: Color = PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor(),
+    contentColor: Color = PrivateSmsInteractiveSurfaceDefaults.tonalContentColor(),
+    border: BorderStroke = PrivateSmsInteractiveSurfaceDefaults.tonalBorder(),
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        shape = shape,
+        color = color,
+        contentColor = contentColor,
+        border = border,
+        modifier = modifier.heightIn(min = 48.dp),
         content = content,
     )
 }

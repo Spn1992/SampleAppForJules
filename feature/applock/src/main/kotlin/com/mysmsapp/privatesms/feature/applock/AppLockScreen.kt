@@ -73,6 +73,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveTopBarWithBad
 import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinModalSheet
@@ -1207,7 +1208,6 @@ private fun InactivityTimeoutSelectorCard(
                     modifier = Modifier.semantics { heading() },
                 )
             }
-            val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
             FlowRow(
                 modifier =
                     Modifier
@@ -1237,7 +1237,12 @@ private fun InactivityTimeoutSelectorCard(
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainer
                             },
-                        border = if (isSelected) null else BorderStroke(1.dp, controlBorder),
+                        border =
+                            if (isSelected) {
+                                PrivateSmsInteractiveSurfaceDefaults.prominentBorder()
+                            } else {
+                                PrivateSmsInteractiveSurfaceDefaults.border()
+                            },
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)

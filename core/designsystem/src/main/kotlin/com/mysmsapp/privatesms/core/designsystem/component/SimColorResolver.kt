@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -7,9 +8,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.mysmsapp.privatesms.core.designsystem.theme.DarkColors
-import com.mysmsapp.privatesms.core.designsystem.theme.DarkExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.LightColors
-import com.mysmsapp.privatesms.core.designsystem.theme.LightExtendedColors
 import kotlin.math.max
 import kotlin.math.min
 
@@ -32,6 +31,7 @@ data class SimChipColors(
  * container and at least `3.0:1` contrast for the chip border against the surrounding surface
  * across light, dark, and AMOLED themes.
  */
+@Suppress("TooManyFunctions")
 object SimColorResolver {
     const val MIN_TEXT_CONTRAST_RATIO: Float = 4.5f
     const val MIN_BORDER_CONTRAST_RATIO: Float = 3.0f
@@ -56,22 +56,15 @@ object SimColorResolver {
             Color(0xFFFFB74D), // SIM 4: Soft Amber
         )
 
-    fun defaultFallbackColors(isDarkTheme: Boolean): SimChipColors =
-        if (isDarkTheme) {
-            SimChipColors(
-                containerColor = DarkColors.secondaryContainer,
-                contentColor = DarkColors.onSecondaryContainer,
-                borderColor = DarkExtendedColors.controlBorder,
-                iconTintColor = DarkColors.onSecondaryContainer,
-            )
-        } else {
-            SimChipColors(
-                containerColor = LightColors.secondaryContainer,
-                contentColor = LightColors.onSecondaryContainer,
-                borderColor = LightExtendedColors.controlBorder,
-                iconTintColor = LightColors.onSecondaryContainer,
-            )
-        }
+    fun defaultFallbackColors(isDarkTheme: Boolean): SimChipColors = defaultFallbackColors(if (isDarkTheme) DarkColors else LightColors)
+
+    fun defaultFallbackColors(colorScheme: ColorScheme): SimChipColors =
+        SimChipColors(
+            containerColor = colorScheme.secondaryContainer,
+            contentColor = colorScheme.onSecondaryContainer,
+            borderColor = colorScheme.onSecondaryContainer,
+            iconTintColor = colorScheme.onSecondaryContainer,
+        )
 
     fun fallbackAccentForSlotIndex(
         slotIndex: Int,

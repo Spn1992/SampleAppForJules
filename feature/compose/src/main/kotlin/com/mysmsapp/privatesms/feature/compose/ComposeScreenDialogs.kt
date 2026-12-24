@@ -1,13 +1,11 @@
 package com.mysmsapp.privatesms.feature.compose
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -15,8 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 
@@ -76,15 +77,14 @@ internal fun ComposeScreenDialogs(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     uiState.multiNumberContactChoices.forEachIndexed { index, choice ->
-                        Surface(
+                        PrivateSmsInteractiveRowSurface(
+                            onClick = { onSelectMultiNumberContact(choice) },
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clickable(role = Role.Button) { onSelectMultiNumberContact(choice) }
+                                    .semantics { role = Role.Button }
                                     .testTag("compose_multi_number_option_$index"),
                             shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

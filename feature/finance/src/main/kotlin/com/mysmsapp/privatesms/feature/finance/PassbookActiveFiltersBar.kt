@@ -13,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +27,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -231,12 +231,10 @@ private fun ActiveFilterDismissChip(
     testTag: String,
     onClick: () -> Unit,
 ) {
-    Surface(
+    PrivateSmsInteractiveTonalSurface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
         modifier =
             Modifier
-                .heightIn(min = 48.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = onClick)
                 .semantics(mergeDescendants = true) {

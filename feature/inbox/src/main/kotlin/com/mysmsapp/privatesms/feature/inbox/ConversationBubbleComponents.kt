@@ -65,6 +65,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBubbleActionChipDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
@@ -360,12 +361,10 @@ private fun IncomingOtpCopyChip(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.secondaryContainer,
+    PrivateSmsInteractiveTonalSurface(
         shape = CircleShape,
         modifier =
             modifier
-                .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClick = onClick)
                 .testTag("copy_otp_chip_$messageId")
                 .semantics { liveRegion = LiveRegionMode.Polite },

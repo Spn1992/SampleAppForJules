@@ -184,6 +184,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -7294,6 +7296,7 @@ private fun ConversationReplySendButton(
     Surface(
         color = if (canSend) sendColors.container else colors.surfaceContainerHigh,
         shape = CircleShape,
+        border = if (canSend) PrivateSmsInteractiveSurfaceDefaults.prominentBorder() else null,
         modifier =
             Modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -8163,8 +8166,7 @@ private fun MessageActionRow(
 private fun ConversationScheduleMetadataChip(onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val scheduleSmsCd = stringResource(R.string.inbox_schedule_sms_cd)
-    Surface(
-        color = colors.secondaryContainer,
+    PrivateSmsInteractiveTonalSurface(
         shape = CircleShape,
         modifier =
             Modifier
