@@ -233,16 +233,7 @@ internal fun AppIconDisguiseSelectorSection(
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerLow
                         },
-                    border =
-                        BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color =
-                                if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    extended.cardBorder
-                                },
-                        ),
+                    border = selectableRadioOptionBorder(selected = isSelected),
                     modifier =
                         Modifier
                             .widthIn(min = 136.dp)

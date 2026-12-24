@@ -5272,11 +5272,12 @@ private fun ConversationHeaderAutoDeleteBadge(
     shortLabel: String,
     fullDurationLabel: String,
 ) {
-    val colors = MaterialTheme.colorScheme
+    val containerColor = PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor()
+    val contentColor = PrivateSmsInteractiveSurfaceDefaults.tonalContentColor()
     val accessibilityDescription = stringResource(R.string.inbox_header_auto_delete_active_cd, fullDurationLabel)
     Surface(
-        color = colors.primaryContainer.copy(alpha = 0.65f),
-        contentColor = colors.onPrimaryContainer,
+        color = containerColor,
+        contentColor = contentColor,
         shape = MaterialTheme.shapes.extraSmall,
         modifier =
             Modifier
@@ -5292,13 +5293,13 @@ private fun ConversationHeaderAutoDeleteBadge(
             Icon(
                 imageVector = Icons.Outlined.Timer,
                 contentDescription = null,
-                tint = colors.onPrimaryContainer,
+                tint = contentColor,
                 modifier = Modifier.size(12.dp),
             )
             Text(
                 text = shortLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = colors.onPrimaryContainer,
+                color = contentColor,
                 maxLines = 1,
             )
         }
