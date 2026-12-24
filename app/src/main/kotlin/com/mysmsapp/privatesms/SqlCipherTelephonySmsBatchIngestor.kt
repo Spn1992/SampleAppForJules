@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.MessageDeletionCleanupCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
+import com.mysmsapp.privatesms.core.telephony.schedule.AutoReconciledBillPayment
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
 import com.mysmsapp.privatesms.intelligence.extractors.BillReminderReconciler
@@ -611,29 +612,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                         .getSmsByIds(billSmsIds)
                         .associate { record -> record.smsId to record.timestampEpochMillis }
                 }
-            val candidates =
-                openBillEntities.map { entity ->
-                    val status =
-                        runCatching { ReminderStatus.valueOf(entity.status) }
-                            .getOrDefault(ReminderStatus.ACTIVE)
-                    val billSmsTimestamp =
-                        entity.sourceMessageId
-                            ?.takeIf { it > 0L }
-                            ?.let { msgId -> billSmsTimestampsById["sms:$msgId"] }
-                            ?: entity.createdAtEpochMillis
-                    OpenBillReminderCandidate(
-                        reminderId = entity.reminderId,
-                        reminderType = ReminderType.BILL,
-                        status = status,
-                        title = entity.title,
-                        providerName = entity.providerName,
-                        referenceCode = entity.referenceCode,
-                        amountPaise = entity.amountPaise,
-                        eventEpochMillis = entity.eventEpochMillis,
-                        billSmsTimestampEpochMillis = billSmsTimestamp,
-                        userModifiedAtEpochMillis = entity.userModifiedAtEpochMillis,
-                    )
-                }
+            val candidates = buildOpenBillReminderCandidates(openBillEntities, billSmsTimestampsById)
             val matches =
                 billReminderReconciler.reconcile(
                     openReminders = candidates,
@@ -641,8 +620,14 @@ class SqlCipherTelephonySmsBatchIngestor(
                 )
             if (matches.isNotEmpty()) {
                 coordinator.completeAutoReconciledBills(
-                    matchedTransactionIdByReminderId =
-                        matches.associate { match -> match.reminderId to match.matchedTransactionId },
+                    matchedPaymentsByReminderId =
+                        matches.associate { match ->
+                            match.reminderId to
+                                AutoReconciledBillPayment(
+                                    matchedTransactionId = match.matchedTransactionId,
+                                    paymentEpochMillis = match.matchedPaymentEpochMillis,
+                                )
+                        },
                     nowEpochMillis = nowMs,
                 )
             }
@@ -650,6 +635,35 @@ class SqlCipherTelephonySmsBatchIngestor(
             if (throwable is CancellationException) throw throwable
         }
     }
+
+    private fun buildOpenBillReminderCandidates(
+        openBillEntities: List<com.mysmsapp.privatesms.core.database.ReminderEntity>,
+        billSmsTimestampsById: Map<String, Long>,
+    ): List<OpenBillReminderCandidate> =
+        openBillEntities.map { entity ->
+            val status =
+                runCatching { ReminderStatus.valueOf(entity.status) }
+                    .getOrDefault(ReminderStatus.ACTIVE)
+            val billSmsTimestamp =
+                entity.sourceMessageId
+                    ?.takeIf { it > 0L }
+                    ?.let { msgId -> billSmsTimestampsById["sms:$msgId"] }
+                    ?: entity.createdAtEpochMillis
+            OpenBillReminderCandidate(
+                reminderId = entity.reminderId,
+                reminderType = ReminderType.BILL,
+                status = status,
+                title = entity.title,
+                providerName = entity.providerName,
+                referenceCode = entity.referenceCode,
+                amountPaise = entity.amountPaise,
+                eventEpochMillis = entity.eventEpochMillis,
+                billSmsTimestampEpochMillis = billSmsTimestamp,
+                userModifiedAtEpochMillis = entity.userModifiedAtEpochMillis,
+                lastReconciledPaymentEpochMillis = entity.lastReconciledPaymentEpochMillis,
+                lastReconciledTransactionId = entity.lastReconciledTransactionId,
+            )
+        }
 
     override suspend fun evaluateBatchWithPersistedRules(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
         if (messages.isEmpty()) return emptyMap()

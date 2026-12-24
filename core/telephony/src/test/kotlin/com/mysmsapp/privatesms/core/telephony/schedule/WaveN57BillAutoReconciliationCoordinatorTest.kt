@@ -174,6 +174,98 @@ class WaveN57BillAutoReconciliationCoordinatorTest {
         }
 
     @Test
+    fun `completeAutoReconciledBills persists payment watermark on recurring bill and retains highest timestamp`() =
+        runTest {
+            val dayMs = 86_400_000L
+            val now = 1_795_000_000_000L
+            val dueAt = now + 10L * dayMs
+            val reminderId = UUID.randomUUID().toString().lowercase()
+
+            coordinator.scheduleReminder(
+                reminderId = reminderId,
+                reminderType = ReminderType.BILL,
+                title = "Airtel Broadband Bill",
+                providerName = "Airtel",
+                eventEpochMillis = dueAt,
+                triggerEpochMillis = dueAt,
+                amountPaise = 99_900L,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_MONTHLY,
+                nowEpochMillis = now,
+            )
+
+            val firstPaymentTs = now + 5L * dayMs
+            val firstCount =
+                coordinator.completeAutoReconciledBills(
+                    matchedPaymentsByReminderId =
+                        mapOf(reminderId to AutoReconciledBillPayment("txn-airtel-cycle-1", firstPaymentTs)),
+                    nowEpochMillis = firstPaymentTs + 60_000L,
+                )
+            assertEquals(1, firstCount)
+
+            val afterFirst = database.reminderScheduleDao().getReminderWithSchedules(reminderId)?.reminder
+            assertNotNull(afterFirst)
+            assertEquals(reminderId, afterFirst?.reminderId)
+            assertEquals(ReminderStatus.ACTIVE.name, afterFirst?.status)
+            assertNull(afterFirst?.matchedTransactionId)
+            assertEquals(firstPaymentTs, afterFirst?.lastReconciledPaymentEpochMillis)
+            assertEquals("txn-airtel-cycle-1", afterFirst?.lastReconciledTransactionId)
+            val secondCycleDueAt = afterFirst!!.eventEpochMillis
+            assertTrue(secondCycleDueAt > dueAt)
+
+            val secondPaymentTs = secondCycleDueAt - 3L * dayMs
+            val secondCount =
+                coordinator.completeAutoReconciledBills(
+                    matchedPaymentsByReminderId =
+                        mapOf(reminderId to AutoReconciledBillPayment("txn-airtel-cycle-2", secondPaymentTs)),
+                    nowEpochMillis = secondPaymentTs + 60_000L,
+                )
+            assertEquals(1, secondCount)
+
+            val afterSecond = database.reminderScheduleDao().getReminderWithSchedules(reminderId)?.reminder
+            assertNotNull(afterSecond)
+            assertEquals(ReminderStatus.ACTIVE.name, afterSecond?.status)
+            assertNull(afterSecond?.matchedTransactionId)
+            assertEquals(secondPaymentTs, afterSecond?.lastReconciledPaymentEpochMillis)
+            assertEquals("txn-airtel-cycle-2", afterSecond?.lastReconciledTransactionId)
+            assertTrue((afterSecond?.eventEpochMillis ?: 0L) > secondCycleDueAt)
+        }
+
+    @Test
+    fun `manual markReminderCompleted on recurring bill sets completion watermark floor`() =
+        runTest {
+            val dayMs = 86_400_000L
+            val now = 1_795_000_000_000L
+            val dueAt = now + 5L * dayMs
+            val reminderId = UUID.randomUUID().toString().lowercase()
+
+            coordinator.scheduleReminder(
+                reminderId = reminderId,
+                reminderType = ReminderType.BILL,
+                title = "BESCOM Electricity Bill",
+                providerName = "BESCOM",
+                eventEpochMillis = dueAt,
+                triggerEpochMillis = dueAt,
+                amountPaise = 184_000L,
+                recurrenceRule = ReminderRecurrenceCalculator.RULE_MONTHLY,
+                nowEpochMillis = now,
+            )
+
+            val manualCompletionTs = now + 2L * dayMs
+            coordinator.markReminderCompleted(
+                reminderId = reminderId,
+                nowEpochMillis = manualCompletionTs,
+            )
+
+            val afterManual = database.reminderScheduleDao().getReminderWithSchedules(reminderId)?.reminder
+            assertNotNull(afterManual)
+            assertEquals(ReminderStatus.ACTIVE.name, afterManual?.status)
+            assertNull(afterManual?.matchedTransactionId)
+            assertEquals(manualCompletionTs, afterManual?.lastReconciledPaymentEpochMillis)
+            assertNull(afterManual?.lastReconciledTransactionId)
+            assertTrue((afterManual?.eventEpochMillis ?: 0L) > dueAt)
+        }
+
+    @Test
     fun `reopenReminder restores ACTIVE clears provenance records userModifiedAt and rearms triggers`() =
         runTest {
             val now = 1_795_000_000_000L

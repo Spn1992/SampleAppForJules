@@ -2734,6 +2734,37 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v45 -> v46: Non-destructive additive migration adding nullable reconciled payment watermark
+     * columns (`last_reconciled_payment_epoch_millis`, `last_reconciled_transaction_id`) to
+     * `reminders` so recurring bill reminders do not re-reconcile against previously consumed
+     * Passbook payments across full rebuilds.
+     */
+    val MIGRATION_45_46: Migration =
+        object : Migration(45, 46) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`reminders`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("last_reconciled_payment_epoch_millis" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `reminders` ADD COLUMN `last_reconciled_payment_epoch_millis` INTEGER",
+                    )
+                }
+                if ("last_reconciled_transaction_id" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `reminders` ADD COLUMN `last_reconciled_transaction_id` TEXT",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2780,6 +2811,7 @@ object DatabaseMigrations {
             MIGRATION_42_43,
             MIGRATION_43_44,
             MIGRATION_44_45,
+            MIGRATION_45_46,
         )
 }
 
@@ -2824,7 +2856,7 @@ object DatabaseMigrations {
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
     ],
-    version = 45,
+    version = 46,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

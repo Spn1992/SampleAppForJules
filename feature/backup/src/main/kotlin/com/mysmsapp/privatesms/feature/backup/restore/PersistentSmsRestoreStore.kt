@@ -2313,6 +2313,26 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             else -> maxOf(existingEditAt, incomingEditAt)
         }
 
+    private fun mergeReconciledWatermark(
+        existing: ReminderEntity,
+        incoming: ReminderRecord,
+    ): Pair<Long?, String?> {
+        val existingTs = existing.lastReconciledPaymentEpochMillis
+        val incomingTs = incoming.lastReconciledPaymentEpochMillis
+        return when {
+            existingTs == null && incomingTs == null ->
+                null to (incoming.lastReconciledTransactionId ?: existing.lastReconciledTransactionId)
+            existingTs == null ->
+                incomingTs to (incoming.lastReconciledTransactionId ?: existing.lastReconciledTransactionId)
+            incomingTs == null ->
+                existingTs to (existing.lastReconciledTransactionId ?: incoming.lastReconciledTransactionId)
+            incomingTs > existingTs ->
+                incomingTs to (incoming.lastReconciledTransactionId ?: existing.lastReconciledTransactionId)
+            else ->
+                existingTs to (existing.lastReconciledTransactionId ?: incoming.lastReconciledTransactionId)
+        }
+    }
+
     @Suppress("LongParameterList")
     private fun buildRestoredReminderEntity(
         item: RestorableReminderRecord,
@@ -2338,6 +2358,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     existing.updatedAtEpochMillis,
                     item.updatedAtEpochMillis ?: record.dueEpochMs,
                 )
+            val (mergedWatermarkEpochMillis, mergedWatermarkTransactionId) =
+                mergeReconciledWatermark(existing, record)
             return existing.copy(
                 sourceMessageId = resolvedSourceMessageId,
                 reminderType = resolvedType.name,
@@ -2351,6 +2373,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 createdAtEpochMillis = mergedCreatedAt,
                 updatedAtEpochMillis = mergedUpdatedAt,
                 userModifiedAtEpochMillis = mergedUserModifiedAt,
+                lastReconciledPaymentEpochMillis = mergedWatermarkEpochMillis,
+                lastReconciledTransactionId = mergedWatermarkTransactionId,
             )
         }
         return ReminderEntity(
@@ -2367,6 +2391,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             createdAtEpochMillis = item.createdAtEpochMillis ?: record.dueEpochMs,
             updatedAtEpochMillis = item.updatedAtEpochMillis ?: record.dueEpochMs,
             userModifiedAtEpochMillis = item.userModifiedAtEpochMillis,
+            lastReconciledPaymentEpochMillis = record.lastReconciledPaymentEpochMillis,
+            lastReconciledTransactionId = record.lastReconciledTransactionId,
         )
     }
 
