@@ -10,7 +10,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -236,14 +235,6 @@ class OutgoingSendModeCoordinator private constructor(
             subscriptionId = subscriptionId,
             preferences = getPreferences(),
         )
-
-    fun observeSendMode(subscriptionIdFlow: Flow<Int>): Flow<OutgoingSendModeSnapshot> =
-        combine(
-            subscriptionIdFlow.map(::normalizeSubscriptionId).distinctUntilChanged(),
-            observePreferences(),
-        ) { subId, preferences ->
-            resolveSnapshot(subscriptionId = subId, preferences = preferences)
-        }.distinctUntilChanged()
 
     suspend fun evaluateLongSms(
         body: String,

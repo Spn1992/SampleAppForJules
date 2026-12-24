@@ -168,15 +168,12 @@ class EpochMillisAndRetentionTest {
     }
 
     @Test
-    fun `INBOX_DESCENDING_COMPARATOR orders mixed SMS and normalized MMS chronologically`() {
+    fun `EpochMillis natural Comparable ordering sorts mixed SMS and normalized MMS chronologically`() {
         val olderSms = "sms-1" to EpochMillis.fromSmsProvider(1_796_485_100_500L)
         val middleMms = "mms-2" to EpochMillis.fromMmsProvider(1_796_485_200L)
         val newestSms = "sms-3" to EpochMillis.fromSmsProvider(1_796_485_300_250L)
 
-        val sorted =
-            listOf(olderSms, newestSms, middleMms).sortedWith(
-                compareBy(RetentionPolicy.INBOX_DESCENDING_COMPARATOR) { it.second },
-            )
+        val sorted = listOf(olderSms, newestSms, middleMms).sortedByDescending { it.second }
         assertEquals(listOf("sms-3", "mms-2", "sms-1"), sorted.map { it.first })
     }
 }
