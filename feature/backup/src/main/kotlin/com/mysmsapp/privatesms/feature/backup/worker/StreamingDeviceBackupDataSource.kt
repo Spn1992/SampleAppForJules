@@ -11,11 +11,13 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
@@ -348,13 +350,15 @@ internal class StreamingDeviceBackupDataSource(
         flow {
             val entities = database.pinnedMessageDao().getAllPinnedMessages()
             if (entities.isEmpty()) return@flow
-            val vaultTrashDao = database.vaultTrashDao()
+            val candidates = entities.mapNotNull(::parsePinnedBackupCandidate)
+            if (candidates.isEmpty()) return@flow
+            val excludedKeys = loadExcludedPinnedMessageKeys(database.vaultTrashDao(), candidates)
+            val activeCandidates = candidates.filterNot { (it.protocol to it.providerId) in excludedKeys }
+            if (activeCandidates.isEmpty()) return@flow
             val addressByThreadId = getOrLoadNormalizedAddressByThreadId()
-            for (entity in entities) {
+            for (candidate in activeCandidates) {
                 currentCoroutineContext().ensureActive()
-                if (!isPinnedMessageActiveForBackup(vaultTrashDao, entity.messageId)) {
-                    continue
-                }
+                val entity = candidate.entity
                 emit(
                     PinnedMessageBackupRecord(
                         threadId = entity.threadId,
@@ -368,22 +372,43 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
-    private suspend fun isPinnedMessageActiveForBackup(
-        vaultTrashDao: com.mysmsapp.privatesms.core.database.VaultTrashDao,
-        messageId: String,
-    ): Boolean {
-        val parsed = CanonicalMessageIdCodec.parse(messageId) ?: return false
+    private fun parsePinnedBackupCandidate(entity: PinnedMessageEntity): ParsedPinnedBackupCandidate? {
+        val parsed = CanonicalMessageIdCodec.parse(entity.messageId) ?: return null
         val protocol =
             when (parsed.protocol) {
                 CanonicalMessageIdCodec.PROTOCOL_SMS -> MessageProtocol.SMS
                 CanonicalMessageIdCodec.PROTOCOL_MMS -> MessageProtocol.MMS
-                else -> return false
+                else -> return null
             }
-        if (vaultTrashDao.findTombstoneByProviderId(protocol, parsed.providerId) != null) {
-            return false
+        return ParsedPinnedBackupCandidate(
+            entity = entity,
+            protocol = protocol,
+            providerId = parsed.providerId,
+        )
+    }
+
+    private suspend fun loadExcludedPinnedMessageKeys(
+        vaultTrashDao: VaultTrashDao,
+        candidates: List<ParsedPinnedBackupCandidate>,
+    ): Set<Pair<MessageProtocol, Long>> {
+        val providerIdsByProtocol =
+            candidates
+                .groupBy({ it.protocol }, { it.providerId })
+                .mapValues { (_, ids) -> ids.distinct() }
+        val excluded = HashSet<Pair<MessageProtocol, Long>>()
+        for ((protocol, providerIds) in providerIdsByProtocol) {
+            currentCoroutineContext().ensureActive()
+            for (tombstone in vaultTrashDao.findTombstonesByProviderIds(protocol, providerIds)) {
+                excluded.add(protocol to tombstone.suppressedProviderId)
+            }
+            for (meta in vaultTrashDao.findByProviderMessages(protocol, providerIds)) {
+                val providerId = meta.providerMessageId ?: continue
+                if (meta.storageState != MessageStorageState.PROVIDER_BACKED) {
+                    excluded.add(protocol to providerId)
+                }
+            }
         }
-        val meta = vaultTrashDao.findByProviderMessage(protocol, parsed.providerId)
-        return meta == null || meta.storageState == MessageStorageState.PROVIDER_BACKED
+        return excluded
     }
 
     override fun singleMessageOverrides(): Flow<SingleMessageOverrideBackupRecord> =
@@ -1505,3 +1530,9 @@ private fun SuppressionTombstoneEntity.toSuppressionTombstoneRecord(): Suppressi
         ownershipState = ownershipState.name,
         createdAtMillis = createdAtMillis,
     )
+
+private data class ParsedPinnedBackupCandidate(
+    val entity: PinnedMessageEntity,
+    val protocol: MessageProtocol,
+    val providerId: Long,
+)

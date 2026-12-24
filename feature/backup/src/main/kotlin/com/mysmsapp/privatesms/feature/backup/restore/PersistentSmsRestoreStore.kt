@@ -43,6 +43,7 @@ import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
@@ -674,14 +675,23 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): Int {
         if (items.isEmpty()) return 0
         return withRestoreIoContext {
+            val candidates = parsePinnedRestoreCandidates(items, resolveSmsProviderId)
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
             val db = databaseProvider.get()
-            val vaultTrashDao = db.vaultTrashDao()
+            val lookupState = loadPinnedRestoreVaultLookup(db.vaultTrashDao(), candidates)
+            val survivingCandidates =
+                candidates.filter { candidate ->
+                    val key = candidate.protocol to candidate.providerId
+                    key !in lookupState.tombstonedKeys && key !in lookupState.nonProviderBackedKeys
+                }
+            if (survivingCandidates.isEmpty()) return@withRestoreIoContext 0
+            val providerThreadIds = resolveProviderThreadIdsBatch(survivingCandidates)
             val entities =
-                items.mapNotNull { record ->
-                    resolveRestorablePinnedMessage(
-                        record = record,
-                        vaultTrashDao = vaultTrashDao,
-                        resolveSmsProviderId = resolveSmsProviderId,
+                survivingCandidates.mapNotNull { candidate ->
+                    buildRestoredPinnedEntity(
+                        candidate = candidate,
+                        lookupState = lookupState,
+                        providerThreadId = providerThreadIds[candidate.protocol to candidate.providerId],
                         resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
                     )
                 }
@@ -694,62 +704,205 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    private suspend fun resolveRestorablePinnedMessage(
-        record: PinnedMessageBackupRecord,
-        vaultTrashDao: com.mysmsapp.privatesms.core.database.VaultTrashDao,
+    private fun parsePinnedRestoreCandidates(
+        items: List<PinnedMessageBackupRecord>,
         resolveSmsProviderId: (String) -> Long?,
-        resolveThreadIdByNormalizedAddress: (String) -> Long?,
-    ): PinnedMessageEntity? {
-        val resolvedMessageId =
-            resolveRelinkedMessageId(
-                originalMessageId = record.messageId,
-                fingerprint = record.messageFingerprint,
-                protocol = record.protocol,
-                resolveSmsProviderId = resolveSmsProviderId,
-            ) ?: return null
-        val parsed = CanonicalMessageIdCodec.parse(resolvedMessageId) ?: return null
-        val protocol = toMessageProtocolOrNull(parsed.protocol) ?: return null
-        val resolvedThreadId =
-            resolvePinnedTargetThreadId(
+    ): List<ParsedPinnedRestoreCandidate> =
+        items.mapNotNull { record ->
+            val resolvedMessageId =
+                resolveRelinkedMessageId(
+                    originalMessageId = record.messageId,
+                    fingerprint = record.messageFingerprint,
+                    protocol = record.protocol,
+                    resolveSmsProviderId = resolveSmsProviderId,
+                ) ?: return@mapNotNull null
+            val parsed = CanonicalMessageIdCodec.parse(resolvedMessageId) ?: return@mapNotNull null
+            val protocol = toMessageProtocolOrNull(parsed.protocol) ?: return@mapNotNull null
+            ParsedPinnedRestoreCandidate(
                 record = record,
+                resolvedMessageId = resolvedMessageId,
                 protocol = protocol,
                 providerId = parsed.providerId,
-                vaultTrashDao = vaultTrashDao,
-                resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
-            ) ?: return null
+            )
+        }
+
+    private suspend fun loadPinnedRestoreVaultLookup(
+        vaultTrashDao: VaultTrashDao,
+        candidates: List<ParsedPinnedRestoreCandidate>,
+    ): PinnedRestoreVaultLookup {
+        val providerIdsByProtocol =
+            candidates
+                .groupBy({ it.protocol }, { it.providerId })
+                .mapValues { (_, ids) -> ids.distinct() }
+        val tombstonedKeys = HashSet<Pair<MessageProtocol, Long>>()
+        val nonProviderBackedKeys = HashSet<Pair<MessageProtocol, Long>>()
+        val providerBackedMetaKeys = HashSet<Pair<MessageProtocol, Long>>()
+        val metaThreadIdByKey = HashMap<Pair<MessageProtocol, Long>, Long>()
+
+        for ((protocol, providerIds) in providerIdsByProtocol) {
+            for (tombstone in vaultTrashDao.findTombstonesByProviderIds(protocol, providerIds)) {
+                tombstonedKeys.add(protocol to tombstone.suppressedProviderId)
+            }
+            for (meta in vaultTrashDao.findByProviderMessages(protocol, providerIds)) {
+                val providerId = meta.providerMessageId ?: continue
+                val key = protocol to providerId
+                if (meta.storageState != MessageStorageState.PROVIDER_BACKED) {
+                    nonProviderBackedKeys.add(key)
+                    continue
+                }
+                providerBackedMetaKeys.add(key)
+                if (meta.threadId > 0L && key !in metaThreadIdByKey) {
+                    metaThreadIdByKey[key] = meta.threadId
+                }
+            }
+        }
+        return PinnedRestoreVaultLookup(
+            tombstonedKeys = tombstonedKeys,
+            nonProviderBackedKeys = nonProviderBackedKeys,
+            providerBackedMetaKeys = providerBackedMetaKeys,
+            metaThreadIdByKey = metaThreadIdByKey,
+        )
+    }
+
+    private fun buildRestoredPinnedEntity(
+        candidate: ParsedPinnedRestoreCandidate,
+        lookupState: PinnedRestoreVaultLookup,
+        providerThreadId: Long?,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): PinnedMessageEntity? {
+        val key = candidate.protocol to candidate.providerId
+        val hasProviderBackedMeta = key in lookupState.providerBackedMetaKeys
+        val record = candidate.record
+        if (record.messageFingerprint.isNullOrBlank() &&
+            providerThreadId == null &&
+            !hasProviderBackedMeta
+        ) {
+            return null
+        }
+        val resolvedThreadId =
+            providerThreadId
+                ?: lookupState.metaThreadIdByKey[key]
+                ?: record.normalizedAddressKey
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let(resolveThreadIdByNormalizedAddress)
+                    ?.takeIf { it > 0L }
+                ?: return null
         return PinnedMessageEntity(
             threadId = resolvedThreadId,
-            messageId = resolvedMessageId,
+            messageId = candidate.resolvedMessageId,
             previewText = record.previewText,
             messageTimestampEpochMillis = record.messageTimestampEpochMillis,
             pinnedAtEpochMillis = record.pinnedAtEpochMillis,
         )
     }
 
-    private suspend fun resolvePinnedTargetThreadId(
-        record: PinnedMessageBackupRecord,
-        protocol: MessageProtocol,
-        providerId: Long,
-        vaultTrashDao: com.mysmsapp.privatesms.core.database.VaultTrashDao,
-        resolveThreadIdByNormalizedAddress: (String) -> Long?,
-    ): Long? {
-        if (vaultTrashDao.findTombstoneByProviderId(protocol, providerId) != null) return null
-        val meta = vaultTrashDao.findByProviderMessage(protocol, providerId)
-        if (meta != null && meta.storageState != MessageStorageState.PROVIDER_BACKED) return null
-        val providerThreadId = queryProviderThreadId(protocol, providerId)
-        if (record.messageFingerprint.isNullOrBlank() &&
-            providerThreadId == null &&
-            meta?.storageState != MessageStorageState.PROVIDER_BACKED
-        ) {
-            return null
+    private fun resolveProviderThreadIdsBatch(candidates: List<ParsedPinnedRestoreCandidate>): Map<Pair<MessageProtocol, Long>, Long> {
+        val providerIdsByProtocol =
+            candidates
+                .filter { it.providerId > 0L }
+                .groupBy({ it.protocol }, { it.providerId })
+                .mapValues { (_, ids) -> ids.distinct() }
+        if (providerIdsByProtocol.isEmpty()) return emptyMap()
+
+        val resolved = HashMap<Pair<MessageProtocol, Long>, Long>()
+        for ((protocol, providerIds) in providerIdsByProtocol) {
+            resolveProtocolProviderThreadIds(protocol, providerIds, resolved)
         }
-        return providerThreadId
-            ?: meta?.threadId?.takeIf { it > 0L }
-            ?: record.normalizedAddressKey
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?.let(resolveThreadIdByNormalizedAddress)
-                ?.takeIf { it > 0L }
+        return resolved
+    }
+
+    private fun resolveProtocolProviderThreadIds(
+        protocol: MessageProtocol,
+        providerIds: List<Long>,
+        resolved: MutableMap<Pair<MessageProtocol, Long>, Long>,
+    ) {
+        var batchSupported = true
+        for (chunk in providerIds.chunked(PINNED_PROVIDER_THREAD_LOOKUP_CHUNK_SIZE)) {
+            if (batchSupported && tryQueryProviderThreadIdsChunk(protocol, chunk, resolved)) {
+                continue
+            }
+            batchSupported = false
+            for (providerId in chunk) {
+                queryProviderThreadId(protocol, providerId)?.let { threadId ->
+                    resolved[protocol to providerId] = threadId
+                }
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun tryQueryProviderThreadIdsChunk(
+        protocol: MessageProtocol,
+        chunk: List<Long>,
+        resolved: MutableMap<Pair<MessageProtocol, Long>, Long>,
+    ): Boolean {
+        val contentUri =
+            when (protocol) {
+                MessageProtocol.SMS -> Telephony.Sms.CONTENT_URI
+                MessageProtocol.MMS -> Telephony.Mms.CONTENT_URI
+            }
+        val idColumn =
+            when (protocol) {
+                MessageProtocol.SMS -> Telephony.Sms._ID
+                MessageProtocol.MMS -> Telephony.Mms._ID
+            }
+        val threadIdColumn =
+            when (protocol) {
+                MessageProtocol.SMS -> Telephony.Sms.THREAD_ID
+                MessageProtocol.MMS -> Telephony.Mms.THREAD_ID
+            }
+        val idSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "$idColumn IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+
+        return try {
+            context.contentResolver
+                .query(
+                    contentUri,
+                    arrayOf(idColumn, threadIdColumn),
+                    selection,
+                    selectionArgs,
+                    null,
+                )?.use { cursor ->
+                    readProviderThreadIdsCursor(cursor, protocol, idSet, resolved)
+                } ?: false
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    private fun readProviderThreadIdsCursor(
+        cursor: Cursor,
+        protocol: MessageProtocol,
+        idSet: Set<Long>,
+        resolved: MutableMap<Pair<MessageProtocol, Long>, Long>,
+    ): Boolean {
+        val idColumn =
+            when (protocol) {
+                MessageProtocol.SMS -> Telephony.Sms._ID
+                MessageProtocol.MMS -> Telephony.Mms._ID
+            }
+        val threadIdColumn =
+            when (protocol) {
+                MessageProtocol.SMS -> Telephony.Sms.THREAD_ID
+                MessageProtocol.MMS -> Telephony.Mms.THREAD_ID
+            }
+        val idCol = cursor.getColumnIndex(idColumn)
+        val threadIdCol = cursor.getColumnIndex(threadIdColumn)
+        if (idCol < 0 || threadIdCol < 0) return false
+
+        while (cursor.moveToNext()) {
+            if (cursor.isNull(idCol) || cursor.isNull(threadIdCol)) continue
+            val providerId = cursor.getLong(idCol)
+            if (providerId !in idSet) continue
+            val threadId = cursor.getLong(threadIdCol)
+            if (threadId > 0L) {
+                resolved[protocol to providerId] = threadId
+            }
+        }
+        return true
     }
 
     private fun toMessageProtocolOrNull(protocol: String): MessageProtocol? =
@@ -3375,6 +3528,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         private const val RESTORE_RULE_ID = "backup_restore_v1"
         private const val INSERT_BATCH_CHUNK_SIZE = 100
         private const val DB_BATCH_CHUNK_SIZE = 250
+        private const val PINNED_PROVIDER_THREAD_LOOKUP_CHUNK_SIZE = 200
         private const val AUDIT_LOOKUP_CHUNK_SIZE = 500
         private const val THREAD_KEY_PREFIX = "thread:"
         private const val MAX_GROUP_NAME_LENGTH = 64
@@ -3400,6 +3554,20 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             )
     }
 }
+
+private data class ParsedPinnedRestoreCandidate(
+    val record: PinnedMessageBackupRecord,
+    val resolvedMessageId: String,
+    val protocol: MessageProtocol,
+    val providerId: Long,
+)
+
+private data class PinnedRestoreVaultLookup(
+    val tombstonedKeys: Set<Pair<MessageProtocol, Long>>,
+    val nonProviderBackedKeys: Set<Pair<MessageProtocol, Long>>,
+    val providerBackedMetaKeys: Set<Pair<MessageProtocol, Long>>,
+    val metaThreadIdByKey: Map<Pair<MessageProtocol, Long>, Long>,
+)
 
 private data class StagedPendingScheduledRecord(
     val messageEntity: ScheduledMessageEntity,
