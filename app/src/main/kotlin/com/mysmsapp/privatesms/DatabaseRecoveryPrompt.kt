@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseResetResult
@@ -79,9 +80,10 @@ internal fun restartApplicationProcess(
     },
 ) {
     val launchIntent =
-        activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        } ?: Intent.makeRestartActivityTask(activity.componentName)
+        AppLaunchIntentContract.buildMainActivityIntent(
+            context = activity,
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+        )
     activity.startActivity(launchIntent)
     activity.finishAffinity()
     terminateProcess()

@@ -3,15 +3,14 @@ package com.mysmsapp.privatesms.core.notifications
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 
 /**
  * Shared stateless builder for app-launch notification [PendingIntent] instances.
  */
 object NotificationLaunchIntentSupport {
     private const val STANDARD_LAUNCH_ACTIVITY_FLAGS =
-        Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-            Intent.FLAG_ACTIVITY_SINGLE_TOP
+        AppLaunchIntentContract.STANDARD_LAUNCH_ACTIVITY_FLAGS
 
     private const val STANDARD_PENDING_INTENT_FLAGS =
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -37,12 +36,11 @@ object NotificationLaunchIntentSupport {
         configureIntent: Intent.() -> Unit = {},
     ): PendingIntent? {
         val launchIntent =
-            context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-                ?.apply {
-                    flags = STANDARD_LAUNCH_ACTIVITY_FLAGS
-                    configureIntent()
-                } ?: return null
+            AppLaunchIntentContract.buildMainActivityIntent(
+                context = context,
+                flags = STANDARD_LAUNCH_ACTIVITY_FLAGS,
+                configure = configureIntent,
+            )
         return PendingIntent.getActivity(
             context,
             requestCode,

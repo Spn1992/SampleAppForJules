@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationPrivacyLockSupport
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -175,14 +176,15 @@ class AndroidAwayModeStatusNotifier private constructor(
         )
 
     private fun buildContentPendingIntent(): PendingIntent? =
-        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launchIntent ->
-            PendingIntent.getActivity(
-                context,
-                REQUEST_CODE_OPEN_APP,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
+        PendingIntent.getActivity(
+            context,
+            REQUEST_CODE_OPEN_APP,
+            AppLaunchIntentContract.buildMainActivityIntent(
+                context = context,
+                flags = AppLaunchIntentContract.STANDARD_LAUNCH_ACTIVITY_FLAGS,
+            ),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
     override fun cancel() {
         runCatching {

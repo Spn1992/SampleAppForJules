@@ -3,15 +3,14 @@ package com.mysmsapp.privatesms.core.notifications
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,46 +29,36 @@ class NotificationLaunchIntentSupportTest {
         context = ApplicationProvider.getApplicationContext()
     }
 
-    private fun registerLauncherActivity() {
-        val pm = shadowOf(context.packageManager)
-        val activityInfo =
-            ActivityInfo().apply {
-                packageName = context.packageName
-                name = "${context.packageName}.MainActivity"
-                exported = true
-            }
-        pm.addOrUpdateActivity(activityInfo)
-        val launcherFilter =
-            IntentFilter(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-        pm.addIntentFilterForActivity(
-            ComponentName(context.packageName, activityInfo.name),
-            launcherFilter,
-        )
-    }
-
     @Test
-    fun `returns null when package manager has no launch intent for package`() {
-        assertNull(
+    fun `builds explicit MainActivity PendingIntent even when package manager has no launch intent for package`() {
+        val expectedComponent =
+            ComponentName(context.packageName, AppLaunchIntentContract.MAIN_ACTIVITY_CLASS_NAME)
+
+        val destinationPendingIntent =
             NotificationLaunchIntentSupport.buildDestinationLaunchPendingIntent(
                 context = context,
                 requestCode = 101,
                 destination = NotificationActionContract.DESTINATION_PASSBOOK,
-            ),
+            )
+        assertNotNull(destinationPendingIntent)
+        val destinationShadow = shadowOf(destinationPendingIntent!!)
+        assertEquals(expectedComponent, destinationShadow.savedIntent.component)
+        assertEquals(
+            NotificationActionContract.DESTINATION_PASSBOOK,
+            destinationShadow.savedIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
         )
-        assertNull(
+
+        val launchPendingIntent =
             NotificationLaunchIntentSupport.buildLaunchPendingIntent(
                 context = context,
                 requestCode = 102,
-            ),
-        )
+            )
+        assertNotNull(launchPendingIntent)
+        assertEquals(expectedComponent, shadowOf(launchPendingIntent!!).savedIntent.component)
     }
 
     @Test
     fun `buildDestinationLaunchPendingIntent omits destination extra when destination is null or blank`() {
-        registerLauncherActivity()
-
         val nullDestPendingIntent =
             NotificationLaunchIntentSupport.buildDestinationLaunchPendingIntent(
                 context = context,
@@ -79,6 +68,10 @@ class NotificationLaunchIntentSupportTest {
         assertNotNull(nullDestPendingIntent)
         val shadowNullDest = shadowOf(nullDestPendingIntent!!)
         assertEquals(201, shadowNullDest.requestCode)
+        assertEquals(
+            ComponentName(context.packageName, AppLaunchIntentContract.MAIN_ACTIVITY_CLASS_NAME),
+            shadowNullDest.savedIntent.component,
+        )
         assertEquals(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             shadowNullDest.flags,
@@ -104,8 +97,6 @@ class NotificationLaunchIntentSupportTest {
 
     @Test
     fun `buildDestinationLaunchPendingIntent sets destination extra and standard flags when destination is non-blank`() {
-        registerLauncherActivity()
-
         val pendingIntent =
             NotificationLaunchIntentSupport.buildDestinationLaunchPendingIntent(
                 context = context,
@@ -116,6 +107,10 @@ class NotificationLaunchIntentSupportTest {
 
         val shadow = shadowOf(pendingIntent!!)
         assertEquals(301, shadow.requestCode)
+        assertEquals(
+            ComponentName(context.packageName, AppLaunchIntentContract.MAIN_ACTIVITY_CLASS_NAME),
+            shadow.savedIntent.component,
+        )
         assertEquals(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             shadow.flags,
@@ -134,8 +129,6 @@ class NotificationLaunchIntentSupportTest {
 
     @Test
     fun `buildLaunchPendingIntent applies custom conversation extras alongside standard flags`() {
-        registerLauncherActivity()
-
         val pendingIntent =
             NotificationLaunchIntentSupport.buildLaunchPendingIntent(
                 context = context,
@@ -149,6 +142,10 @@ class NotificationLaunchIntentSupportTest {
 
         val shadow = shadowOf(pendingIntent!!)
         assertEquals(401, shadow.requestCode)
+        assertEquals(
+            ComponentName(context.packageName, AppLaunchIntentContract.MAIN_ACTIVITY_CLASS_NAME),
+            shadow.savedIntent.component,
+        )
         assertEquals(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             shadow.flags,
@@ -168,5 +165,24 @@ class NotificationLaunchIntentSupportTest {
             42L,
             shadow.savedIntent.getLongExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, -1L),
         )
+    }
+
+    @Test
+    fun `suffixed package names target canonical MainActivity class name`() {
+        val suffixedContext =
+            object : ContextWrapper(context) {
+                override fun getPackageName(): String = "com.mysmsapp.privatesms.offline.debug"
+            }
+
+        val pendingIntent =
+            NotificationLaunchIntentSupport.buildDestinationLaunchPendingIntent(
+                context = suffixedContext,
+                requestCode = 501,
+                destination = NotificationActionContract.DESTINATION_REMINDERS,
+            )
+        assertNotNull(pendingIntent)
+        val savedIntent = shadowOf(pendingIntent!!).savedIntent
+        assertEquals("com.mysmsapp.privatesms.offline.debug", savedIntent.component?.packageName)
+        assertEquals(AppLaunchIntentContract.MAIN_ACTIVITY_CLASS_NAME, savedIntent.component?.className)
     }
 }

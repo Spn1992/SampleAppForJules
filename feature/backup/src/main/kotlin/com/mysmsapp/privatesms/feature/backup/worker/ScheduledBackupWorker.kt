@@ -19,6 +19,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.feature.backup.R
@@ -125,16 +126,15 @@ class ScheduledBackupWorker(
             val title = context.getString(R.string.backup_notification_failure_title)
 
             val contentIntent =
-                context.packageManager
-                    .getLaunchIntentForPackage(context.packageName)
-                    ?.let { launchIntent ->
-                        PendingIntent.getActivity(
-                            context,
-                            NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED,
-                            launchIntent,
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                        )
-                    }
+                PendingIntent.getActivity(
+                    context,
+                    NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED,
+                    AppLaunchIntentContract.buildMainActivityIntent(
+                        context = context,
+                        flags = AppLaunchIntentContract.STANDARD_LAUNCH_ACTIVITY_FLAGS,
+                    ),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
 
             val notification =
                 NotificationCompat

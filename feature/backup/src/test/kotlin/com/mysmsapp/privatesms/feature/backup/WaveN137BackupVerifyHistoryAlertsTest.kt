@@ -384,6 +384,13 @@ class WaveN137BackupVerifyHistoryAlertsTest {
             val posted = shadowNotificationManager.getNotification(ScheduledBackupWorker.NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED)
             assertNotNull("Failure notification must be posted when permission is granted", posted)
             assertEquals(ScheduledBackupWorker.CHANNEL_ID_BACKUP_ALERTS, posted.channelId)
+            assertNotNull("Failure notification must include contentIntent", posted.contentIntent)
+            val savedContentIntent = Shadows.shadowOf(posted.contentIntent!!).savedIntent
+            assertEquals(context.packageName, savedContentIntent.component?.packageName)
+            assertEquals(
+                com.mysmsapp.privatesms.core.common.AppLaunchIntentContract.MAIN_ACTIVITY_CLASS_NAME,
+                savedContentIntent.component?.className,
+            )
 
             val staleAlert =
                 evaluateStaleBackupAlert(

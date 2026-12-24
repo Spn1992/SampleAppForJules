@@ -4,9 +4,12 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.R
@@ -173,6 +176,45 @@ class AwayModeStatusNotifierTest {
                 ?.first()
                 ?.title
                 ?.toString(),
+        )
+    }
+
+    @Test
+    fun `showOrUpdate binds contentIntent explicitly to MainActivity without launcher alias resolution`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notificationManager = app.getSystemService(NotificationManager::class.java)
+        Shadows.shadowOf(notificationManager).setNotificationsEnabled(true)
+
+        val notifier = AndroidAwayModeStatusNotifier(app)
+        val settings =
+            AwayModeSettings(
+                isEnabled = true,
+                activePreset = AwayModePreset.VACATION,
+                expiresAtEpochMillis = null,
+            )
+
+        notifier.showOrUpdate(settings = settings, nowEpochMillis = 1_750_000_000_000L)
+
+        val posted =
+            Shadows
+                .shadowOf(notificationManager)
+                .getNotification(AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID)
+        assertNotNull(posted)
+        val contentIntent = posted!!.contentIntent
+        assertNotNull("Expected Away Mode notification to include a contentIntent", contentIntent)
+        val shadowPendingIntent = Shadows.shadowOf(contentIntent!!)
+        assertEquals(
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            shadowPendingIntent.flags,
+        )
+        assertEquals(
+            ComponentName(app.packageName, AppLaunchIntentContract.MAIN_ACTIVITY_CLASS_NAME),
+            shadowPendingIntent.savedIntent.component,
+        )
+        assertEquals(
+            AppLaunchIntentContract.STANDARD_LAUNCH_ACTIVITY_FLAGS,
+            shadowPendingIntent.savedIntent.flags,
         )
     }
 }
