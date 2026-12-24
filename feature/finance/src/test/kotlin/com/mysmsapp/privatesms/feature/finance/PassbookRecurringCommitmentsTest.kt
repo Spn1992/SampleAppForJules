@@ -172,27 +172,35 @@ class PassbookRecurringCommitmentsTest {
     fun cadenceEngine_infersMonthlyQuarterlyAnnualAndIrregularCadences() {
         assertEquals(
             PassbookRecurringCadence.MONTHLY,
-            PassbookRecurringCommitmentsEngine.inferCadence(
+            PassbookRecurringCommitmentsEngine.inferCadenceFromSortedEpochs(
                 listOf(epochOf(2026, 8, 5), epochOf(2026, 9, 5), epochOf(2026, 10, 5)),
             ),
         )
         assertEquals(
             PassbookRecurringCadence.QUARTERLY,
-            PassbookRecurringCommitmentsEngine.inferCadence(
+            PassbookRecurringCommitmentsEngine.inferCadenceFromSortedEpochs(
                 listOf(epochOf(2026, 1, 15), epochOf(2026, 4, 15), epochOf(2026, 7, 15)),
             ),
         )
         assertEquals(
             PassbookRecurringCadence.ANNUAL,
-            PassbookRecurringCommitmentsEngine.inferCadence(
+            PassbookRecurringCommitmentsEngine.inferCadenceFromSortedEpochs(
                 listOf(epochOf(2025, 6, 1), epochOf(2026, 6, 1)),
             ),
         )
         assertEquals(
             PassbookRecurringCadence.IRREGULAR,
-            PassbookRecurringCommitmentsEngine.inferCadence(
+            PassbookRecurringCommitmentsEngine.inferCadenceFromSortedEpochs(
                 listOf(epochOf(2026, 1, 1), epochOf(2026, 1, 12), epochOf(2026, 3, 25)),
             ),
+        )
+        assertEquals(
+            PassbookRecurringCadence.IRREGULAR,
+            PassbookRecurringCommitmentsEngine.inferCadenceFromSortedEpochs(emptyList()),
+        )
+        assertEquals(
+            PassbookRecurringCadence.IRREGULAR,
+            PassbookRecurringCommitmentsEngine.inferCadenceFromSortedEpochs(listOf(epochOf(2026, 1, 1))),
         )
     }
 
@@ -284,7 +292,7 @@ class PassbookRecurringCommitmentsTest {
         val groww = result.items.first { it.merchantKey == "groww sip" }
         assertEquals(PassbookCommitmentKind.SIP, groww.commitmentKind)
         assertNotNull(groww.priceChange)
-        assertTrue(groww.priceChange!!.isDecrease)
+        assertFalse(groww.priceChange!!.isIncrease)
         assertEquals(-50_000L, groww.priceChange!!.deltaPaise)
         assertEquals(-10, groww.priceChange!!.deltaPercent)
 

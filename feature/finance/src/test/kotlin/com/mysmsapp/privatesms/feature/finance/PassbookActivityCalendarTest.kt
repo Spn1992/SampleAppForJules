@@ -109,16 +109,21 @@ class PassbookActivityCalendarTest {
             )
         val refunds = mapOf("t1" to 25_000L)
 
-        val month =
-            PassbookActivityCalendarCalculator.buildCalendarMonth(
+        val baseIndex =
+            PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
                 settledTransactions = txns,
                 openUpcomingMandates = emptyList(),
                 recurringBills = emptyList(),
                 cardBillDueByAccountId = emptyMap(),
-                periodScope = PassbookPeriodScope.Month,
-                selectedYearMonth = YearMonth.of(2026, 3),
                 annotations = annotations,
                 refundTotalsByDebitId = refunds,
+                zoneId = indiaZone,
+            )
+        val month =
+            PassbookActivityCalendarCalculator.projectCalendarMonth(
+                baseIndex = baseIndex,
+                periodScope = PassbookPeriodScope.Month,
+                selectedYearMonth = YearMonth.of(2026, 3),
                 referenceTimeMillis = march12,
                 zoneId = indiaZone,
             )
@@ -150,12 +155,17 @@ class PassbookActivityCalendarTest {
             )
         assertEquals(listOf(YearMonth.of(2026, 3), YearMonth.of(2026, 4)), navigable)
 
-        val marchView =
-            PassbookActivityCalendarCalculator.buildCalendarMonth(
+        val baseIndex =
+            PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
                 settledTransactions = emptyList(),
                 openUpcomingMandates = emptyList(),
                 recurringBills = emptyList(),
                 cardBillDueByAccountId = emptyMap(),
+                zoneId = indiaZone,
+            )
+        val marchView =
+            PassbookActivityCalendarCalculator.projectCalendarMonth(
+                baseIndex = baseIndex,
                 periodScope = PassbookPeriodScope.Month,
                 selectedYearMonth = cycleYearMonth,
                 requestedDisplayedYearMonth = YearMonth.of(2026, 3),
@@ -169,11 +179,8 @@ class PassbookActivityCalendarTest {
         assertTrue(marchView.days.first { it.date == LocalDate.of(2026, 3, 15) }.isInActivePeriod)
 
         val aprilView =
-            PassbookActivityCalendarCalculator.buildCalendarMonth(
-                settledTransactions = emptyList(),
-                openUpcomingMandates = emptyList(),
-                recurringBills = emptyList(),
-                cardBillDueByAccountId = emptyMap(),
+            PassbookActivityCalendarCalculator.projectCalendarMonth(
+                baseIndex = baseIndex,
                 periodScope = PassbookPeriodScope.Month,
                 selectedYearMonth = cycleYearMonth,
                 requestedDisplayedYearMonth = YearMonth.of(2026, 4),

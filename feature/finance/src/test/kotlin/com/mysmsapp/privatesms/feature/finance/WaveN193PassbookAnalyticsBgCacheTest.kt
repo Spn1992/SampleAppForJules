@@ -147,21 +147,22 @@ class WaveN193PassbookAnalyticsBgCacheTest {
         assertEquals(totalsBuiltIn.values.sum(), breakdown.sumOf { it.amountPaise })
 
         val expectedBreakdown =
-            PassbookAnalyticsCalculator.computeCategoryBreakdownByKey(
-                settledActivity = state.summary.settledActivity,
-                periodBounds = state.activePeriodBounds,
-                selectedAccountId = state.selectedAccountId,
-                categorizer = { txn ->
-                    state.derivedCache.categorizeResolved(
-                        summary = state.summary,
-                        categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
-                        manualCategories = state.manualCashCategories,
-                        merchantCategoryRules = state.merchantCategoryRules,
-                        customCategories = state.customCategories,
-                        txn = txn,
-                    )
-                },
-            )
+            PassbookAnalyticsCalculator
+                .computeCategoryAggregation(
+                    settledActivity = state.summary.settledActivity,
+                    periodBounds = state.activePeriodBounds,
+                    selectedAccountId = state.selectedAccountId,
+                    categorizer = { txn ->
+                        state.derivedCache.categorizeResolved(
+                            summary = state.summary,
+                            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                            manualCategories = state.manualCashCategories,
+                            merchantCategoryRules = state.merchantCategoryRules,
+                            customCategories = state.customCategories,
+                            txn = txn,
+                        )
+                    },
+                ).breakdown
         assertEquals(expectedBreakdown, breakdown)
     }
 
@@ -369,7 +370,7 @@ class WaveN193PassbookAnalyticsBgCacheTest {
         }
 
     @Test
-    fun `inferCadence matches legacy sorted LocalDate implementation across edge cases`() {
+    fun `inferCadenceFromSortedEpochs matches legacy sorted LocalDate implementation across edge cases`() {
         val samples =
             listOf(
                 emptyList(),
@@ -381,7 +382,7 @@ class WaveN193PassbookAnalyticsBgCacheTest {
                 listOf(utcEpoch(2026, 1, 1), utcEpoch(2026, 1, 5), utcEpoch(2026, 1, 9)),
             )
         samples.forEach { epochs ->
-            val actual = PassbookRecurringCommitmentsEngine.inferCadence(epochs)
+            val actual = PassbookRecurringCommitmentsEngine.inferCadenceFromSortedEpochs(epochs.sorted())
             val legacy = legacyInferCadence(epochs)
             assertEquals("Mismatch for epochs=$epochs", legacy, actual)
         }

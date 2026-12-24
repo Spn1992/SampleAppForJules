@@ -283,26 +283,6 @@ object PassbookAnalyticsCalculator {
     }
 
     @Suppress("LongParameterList")
-    fun computeCategoryBreakdownByKey(
-        settledActivity: List<FinancialTransaction>,
-        periodBounds: Pair<Long, Long>?,
-        selectedAccountId: String?,
-        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
-        annotations: Map<String, TransactionAnnotation> = emptyMap(),
-        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
-        customCategories: List<PassbookCustomCategory> = emptyList(),
-    ): List<PassbookCategorySpendBreakdownItem> =
-        computeCategoryAggregation(
-            settledActivity = settledActivity,
-            periodBounds = periodBounds,
-            selectedAccountId = selectedAccountId,
-            categorizer = categorizer,
-            annotations = annotations,
-            refundTotalsByDebitId = refundTotalsByDebitId,
-            customCategories = customCategories,
-        ).breakdown
-
-    @Suppress("LongParameterList")
     fun computeTopMerchants(
         settledActivity: List<FinancialTransaction>,
         periodBounds: Pair<Long, Long>?,

@@ -265,12 +265,15 @@ class WaveU6PassbookPeriodsAndAmountFilterTest {
             assertTrue(filtered.any { it.amountPaise == 100_000L })
 
             // ACTIVE_FILTERED CSV export honors both Year(2026) and [₹500, ₹1000] and masks account to last4
-            val exportedTxns = vm.transactionsForCsvExport(PassbookCsvExportScope.ACTIVE_FILTERED)
-            assertEquals(6, exportedTxns.size)
             val out = ByteArrayOutputStream()
-            val count = PassbookCsvExporter.writeTransactionsToStream(exportedTxns, out)
-            assertEquals(6, count)
+            vm.exportCsvToStream(PassbookCsvExportScope.ACTIVE_FILTERED) { out }
+            assertEquals(
+                PassbookCsvExportFeedback.Success(6, PassbookCsvExportScope.ACTIVE_FILTERED),
+                vm.uiState.value.csvExportFeedback,
+            )
             val csvText = out.toString(Charsets.UTF_8.name())
+            val csvLines = csvText.trim().split("\r\n")
+            assertEquals(7, csvLines.size)
             assertTrue(csvText.contains("4321"))
             assertFalse(csvText.contains("3000.00"))
             assertFalse(csvText.contains("199.00"))

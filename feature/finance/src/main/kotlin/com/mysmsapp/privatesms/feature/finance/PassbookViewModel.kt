@@ -1841,14 +1841,8 @@ data class PassbookUiState(
     val activePeriodNetSpendPaise: Long
         get() = derivedCache.periodTotals(this).netSpendPaise
 
-    val activePeriodSettledExpenseCount: Int
-        get() = derivedCache.periodTotals(this).settledExpenseCount
-
     val activePeriodTotalIncomePaise: Long
         get() = derivedCache.periodTotals(this).totalIncomePaise
-
-    val activePeriodSettledIncomeCount: Int
-        get() = derivedCache.periodTotals(this).settledIncomeCount
 
     val activePeriodNetCashflowPaise: Long
         get() = derivedCache.periodTotals(this).netCashflowPaise
@@ -4522,14 +4516,6 @@ class PassbookViewModel(
                     financialMonthStartDay = localMetadataStore.financialMonthStartDay.value,
                 )
             adjustedSummary.settledActivity
-        }
-    }
-
-    fun transactionsForCsvExport(scope: PassbookCsvExportScope): List<FinancialTransaction> {
-        val state = _uiState.value
-        return when (scope) {
-            PassbookCsvExportScope.ACTIVE_FILTERED -> state.filteredSettledActivity
-            PassbookCsvExportScope.FULL_SETTLED -> state.summary.settledActivity
         }
     }
 

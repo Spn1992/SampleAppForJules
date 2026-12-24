@@ -333,7 +333,7 @@ class WaveN14PassbookParityTest {
 
             val monthState = vm.uiState.value
             assertEquals(100_000_00L, monthState.activePeriodTotalIncomePaise)
-            assertEquals(1, monthState.activePeriodSettledIncomeCount)
+            assertEquals(1, monthState.derivedCache.periodTotals(monthState).settledIncomeCount)
             assertEquals(40_000_00L, monthState.activePeriodNetSpendPaise)
             assertEquals(60_000_00L, monthState.activePeriodNetCashflowPaise)
             assertEquals(40_000_00L, monthState.budgetSummary.overallProgress?.spentPaise)
