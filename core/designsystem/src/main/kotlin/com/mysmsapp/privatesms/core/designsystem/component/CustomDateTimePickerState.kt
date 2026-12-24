@@ -56,8 +56,9 @@ class CustomDateTimePickerState(
     fun isValid(
         nowProvider: () -> Long = System::currentTimeMillis,
         zone: ZoneId = ZoneId.systemDefault(),
+        externalValidationNowMillis: Long = 0L,
     ): Boolean {
-        val effectiveNowMillis = maxOf(validationNowMillis, nowProvider())
+        val effectiveNowMillis = maxOf(validationNowMillis, externalValidationNowMillis, nowProvider())
         return targetEpochMillis(zone) > effectiveNowMillis
     }
 
@@ -93,9 +94,10 @@ class CustomDateTimePickerState(
     fun confirmIfValid(
         zone: ZoneId = ZoneId.systemDefault(),
         nowProvider: () -> Long = System::currentTimeMillis,
+        externalValidationNowMillis: Long = 0L,
         onConfirmed: (targetEpochMillis: Long, confirmNowMillis: Long) -> Unit = { _, _ -> },
     ): Boolean {
-        val confirmNowMillis = nowProvider()
+        val confirmNowMillis = maxOf(validationNowMillis, externalValidationNowMillis, nowProvider())
         validationNowMillis = confirmNowMillis
         val targetMillis = targetEpochMillis(zone)
         return if (targetMillis > confirmNowMillis) {

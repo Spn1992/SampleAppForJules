@@ -1,10 +1,14 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.Manifest
 import android.app.Application
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.provider.Telephony
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -13,18 +17,25 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -199,6 +210,172 @@ class RemindMeCustomDateTimeAndNoteTest {
     }
 
     @Test
+    fun remindMeBottomSheet_externalValidationNowAdvancesPastSelection_showsErrorDisablesConfirmAndKeepsNote() {
+        val fixedNow = 1_764_920_000_000L
+        var externalValidationNowMillis by mutableLongStateOf(0L)
+        val requests = mutableListOf<RemindMeScheduleRequest>()
+        composeRule.setContent {
+            MySmsTheme {
+                RemindMeBottomSheet(
+                    previewText = "Invoice due",
+                    defaultNotePlaceholder = "Follow up with Acme",
+                    onSchedule = { requests.add(it) },
+                    onDismiss = {},
+                    nowProvider = { fixedNow },
+                    externalValidationNowMillis = externalValidationNowMillis,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("remind_me_note_input").performTextInput("Call back about invoice")
+        composeRule.onNodeWithTag("remind_me_custom_date_time_option").performScrollTo().performClick()
+        composeRule.onNodeWithTag("remind_me_custom_confirm_button").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("remind_me_custom_past_error").assertDoesNotExist()
+
+        val expiredNow = fixedNow + 20L * 60L * 1000L
+        composeRule.runOnUiThread { externalValidationNowMillis = expiredNow }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("remind_me_custom_past_error")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        composeRule.onNodeWithTag("remind_me_custom_confirm_button").performScrollTo().assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("remind_me_note_input")
+            .performScrollTo()
+            .assertTextContains("Call back about invoice")
+
+        composeRule.onNodeWithTag("remind_me_custom_plus_1h").performScrollTo().performClick()
+        composeRule.onNodeWithTag("remind_me_custom_past_error").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("remind_me_custom_confirm_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, requests.size)
+        assertTrue((requests[0].customTargetEpochMillis ?: 0L) > expiredNow)
+        assertEquals("Call back about invoice", requests[0].customNote)
+    }
+
+    @Test
+    fun conversationScreen_postPermissionExpiredCustomTime_reportsErrorKeepsSheetOpenAndAllowsRecovery() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val clockMillis = AtomicLong(1_764_920_000_000L)
+        var pendingPermissionCallback: ((Boolean) -> Unit)? = null
+        val feedbackMessages = mutableListOf<String>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state = sampleConversationState(),
+                    onShowActionFeedback = { feedbackMessages.add(it) },
+                    onRequestNotificationPermission = { callback -> pendingPermissionCallback = callback },
+                    remindMeNowProvider = { clockMillis.get() },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_remind_me").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("remind_me_note_input").performTextInput("Verify wire transfer")
+        composeRule.onNodeWithTag("remind_me_custom_date_time_option").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("remind_me_custom_confirm_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Custom time expires while the system notification permission dialog is open, and user denies permission.
+        clockMillis.addAndGet(20L * 60L * 1000L)
+        composeRule.runOnUiThread { pendingPermissionCallback?.invoke(false) }
+        composeRule.waitForIdle()
+
+        val expectedError = app.getString(R.string.inbox_remind_me_past_time_error)
+        assertEquals(listOf(expectedError), feedbackMessages)
+        composeRule.onNodeWithTag("remind_me_sheet").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("remind_me_custom_past_error")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+        composeRule.onNodeWithTag("remind_me_custom_confirm_button").performScrollTo().assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("remind_me_note_input")
+            .performScrollTo()
+            .assertTextContains("Verify wire transfer")
+        composeRule.onNodeWithTag("conversation_remind_me_permission_blocked_banner").assertDoesNotExist()
+
+        // Nudging the time forward clears the error and re-enables submission.
+        composeRule.onNodeWithTag("remind_me_custom_plus_1h").performScrollTo().performClick()
+        composeRule.onNodeWithTag("remind_me_custom_past_error").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("remind_me_custom_confirm_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.runOnUiThread { pendingPermissionCallback?.invoke(true) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("remind_me_sheet").assertDoesNotExist()
+        assertEquals(2, feedbackMessages.size)
+        assertTrue(feedbackMessages.last().contains("Reminder set for"))
+    }
+
+    @Test
+    fun conversationScreen_postPermissionExpiredCustomTime_invokesWiredCallbackAndKeepsSheetOpen() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val clockMillis = AtomicLong(1_764_920_000_000L)
+        var pendingPermissionCallback: ((Boolean) -> Unit)? = null
+        val receivedRequests = mutableListOf<RemindMeScheduleRequest>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state = sampleConversationState(),
+                    onScheduleRemindMe = { _, request -> receivedRequests.add(request) },
+                    onRequestNotificationPermission = { callback -> pendingPermissionCallback = callback },
+                    remindMeNowProvider = { clockMillis.get() },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_remind_me").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("remind_me_custom_date_time_option").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("remind_me_custom_confirm_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        clockMillis.addAndGet(20L * 60L * 1000L)
+        composeRule.runOnUiThread { pendingPermissionCallback?.invoke(true) }
+        composeRule.waitForIdle()
+
+        assertEquals(1, receivedRequests.size)
+        assertTrue((receivedRequests[0].customTargetEpochMillis ?: 0L) <= clockMillis.get())
+        composeRule.onNodeWithTag("remind_me_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("remind_me_custom_past_error").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("remind_me_custom_confirm_button").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
     fun sanitizeRemindMeNote_handlesBlankNewlinesAndMaxLength() {
         assertNull(sanitizeRemindMeNote(null))
         assertNull(sanitizeRemindMeNote(""))
@@ -366,5 +543,52 @@ class RemindMeCustomDateTimeAndNoteTest {
         vm.bindConversation(senderAddress = sender, threadId = threadId)
         composeRule.waitForIdle()
         return vm
+    }
+
+    private fun sampleConversationState(): ConversationMoveUiState {
+        val sender = "AX-HDFCBK-S"
+        val header = TraiHeaderParser.parse(sender)
+        val message =
+            EvaluatedSmsMessage(
+                sms =
+                    IncomingSms(
+                        messageId = "m1",
+                        sender = sender,
+                        body = "Account statement ready for review.",
+                        timestampEpochMs = 1_764_920_040_000L,
+                        formattedTime = "10:14 AM",
+                    ),
+                decision =
+                    ClassificationDecision(
+                        messageId = "m1",
+                        category = SmsCategory.TRANSACTIONS,
+                        customFolderName = null,
+                        labels = emptySet(),
+                        transactionScore = 0.9,
+                        promotionScore = 0.1,
+                        confidence = 0.95,
+                        traiHeader = header,
+                        phishingBanner = null,
+                        normalizedTemplateHash = "hash-m1",
+                        winningRuleId = "rule-m1",
+                        rulePackVersion = "1.0.0",
+                        whyIsThisHere =
+                            WhyIsThisHereInfo(
+                                traiSuffix = header.suffix,
+                                traiSignalSummary = "Service header",
+                                traiPriorWeight = 0.5,
+                                winningRuleId = "rule-m1",
+                                winningSignalSummary = "Categorized automatically",
+                                compactCardSummary = "Auto-categorized",
+                                passbookNote = "",
+                            ),
+                    ),
+                financialTransaction = null,
+            )
+        return ConversationMoveUiState(
+            threadHeader = header,
+            messages = listOf(message),
+            selectedMessageId = message.sms.messageId,
+        )
     }
 }

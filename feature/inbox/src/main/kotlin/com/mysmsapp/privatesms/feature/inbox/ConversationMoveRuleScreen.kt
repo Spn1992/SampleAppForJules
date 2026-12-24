@@ -128,6 +128,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -704,6 +705,7 @@ fun ConversationMoveRuleScreen(
     onExportChat: (() -> Unit)? = null,
     onSelectChatThemeColor: ((ChatThemeColor) -> Unit)? = null,
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
+    remindMeNowProvider: () -> Long = System::currentTimeMillis,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -753,6 +755,7 @@ fun ConversationMoveRuleScreen(
     var showRemindMeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var remindMeTargetMessage by remember(state.threadHeader.rawSender) { mutableStateOf<EvaluatedSmsMessage?>(null) }
     var remindMeBlockedFormattedTime by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var remindMeValidationNowMillis by remember(state.threadHeader.rawSender) { mutableLongStateOf(0L) }
     var localDismissedPhishingBanner by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showEmptySpamDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localReactionDetailMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
@@ -1308,11 +1311,18 @@ fun ConversationMoveRuleScreen(
     val handleScheduleRemindMe: (RemindMeScheduleRequest) -> Unit = { request ->
         val target = remindMeTargetMessage
         notificationPermissionGuard.requestPermission { granted ->
-            val nowMillis = System.currentTimeMillis()
+            val nowMillis = remindMeNowProvider()
             val targetTime = resolveRemindMeTargetEpochMillis(request = request, nowMillis = nowMillis)
             if (targetTime == null || targetTime <= nowMillis) {
+                remindMeValidationNowMillis = nowMillis
+                if (resolvedOnScheduleRemindMe != null) {
+                    resolvedOnScheduleRemindMe(target, request)
+                } else {
+                    reportActionFeedback(resources.getString(R.string.inbox_remind_me_past_time_error))
+                }
                 return@requestPermission
             }
+            remindMeValidationNowMillis = 0L
             showRemindMeSheet = false
             remindMeTargetMessage = null
             val formatted = formatScheduleTargetTime(targetTime)
@@ -2408,9 +2418,12 @@ fun ConversationMoveRuleScreen(
             onOpenNotificationSettings = notificationPermissionGuard::openSettings,
             onSchedule = handleScheduleRemindMe,
             onDismiss = {
+                remindMeValidationNowMillis = 0L
                 showRemindMeSheet = false
                 remindMeTargetMessage = null
             },
+            nowProvider = remindMeNowProvider,
+            externalValidationNowMillis = remindMeValidationNowMillis,
         )
     }
 
@@ -3385,6 +3398,8 @@ private fun ConversationRemindMeSheetHost(
     onOpenNotificationSettings: () -> Unit,
     onSchedule: (RemindMeScheduleRequest) -> Unit,
     onDismiss: () -> Unit,
+    nowProvider: () -> Long = System::currentTimeMillis,
+    externalValidationNowMillis: Long = 0L,
 ) {
     val defaultSender = rawSender.trim()
     val defaultSnippet =
@@ -3413,6 +3428,8 @@ private fun ConversationRemindMeSheetHost(
         onDismiss = onDismiss,
         showNotificationPermissionBlockedBanner = !canPostNotifications,
         onOpenNotificationSettings = onOpenNotificationSettings,
+        nowProvider = nowProvider,
+        externalValidationNowMillis = externalValidationNowMillis,
     )
 }
 
