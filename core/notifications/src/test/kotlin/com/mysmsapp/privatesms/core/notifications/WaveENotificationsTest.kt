@@ -224,10 +224,64 @@ class WaveENotificationsTest {
         )
         val payBillIntent = shadowOf(payBillAction!!.actionIntent).savedIntent
         assertEquals(Intent.ACTION_VIEW, payBillIntent.action)
-        assertTrue(
-            payBillIntent.dataString == NotificationActionContract.BILL_PAY_UPI_URI ||
-                payBillIntent.dataString == NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL,
+        assertEquals(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL, payBillIntent.dataString)
+    }
+
+    @Test
+    fun `ScheduleNotificationHelper uses UPI intent when a CATEGORY_DEFAULT handler exists and falls back otherwise`() {
+        val helper = ScheduleNotificationHelper(context)
+        val shadowPm = shadowOf(context.packageManager)
+        val nonDefaultUpiComponent = ComponentName("com.example.upi.nondefault", "com.example.upi.NonDefaultActivity")
+        shadowPm.addActivityIfNotPresent(nonDefaultUpiComponent)
+        shadowPm.addIntentFilterForActivity(
+            nonDefaultUpiComponent,
+            IntentFilter(Intent.ACTION_VIEW).apply {
+                addDataScheme("upi")
+            },
         )
+
+        helper.postHydratedReminderAlert(
+            scheduleId = UUID.randomUUID().toString(),
+            reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
+            title = "Pay gas bill",
+            subtitle = "Due today",
+            reminderId = "rem-gas-1",
+        )
+        val manager = context.getSystemService(NotificationManager::class.java)!!
+        val fallbackNotif =
+            shadowOf(manager)
+                .allNotifications
+                .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay gas bill" }
+        val fallbackPayIntent =
+            shadowOf(fallbackNotif.actions.first { it.title?.toString() == "Pay bill" }.actionIntent).savedIntent
+        assertEquals(Intent.ACTION_VIEW, fallbackPayIntent.action)
+        assertEquals(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL, fallbackPayIntent.dataString)
+
+        val defaultUpiComponent = ComponentName("com.example.upi.defaultapp", "com.example.upi.UpiPayActivity")
+        shadowPm.addActivityIfNotPresent(defaultUpiComponent)
+        shadowPm.addIntentFilterForActivity(
+            defaultUpiComponent,
+            IntentFilter(Intent.ACTION_VIEW).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+                addDataScheme("upi")
+            },
+        )
+
+        helper.postHydratedReminderAlert(
+            scheduleId = UUID.randomUUID().toString(),
+            reminderType = com.mysmsapp.privatesms.core.model.ReminderType.BILL,
+            title = "Pay water bill",
+            subtitle = "Due tomorrow",
+            reminderId = "rem-water-2",
+        )
+        val upiNotif =
+            shadowOf(manager)
+                .allNotifications
+                .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Pay water bill" }
+        val upiPayIntent =
+            shadowOf(upiNotif.actions.first { it.title?.toString() == "Pay bill" }.actionIntent).savedIntent
+        assertEquals(Intent.ACTION_VIEW, upiPayIntent.action)
+        assertEquals(NotificationActionContract.BILL_PAY_UPI_URI, upiPayIntent.dataString)
     }
 
     @Test

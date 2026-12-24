@@ -332,7 +332,7 @@ class ScheduleNotificationHelper private constructor(
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
         val payIntent =
-            if (runCatching { context.packageManager.resolveActivity(upiIntent, 0) }.getOrNull() != null) {
+            if (runCatching { upiIntent.resolveActivity(context.packageManager) }.getOrNull() != null) {
                 upiIntent
             } else {
                 Intent(Intent.ACTION_VIEW, NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL.toUri()).apply {
