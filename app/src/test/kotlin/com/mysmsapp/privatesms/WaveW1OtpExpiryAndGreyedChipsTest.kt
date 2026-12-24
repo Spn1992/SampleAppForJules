@@ -85,17 +85,17 @@ class WaveW1OtpExpiryAndGreyedChipsTest {
             .commit()
 
         val firstStore = SharedPreferencesOtpExpiryPreferencesStore(context, Dispatchers.Unconfined)
-        assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, firstStore.currentExpiryMinutes())
+        assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, firstStore.expiryMinutes.value)
 
         firstStore.setExpiryMinutes(15)
-        assertEquals(15, firstStore.currentExpiryMinutes())
+        assertEquals(15, firstStore.expiryMinutes.value)
 
         val reloadedStore = SharedPreferencesOtpExpiryPreferencesStore(context, Dispatchers.Unconfined)
-        assertEquals(15, reloadedStore.currentExpiryMinutes())
+        assertEquals(15, reloadedStore.expiryMinutes.value)
 
         // Unsupported values snap to nearest supported preset
         reloadedStore.setExpiryMinutes(2)
-        assertEquals(5, reloadedStore.currentExpiryMinutes())
+        assertEquals(5, reloadedStore.expiryMinutes.value)
     }
 
     @Test
@@ -183,7 +183,7 @@ class WaveW1OtpExpiryAndGreyedChipsTest {
             .performClick()
         composeRule.waitForIdle()
 
-        assertEquals(10, prefsStore.currentExpiryMinutes())
+        assertEquals(10, prefsStore.expiryMinutes.value)
         composeRule.onNodeWithText("Last 10 min").assertIsDisplayed()
         composeRule
             .onNodeWithTag(RecentOtpsTestTags.CARDS_ROW)
@@ -258,7 +258,7 @@ class WaveW1OtpExpiryAndGreyedChipsTest {
         // Selecting 10 min updates selection and moves decorative checkmark
         composeRule.onNodeWithTag(RecentOtpsTestTags.expiryOption(10)).performClick()
         composeRule.waitForIdle()
-        assertEquals(10, prefsStore.currentExpiryMinutes())
+        assertEquals(10, prefsStore.expiryMinutes.value)
     }
 
     private fun otpThread(

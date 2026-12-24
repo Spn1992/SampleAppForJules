@@ -47,6 +47,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
+import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeTestTags
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
@@ -311,7 +312,7 @@ class ComposeExitConfirmationNavigationTest {
                             statusBannerMessage = inboxStatusBanner,
                             onDismissStatusBanner = { inboxStatusBanner = null },
                             onOpenSettingsClick = {},
-                            onOpenComposeClick = { navController.navigate(AppRoutes.COMPOSE) },
+                            onOpenComposeClick = { navController.navigate(ComposeDestination.ROUTE) },
                             onOpenVaultAndRecycleBinClick = {},
                         )
                     }
@@ -330,7 +331,7 @@ class ComposeExitConfirmationNavigationTest {
                             )
                         }
                         TextButton(
-                            onClick = { navController.navigate(AppRoutes.COMPOSE) },
+                            onClick = { navController.navigate(ComposeDestination.ROUTE) },
                             modifier = Modifier.testTag("intermediate_open_compose_button"),
                         ) {
                             Text("Open Compose")
@@ -343,7 +344,7 @@ class ComposeExitConfirmationNavigationTest {
                         }
                     }
                 }
-                composable(AppRoutes.COMPOSE) {
+                composable(ComposeDestination.ROUTE) {
                     val exitComposeWithConfirmation: (String) -> Unit = { confirmation ->
                         deliverComposeExitConfirmation(
                             navController = navController,
@@ -396,11 +397,11 @@ class ComposeExitConfirmationNavigationTest {
                         statusBannerMessage = inboxStatusBanner,
                         onDismissStatusBanner = { inboxStatusBanner = null },
                         onOpenSettingsClick = {},
-                        onOpenComposeClick = { navController.navigate(AppRoutes.COMPOSE) },
+                        onOpenComposeClick = { navController.navigate(ComposeDestination.ROUTE) },
                         onOpenVaultAndRecycleBinClick = {},
                     )
                 }
-                composable(AppRoutes.COMPOSE) {
+                composable(ComposeDestination.ROUTE) {
                     val exitComposeWithConfirmation: (String) -> Unit = { confirmation ->
                         deliverComposeExitConfirmation(
                             navController = navController,

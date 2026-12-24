@@ -169,7 +169,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             composeRule.onNodeWithText("AX-HDFCBK-S").assertIsDisplayed()
             composeRule.onNodeWithText("AD-SBIINB-T").assertIsDisplayed()
             composeRule.onNodeWithText("AutoPay").assertIsDisplayed()
-            composeRule.onNodeWithTag(InboxTestTags.CAPABILITY_INFO_CARD).assertDoesNotExist()
+            composeRule.onNodeWithTag("inbox_capability_info_card").assertDoesNotExist()
 
             // Tapping -P phishing thread opens live SQLCipher conversation with phishing warning
             composeRule.onNodeWithText("JD-FAKEBK-P").performClick()

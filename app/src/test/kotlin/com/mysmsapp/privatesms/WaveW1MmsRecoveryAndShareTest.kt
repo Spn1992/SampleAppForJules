@@ -319,7 +319,7 @@ class WaveW1MmsRecoveryAndShareTest {
     }
 
     @Test
-    fun `MainActivity extractComposeDraftFromActivityIntent rejects file and blank-authority URIs in list extra`() {
+    fun `MainActivity validateComposeIntentSnapshot rejects file and blank-authority URIs in list extra`() {
         val listIntent =
             Intent(context, MainActivity::class.java).apply {
                 putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
@@ -340,7 +340,8 @@ class WaveW1MmsRecoveryAndShareTest {
                 ComposeAttachmentHandoff.attachToken(this)
             }
 
-        val draft = requireNotNull(extractComposeDraftFromActivityIntent(listIntent))
+        val snapshot = requireNotNull(snapshotComposeIntentForValidation(listIntent))
+        val draft = validateComposeIntentSnapshot(snapshot)
 
         assertEquals(
             listOf(
@@ -352,7 +353,7 @@ class WaveW1MmsRecoveryAndShareTest {
     }
 
     @Test
-    fun `MainActivity extractComposeDraftFromActivityIntent rejects file and blank-authority URIs in encoded extra`() {
+    fun `MainActivity validateComposeIntentSnapshot rejects file and blank-authority URIs in encoded extra`() {
         val encodedPayload =
             ComposeDestination.encodeAttachmentUris(
                 listOf(
@@ -369,7 +370,8 @@ class WaveW1MmsRecoveryAndShareTest {
                 ComposeAttachmentHandoff.attachToken(this)
             }
 
-        val draft = requireNotNull(extractComposeDraftFromActivityIntent(encodedIntent))
+        val snapshot = requireNotNull(snapshotComposeIntentForValidation(encodedIntent))
+        val draft = validateComposeIntentSnapshot(snapshot)
 
         assertEquals(
             listOf("content://com.example.files/doc/receipt.png"),

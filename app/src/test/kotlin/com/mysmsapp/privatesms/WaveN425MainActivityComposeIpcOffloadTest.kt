@@ -182,7 +182,8 @@ class WaveN425MainActivityComposeIpcOffloadTest {
         val syncBaselineMs =
             TimeUnit.NANOSECONDS.toMillis(
                 measureNanoTime {
-                    val draft = extractComposeDraftFromActivityIntent(baselineShareIntent, context.packageName, slowPm)
+                    val snapshot = requireNotNull(snapshotComposeIntentForValidation(baselineShareIntent))
+                    val draft = validateComposeIntentSnapshot(snapshot, context.packageName, slowPm)
                     assertNotNull(draft)
                 },
             )
