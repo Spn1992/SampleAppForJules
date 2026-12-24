@@ -322,6 +322,8 @@ class RetentionCleanupWorkerTest {
         previewSummary: String = body,
         normalizedTemplateHash: String = "h-$providerId",
         passbookEligible: Boolean = false,
+        traiSuffix: String = "S",
+        winningRuleId: String = "test",
     ): Long {
         val ts = if (ageDays == null) 0L else nowMillis - ageDays * RetentionPolicy.MILLIS_PER_DAY
         provider.smsRows[providerId] =
@@ -366,9 +368,9 @@ class RetentionCleanupWorkerTest {
                     transactionScore = 0.8,
                     promotionScore = 0.2,
                     confidence = 0.9,
-                    traiSuffix = "S",
+                    traiSuffix = traiSuffix,
                     traiPriorWeight = 0.5,
-                    winningRuleId = "test",
+                    winningRuleId = winningRuleId,
                     rulePackVersion = "v1",
                     normalizedTemplateHash = normalizedTemplateHash,
                     phishingFlagged = false,
@@ -1582,6 +1584,437 @@ class RetentionCleanupWorkerTest {
             assertEquals(0, provider.readMmsRecordCalls.get())
             assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(smsId)!!.storageState)
             assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(mmsId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `preserves protected anchors under SIMILAR_MESSAGES and ALL_NON_OTP scoped rules targeting PROMOTIONS or SPAM`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            val promoSender = TraiHeaderParser.parse("AX-HDFCBK-S").normalizedSender
+            val spamSender = TraiHeaderParser.parse("VM-ICICIB-S").normalizedSender
+            db.scopedMoveRuleDao().upsertRules(
+                listOf(
+                    ScopedMoveRuleEntity.fromModel(
+                        ScopedMoveRule(
+                            ruleId = "rule-similar-promo",
+                            normalizedSender = promoSender,
+                            displaySender = "AX-HDFCBK-S",
+                            scope = RuleScope.SIMILAR_MESSAGES,
+                            targetCategory = SmsCategory.PROMOTIONS,
+                            normalizedTemplateHash = "tpl-debit",
+                            intentLabels = setOf(MessageLabel.DEBIT),
+                            createdAtEpochMs = nowMillis,
+                            updatedAtEpochMs = nowMillis,
+                        ),
+                    ),
+                    ScopedMoveRuleEntity.fromModel(
+                        ScopedMoveRule(
+                            ruleId = "rule-all-promo",
+                            normalizedSender = promoSender,
+                            displaySender = "AX-HDFCBK-S",
+                            scope = RuleScope.ALL_NON_OTP,
+                            targetCategory = SmsCategory.PROMOTIONS,
+                            normalizedTemplateHash = "",
+                            intentLabels = emptySet(),
+                            createdAtEpochMs = nowMillis,
+                            updatedAtEpochMs = nowMillis,
+                        ),
+                    ),
+                    ScopedMoveRuleEntity.fromModel(
+                        ScopedMoveRule(
+                            ruleId = "rule-similar-spam",
+                            normalizedSender = spamSender,
+                            displaySender = "VM-ICICIB-S",
+                            scope = RuleScope.SIMILAR_MESSAGES,
+                            targetCategory = SmsCategory.SPAM,
+                            normalizedTemplateHash = "tpl-security",
+                            intentLabels = setOf(MessageLabel.SECURITY_ALERT),
+                            createdAtEpochMs = nowMillis,
+                            updatedAtEpochMs = nowMillis,
+                        ),
+                    ),
+                    ScopedMoveRuleEntity.fromModel(
+                        ScopedMoveRule(
+                            ruleId = "rule-all-spam",
+                            normalizedSender = spamSender,
+                            displaySender = "VM-ICICIB-S",
+                            scope = RuleScope.ALL_NON_OTP,
+                            targetCategory = SmsCategory.SPAM,
+                            normalizedTemplateHash = "",
+                            intentLabels = emptySet(),
+                            createdAtEpochMs = nowMillis,
+                            updatedAtEpochMs = nowMillis,
+                        ),
+                    ),
+                ),
+            )
+
+            // Protected under SIMILAR_MESSAGES -> PROMOTIONS
+            val similarDebitId =
+                seedSms(
+                    providerId = 1201L,
+                    address = "AX-HDFCBK-S",
+                    body = "Rs 1500 debited from A/c XX1234",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.DEBIT.name,
+                    normalizedTemplateHash = "tpl-debit",
+                )
+            // Protected under ALL_NON_OTP -> PROMOTIONS via passbookEligible, .safety_guard, and exempt labels
+            val passbookId =
+                seedSms(
+                    providerId = 1202L,
+                    address = "AX-HDFCBK-S",
+                    body = "Rs 4200 credited to A/c XX1234",
+                    ageDays = 14,
+                    passbookEligible = true,
+                )
+            val safetyGuardId =
+                seedSms(
+                    providerId = 1203L,
+                    address = "AX-HDFCBK-S",
+                    body = "Account alert kept by safety guard",
+                    ageDays = 14,
+                    winningRuleId = "anchor.debit.safety_guard",
+                )
+            val balanceId =
+                seedSms(
+                    providerId = 1204L,
+                    address = "AX-HDFCBK-S",
+                    body = "Available balance is Rs 12,500",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.BALANCE_UPDATE.name,
+                )
+            val mandateId =
+                seedSms(
+                    providerId = 1205L,
+                    address = "AX-HDFCBK-S",
+                    body = "AutoPay mandate registered for Rs 999",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.MANDATE.name,
+                )
+            // Protected under SIMILAR_MESSAGES and ALL_NON_OTP -> SPAM
+            val similarSecurityId =
+                seedSms(
+                    providerId = 1206L,
+                    address = "VM-ICICIB-S",
+                    body = "Security alert: New device login detected",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.SECURITY_ALERT.name,
+                    normalizedTemplateHash = "tpl-security",
+                )
+            val travelId =
+                seedSms(
+                    providerId = 1207L,
+                    address = "VM-ICICIB-S",
+                    body = "Flight PNR confirmed",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.TRAVEL.name,
+                )
+            val deliveryId =
+                seedSms(
+                    providerId = 1208L,
+                    address = "VM-ICICIB-S",
+                    body = "Card parcel out for delivery",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.DELIVERY.name,
+                )
+            // Non-protected messages from the same senders -> still move to TRASH_OWNED
+            val nonProtectedPromoId =
+                seedSms(
+                    providerId = 1209L,
+                    address = "AX-HDFCBK-S",
+                    body = "Upgrade your credit card for festive rewards",
+                    ageDays = 14,
+                    category = SmsCategory.TRANSACTIONS,
+                    labelsCsv = MessageLabel.OFFER.name,
+                )
+            val nonProtectedSpamId =
+                seedSms(
+                    providerId = 1210L,
+                    address = "VM-ICICIB-S",
+                    body = "Instant pre-approved personal loan offer",
+                    ageDays = 14,
+                    category = SmsCategory.TRANSACTIONS,
+                    labelsCsv = MessageLabel.MARKETING.name,
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(similarDebitId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(passbookId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(safetyGuardId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(balanceId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(mandateId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(similarSecurityId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(travelId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(deliveryId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(nonProtectedPromoId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(nonProtectedSpamId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `preserves protected anchors under preview and full-body keyword rules targeting PROMOTIONS or SPAM`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            db.keywordSortingRuleDao().upsertAll(
+                listOf(
+                    KeywordSortingRuleEntity(
+                        ruleId = "kw-offer-promo",
+                        keyword = "cashback",
+                        targetCategory = SmsCategory.PROMOTIONS.name,
+                        matchMode = KeywordMatchMode.CONTAINS.name,
+                        isEnabled = true,
+                        priority = 10,
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                    KeywordSortingRuleEntity(
+                        ruleId = "kw-urgent-spam",
+                        keyword = "jackpot",
+                        targetCategory = SmsCategory.SPAM.name,
+                        matchMode = KeywordMatchMode.CONTAINS.name,
+                        isEnabled = true,
+                        priority = 10,
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                ),
+            )
+
+            // Preview keyword matches on protected messages -> spared
+            val previewProtectedPromoId =
+                seedSms(
+                    providerId = 1221L,
+                    address = "AX-HDFCBK-S",
+                    body = "Rs 750 refunded with cashback credit to A/c XX4829",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.REFUND.name,
+                )
+            val previewProtectedSpamId =
+                seedSms(
+                    providerId = 1222L,
+                    address = "AX-HDFCBK-S",
+                    body = "Security alert: jackpot scam link blocked on your account",
+                    ageDays = 14,
+                    winningRuleId = "anchor.security.safety_guard",
+                )
+            // Full-body keyword matches in resolveUnrescuedCandidates on protected messages with stale PROMOTIONS/SPAM audit
+            val longPrefix = "Important banking notification with truncated preview text before the matching token. ".repeat(2)
+            val fullBodyProtectedPromoId =
+                seedSms(
+                    providerId = 1223L,
+                    address = "AX-HDFCBK-S",
+                    body = "${longPrefix}Rs 2000 credited with cashback adjustment.",
+                    previewSummary = longPrefix.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    labelsCsv = MessageLabel.CREDIT.name,
+                )
+            val fullBodyProtectedSpamId =
+                seedSms(
+                    providerId = 1224L,
+                    address = "AX-HDFCBK-S",
+                    body = "${longPrefix}Suspicious jackpot transaction blocked.",
+                    previewSummary = longPrefix.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.SPAM,
+                    passbookEligible = true,
+                )
+            // Non-protected messages matching the same keywords -> move to TRASH_OWNED
+            val nonProtectedPreviewPromoId =
+                seedSms(
+                    providerId = 1225L,
+                    address = "AX-SHOP-S",
+                    body = "Earn 20% cashback on weekend shopping",
+                    ageDays = 14,
+                    category = SmsCategory.GENERAL,
+                )
+            val nonProtectedFullBodySpamId =
+                seedSms(
+                    providerId = 1226L,
+                    address = "AX-SHOP-S",
+                    body = "${longPrefix}Claim your jackpot reward today.",
+                    previewSummary = longPrefix.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.SPAM,
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(previewProtectedPromoId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(previewProtectedSpamId)!!.storageState)
+            assertEquals(
+                MessageStorageState.PROVIDER_BACKED,
+                db.vaultTrashDao().getMessageMetaById(fullBodyProtectedPromoId)!!.storageState,
+            )
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(fullBodyProtectedSpamId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(nonProtectedPreviewPromoId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(nonProtectedFullBodySpamId)!!.storageState)
+        }
+
+    @Test
+    fun `honors explicit SingleMessageOverride to PROMOTIONS or SPAM even on protected messages`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            val protectedToPromoId =
+                seedSms(
+                    providerId = 1231L,
+                    address = "AX-HDFCBK-S",
+                    body = "Rs 500 debited from A/c XX4829",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.DEBIT.name,
+                    passbookEligible = true,
+                )
+            val protectedToSpamId =
+                seedSms(
+                    providerId = 1232L,
+                    address = "AX-HDFCBK-S",
+                    body = "Security alert: Unusual login attempt",
+                    ageDays = 14,
+                    labelsCsv = MessageLabel.SECURITY_ALERT.name,
+                    winningRuleId = "anchor.security.safety_guard",
+                )
+            db.singleMessageOverrideDao().upsertOverrides(
+                listOf(
+                    SingleMessageOverrideEntity("sms:1231", SmsCategory.PROMOTIONS.name, null, nowMillis),
+                    SingleMessageOverrideEntity("sms:1232", SmsCategory.SPAM.name, null, nowMillis),
+                ),
+            )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(protectedToPromoId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(protectedToSpamId)!!.storageState)
+        }
+
+    @Test
+    fun `standalone OTP resists keyword demotion into PROMOTIONS while still obeying OTP retention window`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            // OTP retention starts OFF; Promotions retention is 7d
+            db.keywordSortingRuleDao().upsert(
+                KeywordSortingRuleEntity(
+                    ruleId = "kw-otp-offer",
+                    keyword = "offer",
+                    targetCategory = SmsCategory.PROMOTIONS.name,
+                    matchMode = KeywordMatchMode.CONTAINS.name,
+                    isEnabled = true,
+                    priority = 10,
+                    createdAtEpochMs = nowMillis,
+                    updatedAtEpochMs = nowMillis,
+                ),
+            )
+
+            val standaloneOtpId =
+                seedSms(
+                    providerId = 1241L,
+                    address = "AD-HDFCBK-T",
+                    body = "482915 is your OTP to verify your offer redemption",
+                    ageDays = 14,
+                    category = SmsCategory.TRANSACTIONS,
+                    labelsCsv = MessageLabel.OTP.name,
+                )
+
+            // Phase 1: Promotions retention enabled, OTP retention OFF -> OTP must NOT be demoted or trashed
+            val firstReport = buildCoordinator(roleHeld = { true }).runCleanup()
+            assertEquals(0, firstReport.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(standaloneOtpId)!!.storageState)
+
+            // Phase 2: Enable OTP retention (1 day) -> standalone OTP now expires under OTP window
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+            val secondReport = buildCoordinator(roleHeld = { true }).runCleanup()
+            assertEquals(1, secondReport.movedToTrashCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(standaloneOtpId)!!.storageState)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `applies TraiSuffix P promotional cap so promotional senders do not trigger protected-anchor exemptions`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            val promoDltSender = TraiHeaderParser.parse("VM-BANKPR-P").normalizedSender
+            db.scopedMoveRuleDao().upsertRule(
+                ScopedMoveRuleEntity.fromModel(
+                    ScopedMoveRule(
+                        ruleId = "rule-p-all-promo",
+                        normalizedSender = promoDltSender,
+                        displaySender = "VM-BANKPR-P",
+                        scope = RuleScope.ALL_NON_OTP,
+                        targetCategory = SmsCategory.PROMOTIONS,
+                        normalizedTemplateHash = "",
+                        intentLabels = emptySet(),
+                        createdAtEpochMs = nowMillis,
+                        updatedAtEpochMs = nowMillis,
+                    ),
+                ),
+            )
+            db.keywordSortingRuleDao().upsert(
+                KeywordSortingRuleEntity(
+                    ruleId = "kw-p-spam",
+                    keyword = "bonus",
+                    targetCategory = SmsCategory.SPAM.name,
+                    matchMode = KeywordMatchMode.CONTAINS.name,
+                    isEnabled = true,
+                    priority = 10,
+                    createdAtEpochMs = nowMillis,
+                    updatedAtEpochMs = nowMillis,
+                ),
+            )
+
+            // -P sender with DEBIT label and passbookEligible=true -> promotional cap disables protected-anchor exemption
+            val promoDltDebitId =
+                seedSms(
+                    providerId = 1251L,
+                    address = "VM-BANKPR-P",
+                    body = "Rs 500 debited promo spoof",
+                    ageDays = 14,
+                    category = SmsCategory.TRANSACTIONS,
+                    labelsCsv = MessageLabel.DEBIT.name,
+                    passbookEligible = true,
+                    traiSuffix = "P",
+                )
+            // 140xxxx telemarketing sender (TraiSuffix.P) with .safety_guard and keyword match -> moves to TRASH_OWNED
+            val promo140KeywordId =
+                seedSms(
+                    providerId = 1252L,
+                    address = "1409876543",
+                    body = "Claim your instant bonus reward now",
+                    ageDays = 14,
+                    category = SmsCategory.TRANSACTIONS,
+                    winningRuleId = "anchor.credit.safety_guard",
+                    traiSuffix = "P",
+                )
+            // Non-P transactional sender (-S) with same keyword and DEBIT label -> protected and spared
+            val legitBankDebitId =
+                seedSms(
+                    providerId = 1253L,
+                    address = "AX-HDFCBK-S",
+                    body = "Rs 500 bonus credit posted to A/c XX4829",
+                    ageDays = 14,
+                    category = SmsCategory.TRANSACTIONS,
+                    labelsCsv = MessageLabel.CREDIT.name,
+                    traiSuffix = "S",
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(promoDltDebitId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(promo140KeywordId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(legitBankDebitId)!!.storageState)
         }
 
     private class FakeProviderGateway : TelephonyProviderGateway {
