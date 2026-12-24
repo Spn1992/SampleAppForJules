@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -47,10 +46,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
@@ -359,16 +360,27 @@ private fun NeedsAttentionActions(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isRetrying) {
-                    CircularProgressIndicator(
+                    val progressTag =
+                        "${ScheduleStatusTestTags.RETRY_FAILED_PARTS_PROGRESS_TAG_PREFIX}${item.scheduleUuid}"
+                    Box(
                         modifier =
                             Modifier
                                 .size(16.dp)
-                                .testTag(
-                                    "${ScheduleStatusTestTags.RETRY_FAILED_PARTS_PROGRESS_TAG_PREFIX}${item.scheduleUuid}",
-                                ),
-                        strokeWidth = 2.dp,
-                        color = LocalContentColor.current,
-                    )
+                                .semantics(mergeDescendants = true) {
+                                    testTag = progressTag
+                                },
+                    ) {
+                        AccessibleProgressIndicator(
+                            contentDescription = localizedRetryLabel,
+                            variant = AccessibleProgressIndicatorVariant.Circular,
+                            modifier =
+                                Modifier
+                                    .size(16.dp)
+                                    .clearAndSetSemantics {},
+                            strokeWidth = 2.dp,
+                            color = LocalContentColor.current,
+                        )
+                    }
                 }
                 Text(
                     text = localizedRetryLabel,

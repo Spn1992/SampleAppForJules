@@ -20,7 +20,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -341,11 +340,11 @@ private fun AwayModePresetSection(
                 )
             }
         }
-        OutlinedTextField(
+        PrivateSmsLabeledTextField(
             value = messageDraft,
             onValueChange = onMessageDraftChange,
-            label = { Text(stringResource(R.string.settings_auto_reply_message_label)) },
-            placeholder = { Text(stringResource(R.string.settings_auto_reply_message_placeholder)) },
+            label = stringResource(R.string.settings_auto_reply_message_label),
+            placeholder = stringResource(R.string.settings_auto_reply_message_placeholder),
             minLines = 2,
             maxLines = 4,
             modifier =
@@ -517,11 +516,11 @@ private fun AwayModeAudienceAndExclusionsSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = exclusionDraft,
                 onValueChange = onExclusionDraftChange,
-                label = { Text(stringResource(R.string.settings_auto_reply_exclusions_input_label)) },
-                placeholder = { Text(stringResource(R.string.settings_auto_reply_exclusions_input_placeholder)) },
+                label = stringResource(R.string.settings_auto_reply_exclusions_input_label),
+                placeholder = stringResource(R.string.settings_auto_reply_exclusions_input_placeholder),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier =

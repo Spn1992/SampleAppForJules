@@ -26,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +51,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
@@ -416,11 +416,11 @@ internal fun RemindMeBottomSheet(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = noteInput,
                 onValueChange = { noteInput = it.take(REMIND_ME_NOTE_MAX_LENGTH) },
-                label = { Text(text = stringResource(R.string.inbox_remind_me_note_label)) },
-                placeholder = {
+                label = stringResource(R.string.inbox_remind_me_note_label),
+                placeholderContent = {
                     Text(
                         text = resolvedNotePlaceholder,
                         maxLines = 1,

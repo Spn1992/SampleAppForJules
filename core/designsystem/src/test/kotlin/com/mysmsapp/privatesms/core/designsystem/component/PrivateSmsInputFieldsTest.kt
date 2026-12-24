@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
@@ -414,5 +416,103 @@ class PrivateSmsInputFieldsTest {
 
         assertEquals("K7M9-P4Q2", value)
         composeRule.onNodeWithText("K7M9-P4Q2").assertIsDisplayed()
+    }
+
+    @Test
+    fun `PrivateSmsLabeledTextField renders placeholderContent instead of string placeholder`() {
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsLabeledTextField(
+                    value = "",
+                    onValueChange = {},
+                    label = "Monthly limit",
+                    placeholder = "Ignored string placeholder",
+                    placeholderContent = {
+                        Text(
+                            text = "₹••••",
+                            modifier =
+                                Modifier
+                                    .semantics { contentDescription = "Hidden saved amount" }
+                                    .testTag("custom_placeholder_slot"),
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("masked_placeholder_input"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("masked_placeholder_input").performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("custom_placeholder_slot", useUnmergedTree = true)
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ContentDescription,
+                    listOf("Hidden saved amount"),
+                ),
+            )
+        composeRule.onNodeWithText("Ignored string placeholder", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `PrivateSmsLabeledTextField supports errorContent and errorSpokenMessage overrides`() {
+        var error by mutableStateOf<String?>("Max ₹••••")
+        var spokenError by mutableStateOf<String?>("Maximum hidden amount exceeded")
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsLabeledTextField(
+                    value = "",
+                    onValueChange = {},
+                    label = "Monthly limit",
+                    supportingText = "Privacy hint when valid",
+                    errorMessage = error,
+                    errorSpokenMessage = spokenError,
+                    errorContent =
+                        error?.let { visual ->
+                            { errorModifier ->
+                                Text(
+                                    text = visual,
+                                    modifier =
+                                        errorModifier.semantics {
+                                            contentDescription = spokenError ?: visual
+                                        },
+                                )
+                            }
+                        },
+                    errorTestTag = "custom_error_slot",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("masked_amount_input"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("masked_amount_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, "Maximum hidden amount exceeded"))
+        composeRule
+            .onNodeWithTag("custom_error_slot", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ContentDescription,
+                    listOf("Maximum hidden amount exceeded"),
+                ),
+            )
+        composeRule.onNodeWithText("Privacy hint when valid").assertDoesNotExist()
+
+        error = null
+        spokenError = null
+        composeRule.waitForIdle()
+
+        val clearedSemantics = composeRule.onNodeWithTag("masked_amount_input").fetchSemanticsNode().config
+        assertNull(clearedSemantics.getOrElseNullable(SemanticsProperties.Error) { null })
+        composeRule.onNodeWithTag("custom_error_slot", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Privacy hint when valid").assertIsDisplayed()
     }
 }

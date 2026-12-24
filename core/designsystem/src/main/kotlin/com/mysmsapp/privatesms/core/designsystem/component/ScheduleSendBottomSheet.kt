@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -421,18 +420,17 @@ fun ScheduleSendBottomSheet(
                 }
 
                 if (editableBodyText != null && onEditableBodyChanged != null) {
-                    OutlinedTextField(
+                    PrivateSmsLabeledTextField(
                         value = editableBodyText,
                         onValueChange = onEditableBodyChanged,
+                        label = stringResource(R.string.schedule_send_message_text_label),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
                                 .testTag(testTags.bodyInput),
-                        label = { Text(stringResource(R.string.schedule_send_message_text_label)) },
                         maxLines = 3,
                         shape = MaterialTheme.shapes.medium,
-                        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                     )
                 } else if (!bodyLockedNote.isNullOrBlank()) {
                     Surface(

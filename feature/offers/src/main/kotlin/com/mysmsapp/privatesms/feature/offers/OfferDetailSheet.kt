@@ -30,7 +30,6 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,9 +45,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -58,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -338,11 +341,15 @@ private fun RemindBeforeExpiryButton(
                 }.testTag(OffersTestTags.SHEET_REMIND_BUTTON),
     ) {
         if (isSchedulingReminder) {
-            CircularProgressIndicator(
+            AccessibleProgressIndicator(
+                contentDescription = schedulingLabel,
+                variant = AccessibleProgressIndicatorVariant.Circular,
                 modifier =
                     Modifier
                         .size(18.dp)
-                        .testTag(OffersTestTags.SHEET_REMIND_PROGRESS),
+                        .clearAndSetSemantics {
+                            testTag = OffersTestTags.SHEET_REMIND_PROGRESS
+                        },
                 strokeWidth = 2.dp,
                 color = LocalContentColor.current,
             )
