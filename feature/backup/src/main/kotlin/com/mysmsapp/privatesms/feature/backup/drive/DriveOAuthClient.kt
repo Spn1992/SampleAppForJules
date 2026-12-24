@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Resources
 import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
@@ -241,50 +242,53 @@ object DriveOAuthRedirectBridge {
         nowEpochMs: Long = System.currentTimeMillis(),
     ) {
         if (uriString.isBlank()) return
+        val prefs = resolvePrefs(context)
         synchronized(lock) {
             inMemoryPendingRedirectUri = uriString
-            context
-                ?.applicationContext
-                ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                ?.edit(commit = true) {
-                    putString(KEY_PENDING_REDIRECT_URI, uriString)
-                    putLong(KEY_PENDING_REDIRECT_AT_MS, nowEpochMs)
-                }
+            prefs?.edit {
+                putString(KEY_PENDING_REDIRECT_URI, uriString)
+                putLong(KEY_PENDING_REDIRECT_AT_MS, nowEpochMs)
+            }
         }
         _redirectUris.tryEmit(uriString)
     }
 
-    fun hasPendingRedirect(context: Context? = null): Boolean =
-        synchronized(lock) {
+    fun hasPendingRedirect(context: Context? = null): Boolean {
+        val prefs = resolvePrefs(context)
+        return synchronized(lock) {
             if (!inMemoryPendingRedirectUri.isNullOrBlank()) return true
-            val persisted =
-                context
-                    ?.applicationContext
-                    ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    ?.getString(KEY_PENDING_REDIRECT_URI, null)
+            val persisted = prefs?.getString(KEY_PENDING_REDIRECT_URI, null)
             !persisted.isNullOrBlank()
         }
+    }
 
-    fun consumePendingRedirect(context: Context? = null): String? =
-        synchronized(lock) {
-            val prefs =
-                context
-                    ?.applicationContext
-                    ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    fun consumePendingRedirect(context: Context? = null): String? {
+        val prefs = resolvePrefs(context)
+        return synchronized(lock) {
             val uri =
                 inMemoryPendingRedirectUri
                     ?: prefs?.getString(KEY_PENDING_REDIRECT_URI, null)
             inMemoryPendingRedirectUri = null
-            prefs?.edit(commit = true) {
-                remove(KEY_PENDING_REDIRECT_URI)
-                remove(KEY_PENDING_REDIRECT_AT_MS)
+            if (prefs != null &&
+                (prefs.contains(KEY_PENDING_REDIRECT_URI) || prefs.contains(KEY_PENDING_REDIRECT_AT_MS))
+            ) {
+                prefs.edit {
+                    remove(KEY_PENDING_REDIRECT_URI)
+                    remove(KEY_PENDING_REDIRECT_AT_MS)
+                }
             }
             uri?.takeIf { it.isNotBlank() }
         }
+    }
 
     fun clearPendingRedirect(context: Context? = null) {
         consumePendingRedirect(context)
     }
+
+    private fun resolvePrefs(context: Context?): SharedPreferences? =
+        context
+            ?.applicationContext
+            ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     internal fun clearInMemoryForTest() {
         synchronized(lock) {

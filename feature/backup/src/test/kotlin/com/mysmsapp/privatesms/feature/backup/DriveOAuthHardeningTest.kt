@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -56,6 +58,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import javax.crypto.KeyGenerator
 
+@Suppress("TooManyFunctions")
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -568,9 +571,109 @@ class DriveOAuthHardeningTest {
             assertNull(alert)
         }
 
+    @Test
+    fun redirectBridge_emptyResumeSkipsSharedPreferencesEdits_andProcessDeathRecoveryUsesApply() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            try {
+                val application = ApplicationProvider.getApplicationContext<Application>()
+                DriveOAuthRedirectBridge.clearPendingRedirect(application)
+                val redirectPrefs =
+                    CountingSharedPreferences(
+                        application.getSharedPreferences(REDIRECT_PREFS_NAME, Context.MODE_PRIVATE),
+                    )
+                val countingContext = CountingPrefsContext(application, REDIRECT_PREFS_NAME, redirectPrefs)
+
+                val repo =
+                    SharedPrefsBackupConfigRepository(
+                        context = countingContext,
+                        prefs = application.getSharedPreferences("empty_resume_backup_prefs", Context.MODE_PRIVATE),
+                        credentialStore =
+                            KeystoreBackupCredentialStore(
+                                noBackupDir = tempFolder.newFolder("empty_resume_no_backup"),
+                                wrappingKeyProvider = { KeyGenerator.getInstance("AES").apply { init(256) }.generateKey() },
+                            ),
+                        registerErasureHook = false,
+                    )
+                val vm =
+                    buildViewModel(
+                        repo = repo,
+                        safDir = tempFolder.newFolder("empty_resume_saf"),
+                        oauthClient = HardeningFakeDriveOAuthClient(DriveOAuthResult.Cancelled()),
+                        ioDispatcher = ioDispatcher,
+                    )
+                advanceUntilIdle()
+
+                vm.onBackupSettingsResumed()
+                advanceUntilIdle()
+                assertNull(DriveOAuthRedirectBridge.consumePendingRedirect(countingContext))
+                assertEquals(0, redirectPrefs.editCallCount)
+                assertEquals(0, redirectPrefs.commitCallCount)
+
+                val expectedUri = "com.mysmsapp.privatesms.debug:/oauth2redirect?code=auth-code&state=state-9"
+                DriveOAuthRedirectBridge.deliverRedirect(expectedUri, countingContext, DEFAULT_NOW_MS)
+                DriveOAuthRedirectBridge.clearInMemoryForTest()
+                assertTrue(DriveOAuthRedirectBridge.hasPendingRedirect(countingContext))
+                assertEquals(expectedUri, DriveOAuthRedirectBridge.consumePendingRedirect(countingContext))
+                assertFalse(DriveOAuthRedirectBridge.hasPendingRedirect(countingContext))
+                assertEquals(0, redirectPrefs.commitCallCount)
+                assertEquals(2, redirectPrefs.editCallCount)
+                assertEquals(2, redirectPrefs.applyCallCount)
+
+                assertNull(DriveOAuthRedirectBridge.consumePendingRedirect(countingContext))
+                assertEquals(2, redirectPrefs.editCallCount)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
     companion object {
         private const val DEFAULT_NOW_MS = 1_765_000_000_000L
         private const val ONE_HOUR_MS = 3_600_000L
+        private const val REDIRECT_PREFS_NAME = "privatesms_drive_oauth_redirect"
+    }
+}
+
+private class CountingPrefsContext(
+    base: Context,
+    private val targetPrefsName: String,
+    private val countingPrefs: CountingSharedPreferences,
+) : ContextWrapper(base) {
+    override fun getApplicationContext(): Context = this
+
+    override fun getSharedPreferences(
+        name: String?,
+        mode: Int,
+    ): SharedPreferences =
+        if (name == targetPrefsName) {
+            countingPrefs
+        } else {
+            super.getSharedPreferences(name, mode)
+        }
+}
+
+private class CountingSharedPreferences(
+    private val delegate: SharedPreferences,
+) : SharedPreferences by delegate {
+    var editCallCount: Int = 0
+    var commitCallCount: Int = 0
+    var applyCallCount: Int = 0
+
+    override fun edit(): SharedPreferences.Editor {
+        editCallCount++
+        val editorDelegate = delegate.edit()
+        return object : SharedPreferences.Editor by editorDelegate {
+            override fun commit(): Boolean {
+                commitCallCount++
+                return editorDelegate.commit()
+            }
+
+            override fun apply() {
+                applyCallCount++
+                editorDelegate.apply()
+            }
+        }
     }
 }
 
