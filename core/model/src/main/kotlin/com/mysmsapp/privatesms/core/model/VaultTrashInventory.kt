@@ -21,6 +21,7 @@ data class MessageMetaRecord(
     val purgeEligibleAtMillis: Long?,
     val subscriptionId: Int? = null,
     val simSlot: Int? = null,
+    val isOutbound: Boolean? = null,
 ) {
     fun canonicalMessageId(): String? {
         val providerId = providerMessageId ?: return null

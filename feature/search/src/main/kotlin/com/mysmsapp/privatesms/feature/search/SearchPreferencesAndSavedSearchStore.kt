@@ -232,6 +232,11 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 put("contactFilter", filters.contactFilter)
                 put("starredOnly", filters.starredOnly)
                 put("senderTypeFilter", filters.senderTypeFilter.name)
+                put("directionFilter", filters.directionFilter.name)
+                filters.customFolderName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { put("customFolderName", it) }
                 filters.customStartMillis?.let { put("customStartMillis", it) }
                 filters.customEndMillis?.let { put("customEndMillis", it) }
             }
@@ -277,6 +282,17 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                     .let { raw ->
                         runCatching { SearchSenderTypeFilter.valueOf(raw) }.getOrDefault(SearchSenderTypeFilter.ANY)
                     }
+            val directionFilter =
+                obj
+                    .optString("directionFilter", SearchDirectionFilter.ANY.name)
+                    .let { raw ->
+                        runCatching { SearchDirectionFilter.valueOf(raw) }.getOrDefault(SearchDirectionFilter.ANY)
+                    }
+            val customFolderName =
+                obj
+                    .optString("customFolderName", "")
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
             val customStartMillis = if (obj.has("customStartMillis")) obj.optLong("customStartMillis") else null
             val customEndMillis = if (obj.has("customEndMillis")) obj.optLong("customEndMillis") else null
             return SearchFilterCriteria(
@@ -292,6 +308,8 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 contactFilter = obj.optString("contactFilter", ""),
                 starredOnly = obj.optBoolean("starredOnly", false),
                 senderTypeFilter = senderTypeFilter,
+                directionFilter = directionFilter,
+                customFolderName = customFolderName,
                 customStartMillis = customStartMillis,
                 customEndMillis = customEndMillis,
             )
@@ -362,6 +380,14 @@ private fun collectSavedSearchFilterTokens(
         SearchSenderTypeFilter.KNOWN -> tokens += resources.getString(R.string.offline_search_filter_sender_type_known)
         SearchSenderTypeFilter.UNKNOWN -> tokens += resources.getString(R.string.offline_search_filter_sender_type_unknown)
         SearchSenderTypeFilter.ANY -> Unit
+    }
+    when (filters.directionFilter) {
+        SearchDirectionFilter.SENT -> tokens += resources.getString(R.string.offline_search_filter_direction_sent)
+        SearchDirectionFilter.RECEIVED -> tokens += resources.getString(R.string.offline_search_filter_direction_received)
+        SearchDirectionFilter.ANY -> Unit
+    }
+    filters.customFolderName?.trim()?.takeIf { it.isNotEmpty() }?.let { folder ->
+        tokens += resources.getString(R.string.offline_search_filter_custom_folder_value, folder)
     }
     filters.category?.let { category ->
         tokens += resources.getString(categoryLabelRes(category))

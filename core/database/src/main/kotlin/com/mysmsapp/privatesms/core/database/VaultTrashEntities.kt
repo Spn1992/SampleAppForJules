@@ -57,6 +57,7 @@ class DatabaseTypeConverters {
         Index(value = ["protocol", "provider_message_id", "storage_state"]),
         Index(value = ["storage_state", "normalized_address", "timestamp_millis"]),
         Index(value = ["storage_state", "thread_id"]),
+        Index(value = ["storage_state", "is_outbound", "timestamp_millis"]),
     ],
 )
 data class MessageMetaEntity(
@@ -101,6 +102,8 @@ data class MessageMetaEntity(
     val simSlot: Int? = null,
     @ColumnInfo(name = "normalized_address", defaultValue = "''")
     val normalizedAddress: String = SenderAddressNormalizer.DEFAULT.normalize(address),
+    @ColumnInfo(name = "is_outbound")
+    val isOutbound: Boolean? = null,
 ) {
     fun toDomainModel(): MessageMetaRecord =
         MessageMetaRecord(
@@ -121,6 +124,7 @@ data class MessageMetaEntity(
             purgeEligibleAtMillis = purgeEligibleAtMillis,
             subscriptionId = subscriptionId,
             simSlot = simSlot,
+            isOutbound = isOutbound,
         )
 }
 

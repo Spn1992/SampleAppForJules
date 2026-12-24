@@ -526,6 +526,7 @@ class TelephonySyncReconciler(
                     isRead = sms.read,
                     displayTitle = displayTitle ?: existingMeta.displayTitle,
                     previewSummary = sms.body.take(120),
+                    isOutbound = ContentResolverTelephonyInboxThreadLoader.isOutboundSmsType(sms.smsType),
                     updatedAtMillis = now,
                 )
             if (updatedMeta != existingMeta) {
@@ -588,6 +589,7 @@ class TelephonySyncReconciler(
                     previewSummary = parsed.previewSummary,
                     attachmentCount = parsed.binaryParts,
                     mmsPhotoCount = parsed.imageParts,
+                    isOutbound = ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(mms.pdu.msgBox),
                     updatedAtMillis = now,
                 )
             if (updatedMeta != existingMeta) {
@@ -737,6 +739,8 @@ class TelephonySyncReconciler(
             delta = mmsDelta,
             now = now,
         )
+        backfillMissingDirectionMetadata(MessageProtocol.SMS, now)
+        backfillMissingDirectionMetadata(MessageProtocol.MMS, now)
 
         val pendingAutoVaultIds = ArrayList<Long>()
         val (importedCount, autoVaultedCount) =
@@ -1027,11 +1031,44 @@ class TelephonySyncReconciler(
                 timestampMillis = providerMeta.dateEpochMillis,
                 subscriptionId = nextSubId,
                 simSlot = nextSimSlot,
+                isOutbound = providerMeta.isOutbound ?: existingMeta.isOutbound,
             )
         if (updated != existingMeta) {
             diffState.pendingUpdates += updated.copy(updatedAtMillis = now)
         }
         return false
+    }
+
+    private suspend fun backfillMissingDirectionMetadata(
+        protocol: MessageProtocol,
+        now: Long,
+    ) {
+        val missingRows =
+            dao.getProviderBackedMissingDirection(
+                protocol = protocol,
+                limit = DELETION_VERIFY_SLICE_SIZE,
+            )
+        if (missingRows.isEmpty()) return
+        val providerIds = missingRows.mapNotNull { it.providerMessageId }.distinct()
+        if (providerIds.isEmpty()) return
+        val metadataByProviderId =
+            providerIds
+                .chunked(IMPORT_BATCH_SIZE)
+                .flatMap { chunk ->
+                    when (protocol) {
+                        MessageProtocol.SMS -> providerGateway.listSmsMetadataByIds(chunk)
+                        MessageProtocol.MMS -> providerGateway.listMmsMetadataByIds(chunk)
+                    }
+                }.associateBy { it.providerId }
+        val updates =
+            missingRows.mapNotNull { row ->
+                val providerId = row.providerMessageId ?: return@mapNotNull null
+                val resolvedIsOutbound = metadataByProviderId[providerId]?.isOutbound ?: return@mapNotNull null
+                row.copy(isOutbound = resolvedIsOutbound, updatedAtMillis = now)
+            }
+        if (updates.isNotEmpty()) {
+            dao.updateMessageMetas(updates)
+        }
     }
 
     private fun selectBoundedVerificationSlice(
@@ -1548,6 +1585,7 @@ class TelephonySyncReconciler(
             subscriptionId = subscriptionId,
             simSlot = simSlot,
             normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(sms.address),
+            isOutbound = ContentResolverTelephonyInboxThreadLoader.isOutboundSmsType(sms.smsType),
         )
     }
 
@@ -1605,6 +1643,7 @@ class TelephonySyncReconciler(
             subscriptionId = subscriptionId,
             simSlot = simSlot,
             normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(parsed.allParticipantDisplay),
+            isOutbound = ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(mms.pdu.msgBox),
         )
     }
 

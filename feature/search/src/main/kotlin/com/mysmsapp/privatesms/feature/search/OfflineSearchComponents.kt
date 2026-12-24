@@ -364,6 +364,22 @@ private fun buildActiveFilterSummaries(
                 onRemove = { callbacks.onToggleCategoryFilter?.invoke(cat) },
             )
     }
+    if (filters.directionFilter != SearchDirectionFilter.ANY) {
+        items +=
+            ActiveFilterSummaryItem(
+                testTag = "search_active_filter_direction",
+                label = stringResource(filters.directionFilter.labelRes),
+                onRemove = { callbacks.onSetDirectionFilter?.invoke(SearchDirectionFilter.ANY) },
+            )
+    }
+    filters.customFolderName?.trim()?.takeIf { it.isNotEmpty() }?.let { folder ->
+        items +=
+            ActiveFilterSummaryItem(
+                testTag = "search_active_filter_custom_folder",
+                label = stringResource(R.string.offline_search_filter_custom_folder_value, folder),
+                onRemove = { callbacks.onSetCustomFolderFilter?.invoke(null) },
+            )
+    }
     if (filters.mediaFilter != SearchMediaFilter.ANY) {
         items +=
             ActiveFilterSummaryItem(
@@ -784,6 +800,14 @@ internal val SmsCategory.badgeLabelRes: Int
             SmsCategory.SPAM -> R.string.offline_search_category_spam
             SmsCategory.GENERAL -> R.string.offline_search_category_general
             SmsCategory.CUSTOM_FOLDER -> R.string.offline_search_category_custom
+        }
+
+internal val SearchDirectionFilter.labelRes: Int
+    get() =
+        when (this) {
+            SearchDirectionFilter.ANY -> R.string.offline_search_filter_direction_any
+            SearchDirectionFilter.SENT -> R.string.offline_search_filter_direction_sent
+            SearchDirectionFilter.RECEIVED -> R.string.offline_search_filter_direction_received
         }
 
 internal val SearchMediaFilter.labelRes: Int

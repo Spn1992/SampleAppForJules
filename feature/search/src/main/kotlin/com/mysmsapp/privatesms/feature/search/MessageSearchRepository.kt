@@ -71,6 +71,14 @@ enum class SearchSenderTypeFilter(
     UNKNOWN("Unknown"),
 }
 
+enum class SearchDirectionFilter(
+    val label: String,
+) {
+    ANY("Any"),
+    SENT("Sent"),
+    RECEIVED("Received"),
+}
+
 data class SearchFilterCriteria(
     val category: SmsCategory? = null,
     val dateRange: SearchDateRange = SearchDateRange.ANY,
@@ -84,6 +92,8 @@ data class SearchFilterCriteria(
     val contactFilter: String = "",
     val starredOnly: Boolean = false,
     val senderTypeFilter: SearchSenderTypeFilter = SearchSenderTypeFilter.ANY,
+    val directionFilter: SearchDirectionFilter = SearchDirectionFilter.ANY,
+    val customFolderName: String? = null,
     val customStartMillis: Long? = null,
     val customEndMillis: Long? = null,
 ) {
@@ -93,6 +103,7 @@ data class SearchFilterCriteria(
     val hasActiveFilters: Boolean
         get() = activeFilterCount > 0
 
+    @Suppress("CyclomaticComplexMethod")
     val activeFilterCount: Int
         get() {
             var count = 0
@@ -101,6 +112,8 @@ data class SearchFilterCriteria(
             if (simFilter != SearchSimFilter.ANY) count++
             if (mediaFilter != SearchMediaFilter.ANY || attachmentsOnly) count++
             if (senderTypeFilter != SearchSenderTypeFilter.ANY) count++
+            if (directionFilter != SearchDirectionFilter.ANY) count++
+            if (!customFolderName.isNullOrBlank()) count++
             if (contactFilter.isNotBlank()) count++
             if (starredOnly) count++
             if (unreadOnly) count++
@@ -681,6 +694,7 @@ class MessageSearchRepository private constructor(
         if (baseResults.isEmpty()) return SearchQueryResults(emptyList())
 
         val categoriesByMetaId = loadCategoriesByMetaId(baseResults)
+        val customFoldersByMetaId = loadCustomFoldersByMetaIdIfNeeded(baseResults, filters.customFolderName)
         val fullBodiesByMetaId = loadFullBodiesIfNeeded(baseResults, filters)
         val savedStatusByAddress =
             resolveSavedContactStatusIfNeeded(baseResults.map { it.address }.distinct(), filters.senderTypeFilter)
@@ -695,6 +709,7 @@ class MessageSearchRepository private constructor(
                         minTimestampMillis = minTimestampMillis,
                         maxTimestampMillis = maxTimestampMillis,
                         categoriesByMetaId = categoriesByMetaId,
+                        customFoldersByMetaId = customFoldersByMetaId,
                         slotBySubId = slotBySubId,
                         starredMessageIds = preloadedStarredIds,
                         savedStatusByAddress = savedStatusByAddress,
@@ -786,9 +801,11 @@ class MessageSearchRepository private constructor(
         val imagesOnly: Boolean,
         val unreadOnly: Boolean,
         val contactFilterPattern: String?,
+        val isOutbound: Boolean?,
         val amountOnly: Boolean,
         val linksOnly: Boolean,
         val category: String?,
+        val customFolderName: String?,
         val starredOnly: Boolean,
     )
 
@@ -835,9 +852,16 @@ class MessageSearchRepository private constructor(
             imagesOnly = filters.mediaFilter == SearchMediaFilter.IMAGES,
             unreadOnly = filters.unreadOnly,
             contactFilterPattern = sqlContactPattern,
+            isOutbound =
+                when (filters.directionFilter) {
+                    SearchDirectionFilter.ANY -> null
+                    SearchDirectionFilter.SENT -> true
+                    SearchDirectionFilter.RECEIVED -> false
+                },
             amountOnly = filters.amountOnly,
             linksOnly = filters.linksOnly,
             category = filters.category?.name,
+            customFolderName = filters.customFolderName?.trim()?.takeIf { it.isNotEmpty() },
             starredOnly = filters.starredOnly,
         )
     }
@@ -892,7 +916,9 @@ class MessageSearchRepository private constructor(
                     imagesOnly = params.imagesOnly,
                     unreadOnly = params.unreadOnly,
                     contactFilterPattern = params.contactFilterPattern,
+                    isOutbound = params.isOutbound,
                     category = params.category,
+                    customFolderName = params.customFolderName,
                     starredOnly = params.starredOnly,
                     cursorTimestampMillis = cursorTimestamp,
                     cursorMessageMetaId = cursorMetaId,
@@ -909,7 +935,9 @@ class MessageSearchRepository private constructor(
                     imagesOnly = params.imagesOnly,
                     unreadOnly = params.unreadOnly,
                     contactFilterPattern = params.contactFilterPattern,
+                    isOutbound = params.isOutbound,
                     category = params.category,
+                    customFolderName = params.customFolderName,
                     starredOnly = params.starredOnly,
                     cursorTimestampMillis = cursorTimestamp,
                     cursorMessageMetaId = cursorMetaId,
@@ -939,9 +967,11 @@ class MessageSearchRepository private constructor(
                 imagesOnly = params.imagesOnly,
                 unreadOnly = params.unreadOnly,
                 contactFilterPattern = params.contactFilterPattern,
+                isOutbound = params.isOutbound,
                 amountOnly = params.amountOnly,
                 linksOnly = params.linksOnly,
                 category = params.category,
+                customFolderName = params.customFolderName,
                 starredOnly = params.starredOnly,
                 cursorTimestampMillis = cursorTimestamp,
                 cursorMessageMetaId = cursorMetaId,
@@ -958,9 +988,11 @@ class MessageSearchRepository private constructor(
                 imagesOnly = params.imagesOnly,
                 unreadOnly = params.unreadOnly,
                 contactFilterPattern = params.contactFilterPattern,
+                isOutbound = params.isOutbound,
                 amountOnly = params.amountOnly,
                 linksOnly = params.linksOnly,
                 category = params.category,
+                customFolderName = params.customFolderName,
                 starredOnly = params.starredOnly,
                 cursorTimestampMillis = cursorTimestamp,
                 cursorMessageMetaId = cursorMetaId,
@@ -1131,6 +1163,7 @@ class MessageSearchRepository private constructor(
         val starredIdSet = starredCanonicalIds.toHashSet()
         val domainRecords = rows.map { it.meta.toDomainModel() }
         val categoriesByMetaId = loadCategoriesByMetaId(domainRecords)
+        val customFoldersByMetaId = loadCustomFoldersByMetaIdIfNeeded(domainRecords, filters.customFolderName)
         val savedStatusByAddress =
             resolveSavedContactStatusIfNeeded(domainRecords.map { it.address }.distinct(), filters.senderTypeFilter)
 
@@ -1146,6 +1179,7 @@ class MessageSearchRepository private constructor(
                     minTimestampMillis = minTimestampMillis,
                     maxTimestampMillis = maxTimestampMillis,
                     categoriesByMetaId = categoriesByMetaId,
+                    customFoldersByMetaId = customFoldersByMetaId,
                     slotBySubId = slotBySubId,
                     starredMessageIds = starredIdSet,
                     savedStatusByAddress = savedStatusByAddress,
@@ -1423,6 +1457,34 @@ class MessageSearchRepository private constructor(
 
     private fun parseSmsCategoryOrNull(raw: String): SmsCategory? = runCatching { SmsCategory.valueOf(raw) }.getOrNull()
 
+    private suspend fun loadCustomFoldersByMetaIdIfNeeded(
+        records: List<MessageMetaRecord>,
+        customFolderName: String?,
+    ): Map<Long, String> {
+        if (customFolderName.isNullOrBlank() || classificationAuditDao == null) return emptyMap()
+        val canonicalIdByMetaId = LinkedHashMap<Long, String>(records.size)
+        for (record in records) {
+            val canonicalId = record.canonicalMessageId() ?: continue
+            canonicalIdByMetaId[record.messageMetaId] = canonicalId
+        }
+        if (canonicalIdByMetaId.isEmpty()) return emptyMap()
+        val folderByCanonicalId = HashMap<String, String>(canonicalIdByMetaId.size)
+        for (chunk in canonicalIdByMetaId.values.distinct().chunked(AUDIT_QUERY_CHUNK_SIZE)) {
+            classificationAuditDao.getByMessageIds(chunk).forEach { audit ->
+                val folder = audit.customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+                if (folder != null) {
+                    folderByCanonicalId[audit.messageId] = folder
+                }
+            }
+        }
+        val resolved = HashMap<Long, String>(canonicalIdByMetaId.size)
+        for ((metaId, canonicalId) in canonicalIdByMetaId) {
+            val folder = folderByCanonicalId[canonicalId] ?: continue
+            resolved[metaId] = folder
+        }
+        return resolved
+    }
+
     private fun matchesAllFilters(
         record: MessageMetaRecord,
         candidateBody: String,
@@ -1430,6 +1492,7 @@ class MessageSearchRepository private constructor(
         minTimestampMillis: Long?,
         maxTimestampMillis: Long?,
         categoriesByMetaId: Map<Long, SmsCategory>,
+        customFoldersByMetaId: Map<Long, String> = emptyMap(),
         slotBySubId: Map<Int, Int>,
         starredMessageIds: Set<String> = emptySet(),
         savedStatusByAddress: Map<String, Boolean> = emptyMap(),
@@ -1438,6 +1501,10 @@ class MessageSearchRepository private constructor(
         if (record.storageState != MessageStorageState.PROVIDER_BACKED) return false
         if (filters.attachmentsOnly && !hasAttachment(record)) return false
         if (filters.category != null && !matchesCategory(record, filters.category, categoriesByMetaId)) {
+            return false
+        }
+        val targetCustomFolder = filters.customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+        if (targetCustomFolder != null && !matchesCustomFolder(record, targetCustomFolder, customFoldersByMetaId)) {
             return false
         }
         if (filters.starredOnly) {
@@ -1469,6 +1536,9 @@ class MessageSearchRepository private constructor(
     ): Boolean {
         if (minTimestampMillis != null && record.timestampMillis < minTimestampMillis) return false
         if (maxTimestampMillis != null && record.timestampMillis > maxTimestampMillis) return false
+        if (filters.directionFilter != SearchDirectionFilter.ANY && !matchesDirection(record, filters.directionFilter)) {
+            return false
+        }
         if (filters.amountOnly && !containsAmount(candidateBody)) return false
         if (filters.unreadOnly && record.isRead) return false
         if (filters.draftsOnly && !draftThreadIndex.matches(record)) return false
@@ -1553,6 +1623,25 @@ class MessageSearchRepository private constructor(
     ): Boolean {
         val persistedCategory = categoriesByMetaId[record.messageMetaId] ?: return false
         return persistedCategory == category
+    }
+
+    private fun matchesDirection(
+        record: MessageMetaRecord,
+        directionFilter: SearchDirectionFilter,
+    ): Boolean =
+        when (directionFilter) {
+            SearchDirectionFilter.ANY -> true
+            SearchDirectionFilter.SENT -> record.isOutbound == true
+            SearchDirectionFilter.RECEIVED -> record.isOutbound == false
+        }
+
+    private fun matchesCustomFolder(
+        record: MessageMetaRecord,
+        targetFolderName: String,
+        customFoldersByMetaId: Map<Long, String>,
+    ): Boolean {
+        val assignedFolder = customFoldersByMetaId[record.messageMetaId] ?: return false
+        return assignedFolder.equals(targetFolderName, ignoreCase = true)
     }
 
     private fun resolveSimSlot(
