@@ -568,6 +568,9 @@ class EphemeralArchiveViewerStore private constructor(
               AND storage_scope = 'INBOX'
             """
 
+        private val SEARCH_WHITESPACE_REGEX = Regex("\\s+")
+        private val SEARCH_PUNCTUATION_REGEX = Regex("[\"'()*^:]")
+
         fun open(
             context: Context,
             cacheRoot: File = context.cacheDir,
@@ -628,8 +631,8 @@ class EphemeralArchiveViewerStore private constructor(
         internal fun extractSearchTerms(query: String): List<String> =
             query
                 .trim()
-                .split(Regex("\\s+"))
-                .map { token -> token.replace(Regex("[\"'()*^:]"), "").trim() }
+                .split(SEARCH_WHITESPACE_REGEX)
+                .map { token -> token.replace(SEARCH_PUNCTUATION_REGEX, "").trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
 

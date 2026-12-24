@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Date-range preset shared across full-database plaintext exports and single-chat exports.
@@ -59,6 +60,8 @@ data class ExportDateRangeFilter(
 
     companion object {
         private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
+        private const val UTC_DATE_PATTERN = "MMM d, yyyy"
+        private val utcDateFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
         const val DAYS_30_MS: Long = 30L * MILLIS_PER_DAY
         const val DAYS_90_MS: Long = 90L * MILLIS_PER_DAY
         const val DAYS_365_MS: Long = 365L * MILLIS_PER_DAY
@@ -144,6 +147,9 @@ data class ExportDateRangeFilter(
                 .toInstant()
                 .toEpochMilli() - 1L
 
+        internal fun utcDateFormatter(locale: Locale): DateTimeFormatter =
+            utcDateFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(UTC_DATE_PATTERN, it) }
+
         fun formatUtcDate(
             epochMs: Long,
             locale: Locale = Locale.US,
@@ -152,6 +158,6 @@ data class ExportDateRangeFilter(
                 .ofEpochMilli(epochMs)
                 .atZone(ZoneOffset.UTC)
                 .toLocalDate()
-                .format(DateTimeFormatter.ofPattern("MMM d, yyyy", locale))
+                .format(utcDateFormatter(locale))
     }
 }

@@ -3,6 +3,10 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +28,8 @@ import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerConversation
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerSearchHit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,6 +39,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h920dp-xxhdpi")
@@ -317,5 +327,121 @@ class BackupArchiveViewerUiTest {
         composeRule.onNodeWithTag(BackupArchiveViewerTestTags.SEARCH_RESULTS_LIST).assertIsDisplayed()
         composeRule.onNodeWithText("Acme Billing").performClick()
         assertEquals("+15552223333" to "invoice", opened)
+    }
+
+    @Test
+    fun backupDateFormatters_reuseInstancesPerLocaleAndMatchPatternOutputAcrossLocales() {
+        val sampleEpochMs = 1_710_513_000_000L // 2024-03-15T14:30:00Z
+        val zoned = Instant.ofEpochMilli(sampleEpochMs).atZone(ZoneOffset.UTC)
+
+        assertSame(
+            BackupTimestampFormatters.archiveTimestampFormatter(Locale.US),
+            BackupTimestampFormatters.archiveTimestampFormatter(Locale.US),
+        )
+        assertSame(
+            BackupTimestampFormatters.archiveTimestampFormatter(Locale.FRANCE),
+            BackupTimestampFormatters.archiveTimestampFormatter(Locale.FRANCE),
+        )
+        assertNotSame(
+            BackupTimestampFormatters.archiveTimestampFormatter(Locale.US),
+            BackupTimestampFormatters.archiveTimestampFormatter(Locale.FRANCE),
+        )
+
+        assertSame(
+            BackupTimestampFormatters.backupHistoryTimestampFormatter(Locale.US),
+            BackupTimestampFormatters.backupHistoryTimestampFormatter(Locale.US),
+        )
+        assertSame(
+            BackupTimestampFormatters.backupHistoryTimestampFormatter(Locale.FRANCE),
+            BackupTimestampFormatters.backupHistoryTimestampFormatter(Locale.FRANCE),
+        )
+        assertNotSame(
+            BackupTimestampFormatters.backupHistoryTimestampFormatter(Locale.US),
+            BackupTimestampFormatters.backupHistoryTimestampFormatter(Locale.FRANCE),
+        )
+
+        for (locale in listOf(Locale.US, Locale.FRANCE, Locale.GERMANY)) {
+            val expectedArchive = zoned.format(DateTimeFormatter.ofPattern("MMM d, hh:mm a", locale))
+            assertEquals(expectedArchive, formatBackupArchiveTimestamp(sampleEpochMs, ZoneOffset.UTC, locale))
+
+            val expectedHistory = zoned.format(DateTimeFormatter.ofPattern("MMM d, HH:mm", locale))
+            assertEquals(expectedHistory, zoned.format(BackupTimestampFormatters.backupHistoryTimestampFormatter(locale)))
+        }
+    }
+
+    @Test
+    fun archiveViewerThreadReader_preservesAndUpdatesHighlightsAcrossRecomposition() {
+        val body = "Your invoice #9942 is confirmed"
+        var uiState by mutableStateOf(
+            BackupArchiveViewerUiState(
+                archiveDisplayName = "backup-2026.psmsbak",
+                selectedConversationKey = "+15551234567",
+                selectedConversationLabel = "Alice Smith",
+                threadHighlightQuery = "invoice",
+                threadMessages =
+                    listOf(
+                        ArchiveViewerMessage(
+                            id = 1L,
+                            conversationKey = "+15551234567",
+                            senderLabel = "Alice Smith",
+                            senderAddress = "+15551234567",
+                            timestampEpochMs = 1_700_000_000_000L,
+                            isIncoming = true,
+                            protocol = ArchiveMessageProtocol.SMS,
+                            body = body,
+                        ),
+                    ),
+                threadTotalMessageCount = 1,
+                canRestoreConversation = true,
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                BackupArchiveViewerScreen(
+                    state = uiState,
+                    onSearchQueryChange = {},
+                    onLoadMoreConversations = {},
+                    onLoadMoreSearchHits = {},
+                    onOpenConversation = { _, _ -> },
+                    onBackToConversations = {},
+                    onLoadMoreMessages = {},
+                    onRestoreConversation = {},
+                    onRequestUnlockVault = {},
+                )
+            }
+        }
+
+        fun currentBodySpans(): List<Pair<Int, Int>> =
+            composeRule
+                .onNodeWithText(body)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .first()
+                .spanStyles
+                .map { it.start to it.end }
+
+        assertEquals(listOf(5 to 12), currentBodySpans())
+
+        // Unrelated state change triggers recomposition while preserving memoized highlight spans.
+        composeRule.runOnIdle {
+            uiState = uiState.copy(canRestoreConversation = false)
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(5 to 12), currentBodySpans())
+
+        // Changing highlight query recomputes spans for the new match.
+        composeRule.runOnIdle {
+            uiState = uiState.copy(threadHighlightQuery = "confirmed")
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(22 to 31), currentBodySpans())
+
+        // Blank query fast path removes all highlight spans.
+        composeRule.runOnIdle {
+            uiState = uiState.copy(threadHighlightQuery = "   ")
+        }
+        composeRule.waitForIdle()
+        assertEquals(emptyList<Pair<Int, Int>>(), currentBodySpans())
     }
 }

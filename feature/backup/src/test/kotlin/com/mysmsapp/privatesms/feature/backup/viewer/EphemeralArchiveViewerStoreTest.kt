@@ -277,4 +277,25 @@ class EphemeralArchiveViewerStoreTest {
         assertFalse(staleRootFile.exists())
         assertTrue(unrelatedFile.exists())
     }
+
+    @Test
+    fun extractSearchTerms_tokenizesStripsPunctuationDeduplicatesAndHandlesBlankQueries() {
+        assertEquals(emptyList<String>(), EphemeralArchiveViewerStore.extractSearchTerms(""))
+        assertEquals(emptyList<String>(), EphemeralArchiveViewerStore.extractSearchTerms("   \t\n  "))
+        assertEquals(emptyList<String>(), EphemeralArchiveViewerStore.extractSearchTerms("\"'()*^:"))
+        assertEquals(
+            listOf("wire", "code", "transfer"),
+            EphemeralArchiveViewerStore.extractSearchTerms("  \"wire\"   (code:)  wire\t*transfer^  "),
+        )
+    }
+
+    @Test
+    fun findMatchRanges_mergesOverlappingMatchesAndHandlesEmptyInputs() {
+        assertEquals(emptyList<IntRange>(), EphemeralArchiveViewerStore.findMatchRanges("", listOf("wire")))
+        assertEquals(emptyList<IntRange>(), EphemeralArchiveViewerStore.findMatchRanges("wire transfer", emptyList()))
+        assertEquals(
+            listOf(0..5),
+            EphemeralArchiveViewerStore.findMatchRanges("abcdef", listOf("abc", "bcd", "ef")),
+        )
+    }
 }

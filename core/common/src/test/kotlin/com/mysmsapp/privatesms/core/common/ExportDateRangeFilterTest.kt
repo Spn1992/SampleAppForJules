@@ -2,11 +2,15 @@ package com.mysmsapp.privatesms.core.common
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class ExportDateRangeFilterTest {
@@ -97,5 +101,34 @@ class ExportDateRangeFilterTest {
             endOfDay,
         )
         assertEquals("Mar 15, 2026", ExportDateRangeFilter.formatUtcDate(midDay, Locale.US))
+    }
+
+    @Test
+    fun `utcDateFormatter caches instances per locale and formats identically across locales`() {
+        val sampleEpochMs =
+            LocalDate
+                .of(2026, 3, 15)
+                .atTime(14, 30, 0)
+                .toInstant(ZoneOffset.UTC)
+                .toEpochMilli()
+
+        assertSame(
+            ExportDateRangeFilter.utcDateFormatter(Locale.US),
+            ExportDateRangeFilter.utcDateFormatter(Locale.US),
+        )
+        assertSame(
+            ExportDateRangeFilter.utcDateFormatter(Locale.FRANCE),
+            ExportDateRangeFilter.utcDateFormatter(Locale.FRANCE),
+        )
+        assertNotSame(
+            ExportDateRangeFilter.utcDateFormatter(Locale.US),
+            ExportDateRangeFilter.utcDateFormatter(Locale.FRANCE),
+        )
+
+        val expectedDate = Instant.ofEpochMilli(sampleEpochMs).atZone(ZoneOffset.UTC).toLocalDate()
+        for (locale in listOf(Locale.US, Locale.FRANCE, Locale.GERMANY)) {
+            val expected = expectedDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy", locale))
+            assertEquals(expected, ExportDateRangeFilter.formatUtcDate(sampleEpochMs, locale))
+        }
     }
 }
