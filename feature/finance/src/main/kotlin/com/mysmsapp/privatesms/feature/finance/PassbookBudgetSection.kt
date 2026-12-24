@@ -47,7 +47,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -114,88 +116,15 @@ internal fun PassbookBudgetHeroStrip(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (overallProgress != null) {
-            val spentDisplay = passbookMaskedAmountDisplay(overallProgress.spentPaise, hideBalances)
-            val limitDisplay = passbookMaskedAmountDisplay(overallProgress.limitPaise, hideBalances)
-            val statusLabel =
-                if (overallProgress.overspentPaise > 0L) {
-                    val overspentDisplay = passbookMaskedAmountDisplay(overallProgress.overspentPaise, hideBalances)
-                    stringResource(
-                        R.string.passbook_budget_progress_overspent,
-                        spentDisplay.visualText,
-                        limitDisplay.visualText,
-                        overspentDisplay.visualText,
-                    )
-                } else {
-                    val remainingDisplay = passbookMaskedAmountDisplay(overallProgress.remainingPaise, hideBalances)
-                    stringResource(
-                        R.string.passbook_budget_progress_remaining,
-                        spentDisplay.visualText,
-                        limitDisplay.visualText,
-                        remainingDisplay.visualText,
-                    )
-                }
-            val scopeTitle = stringResource(R.string.passbook_budget_overall_label)
-            val progressCd =
-                stringResource(
-                    R.string.passbook_budget_progress_cd,
-                    scopeTitle,
-                    overallProgress.utilizationPercent,
-                    spentDisplay.spokenText,
-                    limitDisplay.spokenText,
-                )
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = progressCd
-                        },
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text =
-                            if (overallProgress.isMonthOverride && monthLabel.isNotBlank()) {
-                                "$scopeTitle · ${stringResource(R.string.passbook_budget_month_badge, monthLabel)}"
-                            } else {
-                                scopeTitle
-                            },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "${overallProgress.utilizationPercent}%",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = budgetProgressIndicatorColor(overallProgress.alertLevel),
-                    )
-                }
-                AccessibleProgressIndicator(
-                    contentDescription = progressCd,
-                    variant = AccessibleProgressIndicatorVariant.Linear,
-                    progress = { overallProgress.utilizationRatio.coerceIn(0f, 1f) },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(8.dp),
-                    color = budgetProgressIndicatorColor(overallProgress.alertLevel),
-                )
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color =
-                        if (overallProgress.alertLevel == BudgetAlertLevel.EXCEEDED_100) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                )
-            }
+            OverallBudgetProgressContent(
+                overallProgress = overallProgress,
+                monthLabel = monthLabel,
+                hideBalances = hideBalances,
+                showScopeTitle = true,
+                verticalSpacing = 4.dp,
+                percentTextStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                statusTextStyle = MaterialTheme.typography.bodySmall,
+            )
         }
 
         Row(
@@ -280,10 +209,14 @@ internal fun PassbookMonthlyBudgetSummaryCard(
                 }
 
                 if (overallProgress != null) {
-                    MonthlyBudgetSummaryProgressContent(
+                    OverallBudgetProgressContent(
                         overallProgress = overallProgress,
                         monthLabel = monthLabel,
                         hideBalances = hideBalances,
+                        showScopeTitle = false,
+                        verticalSpacing = 6.dp,
+                        percentTextStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        statusTextStyle = MaterialTheme.typography.bodyMedium,
                     )
                 } else {
                     Text(
@@ -338,10 +271,14 @@ internal fun PassbookMonthlyBudgetSummaryCard(
 }
 
 @Composable
-private fun MonthlyBudgetSummaryProgressContent(
+private fun OverallBudgetProgressContent(
     overallProgress: PassbookBudgetProgress,
     monthLabel: String,
     hideBalances: Boolean,
+    showScopeTitle: Boolean,
+    verticalSpacing: Dp,
+    percentTextStyle: TextStyle,
+    statusTextStyle: TextStyle,
 ) {
     val spentDisplay = passbookMaskedAmountDisplay(overallProgress.spentPaise, hideBalances)
     val limitDisplay = passbookMaskedAmountDisplay(overallProgress.limitPaise, hideBalances)
@@ -364,6 +301,15 @@ private fun MonthlyBudgetSummaryProgressContent(
             )
         }
     val scopeTitle = stringResource(R.string.passbook_budget_overall_label)
+    val hasMonthOverride = overallProgress.isMonthOverride && monthLabel.isNotBlank()
+    val headerLabel =
+        when {
+            showScopeTitle && hasMonthOverride ->
+                "$scopeTitle · ${stringResource(R.string.passbook_budget_month_badge, monthLabel)}"
+            showScopeTitle -> scopeTitle
+            hasMonthOverride -> stringResource(R.string.passbook_budget_month_badge, monthLabel)
+            else -> null
+        }
     val progressCd =
         stringResource(
             R.string.passbook_budget_progress_cd,
@@ -380,12 +326,12 @@ private fun MonthlyBudgetSummaryProgressContent(
                 .semantics(mergeDescendants = true) {
                     contentDescription = progressCd
                 },
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
     ) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement =
-                if (overallProgress.isMonthOverride && monthLabel.isNotBlank()) {
+                if (headerLabel != null) {
                     Arrangement.SpaceBetween
                 } else {
                     Arrangement.End
@@ -393,16 +339,16 @@ private fun MonthlyBudgetSummaryProgressContent(
             verticalArrangement = Arrangement.spacedBy(2.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            if (overallProgress.isMonthOverride && monthLabel.isNotBlank()) {
+            if (headerLabel != null) {
                 Text(
-                    text = stringResource(R.string.passbook_budget_month_badge, monthLabel),
+                    text = headerLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Text(
                 text = "${overallProgress.utilizationPercent}%",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = percentTextStyle,
                 color = budgetProgressIndicatorColor(overallProgress.alertLevel),
             )
         }
@@ -418,7 +364,7 @@ private fun MonthlyBudgetSummaryProgressContent(
         )
         Text(
             text = statusLabel,
-            style = MaterialTheme.typography.bodyMedium,
+            style = statusTextStyle,
             color =
                 if (overallProgress.alertLevel == BudgetAlertLevel.EXCEEDED_100) {
                     MaterialTheme.colorScheme.error
