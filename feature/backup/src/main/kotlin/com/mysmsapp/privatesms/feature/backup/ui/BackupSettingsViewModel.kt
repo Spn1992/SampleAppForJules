@@ -291,16 +291,6 @@ class BackupSettingsViewModel
             }
         }
 
-        fun onSafFolderPersisted(config: SafFolderConfig) {
-            viewModelScope.launch {
-                withContext(effectiveIoDispatcher) {
-                    configRepository.updateSafFolderConfig(config)
-                    onScheduleUpdated(configRepository.getScheduleConfig())
-                }
-                refreshStateSuspend()
-            }
-        }
-
         fun onTriggerBackupNow() {
             if (_uiState.value.isBackingUp || _uiState.value.isVerifyingBackup) return
             _uiState.update {

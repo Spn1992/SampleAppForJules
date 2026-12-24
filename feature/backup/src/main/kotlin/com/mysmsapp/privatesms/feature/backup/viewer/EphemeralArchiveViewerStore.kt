@@ -457,8 +457,6 @@ class EphemeralArchiveViewerStore private constructor(
         }
     }
 
-    internal fun snapshotKeyBytesForTest(): ByteArray = sessionKeyBytes.copyOf()
-
     private fun checkNotClosed() {
         check(!closed.get()) { "EphemeralArchiveViewerStore has already been closed" }
     }
