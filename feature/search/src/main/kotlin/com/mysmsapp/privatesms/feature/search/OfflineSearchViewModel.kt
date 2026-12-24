@@ -13,6 +13,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -20,6 +21,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -73,6 +80,7 @@ class OfflineSearchViewModel(
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val savedSearchStore: SearchPreferencesAndSavedSearchStore = SearchPreferencesAndSavedSearchStore(),
+    private val invalidationDebounceMillis: Long = DEFAULT_INVALIDATION_DEBOUNCE_MILLIS,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -87,6 +95,7 @@ class OfflineSearchViewModel(
         debounceMillis = DEFAULT_DEBOUNCE_MILLIS,
         contactsResolver = contactsResolver,
         savedSearchStore = savedSearchStore,
+        invalidationDebounceMillis = DEFAULT_INVALIDATION_DEBOUNCE_MILLIS,
     )
 
     private val _uiState =
@@ -101,6 +110,7 @@ class OfflineSearchViewModel(
     val uiEvents: Flow<OfflineSearchUiEvent> = _uiEvents.receiveAsFlow()
 
     private var searchJob: Job? = null
+    private var silentRefreshJob: Job? = null
     private var pendingRetryAction: (() -> Unit)? = null
     private var nextCursorTimestampMillis: Long? = null
     private var nextCursorMessageMetaId: Long? = null
@@ -145,6 +155,36 @@ class OfflineSearchViewModel(
             savedSearchStore.observeSavedSearches().collect { presets ->
                 _uiState.update { it.copy(savedSearches = presets) }
             }
+        }
+        observeSearchInvalidations()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeSearchInvalidations() {
+        viewModelScope.launch {
+            _uiState
+                .map { state -> state.query.trim().isNotEmpty() || state.filters.hasActiveFilters }
+                .distinctUntilChanged()
+                .flatMapLatest { isActive ->
+                    if (isActive) {
+                        repository.observeSearchInvalidations()
+                    } else {
+                        emptyFlow()
+                    }
+                }.conflate()
+                .collectLatest {
+                    if (invalidationDebounceMillis > 0L) {
+                        delay(invalidationDebounceMillis)
+                    }
+                    val refreshJob = launchSilentRefresh() ?: return@collectLatest
+                    try {
+                        refreshJob.join()
+                    } finally {
+                        if (refreshJob.isActive) {
+                            refreshJob.cancel()
+                        }
+                    }
+                }
         }
     }
 
@@ -335,6 +375,7 @@ class OfflineSearchViewModel(
 
     fun clearQuery() {
         searchJob?.cancel()
+        silentRefreshJob?.cancel()
         pendingRetryAction = null
         val hasFilters = _uiState.value.filters.hasActiveFilters
         if (hasFilters) {
@@ -656,6 +697,7 @@ class OfflineSearchViewModel(
         if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) return
 
         pendingRetryAction = null
+        silentRefreshJob?.cancel()
         _uiState.update { it.copy(isLoadingMore = true, errorMessage = null, errorMessageRes = null) }
         searchJob?.cancel()
         searchJob =
@@ -709,6 +751,7 @@ class OfflineSearchViewModel(
         recordRecent: Boolean,
     ) {
         searchJob?.cancel()
+        silentRefreshJob?.cancel()
         nextCursorTimestampMillis = null
         nextCursorMessageMetaId = null
         val snapshot = _uiState.value
@@ -753,6 +796,64 @@ class OfflineSearchViewModel(
             }
     }
 
+    private fun launchSilentRefresh(): Job? {
+        if (!hasActiveSearchCriteria(_uiState.value)) {
+            return null
+        }
+        silentRefreshJob?.cancel()
+        val job = viewModelScope.launch { executeSilentRefresh() }
+        silentRefreshJob = job
+        return job
+    }
+
+    private suspend fun executeSilentRefresh() {
+        val activeSearchJob = searchJob
+        if (activeSearchJob?.isActive == true) {
+            if (_uiState.value.isLoadingMore) {
+                activeSearchJob.cancel()
+                _uiState.update { it.copy(isLoadingMore = false) }
+            } else {
+                activeSearchJob.join()
+            }
+        }
+        val snapshot = _uiState.value
+        if (!hasActiveSearchCriteria(snapshot) || searchJob?.isActive == true) return
+
+        val trimmed = snapshot.query.trim()
+        val activeFilters = snapshot.filters
+        val refreshPageSize =
+            snapshot.results.size.coerceIn(
+                MessageSearchRepository.DEFAULT_SEARCH_PAGE_LIMIT,
+                MAX_SILENT_REFRESH_PAGE_LIMIT,
+            )
+        val outcome =
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = trimmed,
+                        filters = activeFilters,
+                        pageSize = refreshPageSize,
+                        cursorTimestampMillis = null,
+                        cursorMessageMetaId = Long.MAX_VALUE,
+                    )
+                }
+            }.onFailure { error -> if (error is CancellationException) throw error }
+
+        outcome
+            .onSuccess { found ->
+                val latest = _uiState.value
+                if (latest.query.trim() == trimmed && latest.filters == activeFilters) {
+                    applyInitialSearchSuccess(found)
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _uiState.update { it.copy(isLoadingMore = false) }
+            }
+    }
+
+    private fun hasActiveSearchCriteria(state: OfflineSearchUiState): Boolean =
+        state.query.trim().isNotEmpty() || state.filters.hasActiveFilters
+
     private fun applyInitialSearchSuccess(found: SearchQueryResults) {
         pendingRetryAction = null
         nextCursorTimestampMillis = found.nextCursorTimestampMillis
@@ -792,6 +893,8 @@ class OfflineSearchViewModel(
 
     companion object {
         const val DEFAULT_DEBOUNCE_MILLIS = 250L
+        const val DEFAULT_INVALIDATION_DEBOUNCE_MILLIS = 150L
+        private const val MAX_SILENT_REFRESH_PAGE_LIMIT = 1000
         const val SEARCH_ERROR_MESSAGE = "Could not complete offline search. Tap Retry to try again."
         const val DELETE_RECENT_ERROR_MESSAGE = "Could not delete recent search. Tap Retry to try again."
         const val CLEAR_RECENTS_ERROR_MESSAGE = "Could not clear recent searches. Tap Retry to try again."
