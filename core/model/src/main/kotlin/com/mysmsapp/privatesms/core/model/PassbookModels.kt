@@ -160,7 +160,10 @@ data class FinancialTransaction(
         const val DEFAULT_CURRENCY_CODE: String = "INR"
 
         private val REFUND_OR_REVERSAL_REGEX =
-            Regex("refund|reversal|reversed|chargeback|\\brev\\b", RegexOption.IGNORE_CASE)
+            Regex(
+                "refund|reversal|reversed|chargeback|cashback\\s+reversal|reimburs\\w*|\\brev\\b",
+                RegexOption.IGNORE_CASE,
+            )
     }
 }
 

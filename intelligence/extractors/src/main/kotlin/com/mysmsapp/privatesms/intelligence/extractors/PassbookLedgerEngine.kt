@@ -939,7 +939,6 @@ open class PassbookLedgerEngine(
                 pairedSourceSmsId = if (unlinkPair) null else row.pairedSourceSmsId,
                 counterpartyAccountId = if (unlinkPair) null else row.counterpartyAccountId,
                 counterpartyLast4 = if (unlinkPair) null else row.counterpartyLast4,
-                merchantRaw = newMerchantRaw ?: row.merchantRaw,
                 merchantDisplayName = newMerchantRaw ?: row.merchantDisplayName,
                 merchantNormalized =
                     if (newMerchantRaw != null) {
@@ -1852,7 +1851,7 @@ private object BankSelfTransferRules {
         setOf(PaymentRail.UPI, PaymentRail.IMPS, PaymentRail.NEFT)
 
     private val REFUND_OR_REVERSAL_BODY_REGEX =
-        Regex("\\b(?:refund|refunded|reversal|reversed|chargeback|rev)\\b")
+        Regex("\\b(?:refund|refunded|reversal|reversed|chargeback|cashback\\s+reversal|reimburs\\w*|rev)\\b")
 
     fun annotateRefundCreditIfNeeded(
         extracted: FinancialTransaction,
@@ -1994,6 +1993,7 @@ private object BankSelfTransferRules {
             lowerBody.contains("refund") ||
                 lowerBody.contains("revers") ||
                 lowerBody.contains("chargeback") ||
+                lowerBody.contains("reimburs") ||
                 lowerBody.contains("rev")
         ) &&
             REFUND_OR_REVERSAL_BODY_REGEX.containsMatchIn(lowerBody)
