@@ -917,6 +917,10 @@ abstract class SecurityModule {
 
     @Binds
     @Singleton
+    abstract fun bindLauncherAliasPreferencesStore(impl: KeystoreLauncherAliasPreferencesStore): LauncherAliasPreferencesStore
+
+    @Binds
+    @Singleton
     abstract fun bindVaultBiometricAuthenticator(impl: AndroidXVaultBiometricAuthenticator): VaultBiometricAuthenticator
 
     companion object {

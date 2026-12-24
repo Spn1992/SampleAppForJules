@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Original notepad sheet -->
+    <path
+        android:fillColor="#FFFDF7"
+        android:pathData="M34,29H74C76.21,29 78,30.79 78,33V75C78,77.21 76.21,79 74,79H34C31.79,79 30,77.21 30,75V33C30,30.79 31.79,29 34,29Z" />
+    <!-- Top binding band -->
+    <path
+        android:fillColor="#B87A14"
+        android:pathData="M30,33C30,30.79 31.79,29 34,29H74C76.21,29 78,30.79 78,33V39H30Z" />
+    <!-- Ruled lines -->
+    <path
+        android:fillColor="#C5A86E"
+        android:pathData="M38,47H70V50H38Z" />
+    <path
+        android:fillColor="#C5A86E"
+        android:pathData="M38,56H70V59H38Z" />
+    <path
+        android:fillColor="#C5A86E"
+        android:pathData="M38,65H60V68H38Z" />
+</vector>

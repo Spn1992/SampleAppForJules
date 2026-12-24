@@ -78,6 +78,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var foregroundActivityTracker: AppForegroundActivityTracker
 
+    @Inject
+    lateinit var launcherAliasManager: Lazy<LauncherAliasManager>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -121,6 +124,9 @@ class PrivateSmsApplication :
                             runCatching {
                                 mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
                             }.onFailure { if (it is CancellationException) throw it }
+                        }
+                        if (::launcherAliasManager.isInitialized) {
+                            runCatching { launcherAliasManager.get().reconcileOnStartup() }
                         }
                         InboxUnreadWidgetProvider.requestRefresh(context)
                     }
@@ -166,6 +172,9 @@ class PrivateSmsApplication :
                         mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
                     }.onFailure { if (it is CancellationException) throw it }
                 }
+                if (::launcherAliasManager.isInitialized) {
+                    runCatching { launcherAliasManager.get().reconcileOnStartup() }
+                }
             }
             startAppLockWidgetObserverIfNeeded()
             startInboxThreadsWidgetObserverIfNeeded()
@@ -200,6 +209,9 @@ class PrivateSmsApplication :
             )
             InboxUnreadWidgetProvider.clearWidgetsForErasure(this)
             ConversationShortcutManager.clearAllShortcuts(this)
+            if (::launcherAliasManager.isInitialized) {
+                runCatching { launcherAliasManager.get().resetToDefaultForErasure() }
+            }
         }
     }
 

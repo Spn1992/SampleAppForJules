@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.KeystoreFinancePinStore
+import com.mysmsapp.privatesms.core.security.KeystoreLauncherAliasPreferencesStore
 import com.mysmsapp.privatesms.core.security.KeystoreVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
@@ -17,7 +18,8 @@ import java.io.File
  * Ensures that full data erasure always:
  * 1. Resets in-memory Vault and Finance PIN auth sessions and deletes all encrypted PIN state
  *    and keyset files in `noBackupFilesDir` (`vault_pin_state.enc`, `vault_pin_keyset.enc`,
- *    `finance_pin_state.enc`, `finance_pin_keyset.enc`), even if neither screen was ever opened.
+ *    `finance_pin_state.enc`, `finance_pin_keyset.enc`, `launcher_alias_state.enc`,
+ *    `launcher_alias_keyset.enc`), even if neither screen was ever opened.
  * 2. Releases all persisted Storage Access Framework (SAF) URI permissions granted to the app.
  * 3. Cancels scheduled/periodic backup jobs via [WorkManager] on cold start without relying on
  *    a lazily registered backup repository listener.
@@ -29,6 +31,8 @@ internal object AppDataErasureCleaner {
             KeystoreVaultPinStore.WRAPPED_KEYSET_FILE_NAME,
             KeystoreFinancePinStore.ENCRYPTED_STATE_FILE_NAME,
             KeystoreFinancePinStore.WRAPPED_KEYSET_FILE_NAME,
+            KeystoreLauncherAliasPreferencesStore.ENCRYPTED_STATE_FILE_NAME,
+            KeystoreLauncherAliasPreferencesStore.WRAPPED_KEYSET_FILE_NAME,
         )
 
     fun eraseAppManagedSecurityAndBackupState(
