@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.time.ZoneId
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -783,14 +784,47 @@ private suspend fun hasUnpairedOutOfOrderBankTransferConflict(
             windowMillis = PassbookLedgerEngine.TWENTY_FOUR_HOURS_MS,
         )
     if (existingPairedTransfers.isEmpty()) return false
+    return hasPairedBankTransferConflict(
+        unpairedOutOfOrder = unpairedOutOfOrder,
+        existingPairedTransfers = existingPairedTransfers,
+    )
+}
+
+private data class PairedTransferConflictKey(
+    val amountPaise: Long,
+    val normalizedCurrencyCode: String,
+)
+
+internal fun hasPairedBankTransferConflict(
+    unpairedOutOfOrder: List<FinancialTransaction>,
+    existingPairedTransfers: List<FinancialTransaction>,
+): Boolean {
+    if (unpairedOutOfOrder.isEmpty() || existingPairedTransfers.isEmpty()) return false
+    val accountIdByKey = buildPairedTransferAccountIndex(existingPairedTransfers)
+    if (accountIdByKey.isEmpty()) return false
     return unpairedOutOfOrder.any { incoming ->
-        existingPairedTransfers.any { existing ->
-            existing.pairedSourceSmsId != null &&
-                existing.amountPaise == incoming.amountPaise &&
-                existing.currencyCode.equals(incoming.currencyCode, ignoreCase = true) &&
-                existing.accountId != incoming.accountId
+        val key = PairedTransferConflictKey(incoming.amountPaise, incoming.currencyCode.uppercase(Locale.ROOT))
+        if (!accountIdByKey.containsKey(key)) {
+            false
+        } else {
+            val storedAccountId = accountIdByKey[key]
+            storedAccountId == null || storedAccountId != incoming.accountId
         }
     }
+}
+
+private fun buildPairedTransferAccountIndex(existingPairedTransfers: List<FinancialTransaction>): Map<PairedTransferConflictKey, String?> {
+    val accountIdByKey = HashMap<PairedTransferConflictKey, String?>()
+    for (existing in existingPairedTransfers) {
+        if (existing.pairedSourceSmsId == null) continue
+        val key = PairedTransferConflictKey(existing.amountPaise, existing.currencyCode.uppercase(Locale.ROOT))
+        if (!accountIdByKey.containsKey(key)) {
+            accountIdByKey[key] = existing.accountId
+        } else if (accountIdByKey[key] != existing.accountId) {
+            accountIdByKey[key] = null
+        }
+    }
+    return accountIdByKey
 }
 
 private fun mergeCandidateTimeWindows(
