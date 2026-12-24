@@ -39,6 +39,18 @@ const val MANUAL_CASH_ID_PREFIX: String = "cash_"
 const val MANUAL_CASH_ACCOUNT_ID: String = "manual_cash_wallet"
 const val MANUAL_CASH_LAST4: String = "0000"
 const val MANUAL_CASH_INSTITUTION: String = "Cash"
+const val MANUAL_CASH_DISPLAY_NAME: String = "Cash Wallet"
+
+/**
+ * User-configured opening balance and effective date for the offline Cash wallet.
+ * Running balance is computed from this opening balance plus manual cash credits minus
+ * manual cash debits occurring on or after [effectiveDateEpochMillis].
+ */
+data class CashWalletOpeningBalance(
+    val openingBalancePaise: Long,
+    val effectiveDateEpochMillis: Long,
+    val updatedAtEpochMillis: Long = effectiveDateEpochMillis,
+)
 
 /**
  * User-logged cash expense stored locally in `feature/finance` without requiring a source SMS row.
@@ -158,6 +170,7 @@ interface PassbookLocalMetadataStore {
     val accountNicknames: StateFlow<Map<String, String>>
     val refundLinks: StateFlow<List<RefundLink>>
     val financialMonthStartDay: StateFlow<Int>
+    val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?>
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -206,6 +219,13 @@ interface PassbookLocalMetadataStore {
 
     fun setFinancialMonthStartDay(startDay: Int)
 
+    fun setCashWalletOpeningBalance(
+        openingBalancePaise: Long,
+        effectiveDateEpochMillis: Long,
+    )
+
+    fun clearCashWalletOpeningBalance()
+
     fun clearAll()
 }
 
@@ -217,6 +237,7 @@ class InMemoryPassbookLocalMetadataStore(
     initialAccountNicknames: Map<String, String> = emptyMap(),
     initialRefundLinks: List<RefundLink> = emptyList(),
     initialFinancialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    initialCashWalletOpeningBalance: CashWalletOpeningBalance? = null,
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -240,6 +261,11 @@ class InMemoryPassbookLocalMetadataStore(
     private val _financialMonthStartDay: MutableStateFlow<Int> =
         MutableStateFlow(PassbookLocalMetadataJsonCodec.normalizeFinancialMonthStartDay(initialFinancialMonthStartDay))
     override val financialMonthStartDay: StateFlow<Int> = _financialMonthStartDay.asStateFlow()
+
+    private val _cashWalletOpeningBalance: MutableStateFlow<CashWalletOpeningBalance?> =
+        MutableStateFlow(sanitizeCashWalletOpeningBalance(initialCashWalletOpeningBalance))
+    override val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?> =
+        _cashWalletOpeningBalance.asStateFlow()
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
@@ -449,6 +475,23 @@ class InMemoryPassbookLocalMetadataStore(
         _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.normalizeFinancialMonthStartDay(startDay)
     }
 
+    override fun setCashWalletOpeningBalance(
+        openingBalancePaise: Long,
+        effectiveDateEpochMillis: Long,
+    ) {
+        val sanitized =
+            sanitizeCashWalletOpeningBalance(
+                openingBalancePaise = openingBalancePaise,
+                effectiveDateEpochMillis = effectiveDateEpochMillis,
+                nowMillis = clockMillis(),
+            ) ?: return
+        _cashWalletOpeningBalance.value = sanitized
+    }
+
+    override fun clearCashWalletOpeningBalance() {
+        _cashWalletOpeningBalance.value = null
+    }
+
     override fun clearAll() {
         _manualCashExpenses.value = emptyList()
         _annotations.value = emptyMap()
@@ -456,6 +499,7 @@ class InMemoryPassbookLocalMetadataStore(
         _accountNicknames.value = emptyMap()
         _refundLinks.value = emptyList()
         _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
+        _cashWalletOpeningBalance.value = null
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -488,7 +532,7 @@ class InMemoryPassbookLocalMetadataStore(
  * SharedPreferences into encrypted `app_metadata` rows and deletes both the `.xml` and `.xml.bak`
  * legacy files only after encrypted persistence succeeds.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class RoomPassbookLocalMetadataStore(
     context: Context,
     private val appMetadataDao: AppMetadataDao,
@@ -523,6 +567,10 @@ class RoomPassbookLocalMetadataStore(
     private val _financialMonthStartDay =
         MutableStateFlow(PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY)
     override val financialMonthStartDay: StateFlow<Int> = _financialMonthStartDay.asStateFlow()
+
+    private val _cashWalletOpeningBalance = MutableStateFlow<CashWalletOpeningBalance?>(null)
+    override val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?> =
+        _cashWalletOpeningBalance.asStateFlow()
 
     private val erasureListener: () -> Unit = {
         clearAll()
@@ -674,6 +722,23 @@ class RoomPassbookLocalMetadataStore(
         dispatchMutation(MutationCommand.SetFinancialMonthStartDay(normalized))
     }
 
+    override fun setCashWalletOpeningBalance(
+        openingBalancePaise: Long,
+        effectiveDateEpochMillis: Long,
+    ) {
+        val sanitized =
+            sanitizeCashWalletOpeningBalance(
+                openingBalancePaise = openingBalancePaise,
+                effectiveDateEpochMillis = effectiveDateEpochMillis,
+                nowMillis = clockMillis(),
+            ) ?: return
+        dispatchMutation(MutationCommand.SetCashWalletOpeningBalance(sanitized))
+    }
+
+    override fun clearCashWalletOpeningBalance() {
+        dispatchMutation(MutationCommand.SetCashWalletOpeningBalance(openingBalance = null))
+    }
+
     override fun clearAll() {
         synchronized(lock) {
             publishSnapshotLocked(PersistedPassbookLocalMetadata.EMPTY)
@@ -803,6 +868,7 @@ class RoomPassbookLocalMetadataStore(
             accountNicknames = _accountNicknames.value,
             refundLinks = _refundLinks.value,
             financialMonthStartDay = _financialMonthStartDay.value,
+            cashWalletOpeningBalance = _cashWalletOpeningBalance.value,
         )
 
     private fun publishSnapshotLocked(snapshot: PersistedPassbookLocalMetadata) {
@@ -812,6 +878,7 @@ class RoomPassbookLocalMetadataStore(
         _accountNicknames.value = snapshot.accountNicknames
         _refundLinks.value = snapshot.refundLinks
         _financialMonthStartDay.value = snapshot.financialMonthStartDay
+        _cashWalletOpeningBalance.value = snapshot.cashWalletOpeningBalance
     }
 
     private fun publishDirtyDomainsLocked(
@@ -835,6 +902,9 @@ class RoomPassbookLocalMetadataStore(
         }
         if (PassbookMetadataDomain.FINANCIAL_MONTH_START_DAY in domains) {
             _financialMonthStartDay.value = snapshot.financialMonthStartDay
+        }
+        if (PassbookMetadataDomain.CASH_WALLET_OPENING_BALANCE in domains) {
+            _cashWalletOpeningBalance.value = snapshot.cashWalletOpeningBalance
         }
     }
 
@@ -905,6 +975,10 @@ class RoomPassbookLocalMetadataStore(
             val startDay: Int,
         ) : MutationCommand
 
+        data class SetCashWalletOpeningBalance(
+            val openingBalance: CashWalletOpeningBalance?,
+        ) : MutationCommand
+
         data object ClearAll : MutationCommand
     }
 
@@ -924,6 +998,8 @@ class RoomPassbookLocalMetadataStore(
             is MutationCommand.LinkRefund -> applyLinkRefund(state, command.refundLink)
             is MutationCommand.UnlinkRefund -> applyUnlinkRefund(state, command)
             is MutationCommand.SetFinancialMonthStartDay -> applySetFinancialMonthStartDay(state, command.startDay)
+            is MutationCommand.SetCashWalletOpeningBalance ->
+                applySetCashWalletOpeningBalance(state, command.openingBalance)
             MutationCommand.ClearAll -> AppliedMutation(PersistedPassbookLocalMetadata.EMPTY, emptySet())
         }
 
@@ -1165,6 +1241,19 @@ class RoomPassbookLocalMetadataStore(
         return AppliedMutation(state.copy(financialMonthStartDay = startDay), dirty)
     }
 
+    private fun applySetCashWalletOpeningBalance(
+        state: PersistedPassbookLocalMetadata,
+        openingBalance: CashWalletOpeningBalance?,
+    ): AppliedMutation {
+        val dirty =
+            if (state.cashWalletOpeningBalance != openingBalance) {
+                setOf(PassbookMetadataDomain.CASH_WALLET_OPENING_BALANCE)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(cashWalletOpeningBalance = openingBalance), dirty)
+    }
+
     companion object {
         const val LEGACY_PREFS_NAME: String = "passbook_local_metadata"
         internal const val LEGACY_KEY_MANUAL_EXPENSES: String = "manual_cash_expenses_json"
@@ -1180,6 +1269,8 @@ class RoomPassbookLocalMetadataStore(
         internal const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
         internal const val METADATA_KEY_FINANCIAL_MONTH_START_DAY: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
+        internal const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String =
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
     }
 }
 
@@ -1303,6 +1394,29 @@ internal fun normalizeCategorySplits(splits: List<TransactionCategorySplit>): Li
         )
     }
     return result
+}
+
+internal fun sanitizeCashWalletOpeningBalance(
+    openingBalancePaise: Long,
+    effectiveDateEpochMillis: Long,
+    nowMillis: Long,
+): CashWalletOpeningBalance? {
+    if (openingBalancePaise < 0L || effectiveDateEpochMillis <= 0L) return null
+    val updatedAt = nowMillis.takeIf { it > 0L } ?: effectiveDateEpochMillis
+    return CashWalletOpeningBalance(
+        openingBalancePaise = openingBalancePaise,
+        effectiveDateEpochMillis = effectiveDateEpochMillis,
+        updatedAtEpochMillis = updatedAt,
+    )
+}
+
+internal fun sanitizeCashWalletOpeningBalance(openingBalance: CashWalletOpeningBalance?): CashWalletOpeningBalance? {
+    val value = openingBalance ?: return null
+    return sanitizeCashWalletOpeningBalance(
+        openingBalancePaise = value.openingBalancePaise,
+        effectiveDateEpochMillis = value.effectiveDateEpochMillis,
+        nowMillis = value.updatedAtEpochMillis,
+    )
 }
 
 internal fun normalizeTagList(tags: List<String>): List<String> =

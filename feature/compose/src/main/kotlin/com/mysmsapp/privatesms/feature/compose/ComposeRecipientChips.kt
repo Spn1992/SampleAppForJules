@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import kotlinx.coroutines.Dispatchers
@@ -361,7 +362,6 @@ private fun ComposeRecipientInputChip(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             RecipientChipAvatar(
-                label = chip.label,
                 initials = chip.initials,
                 photoUri = chip.photoThumbnailUri,
             )
@@ -392,7 +392,6 @@ private fun ComposeRecipientInputChip(
 
 @Composable
 private fun RecipientChipAvatar(
-    label: String,
     initials: String,
     photoUri: String?,
 ) {
@@ -415,14 +414,15 @@ private fun RecipientChipAvatar(
             Modifier
                 .size(avatarSize)
                 .clip(CircleShape)
-                .background(colors.secondaryContainer),
+                .background(colors.secondaryContainer)
+                .decorativeSemantics(),
         contentAlignment = Alignment.Center,
     ) {
         val loaded = bitmap
         if (loaded != null) {
             Image(
                 bitmap = loaded,
-                contentDescription = label,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )

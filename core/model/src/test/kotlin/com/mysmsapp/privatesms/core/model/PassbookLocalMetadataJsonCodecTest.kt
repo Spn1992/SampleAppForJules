@@ -553,4 +553,77 @@ class PassbookLocalMetadataJsonCodecTest {
             )
         assertTrue(invalidSplits.isEmpty())
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun cashWalletOpeningBalance_codecRoundTripsValidRecordsAndRejectsInvalidPayloads() {
+        assertEquals(
+            "passbook_local_cash_wallet_opening_balance_json",
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE,
+        )
+
+        val record =
+            PassbookCashWalletOpeningBalanceWireRecord(
+                openingBalancePaise = 500_000L,
+                effectiveDateEpochMillis = 1_762_000_000_000L,
+                updatedAtEpochMillis = 1_762_050_000_000L,
+            )
+        val encoded = PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(record)
+        val parsed = Json.parseToJsonElement(encoded).jsonObject
+        assertEquals(
+            setOf("openingBalancePaise", "effectiveDateEpochMillis", "updatedAtEpochMillis"),
+            parsed.keys,
+        )
+        assertEquals(record, PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(encoded))
+
+        // Zero opening balance is valid.
+        val zeroRecord =
+            PassbookCashWalletOpeningBalanceWireRecord(
+                openingBalancePaise = 0L,
+                effectiveDateEpochMillis = 1_762_000_000_000L,
+                updatedAtEpochMillis = 1_762_000_000_000L,
+            )
+        assertEquals(
+            zeroRecord,
+            PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(
+                PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(zeroRecord),
+            ),
+        )
+
+        // Missing updatedAtEpochMillis falls back to effectiveDateEpochMillis.
+        val fallbackDecoded =
+            PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(
+                """{"openingBalancePaise":250000,"effectiveDateEpochMillis":1762000000000}""",
+            )
+        assertEquals(
+            PassbookCashWalletOpeningBalanceWireRecord(
+                openingBalancePaise = 250_000L,
+                effectiveDateEpochMillis = 1_762_000_000_000L,
+                updatedAtEpochMillis = 1_762_000_000_000L,
+            ),
+            fallbackDecoded,
+        )
+
+        // Malformed, negative, and missing required fields return null.
+        assertNull(PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(null))
+        assertNull(PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(""))
+        assertNull(PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance("   "))
+        assertNull(PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance("[]"))
+        assertNull(PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance("{broken"))
+        assertNull(
+            PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(
+                """{"openingBalancePaise":-100,"effectiveDateEpochMillis":1762000000000}""",
+            ),
+        )
+        assertNull(
+            PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(
+                """{"openingBalancePaise":1000,"effectiveDateEpochMillis":0}""",
+            ),
+        )
+        assertNull(
+            PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(
+                """{"openingBalancePaise":1000}""",
+            ),
+        )
+    }
 }

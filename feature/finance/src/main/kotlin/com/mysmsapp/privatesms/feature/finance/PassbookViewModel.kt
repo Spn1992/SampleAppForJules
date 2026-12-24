@@ -1534,6 +1534,7 @@ data class PassbookUiState(
     val hiddenAccountIds: Set<String> = emptySet(),
     val hiddenAccounts: List<FinancialAccountRef> = emptyList(),
     val accountNicknames: Map<String, String> = emptyMap(),
+    val cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
@@ -1896,6 +1897,7 @@ class PassbookViewModel(
         val manualExpenses: List<ManualCashExpense>,
         val hiddenAccountIds: Set<String>,
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        val cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
     )
 
     private data class AdjustedLedgerProjection(
@@ -1919,6 +1921,7 @@ class PassbookViewModel(
             referenceTimeMillis = refTime,
             monthLabelOverride = monthLabel,
             financialMonthStartDay = localMetadataStore.financialMonthStartDay.value,
+            cashWalletOpeningBalance = localMetadataStore.cashWalletOpeningBalance.value,
         )
     }
 
@@ -1972,6 +1975,7 @@ class PassbookViewModel(
                 val initialManualExpenses = localMetadataStore.manualCashExpenses.value
                 val initialHiddenAccountIds = localMetadataStore.hiddenAccountIds.value
                 val initialFinancialMonthStartDay = localMetadataStore.financialMonthStartDay.value
+                val initialCashWalletOpeningBalance = localMetadataStore.cashWalletOpeningBalance.value
                 val (mergedSummary, hiddenAccounts) =
                     if (initialLocked) {
                         baseEmpty.summary to emptyList()
@@ -1989,6 +1993,7 @@ class PassbookViewModel(
                                     manualExpenses = initialManualExpenses,
                                     hiddenAccountIds = initialHiddenAccountIds,
                                     financialMonthStartDay = initialFinancialMonthStartDay,
+                                    cashWalletOpeningBalance = initialCashWalletOpeningBalance,
                                 )
                         }
                     }
@@ -2007,6 +2012,7 @@ class PassbookViewModel(
                     hiddenAccountIds = initialHiddenAccountIds,
                     hiddenAccounts = hiddenAccounts,
                     accountNicknames = localMetadataStore.accountNicknames.value,
+                    cashWalletOpeningBalance = initialCashWalletOpeningBalance,
                     financialMonthStartDay = initialFinancialMonthStartDay,
                     precomputedAnalytics = if (initialLocked) null else PassbookAnalyticsSnapshot(),
                 )
@@ -2282,12 +2288,14 @@ class PassbookViewModel(
                     localMetadataStore.manualCashExpenses,
                     localMetadataStore.hiddenAccountIds,
                     localMetadataStore.financialMonthStartDay,
-                ) { manualExpenses, hiddenAccountIds, financialMonthStartDay ->
+                    localMetadataStore.cashWalletOpeningBalance,
+                ) { manualExpenses, hiddenAccountIds, financialMonthStartDay, cashWalletOpeningBalance ->
                     LocalSummaryAdjustments(
                         manualExpenses = manualExpenses,
                         hiddenAccountIds = hiddenAccountIds,
                         financialMonthStartDay =
                             SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay),
+                        cashWalletOpeningBalance = cashWalletOpeningBalance,
                     )
                 }.distinctUntilChanged()
 
@@ -2374,6 +2382,7 @@ class PassbookViewModel(
             manualCashExpenses = projection.local.manualExpenses,
             hiddenAccountIds = projection.local.hiddenAccountIds,
             hiddenAccounts = projection.hiddenAccounts,
+            cashWalletOpeningBalance = projection.local.cashWalletOpeningBalance,
             financialMonthStartDay = projection.local.financialMonthStartDay,
             selectedAccountId = nextSelectedAccountId,
             selectedTransactionId = nextSelectedTransactionId,
@@ -3405,6 +3414,20 @@ class PassbookViewModel(
         localMetadataStore.setAccountNickname(accountId = accountId, nickname = nickname)
     }
 
+    fun setCashWalletOpeningBalance(
+        openingBalancePaise: Long,
+        effectiveDateEpochMillis: Long,
+    ) {
+        localMetadataStore.setCashWalletOpeningBalance(
+            openingBalancePaise = openingBalancePaise,
+            effectiveDateEpochMillis = effectiveDateEpochMillis,
+        )
+    }
+
+    fun clearCashWalletOpeningBalance() {
+        localMetadataStore.clearCashWalletOpeningBalance()
+    }
+
     fun setAccountCreditCardConfig(
         accountId: String,
         totalCreditLimitPaise: Long?,
@@ -3940,6 +3963,7 @@ class PassbookViewModel(
                 manualExpenses = localMetadataStore.manualCashExpenses.value,
                 hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
                 financialMonthStartDay = currentStartDay,
+                cashWalletOpeningBalance = localMetadataStore.cashWalletOpeningBalance.value,
             )
         val (mergedSummary, hiddenAccounts, precomputedPair) =
             computeIngestedSummaryAndAnalytics(nextBase, local, ingestedMessages)
@@ -3996,6 +4020,7 @@ class PassbookViewModel(
             summary = mergedSummary,
             manualCashExpenses = local.manualExpenses,
             hiddenAccountIds = local.hiddenAccountIds,
+            cashWalletOpeningBalance = local.cashWalletOpeningBalance,
             hiddenAccounts = hiddenAccounts,
             referenceTimeMillis = nextBase.referenceTimeMillis,
             userOverrides = nextBase.overrides,
@@ -4482,10 +4507,12 @@ internal fun applyLocalAdjustmentsToSummary(
     referenceTimeMillis: Long,
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
 ): Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> {
     val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
     val hasBaseSummaryContent = baseSummary.allTransactions.isNotEmpty() || baseSummary.monthLabel.isNotBlank()
-    val hasAnySummaryContent = hasBaseSummaryContent || manualExpenses.isNotEmpty()
+    val hasAnySummaryContent =
+        hasBaseSummaryContent || manualExpenses.isNotEmpty() || cashWalletOpeningBalance != null
     val effectiveMonthLabelOverride =
         monthLabelOverride?.takeIf { it.isNotBlank() }
             ?: if (normalizedStartDay > SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY && hasAnySummaryContent) {
@@ -4505,29 +4532,30 @@ internal fun applyLocalAdjustmentsToSummary(
         } else {
             baseSummary
         }
+    val mergedSummary =
+        mergeManualCashIntoSummary(
+            baseSummary = labeledBaseSummary,
+            manualExpenses = manualExpenses,
+            referenceTimeMillis = referenceTimeMillis,
+            monthLabelOverride = effectiveMonthLabelOverride,
+            financialMonthStartDay = normalizedStartDay,
+            cashWalletOpeningBalance = cashWalletOpeningBalance,
+        )
     val (filteredSummary, hiddenAccounts) =
         if (hiddenAccountIds.isEmpty()) {
-            labeledBaseSummary to emptyList()
+            mergedSummary to emptyList()
         } else {
             excludeHiddenAccountsFromSummary(
-                baseSummary = labeledBaseSummary,
+                baseSummary = mergedSummary,
                 hiddenAccountIds = hiddenAccountIds,
                 referenceTimeMillis = referenceTimeMillis,
                 monthLabelOverride = effectiveMonthLabelOverride,
                 financialMonthStartDay = normalizedStartDay,
             )
         }
-    val mergedSummary =
-        mergeManualCashIntoSummary(
-            baseSummary = filteredSummary,
-            manualExpenses = manualExpenses,
-            referenceTimeMillis = referenceTimeMillis,
-            monthLabelOverride = effectiveMonthLabelOverride,
-            financialMonthStartDay = normalizedStartDay,
-        )
     val hydratedSummary =
         enrichMonthlyIncomeTotals(
-            summary = mergedSummary,
+            summary = filteredSummary,
             referenceTimeMillis = referenceTimeMillis,
             monthLabelOverride = effectiveMonthLabelOverride,
             financialMonthStartDay = normalizedStartDay,
@@ -4716,6 +4744,7 @@ private fun aggregateVisibleMonthTotals(
     var autoPayPaise = 0L
     var ruPayPaise = 0L
     var directPaise = 0L
+    var manualCashPaise = 0L
     val foreignSpend = LinkedHashMap<String, Long>()
     for (txn in visibleSettled) {
         if (txn.occurredAtEpochMillis !in monthStart until monthEnd) continue
@@ -4729,6 +4758,7 @@ private fun aggregateVisibleMonthTotals(
             netSpend += txn.amountPaise
             expenseCount += 1
             when {
+                isManualCashTransaction(txn) -> manualCashPaise += txn.amountPaise
                 txn.isAutoPayMatched -> autoPayPaise += txn.amountPaise
                 txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> ruPayPaise += txn.amountPaise
                 else -> directPaise += txn.amountPaise
@@ -4736,7 +4766,7 @@ private fun aggregateVisibleMonthTotals(
         }
     }
     val excludedCaps = sumVisibleInrMandateCaps(visibleMandates, monthStart, monthEnd)
-    val buckets = buildVisibleSpendBuckets(netSpend, autoPayPaise, ruPayPaise, directPaise)
+    val buckets = buildVisibleSpendBuckets(netSpend, autoPayPaise, ruPayPaise, directPaise, manualCashPaise)
     return VisibleMonthTotals(
         netSpendPaise = netSpend,
         settledExpenseCount = expenseCount,
@@ -4752,6 +4782,7 @@ private fun buildVisibleSpendBuckets(
     autoPayPaise: Long,
     ruPayPaise: Long,
     directPaise: Long,
+    manualCashPaise: Long = 0L,
 ): List<SpendBreakdownBucket> {
     if (netSpend <= 0L) return emptyList()
     val total = netSpend.toFloat()
@@ -4765,32 +4796,105 @@ private fun buildVisibleSpendBuckets(
         if (directPaise > 0L) {
             add(SpendBreakdownBucket("direct_spend", "Direct Spend", directPaise, directPaise / total))
         }
+        if (manualCashPaise > 0L) {
+            add(SpendBreakdownBucket("manual_cash", "Cash", manualCashPaise, manualCashPaise / total))
+        }
     }
 }
 
-@Suppress("LongMethod")
+internal fun computeCashWalletRunningBalancePaise(
+    openingBalance: CashWalletOpeningBalance?,
+    manualExpenses: List<ManualCashExpense>,
+): Long? {
+    val config = openingBalance ?: return null
+    var balance = config.openingBalancePaise
+    for (entry in manualExpenses) {
+        if (entry.occurredAtEpochMillis < config.effectiveDateEpochMillis) continue
+        when (entry.direction) {
+            TransactionDirection.CREDIT -> balance += entry.amountPaise
+            TransactionDirection.DEBIT -> balance -= entry.amountPaise
+            TransactionDirection.NEUTRAL,
+            TransactionDirection.NOTICE,
+            -> Unit
+        }
+    }
+    return balance
+}
+
+private fun synthesizeCashWalletAccountRef(
+    openingBalance: CashWalletOpeningBalance?,
+    manualExpenses: List<ManualCashExpense>,
+    referenceTimeMillis: Long,
+): FinancialAccountRef {
+    val runningBalancePaise = computeCashWalletRunningBalancePaise(openingBalance, manualExpenses)
+    val latestTimestampMillis =
+        maxOf(
+            manualExpenses.maxOfOrNull { it.occurredAtEpochMillis } ?: 0L,
+            openingBalance?.updatedAtEpochMillis ?: 0L,
+        ).takeIf { it > 0L } ?: referenceTimeMillis
+    return FinancialAccountRef(
+        accountId = MANUAL_CASH_ACCOUNT_ID,
+        institution = MANUAL_CASH_INSTITUTION,
+        displayName = MANUAL_CASH_DISPLAY_NAME,
+        accountKind = AccountKind.WALLET,
+        last4 = MANUAL_CASH_LAST4,
+        reportedBalancePaise = runningBalancePaise,
+        availableCreditLimitPaise = null,
+        lastSmsTimestampMillis = latestTimestampMillis,
+        lastSmsId = "",
+    )
+}
+
+private fun resolveManualCashEffectiveMonthLabel(
+    baseSummary: MonthlyPassbookSummary,
+    manualExpenses: List<ManualCashExpense>,
+    referenceTimeMillis: Long,
+    monthLabelOverride: String?,
+    financialMonthStartDay: Int,
+): String =
+    monthLabelOverride?.takeIf { it.isNotBlank() }
+        ?: baseSummary.monthLabel.takeIf { it.isNotBlank() }
+        ?: PassbookDateFormatters.formatMonthYear(
+            SmsDateFormatter
+                .financialCycleEpochBounds(
+                    SmsDateFormatter.financialCycleYearMonthOf(
+                        manualExpenses.maxOfOrNull { it.occurredAtEpochMillis } ?: referenceTimeMillis,
+                        financialMonthStartDay,
+                    ),
+                    financialMonthStartDay,
+                ).first,
+        )
+
+@Suppress("LongMethod", "LongParameterList")
 internal fun mergeManualCashIntoSummary(
     baseSummary: MonthlyPassbookSummary,
     manualExpenses: List<ManualCashExpense>,
     referenceTimeMillis: Long,
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
 ): MonthlyPassbookSummary {
-    if (manualExpenses.isEmpty()) return baseSummary
+    if (manualExpenses.isEmpty() && cashWalletOpeningBalance == null) return baseSummary
+    val cashWalletAccount =
+        synthesizeCashWalletAccountRef(
+            openingBalance = cashWalletOpeningBalance,
+            manualExpenses = manualExpenses,
+            referenceTimeMillis = referenceTimeMillis,
+        )
+    val mergedAccounts =
+        baseSummary.accounts.filterNot { it.accountId == MANUAL_CASH_ACCOUNT_ID } + cashWalletAccount
+    if (manualExpenses.isEmpty()) {
+        return baseSummary.copy(accounts = mergedAccounts)
+    }
     val manualTxns = manualExpenses.map { it.toFinancialTransaction() }
     val effectiveMonthLabel =
-        monthLabelOverride?.takeIf { it.isNotBlank() }
-            ?: baseSummary.monthLabel.takeIf { it.isNotBlank() }
-            ?: PassbookDateFormatters.formatMonthYear(
-                SmsDateFormatter
-                    .financialCycleEpochBounds(
-                        SmsDateFormatter.financialCycleYearMonthOf(
-                            manualExpenses.maxOfOrNull { it.occurredAtEpochMillis } ?: referenceTimeMillis,
-                            financialMonthStartDay,
-                        ),
-                        financialMonthStartDay,
-                    ).first,
-            )
+        resolveManualCashEffectiveMonthLabel(
+            baseSummary = baseSummary,
+            manualExpenses = manualExpenses,
+            referenceTimeMillis = referenceTimeMillis,
+            monthLabelOverride = monthLabelOverride,
+            financialMonthStartDay = financialMonthStartDay,
+        )
     val targetYearMonth =
         PassbookDateFormatters.parseMonthYearOrNull(effectiveMonthLabel)
             ?: SmsDateFormatter.financialCycleYearMonthOf(referenceTimeMillis, financialMonthStartDay)
@@ -4843,6 +4947,7 @@ internal fun mergeManualCashIntoSummary(
         settledExpenseCount = nextSettledExpenseCount,
         excludedInternalTransferPaise = baseSummary.excludedInternalTransferPaise + inMonthManualTransferPaise,
         excludedMandateCapPaise = baseSummary.excludedMandateCapPaise + inMonthManualMandateCapPaise,
+        accounts = mergedAccounts,
         settledActivity = mergedSettled,
         allTransactions = mergedAll,
         spendChartBuckets = updatedBuckets,

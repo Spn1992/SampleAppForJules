@@ -177,6 +177,12 @@ private enum class PendingContactPickAction {
     NONE,
     ADD_RECIPIENT,
     ATTACH_VCARD,
+    INSERT_TEXT,
+}
+
+enum class MultiNumberContactPurpose {
+    ADD_RECIPIENT,
+    INSERT_TEXT,
 }
 
 object ComposeTestTags {
@@ -212,6 +218,7 @@ object ComposeTestTags {
     const val ATTACH_BUTTON = "compose_attach_button"
     const val ATTACHMENT_STRIP = "compose_attachment_strip"
     const val ATTACH_MENU_MEDIA = "compose_attach_menu_media"
+    const val ATTACH_MENU_CONTACT_TEXT = "compose_attach_menu_contact_text"
     const val ATTACH_MENU_CONTACT = "compose_attach_menu_contact"
     const val ATTACH_MENU_FILES = "compose_attach_menu_files"
     const val PICK_CONTACT_BUTTON = "compose_pick_contact_button"
@@ -407,6 +414,7 @@ data class ComposeUiState(
     val contactsPermissionDeniedOnce: Boolean = false,
     val contactSuggestions: List<ContactSummary> = emptyList(),
     val multiNumberContactChoices: List<ContactSummary> = emptyList(),
+    val multiNumberContactPurpose: MultiNumberContactPurpose = MultiNumberContactPurpose.ADD_RECIPIENT,
     val editingScheduleUuid: String? = null,
     val isEditingScheduledMms: Boolean = false,
     val showScheduleSheet: Boolean = false,
@@ -2101,6 +2109,7 @@ class ComposeViewModel(
                     _uiState.update {
                         it.copy(
                             multiNumberContactChoices = matches,
+                            multiNumberContactPurpose = MultiNumberContactPurpose.ADD_RECIPIENT,
                             contactSuggestions = emptyList(),
                             statusMessage = null,
                             statusText = null,
@@ -2111,8 +2120,73 @@ class ComposeViewModel(
         }
     }
 
+    fun onPickedContactForTextInsert(contactUri: Uri?) {
+        if (contactUri == null || _uiState.value.isSendCountdownActive) return
+        viewModelScope.launch {
+            val matches =
+                withContext(ioDispatcher) {
+                    contactsResolver.resolveContactFromPickedUri(contactUri)
+                }
+            when {
+                matches.isEmpty() -> {
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = null,
+                            statusText = ComposeUiText.Resource(R.string.compose_contact_no_phone_number),
+                            isStatusError = true,
+                        )
+                    }
+                }
+                matches.size == 1 -> insertContactSummaryAsPlainText(matches.first())
+                else -> {
+                    _uiState.update {
+                        it.copy(
+                            multiNumberContactChoices = matches,
+                            multiNumberContactPurpose = MultiNumberContactPurpose.INSERT_TEXT,
+                            contactSuggestions = emptyList(),
+                            statusMessage = null,
+                            statusText = null,
+                            isStatusError = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun insertContactSummaryAsPlainText(contact: ContactSummary) {
+        val formatted = contact.formatAsPlainText()
+        if (formatted.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    multiNumberContactChoices = emptyList(),
+                    multiNumberContactPurpose = MultiNumberContactPurpose.ADD_RECIPIENT,
+                    statusMessage = null,
+                    statusText = ComposeUiText.Resource(R.string.compose_contact_no_phone_number),
+                    isStatusError = true,
+                )
+            }
+            return
+        }
+        val nextBody = QuickReplyDefaults.insertTemplate(_uiState.value.body, formatted)
+        _uiState.update {
+            it.copy(
+                multiNumberContactChoices = emptyList(),
+                multiNumberContactPurpose = MultiNumberContactPurpose.ADD_RECIPIENT,
+                statusMessage = null,
+                statusText = null,
+                isStatusError = false,
+            )
+        }
+        onBodyChanged(nextBody)
+    }
+
     fun onSelectMultiNumberContact(contact: ContactSummary) {
         if (_uiState.value.isSendCountdownActive) return
+        if (_uiState.value.multiNumberContactPurpose == MultiNumberContactPurpose.INSERT_TEXT) {
+            insertContactSummaryAsPlainText(contact)
+            return
+        }
         _uiState.update { current ->
             val nextChips =
                 ComposeRecipientChipHelpers.addChipIfAbsent(
@@ -2128,6 +2202,7 @@ class ComposeViewModel(
                 recipientQuery = "",
                 recipients = ComposeRecipientChipHelpers.formatRecipientsString(nextChips, ""),
                 multiNumberContactChoices = emptyList(),
+                multiNumberContactPurpose = MultiNumberContactPurpose.ADD_RECIPIENT,
                 contactSuggestions = emptyList(),
                 statusMessage = null,
                 statusText = null,
@@ -2138,7 +2213,12 @@ class ComposeViewModel(
     }
 
     fun dismissMultiNumberContactDialog() {
-        _uiState.update { it.copy(multiNumberContactChoices = emptyList()) }
+        _uiState.update {
+            it.copy(
+                multiNumberContactChoices = emptyList(),
+                multiNumberContactPurpose = MultiNumberContactPurpose.ADD_RECIPIENT,
+            )
+        }
     }
 
     private fun refreshContactSuggestions(queryText: String) {
@@ -3479,11 +3559,13 @@ private fun dispatchPendingContactPickAction(
     action: PendingContactPickAction,
     onPickRecipientContact: () -> Unit,
     onAttachContactVCard: () -> Unit,
+    onInsertContactText: () -> Unit,
 ) {
     if (!granted) return
     when (action) {
         PendingContactPickAction.ADD_RECIPIENT -> onPickRecipientContact()
         PendingContactPickAction.ATTACH_VCARD -> onAttachContactVCard()
+        PendingContactPickAction.INSERT_TEXT -> onInsertContactText()
         PendingContactPickAction.NONE -> Unit
     }
 }
@@ -3606,6 +3688,13 @@ fun ComposeRoute(
             }
         }
 
+    val insertContactTextLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickContact(),
+        ) { contactUri ->
+            viewModel.onPickedContactForTextInsert(contactUri)
+        }
+
     val contactsPermissionLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
@@ -3618,6 +3707,7 @@ fun ComposeRoute(
                 action = action,
                 onPickRecipientContact = { pickContactLauncher.launch(null) },
                 onAttachContactVCard = { attachContactVCardLauncher.launch(null) },
+                onInsertContactText = { insertContactTextLauncher.launch(null) },
             )
         }
 
@@ -3666,6 +3756,14 @@ fun ComposeRoute(
             viewModel.onRequestContactsPermissionRationale()
         }
     }
+    val launchInsertContactTextPicker: () -> Unit = {
+        if (uiState.hasReadContactsPermission) {
+            insertContactTextLauncher.launch(null)
+        } else {
+            pendingContactPickAction = PendingContactPickAction.INSERT_TEXT
+            viewModel.onRequestContactsPermissionRationale()
+        }
+    }
 
     ComposeScreen(
         uiState = uiState,
@@ -3701,6 +3799,7 @@ fun ComposeRoute(
             )
         },
         onAttachContactClick = launchAttachContactVCardPicker,
+        onInsertContactTextClick = launchInsertContactTextPicker,
         onAttachDocumentClick = {
             documentPickerLauncher.launch(
                 arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
@@ -3901,6 +4000,7 @@ fun ComposeScreen(
     onAttachClick: () -> Unit = {},
     onAttachVisualMediaClick: (() -> Unit)? = null,
     onAttachContactClick: (() -> Unit)? = null,
+    onInsertContactTextClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)? = null,
     onRecipientQueryChanged: ((String) -> Unit)? = null,
     onCommitRecipientQuery: (() -> Unit)? = null,
@@ -4304,6 +4404,7 @@ fun ComposeScreen(
                     onAttachClick = onAttachClick,
                     onAttachVisualMediaClick = onAttachVisualMediaClick,
                     onAttachContactClick = onAttachContactClick,
+                    onInsertContactTextClick = onInsertContactTextClick,
                     onAttachDocumentClick = onAttachDocumentClick,
                     showQuickReplyTemplates = showQuickReplyStrip,
                     onToggleQuickReplyTemplates = { showQuickReplyStrip = !showQuickReplyStrip },

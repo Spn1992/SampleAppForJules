@@ -1823,6 +1823,7 @@ class BlockingViewModel(
     fun prepareBlocklistImport(
         fileNameHint: String? = null,
         openInputStream: () -> InputStream?,
+        resolveFileNameHint: (() -> String?)? = null,
     ) {
         if (_uiState.value.isBlocklistTransferInProgress) return
         _uiState.update { it.copy(isBlocklistTransferInProgress = true) }
@@ -1830,6 +1831,14 @@ class BlockingViewModel(
             val outcome =
                 runCatching {
                     withContext(ioDispatcher) {
+                        val resolvedFileNameHint =
+                            fileNameHint
+                                ?: resolveFileNameHint?.let { resolver ->
+                                    runCatching { resolver() }
+                                        .onFailure { error ->
+                                            if (error is CancellationException) throw error
+                                        }.getOrNull()
+                                }
                         val stream =
                             openInputStream()
                                 ?: return@withContext BlocklistParseResult.Failure(
@@ -1837,7 +1846,7 @@ class BlockingViewModel(
                                 )
                         val parsedResult =
                             stream.use { input ->
-                                BlocklistTransferCodec.parseStream(input, fileNameHint = fileNameHint)
+                                BlocklistTransferCodec.parseStream(input, fileNameHint = resolvedFileNameHint)
                             }
                         when (parsedResult) {
                             is BlocklistParseResult.Failure -> parsedResult

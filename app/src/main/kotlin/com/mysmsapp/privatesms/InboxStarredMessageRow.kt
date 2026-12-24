@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
@@ -57,9 +57,24 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 private const val ONE_MINUTE_MILLIS = 60_000L
 private const val ONE_HOUR_MILLIS = 3_600_000L
+private val WHITESPACE_REGEX = Regex("\\s+")
+
+internal object StarredMessageTimeFormatters {
+    private const val MONTH_DAY_PATTERN = "MMM d"
+    private const val MONTH_DAY_YEAR_PATTERN = "MMM d, yyyy"
+    private val monthDayFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val monthDayYearFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+    fun monthDayFormatter(locale: Locale): DateTimeFormatter =
+        monthDayFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(MONTH_DAY_PATTERN, it) }
+
+    fun monthDayYearFormatter(locale: Locale): DateTimeFormatter =
+        monthDayYearFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(MONTH_DAY_YEAR_PATTERN, it) }
+}
 
 internal fun formatStarredMessageTimestamp(
     timestampEpochMs: Long,
@@ -72,19 +87,14 @@ internal fun formatStarredMessageTimestamp(
     if (diffMs < ONE_MINUTE_MILLIS) return "Now"
     if (diffMs < ONE_HOUR_MILLIS) return "${diffMs / ONE_MINUTE_MILLIS}m"
 
-    val msgDate = Instant.ofEpochMilli(timestampEpochMs).atZone(zoneId).toLocalDate()
+    val zonedMsgDateTime = Instant.ofEpochMilli(timestampEpochMs).atZone(zoneId)
+    val msgDate = zonedMsgDateTime.toLocalDate()
     val today = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId).toLocalDate()
     return when {
         msgDate == today -> TelephonyTimeFormatters.formatTimeOnly(timestampEpochMs, zoneId, locale)
         msgDate == today.minusDays(1) -> "Yesterday"
-        msgDate.year == today.year ->
-            DateTimeFormatter
-                .ofPattern("MMM d", locale)
-                .format(Instant.ofEpochMilli(timestampEpochMs).atZone(zoneId))
-        else ->
-            DateTimeFormatter
-                .ofPattern("MMM d, yyyy", locale)
-                .format(Instant.ofEpochMilli(timestampEpochMs).atZone(zoneId))
+        msgDate.year == today.year -> StarredMessageTimeFormatters.monthDayFormatter(locale).format(zonedMsgDateTime)
+        else -> StarredMessageTimeFormatters.monthDayYearFormatter(locale).format(zonedMsgDateTime)
     }
 }
 
@@ -92,7 +102,7 @@ private fun computeStarredAvatarInitials(label: String): String {
     val words =
         label
             .trim()
-            .split(Regex("\\s+"))
+            .split(WHITESPACE_REGEX)
             .filter { it.isNotEmpty() }
     return when {
         words.isEmpty() -> "?"
@@ -134,11 +144,15 @@ internal fun InboxStarredMessageRow(
     val senderTitle =
         parentThread?.displayTitle?.trim()?.takeIf { it.isNotEmpty() }
             ?: item.resolvedSenderLabel.ifEmpty { item.senderAddress }
+    val parentAvatarInitials = parentThread?.avatarInitials
     val avatarInitials =
-        parentThread?.avatarInitials?.trim()?.takeIf { it.isNotEmpty() }
-            ?: computeStarredAvatarInitials(senderTitle)
+        remember(parentAvatarInitials, senderTitle) {
+            parentAvatarInitials?.trim()?.takeIf { it.isNotEmpty() }
+                ?: computeStarredAvatarInitials(senderTitle)
+        }
+    val nowMinuteBucket = nowEpochMs / ONE_MINUTE_MILLIS
     val formattedTimestamp =
-        remember(item.formattedTimestamp, item.timestampEpochMs, nowEpochMs) {
+        remember(item.formattedTimestamp, item.timestampEpochMs, nowMinuteBucket) {
             item.formattedTimestamp.trim().ifEmpty {
                 formatStarredMessageTimestamp(
                     timestampEpochMs = item.timestampEpochMs,
@@ -276,7 +290,8 @@ private fun StarredMessageAvatar(
             Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(color = avatarBg, shape = CircleShape),
+                .background(color = avatarBg, shape = CircleShape)
+                .decorativeSemantics(),
         contentAlignment = Alignment.Center,
     ) {
         val photo = contactPhotoBitmap
@@ -382,7 +397,6 @@ private fun StarredMessageBodyRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StarredMessageSimBadgeRow(
     simBadgeLabel: String,

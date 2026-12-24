@@ -25,6 +25,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButt
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 
 internal fun settingsSubScreenItemKeys(
@@ -248,6 +250,9 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     onToggleHideNotificationPreviews: (Boolean) -> Unit,
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
+    onSelectNotificationActionSlot: (Int, NotificationActionSlotOption) -> Unit = { _, _ -> },
+    onSelectNotificationShadeMuteDuration: (NotificationShadeMuteDuration) -> Unit = {},
+    onResetNotificationActionSlots: () -> Unit = {},
     onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
     onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
     onSelectOemSkin: (OemSkin) -> Unit,
@@ -273,6 +278,10 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             repeatUnreadMaxCount = uiState.repeatUnreadMaxCount,
             onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
             onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
+            notificationActionSlots = uiState.notificationActionSlots,
+            onSelectNotificationActionSlot = onSelectNotificationActionSlot,
+            onSelectNotificationShadeMuteDuration = onSelectNotificationShadeMuteDuration,
+            onResetNotificationActionSlots = onResetNotificationActionSlots,
             perSimNotificationChannelsEnabled = uiState.perSimNotificationChannelsEnabled,
             simNotificationChannels = uiState.simNotificationChannels,
             onTogglePerSimNotificationChannels = onTogglePerSimNotificationChannels,
@@ -351,7 +360,11 @@ private fun LazyListScope.notificationsPrivacySecurityItems(
         item(key = SettingsItemKeys.NP_VAULT_BIN) {
             SettingsNavigationActionCard(
                 title = stringResource(R.string.settings_vault_bin_card_title),
-                subtitle = stringResource(R.string.settings_vault_bin_card_subtitle),
+                subtitle =
+                    stringResource(
+                        R.string.settings_vault_bin_card_subtitle,
+                        uiState.retentionPreferences.recycleBin.days,
+                    ),
                 ctaLabel = stringResource(R.string.settings_vault_bin_card_cta),
                 buttonTestTag = "settings_open_vault_recycle_bin_button",
                 onClick = onOpenVaultAndRecycleBinClick,

@@ -127,6 +127,26 @@ object PassbookBudgetCalculator {
     }
 
     /**
+     * Parses a user-entered rupee string (e.g. `"0"`, `"5000"`, `"5,000.50"`, `"₹0"`) into
+     * non-negative paise (`Long`). Returns `null` for blank, non-numeric, negative, or >2 decimal inputs.
+     */
+    fun parseNonNegativeRupeeInputToPaise(rawInput: String): Long? {
+        val cleaned =
+            rawInput
+                .trim()
+                .replace("₹", "")
+                .replace(",", "")
+                .replace(" ", "")
+        if (cleaned.isEmpty()) return null
+        val decimal = runCatching { BigDecimal(cleaned) }.getOrNull() ?: return null
+        if (decimal.signum() < 0) return null
+        if (decimal.scale() > 2) return null
+        val paiseDecimal = decimal.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY)
+        val paise = runCatching { paiseDecimal.longValueExact() }.getOrNull() ?: return null
+        return paise.takeIf { it in 0L..MAX_RUPEES_PAISE }
+    }
+
+    /**
      * Formats a paise amount cleanly for pre-filling the budget amount input field.
      */
     fun formatPaiseForInput(paise: Long): String {
@@ -138,6 +158,15 @@ object PassbookBudgetCalculator {
         } else {
             "$rupees.${remainder.toString().padStart(2, '0')}"
         }
+    }
+
+    /**
+     * Formats a non-negative paise amount for input pre-filling, preserving `"0"` for zero paise.
+     */
+    fun formatNonNegativePaiseForInput(paise: Long): String {
+        if (paise < 0L) return ""
+        if (paise == 0L) return "0"
+        return formatPaiseForInput(paise)
     }
 
     /**

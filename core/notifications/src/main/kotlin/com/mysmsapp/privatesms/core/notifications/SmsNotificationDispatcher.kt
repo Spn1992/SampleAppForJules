@@ -959,6 +959,12 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpCode == null &&
                 baseChannelId == NotificationChannelRouter.CHANNEL_PERSONAL &&
                 (effectiveCategory == null || effectiveCategory == SmsCategory.PERSONAL)
+        val actionSlotsConfig =
+            if (otpCode == null) {
+                resolveNotificationActionSlotsConfigSuspend(stores)
+            } else {
+                NotificationActionSlotsConfig.DEFAULT
+            }
         val notification =
             buildIncomingMessagingNotification(
                 notificationId = notificationId,
@@ -988,6 +994,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                         !scamOrPhishing &&
                         effectiveCategory != SmsCategory.SPAM &&
                         (sender.isNotBlank() || (threadId != null && threadId > 0L)),
+                actionSlotsConfig = actionSlotsConfig,
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -1281,6 +1288,12 @@ class AndroidSmsNotificationDispatcher private constructor(
                 silentOverride = silentOverride,
             )
 
+        val actionSlotsConfig =
+            if (otpCode == null) {
+                resolveNotificationActionSlotsConfigSuspend(stores)
+            } else {
+                NotificationActionSlotsConfig.DEFAULT
+            }
         val notification =
             buildIncomingMessagingNotification(
                 notificationId = notificationId,
@@ -1309,6 +1322,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                         !scamOrPhishing &&
                         effectiveCategory != SmsCategory.SPAM &&
                         (normalizedSender.isNotBlank() || (threadId != null && threadId > 0L)),
+                actionSlotsConfig = actionSlotsConfig,
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -1356,6 +1370,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
+        val actionSlotsConfig = resolveNotificationActionSlotsConfigSuspend(resolveRoutingStores())
         postInlineReplyNotification(
             notificationId = notificationId,
             sender = sender,
@@ -1364,6 +1379,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             subId = subId,
             senderDisplayName = senderDisplayName,
             previewPrivacyMode = previewPrivacyMode,
+            actionSlotsConfig = actionSlotsConfig,
         )
     }
 
@@ -1376,6 +1392,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         senderDisplayName: String?,
         previewPrivacyMode: NotificationPreviewPrivacyMode,
+        actionSlotsConfig: NotificationActionSlotsConfig = NotificationActionSlotsConfig.DEFAULT,
     ) {
         val existing = threadStates[notificationId]
         val channelId = existing?.channelId ?: NotificationChannelRouter.CHANNEL_PERSONAL
@@ -1432,6 +1449,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 allowBubble =
                     existing?.isScamOrPhishing != true &&
                         (effectiveSender.isNotBlank() || (effectiveThreadId != null && effectiveThreadId > 0L)),
+                actionSlotsConfig = actionSlotsConfig,
             )
 
         postSafely(notificationId, notification)
@@ -1802,6 +1820,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     trackedState.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
                         ?: trackedState.sender.ifBlank { redactedText }
                 val latestText = trackedState.messages.lastOrNull()?.text ?: redactedText
+                val actionSlotsConfig = resolveNotificationActionSlotsConfigSuspend(stores)
                 buildIncomingMessagingNotification(
                     notificationId = notificationId,
                     channelId = effectiveChannelId,
@@ -1818,6 +1837,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     previewPrivacyMode = previewPrivacyMode,
                     isGroupThread = trackedState.isGroupThread,
                     allowBubble = false,
+                    actionSlotsConfig = actionSlotsConfig,
                 )
             }
         postGroupSummaryNotification(channelId = effectiveChannelId)
@@ -1966,6 +1986,27 @@ class AndroidSmsNotificationDispatcher private constructor(
         }.getOrElse { throwable ->
             if (throwable is CancellationException) throw throwable
             false
+        }
+    }
+
+    private suspend fun resolveNotificationActionSlotsConfigSuspend(stores: NotificationRoutingStores?): NotificationActionSlotsConfig {
+        val metadataDao = stores?.appMetadataDaoOrNull() ?: return NotificationActionSlotsConfig.DEFAULT
+        return runCatching {
+            val entries = metadataDao.getByKeys(NOTIFICATION_ACTION_SLOT_KEYS)
+            if (entries.isEmpty()) {
+                return@runCatching NotificationActionSlotsConfig.DEFAULT
+            }
+            val byKey = entries.associateBy { it.metadataKey }
+            NotificationActionSlotsConfig.fromRawSlots(
+                slot1Raw = byKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1]?.metadataValue,
+                slot2Raw = byKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_2]?.metadataValue,
+                slot3Raw = byKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3]?.metadataValue,
+                muteDurationRaw =
+                    byKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION]?.metadataValue,
+            )
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            NotificationActionSlotsConfig.DEFAULT
         }
     }
 
@@ -2134,6 +2175,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         preResolvedClipboardDelaySeconds: Int? = null,
         isGroupThread: Boolean = false,
         allowBubble: Boolean = false,
+        actionSlotsConfig: NotificationActionSlotsConfig = NotificationActionSlotsConfig.DEFAULT,
     ): Notification {
         val publicRedacted =
             buildRedactedPublicNotification(
@@ -2267,9 +2309,98 @@ class AndroidSmsNotificationDispatcher private constructor(
                 ),
             )
         } else {
-            val replyAttached = canAttachReplyAction(suppressReplyAction, channelId, sender)
-            if (replyAttached) {
-                builder.addAction(
+            attachConfiguredNonOtpActions(
+                builder = builder,
+                actionSlotsConfig = actionSlotsConfig,
+                notificationId = notificationId,
+                channelId = channelId,
+                sender = sender,
+                threadId = threadId,
+                subId = subId,
+                messageUri = messageUri,
+                suppressReplyAction = suppressReplyAction,
+                allowGeneratedReplies = allowGeneratedReplies,
+                smartReplyChoices = smartReplyChoices,
+            )
+        }
+
+        return builder.build()
+    }
+
+    @Suppress("LongParameterList")
+    private fun attachConfiguredNonOtpActions(
+        builder: NotificationCompat.Builder,
+        actionSlotsConfig: NotificationActionSlotsConfig,
+        notificationId: Int,
+        channelId: String,
+        sender: String,
+        threadId: Long?,
+        subId: Int,
+        messageUri: Uri?,
+        suppressReplyAction: Boolean,
+        allowGeneratedReplies: Boolean,
+        smartReplyChoices: List<String>,
+    ) {
+        val normalized = actionSlotsConfig.normalize()
+        val attached = LinkedHashSet<NotificationActionSlotOption>(NotificationActionSlotsConfig.MAX_SLOTS)
+        for (slotAction in normalized.orderedSlots) {
+            if (attached.size >= NotificationActionSlotsConfig.MAX_SLOTS) break
+            if (slotAction == NotificationActionSlotOption.NONE || slotAction in attached) continue
+            val builtAction =
+                buildConfiguredSlotAction(
+                    slotAction = slotAction,
+                    normalized = normalized,
+                    notificationId = notificationId,
+                    channelId = channelId,
+                    sender = sender,
+                    threadId = threadId,
+                    subId = subId,
+                    messageUri = messageUri,
+                    suppressReplyAction = suppressReplyAction,
+                    allowGeneratedReplies = allowGeneratedReplies,
+                    smartReplyChoices = smartReplyChoices,
+                )
+            if (builtAction != null) {
+                builder.addAction(builtAction)
+                attached.add(slotAction)
+            }
+        }
+        val canAttachLegacyDefaultBlockFallback =
+            normalized.isDefaultSlots &&
+                attached.size < NotificationActionSlotsConfig.MAX_SLOTS &&
+                NotificationActionSlotOption.BLOCK_SENDER !in attached &&
+                channelId != NotificationChannelRouter.CHANNEL_OTP &&
+                sender.isNotBlank()
+        if (canAttachLegacyDefaultBlockFallback) {
+            builder.addAction(
+                buildBlockSenderAction(
+                    notificationId = notificationId,
+                    sender = sender,
+                    threadId = threadId,
+                ),
+            )
+        }
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongParameterList")
+    private fun buildConfiguredSlotAction(
+        slotAction: NotificationActionSlotOption,
+        normalized: NotificationActionSlotsConfig,
+        notificationId: Int,
+        channelId: String,
+        sender: String,
+        threadId: Long?,
+        subId: Int,
+        messageUri: Uri?,
+        suppressReplyAction: Boolean,
+        allowGeneratedReplies: Boolean,
+        smartReplyChoices: List<String>,
+    ): NotificationCompat.Action? {
+        val isNonOtpChannel = channelId != NotificationChannelRouter.CHANNEL_OTP
+        val hasConversationTarget = sender.isNotBlank() || (threadId != null && threadId > 0L)
+        return when (slotAction) {
+            NotificationActionSlotOption.REPLY ->
+                if (canAttachReplyAction(suppressReplyAction, channelId, sender)) {
                     buildReplyAction(
                         notificationId = notificationId,
                         sender = sender,
@@ -2277,42 +2408,46 @@ class AndroidSmsNotificationDispatcher private constructor(
                         subId = subId,
                         allowGeneratedReplies = allowGeneratedReplies,
                         smartReplyChoices = smartReplyChoices,
-                    ),
-                )
-            }
-            builder.addAction(
-                buildMarkAsReadAction(
-                    notificationId = notificationId,
-                    sender = sender,
-                    threadId = threadId,
-                ),
-            )
-            if (messageUri != null) {
-                builder.addAction(
+                    )
+                } else {
+                    null
+                }
+            NotificationActionSlotOption.MARK_AS_READ ->
+                buildMarkAsReadAction(notificationId = notificationId, sender = sender, threadId = threadId)
+            NotificationActionSlotOption.MUTE ->
+                if (isNonOtpChannel && hasConversationTarget) {
+                    buildMuteConversationAction(
+                        notificationId = notificationId,
+                        sender = sender,
+                        threadId = threadId,
+                        muteDurationMillis = normalized.defaultMuteDuration.durationMillis,
+                    )
+                } else {
+                    null
+                }
+            NotificationActionSlotOption.ARCHIVE ->
+                if (isNonOtpChannel && hasConversationTarget) {
+                    buildArchiveConversationAction(notificationId = notificationId, sender = sender, threadId = threadId)
+                } else {
+                    null
+                }
+            NotificationActionSlotOption.DELETE ->
+                messageUri?.let { uri ->
                     buildDeleteAction(
                         notificationId = notificationId,
                         sender = sender,
                         threadId = threadId,
-                        messageUri = messageUri,
-                    ),
-                )
-            }
-            val canAttachBlockSender =
-                channelId != NotificationChannelRouter.CHANNEL_OTP &&
-                    sender.isNotBlank() &&
-                    (!replyAttached || messageUri == null)
-            if (canAttachBlockSender) {
-                builder.addAction(
-                    buildBlockSenderAction(
-                        notificationId = notificationId,
-                        sender = sender,
-                        threadId = threadId,
-                    ),
-                )
-            }
+                        messageUri = uri,
+                    )
+                }
+            NotificationActionSlotOption.BLOCK_SENDER ->
+                if (isNonOtpChannel && sender.isNotBlank()) {
+                    buildBlockSenderAction(notificationId = notificationId, sender = sender, threadId = threadId)
+                } else {
+                    null
+                }
+            NotificationActionSlotOption.NONE -> null
         }
-
-        return builder.build()
     }
 
     @Suppress("LongParameterList")
@@ -2686,6 +2821,77 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    private fun buildMuteConversationAction(
+        notificationId: Int,
+        sender: String,
+        threadId: Long?,
+        muteDurationMillis: Long,
+    ): NotificationCompat.Action {
+        val muteIntent =
+            Intent(NotificationActionContract.ACTION_MUTE_CONVERSATION).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+                putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(
+                    NotificationActionContract.EXTRA_MUTE_DURATION_MILLIS,
+                    NotificationActionContract.resolveShadeMuteDurationMillis(muteDurationMillis),
+                )
+            }
+        val mutePendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_MUTE_CONVERSATION),
+                muteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_lock_silent_mode,
+                context.getString(R.string.notification_action_mute),
+                mutePendingIntent,
+            ).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MUTE)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    private fun buildArchiveConversationAction(
+        notificationId: Int,
+        sender: String,
+        threadId: Long?,
+    ): NotificationCompat.Action {
+        val archiveIntent =
+            Intent(NotificationActionContract.ACTION_ARCHIVE_CONVERSATION).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+                putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+        val archivePendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_ARCHIVE_CONVERSATION),
+                archiveIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_menu_save,
+                context.getString(R.string.notification_action_archive),
+                archivePendingIntent,
+            ).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_ARCHIVE)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
     private fun pruneInactiveThreadStates() {
         if (threadStates.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -2972,6 +3178,15 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_COPY_AND_DELETE_OTP = 4
         private const val ACTION_SALT_BLOCK_SENDER = 5
         private const val ACTION_SALT_DELETE = 6
+        private const val ACTION_SALT_MUTE_CONVERSATION = 7
+        private const val ACTION_SALT_ARCHIVE_CONVERSATION = 8
+        private val NOTIFICATION_ACTION_SLOT_KEYS =
+            listOf(
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_2,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION,
+            )
         private val MESSAGE_NOTIFICATION_CHANNEL_IDS =
             setOf(
                 NotificationChannelRouter.CHANNEL_PERSONAL,

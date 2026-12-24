@@ -4,6 +4,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -119,6 +120,62 @@ class BackupSettingsSemanticsTest {
 
         composeRule.onNodeWithTag("unlock_mode_recovery_key").assertIsSelected()
         composeRule.onNodeWithTag("unlock_mode_passphrase").assertIsNotSelected()
+    }
+
+    @Test
+    fun restoreUnlockCredentialInput_exposesPasswordContentTypeOnlyInPassphraseMode() {
+        val state =
+            BackupSettingsUiState(
+                isDriveSupportedInFlavor = false,
+                pendingRestoreUnlock = PendingRestoreUnlock(displayName = "messages-2026.psmsbak"),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("unlock_credential_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, ContentType.Password))
+
+        composeRule.onNodeWithTag("unlock_mode_recovery_key").performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("unlock_credential_input")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentType))
+
+        composeRule.onNodeWithTag("unlock_mode_passphrase").performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("unlock_credential_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, ContentType.Password))
+    }
+
+    @Test
+    fun setBackupPassphraseDialog_exposesNewPasswordContentTypeOnBothFields() {
+        val state =
+            BackupSettingsUiState(
+                showPassphraseDialog = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("new_passphrase_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, ContentType.NewPassword))
+        composeRule
+            .onNodeWithTag("confirm_passphrase_input")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, ContentType.NewPassword))
     }
 
     @Test

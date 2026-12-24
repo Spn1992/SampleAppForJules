@@ -48,7 +48,14 @@ fun DestructiveActionConfirmDialog(
     confirmTestTag: String = DestructiveActionDialogTestTags.CONFIRM_BUTTON,
     dismissTestTag: String = DestructiveActionDialogTestTags.DISMISS_BUTTON,
     extraContent: (@Composable () -> Unit)? = null,
+    impactSummaryContentDescription: String? = null,
 ) {
+    val summaryModifier =
+        if (impactSummaryContentDescription != null) {
+            Modifier.semantics { contentDescription = impactSummaryContentDescription }
+        } else {
+            Modifier
+        }
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
         title = title,
@@ -68,6 +75,7 @@ fun DestructiveActionConfirmDialog(
                     text = impactSummary,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = summaryModifier,
                 )
             } else {
                 Column(
@@ -78,6 +86,7 @@ fun DestructiveActionConfirmDialog(
                         text = impactSummary,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = summaryModifier,
                     )
                     extraContent()
                 }

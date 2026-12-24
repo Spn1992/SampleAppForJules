@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.model.PassbookCashWalletOpeningBalanceWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
@@ -18,6 +19,7 @@ internal enum class PassbookMetadataDomain {
     ACCOUNT_NICKNAMES,
     REFUND_LINKS,
     FINANCIAL_MONTH_START_DAY,
+    CASH_WALLET_OPENING_BALANCE,
 }
 
 internal data class PersistedPassbookLocalMetadata(
@@ -27,6 +29,7 @@ internal data class PersistedPassbookLocalMetadata(
     val accountNicknames: Map<String, String> = emptyMap(),
     val refundLinks: List<RefundLink> = emptyList(),
     val financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    val cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
 ) {
     companion object {
         val EMPTY: PersistedPassbookLocalMetadata =
@@ -37,6 +40,7 @@ internal data class PersistedPassbookLocalMetadata(
                 accountNicknames = emptyMap(),
                 refundLinks = emptyList(),
                 financialMonthStartDay = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
+                cashWalletOpeningBalance = null,
             )
     }
 }
@@ -84,6 +88,7 @@ internal object PassbookLocalMetadataCodec {
                 accountNicknames = existing.accountNicknames,
                 refundLinks = existing.refundLinks,
                 financialMonthStartDay = existing.financialMonthStartDay,
+                cashWalletOpeningBalance = existing.cashWalletOpeningBalance,
                 nowMillis = nowMillis,
             )
         }
@@ -118,6 +123,12 @@ internal object PassbookLocalMetadataCodec {
                     appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)?.metadataValue,
                 ),
             financialMonthStartDay = readFinancialMonthStartDay(appMetadataDao),
+            cashWalletOpeningBalance =
+                decodeCashWalletOpeningBalance(
+                    appMetadataDao
+                        .getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE)
+                        ?.metadataValue,
+                ),
         )
 
     @Suppress("LongParameterList")
@@ -129,6 +140,7 @@ internal object PassbookLocalMetadataCodec {
         accountNicknames: Map<String, String> = emptyMap(),
         refundLinks: List<RefundLink> = emptyList(),
         financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
         nowMillis: Long,
     ) {
         writeDomains(
@@ -141,6 +153,7 @@ internal object PassbookLocalMetadataCodec {
                     accountNicknames = accountNicknames,
                     refundLinks = refundLinks,
                     financialMonthStartDay = financialMonthStartDay,
+                    cashWalletOpeningBalance = cashWalletOpeningBalance,
                 ),
             domains = PassbookMetadataDomain.entries.toSet(),
             nowMillis = nowMillis,
@@ -155,21 +168,31 @@ internal object PassbookLocalMetadataCodec {
     ) {
         if (domains.isEmpty()) return
         val entities = ArrayList<AppMetadataEntity>(domains.size)
+        val keysToDelete = ArrayList<String>()
         PassbookMetadataDomain.entries.forEach { domain ->
             if (domain in domains) {
-                val (key, encodedValue) = encodeDomain(domain, snapshot)
-                val existing = appMetadataDao.getByKey(key)
-                entities.add(
-                    AppMetadataEntity(
-                        metadataKey = key,
-                        metadataValue = encodedValue,
-                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
-                        updatedAtEpochMillis = nowMillis,
-                    ),
-                )
+                if (domain == PassbookMetadataDomain.CASH_WALLET_OPENING_BALANCE &&
+                    snapshot.cashWalletOpeningBalance == null
+                ) {
+                    keysToDelete.add(RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE)
+                } else {
+                    val (key, encodedValue) = encodeDomain(domain, snapshot)
+                    val existing = appMetadataDao.getByKey(key)
+                    entities.add(
+                        AppMetadataEntity(
+                            metadataKey = key,
+                            metadataValue = encodedValue,
+                            createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowMillis,
+                            updatedAtEpochMillis = nowMillis,
+                        ),
+                    )
+                }
             }
         }
-        appMetadataDao.upsertAll(entities)
+        keysToDelete.forEach { key -> appMetadataDao.deleteByKey(key) }
+        if (entities.isNotEmpty()) {
+            appMetadataDao.upsertAll(entities)
+        }
     }
 
     suspend fun deleteAllKeys(appMetadataDao: AppMetadataDao) {
@@ -179,6 +202,7 @@ internal object PassbookLocalMetadataCodec {
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE)
     }
 
     private fun encodeDomain(
@@ -201,6 +225,29 @@ internal object PassbookLocalMetadataCodec {
             PassbookMetadataDomain.FINANCIAL_MONTH_START_DAY ->
                 RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY to
                     PassbookLocalMetadataJsonCodec.encodeFinancialMonthStartDay(snapshot.financialMonthStartDay)
+            PassbookMetadataDomain.CASH_WALLET_OPENING_BALANCE ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE to
+                    encodeCashWalletOpeningBalance(snapshot.cashWalletOpeningBalance)
+        }
+
+    fun encodeCashWalletOpeningBalance(openingBalance: CashWalletOpeningBalance?): String =
+        PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(
+            openingBalance?.let {
+                PassbookCashWalletOpeningBalanceWireRecord(
+                    openingBalancePaise = it.openingBalancePaise,
+                    effectiveDateEpochMillis = it.effectiveDateEpochMillis,
+                    updatedAtEpochMillis = it.updatedAtEpochMillis,
+                )
+            },
+        )
+
+    fun decodeCashWalletOpeningBalance(rawJson: String?): CashWalletOpeningBalance? =
+        PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(rawJson)?.let { wire ->
+            CashWalletOpeningBalance(
+                openingBalancePaise = wire.openingBalancePaise,
+                effectiveDateEpochMillis = wire.effectiveDateEpochMillis,
+                updatedAtEpochMillis = wire.updatedAtEpochMillis,
+            )
         }
 
     fun encodeManualExpenses(expenses: List<ManualCashExpense>): String =
