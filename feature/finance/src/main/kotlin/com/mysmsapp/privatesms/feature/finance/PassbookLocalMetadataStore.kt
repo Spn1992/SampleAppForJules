@@ -976,6 +976,7 @@ class RoomPassbookLocalMetadataStore(
         data object ClearAll : MutationCommand
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun applyMutation(
         state: PersistedPassbookLocalMetadata,
         command: MutationCommand,
