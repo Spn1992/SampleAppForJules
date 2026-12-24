@@ -3780,9 +3780,9 @@ class DefaultBackgroundInboxSorter(
         if (_sortingState.value is InboxSortingState.BlockedUntilOnboardingComplete ||
             _sortingState.value is InboxSortingState.PausedDefaultSmsRoleLost
         ) {
-            startInitialSortIfAuthorized()
+            startInitialSortAlreadyAuthorized()
         } else {
-            refreshInboxIfAuthorized()
+            refreshInboxAlreadyAuthorized()
         }
     }
 
@@ -3791,6 +3791,18 @@ class DefaultBackgroundInboxSorter(
             syncAuthorizationState()
             return
         }
+        startInitialSortAlreadyAuthorized()
+    }
+
+    private fun startInitialSortAlreadyAuthorized() {
+        launchSortOrRefreshAlreadyAuthorized(runInitialFirst = true)
+    }
+
+    private fun refreshInboxAlreadyAuthorized() {
+        launchSortOrRefreshAlreadyAuthorized(runInitialFirst = false)
+    }
+
+    private fun launchSortOrRefreshAlreadyAuthorized(runInitialFirst: Boolean) {
         if (dynamicObserversStarted.compareAndSet(false, true)) {
             launchDynamicQuarantineAndContactsObservers(
                 scope = scope,
@@ -3809,7 +3821,7 @@ class DefaultBackgroundInboxSorter(
             }
             activeSortJob =
                 scope.launch {
-                    runSortLoopAndDrainPending(runInitialFirst = true)
+                    runSortLoopAndDrainPending(runInitialFirst = runInitialFirst)
                 }
         }
     }
@@ -3918,27 +3930,7 @@ class DefaultBackgroundInboxSorter(
         if (!accessGuard.canReadHistoricalTelephony()) {
             return
         }
-        if (dynamicObserversStarted.compareAndSet(false, true)) {
-            launchDynamicQuarantineAndContactsObservers(
-                scope = scope,
-                appMetadataDaoLazy = appMetadataDaoLazy,
-                contactsResolver = contactsResolver,
-                onQuarantinePreferenceChanged = ::refreshInboxIfAuthorized,
-                onContactsChanged = ::requestDebouncedRefreshIfAuthorized,
-            )
-        }
-        synchronized(refreshLock) {
-            debounceJob?.cancel()
-            debounceJob = null
-            if (activeSortJob?.isActive == true) {
-                pendingRefresh.set(true)
-                return
-            }
-            activeSortJob =
-                scope.launch {
-                    runSortLoopAndDrainPending(runInitialFirst = false)
-                }
-        }
+        refreshInboxAlreadyAuthorized()
     }
 
     private suspend fun runSortLoopAndDrainPending(runInitialFirst: Boolean) {
