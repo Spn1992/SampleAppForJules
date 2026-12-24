@@ -147,9 +147,19 @@ internal fun restoreRetryOperationFor(
         else -> BackupRetryOperation.Restore
     }
 
+internal fun clearPendingRestoreResources(
+    restoreSession: PendingStreamingRestoreSession?,
+    credential: BackupUnlockCredential?,
+) {
+    try {
+        restoreSession?.close()
+    } finally {
+        zeroizeBackupCredential(credential)
+    }
+}
+
 internal fun clearPendingRestoreConfirmation(pending: PendingRestoreConfirmation?) {
-    pending?.restoreSession?.close()
-    zeroizeBackupCredential(pending?.credential)
+    clearPendingRestoreResources(pending?.restoreSession, pending?.credential)
 }
 
 internal sealed interface PendingRestoreStepResult {
@@ -231,7 +241,7 @@ internal suspend fun executePendingStreamingRestore(
             failedOperation = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri),
         )
     } finally {
-        clearPendingRestoreConfirmation(pending)
+        clearPendingRestoreResources(pending.restoreSession ?: activeSession, pending.credential)
     }
 
 private fun resolveRestoreBlobSource(

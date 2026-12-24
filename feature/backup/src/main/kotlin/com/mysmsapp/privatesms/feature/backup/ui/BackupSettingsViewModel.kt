@@ -2305,12 +2305,13 @@ class BackupSettingsViewModel
                 val activeSession = pending.restoreSession
                 if (activeSession != null) {
                     val result =
-                        executePendingPreviewStreamingRestore(
-                            pending = pending,
+                        executePendingStreamingRestore(
+                            pending = pending.toPendingRestoreConfirmation(),
                             activeSession = activeSession,
                             policy = policy,
                             restoreManager = restoreManager,
                             ioDispatcher = effectiveIoDispatcher,
+                            contentSelection = pending.selection,
                             resources = resources,
                         )
                     _uiState.update { current -> result.applyTo(current, resources, options.appName) }

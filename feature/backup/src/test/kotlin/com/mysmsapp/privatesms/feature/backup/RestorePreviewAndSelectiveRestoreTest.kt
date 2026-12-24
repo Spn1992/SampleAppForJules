@@ -31,13 +31,26 @@ import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.SidecarBlobSource
+import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreSession
+import com.mysmsapp.privatesms.feature.backup.restore.SmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.ui.BackupRetryOperation
+import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreConfirmation
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestorePreview
+import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreStepResult
 import com.mysmsapp.privatesms.feature.backup.ui.RestoreArchiveSource
 import com.mysmsapp.privatesms.feature.backup.ui.RestorePreviewBottomSheet
+import com.mysmsapp.privatesms.feature.backup.ui.executePendingStreamingRestore
+import com.mysmsapp.privatesms.feature.backup.ui.toPendingRestoreConfirmation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +69,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -462,5 +476,253 @@ class RestorePreviewAndSelectiveRestoreTest {
 
         composeRule.onNodeWithTag("restore_preview_confirm_btn").performScrollTo().performClick()
         assertTrue(confirmed)
+    }
+
+    @Test
+    fun executePendingStreamingRestore_resumesPreviewWithSelectiveContentClosesSessionAndZeroizesPassphrase() =
+        runBlocking {
+            val passphrase = "preview-shared-exec-pass!".toCharArray()
+            val (archiveBytes, _) = buildRichStreamingArchive(passphrase.copyOf())
+            val store = InMemorySmsRestoreStore()
+            val manager = BackupRestoreManager(store = store, logger = PrivacySafeLogger())
+
+            val ready =
+                manager.restoreFromArchiveStream(
+                    openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    requirePreview = true,
+                ) as RestoreOutcome.PreviewReady
+            val activeSession = requireNotNull(ready.pendingSession)
+            val heldPassphrase = passphrase.copyOf()
+            val selection =
+                RestoreContentSelection(
+                    includeSms = true,
+                    includeMmsAttachments = false,
+                    includeRules = false,
+                    includeReminders = false,
+                    includeFinance = true,
+                    includeSettings = false,
+                )
+            val pendingPreview =
+                PendingRestorePreview(
+                    archiveSource = RestoreArchiveSource.InMemoryBytes(archiveBytes),
+                    displayName = "preview.psmsbak",
+                    verifiedPayloadSha256 = ready.verifiedPayloadSha256,
+                    preview = ready.preview,
+                    selection = selection,
+                    credential = BackupUnlockCredential.Passphrase(heldPassphrase),
+                    restoreSession = activeSession,
+                    blobTreeUri = "content://saf/preview-tree",
+                )
+            val converted = assertPreviewConversion(pendingPreview, ready)
+
+            val result =
+                executePendingStreamingRestore(
+                    pending = converted,
+                    activeSession = activeSession,
+                    policy = ConflictResolutionPolicy.KEEP_EXISTING,
+                    restoreManager = manager,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    contentSelection = pendingPreview.selection,
+                )
+
+            assertTrue("Expected Outcome result, got $result", result is PendingRestoreStepResult.Outcome)
+            val outcome = (result as PendingRestoreStepResult.Outcome).outcome
+            assertTrue("Expected Completed outcome, got $outcome", outcome is RestoreOutcome.Completed)
+            assertEquals(2, store.currentMessages().size)
+            assertEquals(1, store.currentFinanceTransactions().size)
+            assertTrue(store.currentSenderRules().isEmpty())
+            assertTrue(store.currentReminders().isEmpty())
+            assertTrue(heldPassphrase.all { it == '\u0000' })
+            assertSessionClosed(activeSession)
+        }
+
+    private fun assertPreviewConversion(
+        pendingPreview: PendingRestorePreview,
+        ready: RestoreOutcome.PreviewReady,
+    ): PendingRestoreConfirmation {
+        val converted = pendingPreview.toPendingRestoreConfirmation()
+        assertNull(converted.restoreSession)
+        assertEquals(ready.preview.conflictingMessageCount, converted.conflictingMessageCount)
+        assertEquals(ready.preview.smsCount, converted.totalArchiveMessages)
+        assertEquals("content://saf/preview-tree", converted.blobTreeUri)
+
+        val nullCredentialFallback =
+            pendingPreview.copy(credential = null).toPendingRestoreConfirmation().credential
+        assertTrue(nullCredentialFallback is BackupUnlockCredential.RecoveryKey)
+        assertEquals("", (nullCredentialFallback as BackupUnlockCredential.RecoveryKey).formattedKey)
+        return converted
+    }
+
+    @Test
+    fun executePendingStreamingRestore_resumesConfirmationClosesSessionAndZeroizesPassphrase() =
+        runBlocking {
+            val passphrase = "confirm-shared-exec-pass!".toCharArray()
+            val (archiveBytes, _) = buildRichStreamingArchive(passphrase.copyOf())
+            val store =
+                InMemorySmsRestoreStore(
+                    initialMessages =
+                        listOf(
+                            SmsMessageRecord(
+                                address = "+15550001111",
+                                body = "Existing local body",
+                                timestampEpochMs = 1_765_000_001_000L,
+                                isIncoming = true,
+                                simSlot = 1,
+                            ),
+                        ),
+                )
+            val manager = BackupRestoreManager(store = store, logger = PrivacySafeLogger())
+
+            val confirmationOutcome =
+                manager.restoreFromArchiveStream(
+                    openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                    requirePreview = false,
+                ) as RestoreOutcome.ConfirmationRequired
+            val activeSession = requireNotNull(confirmationOutcome.pendingSession)
+            val heldPassphrase = passphrase.copyOf()
+            val pending =
+                PendingRestoreConfirmation(
+                    archiveSource = RestoreArchiveSource.InMemoryBytes(archiveBytes),
+                    verifiedPayloadSha256 = confirmationOutcome.verifiedPayloadSha256,
+                    conflictingMessageCount = confirmationOutcome.conflictingMessageCount,
+                    totalArchiveMessages = confirmationOutcome.totalArchiveMessages,
+                    credential = BackupUnlockCredential.Passphrase(heldPassphrase),
+                    restoreSession = activeSession,
+                )
+
+            val result =
+                executePendingStreamingRestore(
+                    pending = pending,
+                    activeSession = activeSession,
+                    policy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                    restoreManager = manager,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+
+            assertTrue("Expected Outcome result, got $result", result is PendingRestoreStepResult.Outcome)
+            val outcome = (result as PendingRestoreStepResult.Outcome).outcome
+            assertTrue("Expected Completed outcome, got $outcome", outcome is RestoreOutcome.Completed)
+            assertEquals(
+                "Archive SMS 1",
+                store.currentMessages().first { it.address == "+15550001111" }.body,
+            )
+            assertTrue(heldPassphrase.all { it == '\u0000' })
+            assertSessionClosed(activeSession)
+        }
+
+    @Test
+    fun executePendingStreamingRestore_sanitizesErrorsAndCleansUpWhenPendingSessionIsNull() =
+        runBlocking {
+            val passphrase = "error-shared-exec-pass!".toCharArray()
+            val (archiveBytes, _) = buildRichStreamingArchive(passphrase.copyOf())
+            val previewManager = BackupRestoreManager(store = InMemorySmsRestoreStore(), logger = PrivacySafeLogger())
+            val ready =
+                previewManager.restoreFromArchiveStream(
+                    openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    requirePreview = true,
+                ) as RestoreOutcome.PreviewReady
+            val activeSession = requireNotNull(ready.pendingSession)
+            val heldPassphrase = passphrase.copyOf()
+            val pending =
+                PendingRestorePreview(
+                    archiveSource = RestoreArchiveSource.DocumentUri("content://saf/tree/archive.psmsbak"),
+                    displayName = "archive.psmsbak",
+                    verifiedPayloadSha256 = ready.verifiedPayloadSha256,
+                    preview = ready.preview,
+                    credential = BackupUnlockCredential.Passphrase(heldPassphrase),
+                    restoreSession = activeSession,
+                    blobTreeUri = "content://saf/tree",
+                ).toPendingRestoreConfirmation()
+            val failingStore =
+                object : SmsRestoreStore by InMemorySmsRestoreStore() {
+                    override fun openSmsRestoreSession(): SmsRestoreSession =
+                        throw IllegalStateException("SQLiteException: /data/user/0/com.mysmsapp.privatesms/databases/sms.db")
+                }
+            val failingManager = BackupRestoreManager(store = failingStore, logger = PrivacySafeLogger())
+
+            val result =
+                executePendingStreamingRestore(
+                    pending = pending,
+                    activeSession = activeSession,
+                    policy = ConflictResolutionPolicy.KEEP_EXISTING,
+                    restoreManager = failingManager,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+
+            assertTrue("Expected Failure result, got $result", result is PendingRestoreStepResult.Failure)
+            val failure = result as PendingRestoreStepResult.Failure
+            assertEquals("Backup restore could not be completed. Please try again.", failure.message)
+            assertFalse(failure.message.contains("SQLiteException"))
+            assertEquals(BackupRetryOperation.SafRestore("content://saf/tree"), failure.failedOperation)
+            assertTrue(heldPassphrase.all { it == '\u0000' })
+            assertSessionClosed(activeSession)
+        }
+
+    @Test
+    fun executePendingStreamingRestore_rethrowsCancellationAndClosesActiveSessionWhenPendingSessionIsNull() =
+        runBlocking {
+            val passphrase = "cancel-shared-exec-pass!".toCharArray()
+            val (archiveBytes, _) = buildRichStreamingArchive(passphrase.copyOf())
+            val manager = BackupRestoreManager(store = InMemorySmsRestoreStore(), logger = PrivacySafeLogger())
+            val ready =
+                manager.restoreFromArchiveStream(
+                    openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    requirePreview = true,
+                ) as RestoreOutcome.PreviewReady
+            val activeSession = requireNotNull(ready.pendingSession)
+            val heldPassphrase = passphrase.copyOf()
+            val pending =
+                PendingRestorePreview(
+                    archiveSource = RestoreArchiveSource.InMemoryBytes(archiveBytes),
+                    displayName = "cancel.psmsbak",
+                    verifiedPayloadSha256 = ready.verifiedPayloadSha256,
+                    preview = ready.preview,
+                    credential = BackupUnlockCredential.Passphrase(heldPassphrase),
+                    restoreSession = activeSession,
+                ).toPendingRestoreConfirmation()
+            assertNull(pending.restoreSession)
+
+            val cancellingDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        context[Job]?.cancel(CancellationException("Cancelled before resume"))
+                        block.run()
+                    }
+                }
+
+            var caughtCancellation = false
+            try {
+                executePendingStreamingRestore(
+                    pending = pending,
+                    activeSession = activeSession,
+                    policy = ConflictResolutionPolicy.KEEP_EXISTING,
+                    restoreManager = manager,
+                    ioDispatcher = cancellingDispatcher,
+                )
+            } catch (_: CancellationException) {
+                caughtCancellation = true
+            }
+
+            assertTrue("Expected CancellationException to be rethrown", caughtCancellation)
+            assertTrue(heldPassphrase.all { it == '\u0000' })
+            assertSessionClosed(activeSession)
+        }
+
+    private suspend fun assertSessionClosed(session: PendingStreamingRestoreSession) {
+        var threwClosedError = false
+        try {
+            session.preparedRestore.executePass2Suspend { _, _ -> Unit }
+        } catch (e: IllegalStateException) {
+            threwClosedError = e.message?.contains("already been closed") == true
+        }
+        assertTrue("Expected PendingStreamingRestoreSession to be closed", threwClosedError)
     }
 }
