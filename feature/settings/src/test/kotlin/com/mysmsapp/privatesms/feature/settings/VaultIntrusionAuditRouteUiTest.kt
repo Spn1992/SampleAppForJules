@@ -16,6 +16,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionAuditTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -86,26 +87,29 @@ class VaultIntrusionAuditRouteUiTest {
         val fixture = createFixtureWithFailedVaultAttempts()
         renderRoute(fixture)
 
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER).assertDoesNotExist()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertDoesNotExist()
 
         assertTrue(fixture.authSession.unlockVaultWithPin("1234".toCharArray()))
         composeRule.waitForIdle()
 
         composeRule
-            .onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER)
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).performScrollTo().assertIsDisplayed()
         composeRule
-            .onNodeWithTag("${VaultIntrusionTestTags.HISTORY_ITEM_PREFIX}0")
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("${PinIntrusionAuditTestTags.DEFAULT_HISTORY_ITEM_PREFIX}0")
             .assertContentDescriptionContains("App Lock", substring = true)
         composeRule
-            .onNodeWithTag("${VaultIntrusionTestTags.HISTORY_ITEM_PREFIX}1")
+            .onNodeWithTag("${PinIntrusionAuditTestTags.DEFAULT_HISTORY_ITEM_PREFIX}1")
             .assertContentDescriptionContains("Private Vault", substring = true)
 
         composeRule
-            .onNodeWithTag(VaultIntrusionTestTags.ALERT_DISMISS_BUTTON)
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_DISMISS_BUTTON)
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -119,8 +123,8 @@ class VaultIntrusionAuditRouteUiTest {
                 .read()
                 .intrusionAuditEntries.size,
         )
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER).assertDoesNotExist()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertIsDisplayed()
     }
 
     @Test
@@ -129,16 +133,22 @@ class VaultIntrusionAuditRouteUiTest {
         assertTrue(fixture.authSession.unlockVaultWithPin("1234".toCharArray()))
         renderRoute(fixture)
 
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_BUTTON).performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_DIALOG).assertIsDisplayed()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_CANCEL_BUTTON).performClick()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_CANCEL_BUTTON).performClick()
         composeRule.waitForIdle()
         assertEquals(2, fixture.authSession.intrusionAuditEntries.value.size)
 
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_BUTTON).performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_CONFIRM_BUTTON).performClick()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_CONFIRM_BUTTON).performClick()
         composeRule.waitForIdle()
 
         assertEquals(0, fixture.authSession.unacknowledgedFailedAttempts.value)
@@ -153,8 +163,8 @@ class VaultIntrusionAuditRouteUiTest {
                 .intrusionAuditEntries
                 .isEmpty(),
         )
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER).assertDoesNotExist()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertDoesNotExist()
     }
 
     @Test
@@ -166,8 +176,8 @@ class VaultIntrusionAuditRouteUiTest {
         assertEquals(VaultSessionMode.UNLOCKED_DECOY, mode)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.ALERT_BANNER).assertDoesNotExist()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_ALERT_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD).assertDoesNotExist()
         assertEquals(2, fixture.authSession.unacknowledgedFailedAttempts.value)
         assertEquals(2, fixture.authSession.intrusionAuditEntries.value.size)
     }
@@ -190,9 +200,12 @@ class VaultIntrusionAuditRouteUiTest {
         assertTrue(fixture.authSession.unlockVaultWithPin("1234".toCharArray()))
         renderRoute(fixture)
 
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_BUTTON).performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_BUTTON)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CLEAR_CONFIRM_BUTTON).performClick()
+        composeRule.onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CLEAR_CONFIRM_BUTTON).performClick()
         composeRule.waitForIdle()
 
         assertTrue(

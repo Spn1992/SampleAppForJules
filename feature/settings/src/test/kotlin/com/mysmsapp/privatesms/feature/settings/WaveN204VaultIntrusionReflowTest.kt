@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.PinIntrusionAuditTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 import com.mysmsapp.privatesms.core.security.PinIntrusionSurface
@@ -96,8 +97,12 @@ class WaveN204VaultIntrusionReflowTest {
         }
         composeRule.waitForIdle()
 
-        val cardBounds = composeRule.onNodeWithTag(VaultIntrusionTestTags.HISTORY_CARD).fetchSemanticsNode().boundsInRoot
-        val entryNode = composeRule.onNodeWithTag("${VaultIntrusionTestTags.HISTORY_ITEM_PREFIX}0")
+        val cardBounds =
+            composeRule
+                .onNodeWithTag(PinIntrusionAuditTestTags.DEFAULT_HISTORY_CARD)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val entryNode = composeRule.onNodeWithTag("${PinIntrusionAuditTestTags.DEFAULT_HISTORY_ITEM_PREFIX}0")
         entryNode
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
