@@ -4,8 +4,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -84,13 +86,16 @@ class WaveD4SearchA11yTest {
             .performScrollTo()
             .assertIsDisplayed()
 
+        composeRule.onAllNodesWithText("Done").assertCountEquals(1)
+
         composeRule
-            .onNodeWithTag("search_custom_date_start_button")
+            .onNodeWithTag("search_custom_date_range_button")
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_custom_date_range_picker").assertIsDisplayed()
         composeRule.onNodeWithTag("search_custom_date_picker_cancel").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertDoesNotExist()
