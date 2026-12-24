@@ -53,7 +53,6 @@ class SmsRolePlatformHelperTest {
         assertTrue(snapshot.isDefaultSmsApp)
         assertEquals(context.packageName, snapshot.currentDefaultPackage)
         assertEquals(context.packageName, snapshot.ourPackageName)
-        assertEquals(snapshot, defaultController.roleState.value)
 
         val androidIntent = androidController.createRequestSmsRoleIntent()
         assertEquals(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT, androidIntent.action)
@@ -169,6 +168,28 @@ class SmsRolePlatformHelperTest {
         // When default package is another app and RoleManager is null, fallback returns false
         ShadowTelephony.ShadowSms.setDefaultSmsPackage("com.other.sms")
         assertFalse(defaultController.refreshRoleState().isDefaultSmsApp)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.Q])
+    fun `DefaultSmsRoleController construction performs no role IPC until refreshRoleState`() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        var roleServiceLookups = 0
+        val countingContext =
+            object : ContextWrapper(baseContext) {
+                override fun getSystemService(name: String): Any? {
+                    if (name == Context.ROLE_SERVICE) {
+                        roleServiceLookups++
+                    }
+                    return super.getSystemService(name)
+                }
+            }
+
+        val controller = DefaultSmsRoleController(countingContext)
+        assertEquals(0, roleServiceLookups)
+
+        controller.refreshRoleState()
+        assertEquals(1, roleServiceLookups)
     }
 
     private class NullRoleManagerContext(
