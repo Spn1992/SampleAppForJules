@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.drive
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 
 /**
  * Standard-flavor only translucent redirect handler for browser PKCE Google Drive OAuth.
@@ -26,14 +27,12 @@ class DriveOAuthRedirectActivity : Activity() {
         if (uri.scheme != packageName || uri.path != "/oauth2redirect") return
         DriveOAuthRedirectBridge.deliverRedirect(uri.toString(), context = this)
         if (isTaskRoot) {
-            packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
-                launchIntent.addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            val launchIntent =
+                AppLaunchIntentContract.buildMainActivityIntent(
+                    context = this,
+                    flags = AppLaunchIntentContract.STANDARD_LAUNCH_ACTIVITY_FLAGS,
                 )
-                startActivity(launchIntent)
-            }
+            startActivity(launchIntent)
         }
     }
 }

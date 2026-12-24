@@ -10,6 +10,7 @@ import androidx.core.app.Person
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -129,25 +130,17 @@ object ConversationBubbleSupport {
         }
     }
 
-    private fun buildConversationShortcutIntent(
+    fun buildConversationShortcutIntent(
         context: Context,
         sender: String,
         threadId: Long?,
-    ): Intent {
-        val baseIntent =
-            context.packageManager
-                .getLaunchIntentForPackage(context.packageName)
-                ?: Intent(Intent.ACTION_VIEW).setComponent(
-                    ComponentName(
-                        context.packageName,
-                        "${context.packageName}.MainActivity",
-                    ),
-                )
-        return Intent(baseIntent).apply {
-            action = Intent.ACTION_VIEW
+    ): Intent =
+        AppLaunchIntentContract.buildMainActivityIntent(
+            context = context,
+            action = Intent.ACTION_VIEW,
+        ) {
             putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
             putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, sender)
             putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, threadId ?: -1L)
         }
-    }
 }
