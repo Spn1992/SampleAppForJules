@@ -47,6 +47,7 @@ class BackupPreEstimateComposeTest {
                 availableStorageBytes = 8L * 1024L * 1024L,
                 lowStorageThresholdBytes = 23L * 1024L * 1024L,
                 isLowStorageWarning = true,
+                isScopeFiltered = true,
             )
 
         composeRule.setContent {
@@ -67,9 +68,19 @@ class BackupPreEstimateComposeTest {
         composeRule.onNodeWithTag(BackupScopeTestTags.ESTIMATE_SECTION).assertIsDisplayed()
         composeRule.onNodeWithText("420 SMS · 15 MMS · 18 attachments (12.0 MB)", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Estimated archive size: 13.0 MB", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupScopeTestTags.ESTIMATE_SCOPE_NOTE).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Date and conversation filters also apply to finance, reminders, and message metadata.",
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag(BackupScopeTestTags.ESTIMATE_LOW_STORAGE_WARNING).assertIsDisplayed()
         composeRule.onNodeWithText("Low storage space").assertIsDisplayed()
         composeRule.onNodeWithText("2 conversations selected").assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupScopeTestTags.SCOPE_FILTER_NOTE).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Selected date and conversation filters also apply to finance, reminders, and message metadata.",
+            ).assertIsDisplayed()
 
         composeRule.onNodeWithTag("${BackupScopeTestTags.DATE_RANGE_CHIP_PREFIX}last_30_days").performClick()
         assertEquals(BackupDateRangePreset.LAST_30_DAYS, selectedPreset)

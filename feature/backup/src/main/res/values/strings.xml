@@ -566,9 +566,11 @@
     <string name="backup_estimate_counts_summary">%1$d SMS · %2$d MMS · %3$d attachments (%4$s)</string>
     <string name="backup_estimate_total_size">Estimated archive size: %1$s</string>
     <string name="backup_estimate_available_space">Available device space: %1$s</string>
+    <string name="backup_estimate_scoped_datasets_note">Date and conversation filters also apply to finance, reminders, and message metadata.</string>
     <string name="backup_estimate_low_storage_title">Low storage space</string>
     <string name="backup_estimate_low_storage_body">Estimated backup (%1$s) is close to or exceeds available space (%2$s). Try narrowing the date range, choosing specific conversations, or excluding MMS attachments.</string>
     <string name="backup_scope_date_range_title">Date range</string>
+    <string name="backup_scope_filter_applies_note">Selected date and conversation filters also apply to finance, reminders, and message metadata.</string>
     <string name="backup_scope_date_all_time">All time</string>
     <string name="backup_scope_date_30_days">Last 30 days</string>
     <string name="backup_scope_date_90_days">Last 90 days</string>

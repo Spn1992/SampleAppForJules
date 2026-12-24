@@ -80,22 +80,84 @@ internal suspend fun writeVaultAndTrashRecords(
     includeMmsAttachments: Boolean = true,
     scopeFilter: BackupScopeFilter = BackupScopeFilter(),
 ): SidecarBlobCountsDelta {
-    var newlyEncrypted = 0
-    var existingSkipped = 0
+    val exportedVaultThreadIds = HashSet<Long>()
+    val exportedVaultMetaIds = HashSet<Long>()
 
+    writeScopedVaultTrashSmsRecords(
+        dataSource = dataSource,
+        ndjsonWriter = ndjsonWriter,
+        scopeFilter = scopeFilter,
+        exportedVaultThreadIds = exportedVaultThreadIds,
+        exportedVaultMetaIds = exportedVaultMetaIds,
+    )
+    val mmsDelta =
+        writeScopedVaultTrashMmsRecords(
+            dataSource = dataSource,
+            ndjsonWriter = ndjsonWriter,
+            blobIndex = blobIndex,
+            existingBlobRefs = existingBlobRefs,
+            referencedBlobTable = referencedBlobTable,
+            backupId = backupId,
+            includeMmsAttachments = includeMmsAttachments,
+            scopeFilter = scopeFilter,
+            exportedVaultThreadIds = exportedVaultThreadIds,
+            exportedVaultMetaIds = exportedVaultMetaIds,
+        )
+    writeScopedVaultedThreads(
+        dataSource = dataSource,
+        ndjsonWriter = ndjsonWriter,
+        scopeFilter = scopeFilter,
+        exportedVaultThreadIds = exportedVaultThreadIds,
+    )
+    writeScopedSuppressionTombstones(
+        dataSource = dataSource,
+        ndjsonWriter = ndjsonWriter,
+        scopeFilter = scopeFilter,
+        exportedVaultMetaIds = exportedVaultMetaIds,
+    )
+    return mmsDelta
+}
+
+private suspend fun writeScopedVaultTrashSmsRecords(
+    dataSource: StreamingBackupDataSource,
+    ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    scopeFilter: BackupScopeFilter,
+    exportedVaultThreadIds: MutableSet<Long>,
+    exportedVaultMetaIds: MutableSet<Long>,
+) {
     dataSource.vaultTrashSmsMessages().collect { vaultSms ->
-        val effectiveThreadId = vaultSms.originalThreadId ?: vaultSms.threadId
+        val effectiveThreadId = vaultSms.originalThreadId.takeIf { it > 0L } ?: vaultSms.threadId
         if (!scopeFilter.matchesMessage(vaultSms.timestampMillis, effectiveThreadId)) {
             return@collect
         }
+        if (effectiveThreadId > 0L) exportedVaultThreadIds.add(effectiveThreadId)
+        if (vaultSms.originalMessageMetaId > 0L) exportedVaultMetaIds.add(vaultSms.originalMessageMetaId)
         ndjsonWriter.writeRecord(NdjsonArchiveRecord.VaultTrashSms(vaultSms))
     }
+}
 
+@Suppress("LongParameterList")
+private suspend fun writeScopedVaultTrashMmsRecords(
+    dataSource: StreamingBackupDataSource,
+    ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    blobIndex: SafBlobIndex,
+    existingBlobRefs: Map<String, SidecarBlobReference>,
+    referencedBlobTable: MutableMap<String, SidecarBlobReference>,
+    backupId: UUID,
+    includeMmsAttachments: Boolean,
+    scopeFilter: BackupScopeFilter,
+    exportedVaultThreadIds: MutableSet<Long>,
+    exportedVaultMetaIds: MutableSet<Long>,
+): SidecarBlobCountsDelta {
+    var newlyEncrypted = 0
+    var existingSkipped = 0
     dataSource.vaultTrashMmsMessages().collect { vaultMms ->
         val effectiveThreadId = vaultMms.pdu.originalThreadId.takeIf { it > 0L } ?: vaultMms.threadId
         if (!scopeFilter.matchesMessage(vaultMms.timestampMillis, effectiveThreadId)) {
             return@collect
         }
+        if (effectiveThreadId > 0L) exportedVaultThreadIds.add(effectiveThreadId)
+        if (vaultMms.originalMessageMetaId > 0L) exportedVaultMetaIds.add(vaultMms.originalMessageMetaId)
         val resolvedParts = ArrayList<ArchivedMmsPartRecord>(vaultMms.parts.size)
         for (part in vaultMms.parts) {
             val (partRecord, delta) =
@@ -115,19 +177,47 @@ internal suspend fun writeVaultAndTrashRecords(
             NdjsonArchiveRecord.VaultTrashMms(vaultMms.toVaultTrashMmsRecord(resolvedParts)),
         )
     }
-
-    dataSource.vaultedThreads().collect { vaultedThread ->
-        ndjsonWriter.writeRecord(NdjsonArchiveRecord.VaultedThread(vaultedThread))
-    }
-
-    dataSource.suppressionTombstones().collect { tombstone ->
-        ndjsonWriter.writeRecord(NdjsonArchiveRecord.SuppressionTombstone(tombstone))
-    }
-
     return SidecarBlobCountsDelta(
         newlyEncrypted = newlyEncrypted,
         existingSkipped = existingSkipped,
     )
+}
+
+private suspend fun writeScopedVaultedThreads(
+    dataSource: StreamingBackupDataSource,
+    ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    scopeFilter: BackupScopeFilter,
+    exportedVaultThreadIds: Set<Long>,
+) {
+    dataSource.vaultedThreads().collect { vaultedThread ->
+        val threadAllowed = !scopeFilter.hasThreadFilter || vaultedThread.threadId in scopeFilter.includedThreadIds
+        val dateAllowed =
+            !scopeFilter.hasDateBounds ||
+                vaultedThread.threadId in exportedVaultThreadIds ||
+                (vaultedThread.lockedAtMillis > 0L && scopeFilter.matchesTimestamp(vaultedThread.lockedAtMillis))
+        if (scopeFilter.isUnfiltered || (threadAllowed && dateAllowed)) {
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.VaultedThread(vaultedThread))
+        }
+    }
+}
+
+private suspend fun writeScopedSuppressionTombstones(
+    dataSource: StreamingBackupDataSource,
+    ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    scopeFilter: BackupScopeFilter,
+    exportedVaultMetaIds: Set<Long>,
+) {
+    dataSource.suppressionTombstones().collect { tombstone ->
+        val matchesExportedMeta =
+            tombstone.originalMessageMetaId > 0L && tombstone.originalMessageMetaId in exportedVaultMetaIds
+        val matchesFallbackDate =
+            tombstone.originalMessageMetaId <= 0L &&
+                !scopeFilter.hasThreadFilter &&
+                scopeFilter.matchesTimestamp(tombstone.createdAtMillis)
+        if (scopeFilter.isUnfiltered || matchesExportedMeta || matchesFallbackDate) {
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.SuppressionTombstone(tombstone))
+        }
+    }
 }
 
 private fun com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource.toVaultTrashMmsRecord(
