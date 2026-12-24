@@ -417,7 +417,7 @@ class BackupArchiveViewerUiTest {
                 .onNodeWithText(body)
                 .fetchSemanticsNode()
                 .config[SemanticsProperties.Text]
-                .first()
+                .first { it.text == body }
                 .spanStyles
                 .map { it.start to it.end }
 
