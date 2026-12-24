@@ -39,13 +39,15 @@
       "signalDescription": "No TRAI suffix (+0.05)"
     }
   },
-  "failedTransactionGuardPattern": "\\b(?:failed|declined|unsuccessful|could\\s+not\\s+be\\s+processed|not\\s+processed|rejected)\\b",
+  "failedTransactionGuardPattern": "\\b(?:failed|declined|unsuccessful|could\\s+not\\s+be\\s+processed|not\\s+processed|rejected|timed\\s+out)\\b",
+  "completedRefundReversalCreditPattern": "(?:(?<!\\bwill\\sbe\\s)(?<!\\bshall\\sbe\\s)(?<!\\bmay\\sbe\\s)(?<!\\bmight\\sbe\\s)(?<!\\bwould\\sbe\\s)(?<!\\bcould\\sbe\\s)(?<!\\bshould\\sbe\\s)(?<!\\bto\\sbe\\s)(?<!\\bnot\\sbe\\s)(?<!\\bnot\\s)\\b(?:credited|refunded|(?:auto-?)?reversed|deposited)\\b|\\b(?:auto-?)?(?:refund|reversal)\\b[^\\n]{0,60}\\b(?:completed|successful|successfully)\\b|\\b(?:auto-?)?(?:refund|reversal)\\b[^\\n]{0,60}(?<!\\bwill\\sbe\\s)(?<!\\bshall\\sbe\\s)(?<!\\bmay\\sbe\\s)(?<!\\bmight\\sbe\\s)(?<!\\bwould\\sbe\\s)(?<!\\bcould\\sbe\\s)(?<!\\bshould\\sbe\\s)(?<!\\bto\\sbe\\s)(?<!\\bnot\\sbe\\s)(?<!\\bnot\\s)\\bprocessed\\b)",
+  "negatedRefundReversalPattern": "(?:\\b(?:failed|declined|unsuccessful|rejected)\\s+(?:auto-?)?(?:refund|reversal|credit)\\b|\\b(?:failed|unable)\\s+to\\s+(?:auto-?)?(?:refund|reverse|credit)\\b|\\b(?:could\\s+not\\s+be|cannot\\s+be|can\\s+not\\s+be|was\\s+not|is\\s+not|has\\s+not\\s+been|not)\\s+(?:auto-?)?(?:refunded|reversed|credited)\\b|\\b(?:auto-?)?(?:refund|reversal)(?:\\s+(?:request|credit|amount|txn|transaction))?(?:\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?)?(?:\\s+(?:from|to|in|into|on)\\s+[^\\n.,;]{1,35}){0,2}\\s+(?:has\\s+|was\\s+|is\\s+|has\\s+been\\s+)?(?:failed|declined|unsuccessful|could\\s+not\\s+be\\s+processed|not\\s+processed|rejected|timed\\s+out)\\b|\\bcredit(?:\\s+(?:of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?|request|amount))?(?:\\s+(?:to|in|into|on)\\s+[^\\n.,;]{1,35}){0,1}\\s+(?:has\\s+|was\\s+|is\\s+|has\\s+been\\s+)?(?:failed|declined|unsuccessful|could\\s+not\\s+be\\s+processed|not\\s+processed|rejected|timed\\s+out)\\b)",
   "conditionalOfferExclusionPattern": "^\\s*(?:spend|shop\\s+for|transact\\s+for|pay\\s+using|use\\s+your\\s+card\\s+for)\\b.*?\\b(?:and\\s+get|to\\s+get|to\\s+win|to\\s+earn|cashback|voucher)\\b",
   "positiveAnchors": [
     {
       "id": "anchor.refund.completed",
       "anchorType": "REFUND",
-      "pattern": "(?:\\brefund\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\b|\\b(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+(?:has\\s+been\\s+|is\\s+)?refunded\\b|\\breversal\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\b)",
+      "pattern": "(?:\\brefund\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\b|\\b(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\s+(?:has\\s+been\\s+|is\\s+|was\\s+)?(?:refunded|(?:auto-?)?reversed)\\b|\\b(?:auto-?)?reversal\\s+of\\s+(?:rs\\.?|inr|₹)\\s*[\\d,]+(?:\\.\\d+)?\\b|\\b(?:has\\s+been|is|was)\\s+(?:auto-?)?(?:reversed|refunded)\\b|(?<!\\bwill\\sbe\\s)(?<!\\bshall\\sbe\\s)(?<!\\bto\\sbe\\s)(?<!\\bnot\\sbe\\s)(?<!\\bnot\\s)\\b(?:auto-?)?(?:reversed|refunded)\\s+(?:back\\s+)?(?:to|in|into)\\s+(?:your\\s+)?(?:[\\w-]+\\s+){0,3}(?:a/c|ac|acct|account|card|wallet)\\b|(?<!\\bwill\\sbe\\s)(?<!\\bshall\\sbe\\s)(?<!\\bto\\sbe\\s)(?<!\\bnot\\sbe\\s)(?<!\\bnot\\s)\\bcredited\\s+back\\s+(?:to|in|into)\\b)",
       "transactionWeight": 0.90,
       "labels": ["BANKING", "FINANCIAL_TRANSACTION", "REFUND"],
       "summary": "Verified Refund anchor"
