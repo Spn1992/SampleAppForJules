@@ -20,7 +20,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 /**
  * Shared dual-SIM selector chip backed by Material 3 [AssistChip] with guaranteed
@@ -34,7 +33,7 @@ fun SimSelectorChip(
     modifier: Modifier = Modifier,
     onClickLabel: String = stringResource(R.string.sim_selector_switch_sim),
     enabled: Boolean = true,
-    borderColor: Color = LocalPrivateSmsExtendedColors.current.controlBorder,
+    borderColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     labelStyle: TextStyle = MaterialTheme.typography.labelMedium,
     containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,

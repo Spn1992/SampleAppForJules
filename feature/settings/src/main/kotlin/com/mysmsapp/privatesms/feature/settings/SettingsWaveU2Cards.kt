@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -411,6 +413,7 @@ internal fun SettingsDataManagementCard(
                         .heightIn(min = 48.dp)
                         .testTag(SettingsWaveU2TestTags.ERASE_ALL_DATA_BUTTON),
                 shape = CircleShape,
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.destructiveControlBorder),
                 colors =
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer,

@@ -1,6 +1,9 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,9 +27,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ChipColors
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -360,6 +366,65 @@ object PrivateSmsTextFieldDefaults {
             focusedContainerColor = focusedContainerColor,
             unfocusedContainerColor = unfocusedContainerColor,
         )
+}
+
+/**
+ * Shared accessible Material 3 [FloatingActionButton] binding `prominentContainer` colors and an
+ * opaque `1.dp` `primary` border so FAB boundaries achieve >= 3.0:1 non-text contrast (6.10:1
+ * Light, 10.87:1 Dark, 12.34:1 AMOLED) across Light, Dark, AMOLED, and Dynamic Color themes.
+ */
+@Composable
+fun PrivateSmsFloatingActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    shape: Shape = FloatingActionButtonDefaults.shape,
+    colorPair: ColorPair = LocalPrivateSmsExtendedColors.current.prominentContainer,
+    border: BorderStroke = PrivateSmsInteractiveSurfaceDefaults.prominentBorder(),
+    content: @Composable () -> Unit,
+) {
+    FloatingActionButton(
+        onClick = onClick,
+        modifier =
+            modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .border(border = border, shape = shape),
+        shape = shape,
+        containerColor = colorPair.container,
+        contentColor = colorPair.content,
+        content = content,
+    )
+}
+
+/**
+ * Shared accessible Material 3 [ExtendedFloatingActionButton] binding `prominentContainer` colors
+ * and an opaque `1.dp` `primary` border so FAB boundaries achieve >= 3.0:1 non-text contrast
+ * across Light, Dark, AMOLED, and Dynamic Color themes.
+ */
+@Composable
+@Suppress("LongParameterList")
+fun PrivateSmsExtendedFloatingActionButton(
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    expanded: Boolean = true,
+    shape: Shape = FloatingActionButtonDefaults.extendedFabShape,
+    colorPair: ColorPair = LocalPrivateSmsExtendedColors.current.prominentContainer,
+    border: BorderStroke = PrivateSmsInteractiveSurfaceDefaults.prominentBorder(),
+) {
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = icon,
+        text = text,
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .border(border = border, shape = shape),
+        expanded = expanded,
+        shape = shape,
+        containerColor = colorPair.container,
+        contentColor = colorPair.content,
+    )
 }
 
 /**

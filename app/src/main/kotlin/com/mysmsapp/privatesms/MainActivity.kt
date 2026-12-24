@@ -76,7 +76,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -178,6 +177,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -4637,16 +4637,13 @@ fun InboxHomeScreen(
         },
         floatingActionButton = {
             if (!isSelectionModeState.value) {
-                val fabColors = LocalPrivateSmsExtendedColors.current.prominentContainer
-                ExtendedFloatingActionButton(
+                PrivateSmsExtendedFloatingActionButton(
                     onClick = onOpenComposeClick,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
                             .testTag(InboxTestTags.NEW_MESSAGE_FAB),
                     shape = CircleShape,
-                    containerColor = fabColors.container,
-                    contentColor = fabColors.content,
                     icon = {
                         Icon(
                             imageVector = Icons.Filled.Edit,

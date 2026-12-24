@@ -880,6 +880,7 @@ private fun SharedPinKeypadDigitButton(
         onClick = onClick,
         enabled = enabled,
         shape = CircleShape,
+        border = PrivateSmsInteractiveSurfaceDefaults.border(),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         colors =
             ButtonDefaults.buttonColors(

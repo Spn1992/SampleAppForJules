@@ -126,6 +126,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -5497,7 +5498,12 @@ private fun PassbookLockHeaderButton(
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerLowest
                 },
-            border = if (isLockActive) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border =
+                if (isLockActive) {
+                    PrivateSmsInteractiveSurfaceDefaults.prominentBorder()
+                } else {
+                    PrivateSmsInteractiveSurfaceDefaults.border()
+                },
             modifier = Modifier.size(44.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {

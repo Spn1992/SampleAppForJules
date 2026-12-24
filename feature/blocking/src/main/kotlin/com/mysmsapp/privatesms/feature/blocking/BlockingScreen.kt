@@ -42,7 +42,6 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,6 +90,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
@@ -441,10 +441,8 @@ fun BlockingScreen(
             },
             floatingActionButton = {
                 if (state.selectedTab == BlockingTab.BLOCK_RULES) {
-                    FloatingActionButton(
+                    PrivateSmsFloatingActionButton(
                         onClick = onOpenAddRule,
-                        containerColor = colors.primaryContainer,
-                        contentColor = colors.onPrimaryContainer,
                         modifier =
                             Modifier
                                 .navigationBarsPadding()

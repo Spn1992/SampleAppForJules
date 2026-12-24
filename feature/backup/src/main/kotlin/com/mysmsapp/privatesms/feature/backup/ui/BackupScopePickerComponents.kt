@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -609,15 +611,21 @@ private fun CustomDateBoundChip(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         }
-    Surface(
+    val border =
+        if (isClearable) {
+            PrivateSmsInteractiveSurfaceDefaults.tonalBorder()
+        } else {
+            PrivateSmsInteractiveSurfaceDefaults.border()
+        }
+    PrivateSmsInteractiveTonalSurface(
         onClick = onClear,
         enabled = isClearable,
         shape = RoundedCornerShape(8.dp),
         color = containerColor,
         contentColor = contentColor,
+        border = border,
         modifier =
             modifier
-                .heightIn(min = 48.dp)
                 .semantics {
                     if (isClearable) {
                         role = Role.Button

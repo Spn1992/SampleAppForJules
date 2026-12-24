@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -112,7 +111,6 @@ private fun ComposeSendSimPickerOptionRow(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     val isDarkTheme = colorScheme.surface.luminance() < 0.5f
     val iconTint = overrideTintArgb?.takeIf { it != 0 } ?: sim.iconTintArgb?.takeIf { it != 0 }
     val simColors =
@@ -121,13 +119,7 @@ private fun ComposeSendSimPickerOptionRow(
             slotIndex = sim.simSlotIndex,
             surfaceColor = colorScheme.surfaceContainerLow,
             isDarkTheme = isDarkTheme,
-            fallbackColors =
-                SimChipColors(
-                    containerColor = colorScheme.secondaryContainer,
-                    contentColor = colorScheme.onSecondaryContainer,
-                    borderColor = extendedColors.controlBorder,
-                    iconTintColor = colorScheme.onSecondaryContainer,
-                ),
+            fallbackColors = SimColorResolver.defaultFallbackColors(colorScheme),
         )
     val slotBadge = stringResource(R.string.compose_send_sim_picker_slot_badge, sim.slotNumber)
     val carrierText = sim.carrierName.ifBlank { sim.displayName }.trim()
