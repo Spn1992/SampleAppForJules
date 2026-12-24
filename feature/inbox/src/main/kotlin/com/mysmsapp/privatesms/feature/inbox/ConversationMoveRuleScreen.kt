@@ -2401,984 +2401,991 @@ fun ConversationMoveRuleScreen(
         }
     }
 
-    Box(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(colors.surface),
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            when {
-                effectiveMultiSelectActive -> {
-                    val allSelectedStarred =
-                        effectiveSelectedIds.isNotEmpty() &&
-                            effectiveSelectedIds.all { it in state.starredMessageIds }
-                    ConversationMultiSelectTopBar(
-                        selectedCount = effectiveSelectedIds.size,
-                        totalCount = state.messages.size,
-                        allSelectedStarred = allSelectedStarred,
-                        callbacks =
-                            MultiSelectBarCallbacks(
-                                onClearSelection = handleClearSelection,
-                                onSelectAll = handleSelectAll,
-                                onBatchToggleStar = handleBatchToggleStar,
-                                onBatchDeleteRequest = { showBatchDeleteDialog = true },
-                                onBatchCopy = handleBatchCopy,
-                                onBatchForward = handleBatchForward,
-                                onBlockSender =
-                                    if (!state.isGroupMmsThread) {
-                                        {
-                                            handleClearSelection()
-                                            onBlockSender()
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                onReportNotSpam = {
-                                    handleReportNotSpam()
-                                    handleClearSelection()
-                                },
-                            ),
-                    )
-                }
-                effectiveSearchOpen -> {
-                    ConversationThreadSearchTopBar(
-                        query = effectiveSearchQuery,
-                        matchCount = effectiveSearchMatchIds.size,
-                        activeMatchIndex = effectiveActiveSearchIndex,
-                        hasMoreOlderMessages = state.hasMoreOlderMessages,
-                        isLoadingOlderMessages = state.isLoadingOlderMessages,
-                        onQueryChange = handleThreadSearchQueryChange,
-                        onCloseClick = handleCloseThreadSearch,
-                        onPreviousMatchClick = handlePreviousThreadMatch,
-                        onNextMatchClick = handleNextThreadMatch,
-                        onLoadOlderClick = onLoadOlderMessages,
-                        isSearchingFullHistory = state.isSearchingThreadHistory,
-                        isFullHistorySearchSupported = onThreadSearchQueryChange != null,
-                        isSearchTruncated = state.isThreadSearchTruncated,
-                        isJumpLoadCapped = state.isThreadSearchJumpCapped,
-                        onContinueSearchClick = state.actionBridge?.onContinueThreadSearch,
-                        onJumpToDateClick = { showJumpToDatePicker = true },
-                    )
-                }
-                else -> {
-                    val effectiveHeaderDisplaySubtitle =
-                        if (state.isGroupMmsThread) {
-                            pluralStringResource(
-                                R.plurals.inbox_group_mms_header_subtitle,
-                                state.groupTotalPeopleCount,
-                                state.groupTotalPeopleCount,
-                            )
-                        } else {
-                            state.headerDisplaySubtitle
-                        }
-                    ConversationTopBar(
-                        header = state.threadHeader,
-                        displayTitle = effectiveHeaderDisplayTitle,
-                        displaySubtitle = effectiveHeaderDisplaySubtitle,
-                        contactPhotoUri = state.contactPhotoUri,
-                        isGroupMmsThread = state.isGroupMmsThread,
-                        groupParticipants = state.groupParticipants,
-                        canCallSender = canDirectPhoneAction,
-                        canOpenOrAddContact = canDirectPhoneAction,
-                        isSavedContact = isSavedContact,
-                        onCallSender = handleCallSender,
-                        onOpenOrAddContact = handleOpenOrAddContact,
-                        onOpenThreadSearch = handleOpenThreadSearch,
-                        onOpenThreadGallery = handleOpenThreadGallery,
-                        onOpenGroupParticipants = handleOpenGroupParticipants,
-                        onRenameGroup = { showGroupRenameDialog = true },
-                        onBackClick = {
-                            state.actionBridge?.onFlushDelayedSendOnExit?.invoke()
-                            onBackClick()
-                        },
-                        canSelectMessages = state.messages.isNotEmpty(),
-                        onSelectMessages = handleEnterSelectionMode,
-                        onLockConversationToVault = { showLockToVaultDialog = true },
-                        onBlockSender = onBlockSender,
-                        onReportSpam1909 = onReportSpam1909,
-                        onMoveConversationToTrash = onMoveConversationToTrash,
-                        triageActions =
-                            ConversationTopBarTriageActions(
-                                starredCount = state.starredMessageIds.size,
-                                isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
-                                isMuted = effectiveChatMuted,
-                                showEmptySpam = canEmptySpam,
-                                onOpenStarredMessages = handleOpenStarredMessages,
-                                onOpenTextSizeControls = { showTextSizeControlBar = !showTextSizeControlBar },
-                                onOpenChatThemePicker = { showChatThemePickerSheet = true },
-                                onOpenNotificationSettings = { showNotificationSettingsSheet = true },
-                                onOpenSnoozeSheet = { showChatSnoozeSheet = true },
-                                onOpenRemindMeSheet = {
-                                    remindMeTargetMessage = selectedItem ?: state.messages.lastOrNull()
-                                    showRemindMeSheet = true
-                                },
-                                onRequestEmptySpam = { showEmptySpamDialog = true },
-                                onExportChat =
-                                    onExportChat ?: if (state.messages.isNotEmpty()) {
-                                        {
-                                            if (!isExportInProgress) {
-                                                showExportFormatDialog = true
+    ConversationScreenContainer {
+        Box(
+            modifier =
+                modifier
+                    .fillMaxSize()
+                    .background(colors.surface),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                when {
+                    effectiveMultiSelectActive -> {
+                        val allSelectedStarred =
+                            effectiveSelectedIds.isNotEmpty() &&
+                                effectiveSelectedIds.all { it in state.starredMessageIds }
+                        ConversationMultiSelectTopBar(
+                            selectedCount = effectiveSelectedIds.size,
+                            totalCount = state.messages.size,
+                            allSelectedStarred = allSelectedStarred,
+                            callbacks =
+                                MultiSelectBarCallbacks(
+                                    onClearSelection = handleClearSelection,
+                                    onSelectAll = handleSelectAll,
+                                    onBatchToggleStar = handleBatchToggleStar,
+                                    onBatchDeleteRequest = { showBatchDeleteDialog = true },
+                                    onBatchCopy = handleBatchCopy,
+                                    onBatchForward = handleBatchForward,
+                                    onBlockSender =
+                                        if (!state.isGroupMmsThread) {
+                                            {
+                                                handleClearSelection()
+                                                onBlockSender()
                                             }
-                                        }
-                                    } else {
-                                        null
+                                        } else {
+                                            null
+                                        },
+                                    onReportNotSpam = {
+                                        handleReportNotSpam()
+                                        handleClearSelection()
                                     },
-                                isSubjectFieldVisible =
-                                    state.isSubjectFieldVisible || state.replySubject.isNotBlank(),
-                                onToggleSubjectField = state.actionBridge?.onToggleSubjectField,
-                                onOpenJumpToDate = { showJumpToDatePicker = true },
-                            ),
-                    )
-                }
-            }
-
-            effectivePinnedMessage?.let { pinned ->
-                ConversationPinnedMessageBanner(
-                    pinnedMessage = pinned,
-                    onJumpClick = handleJumpToPinnedMessage,
-                    onUnpinClick = handleUnpinMessage,
-                )
-            }
-
-            effectiveDateJumpStatusMessage?.let { statusMessage ->
-                ConversationDateJumpStatusBanner(
-                    message = statusMessage,
-                    showLoadOlderAction = state.isDateJumpLoadCapped && state.hasMoreOlderMessages,
-                    isLoadingOlderMessages = state.isLoadingOlderMessages,
-                    onLoadOlderClick = onLoadOlderMessages,
-                    onDismiss = handleDismissDateJumpStatus,
-                )
-            }
-
-            if (showTextSizeControlBar) {
-                ConversationTextSizeControlBar(
-                    chatFontScale = localChatFontScale,
-                    onScaleChange = { nextScale ->
-                        val sanitized = sanitizeChatFontScale(nextScale)
-                        localChatFontScale = sanitized
-                        currentOnChatFontScaleChanged?.invoke(sanitized)
-                    },
-                    onClose = { showTextSizeControlBar = false },
-                )
-            }
-
-            if (effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L) {
-                ConversationSnoozeBanner(
-                    snoozedUntilEpochMillis = effectiveSnoozedUntil,
-                    onUnsnooze = handleClearChatSnooze,
-                )
-            }
-
-            if (effectiveUnansweredNudge != null) {
-                val nudgeDismissedText = stringResource(R.string.inbox_feedback_nudge_dismissed)
-                val nudgeSnoozedText = stringResource(R.string.inbox_feedback_nudge_snoozed)
-                UnansweredNudgeBanner(
-                    nudge = effectiveUnansweredNudge,
-                    onDismiss = {
-                        val callback = state.actionBridge?.onDismissUnansweredNudge
-                        if (callback != null) {
-                            callback()
-                        } else {
-                            localDismissedNudgeMessageId = effectiveUnansweredNudge.latestMessageId
-                            reportActionFeedback(nudgeDismissedText)
-                        }
-                    },
-                    onSnooze = {
-                        val callback = state.actionBridge?.onSnoozeUnansweredNudge
-                        if (callback != null) {
-                            callback()
-                        } else {
-                            localDismissedNudgeMessageId = effectiveUnansweredNudge.latestMessageId
-                            reportActionFeedback(nudgeSnoozedText)
-                        }
-                    },
-                )
-            }
-
-            val hasDatePill = state.messages.isNotEmpty() && !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
-            val reversedTimelineItems =
-                remember(messageListState.timelineItems) {
-                    messageListState.timelineItems.asReversed()
-                }
-            val reversedPendingScheduledMessages =
-                remember(state.pendingScheduledMessages) {
-                    state.pendingScheduledMessages.asReversed()
-                }
-            val scheduledCount = reversedPendingScheduledMessages.size
-            val listState = rememberLazyListState()
-            var previousNewestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
-            var hasInitializedScroll by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
-            var hasAnchoredInitialUnread by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
-            var lastScrolledHighlightKey by remember(state.threadHeader.rawSender) {
-                mutableStateOf<Pair<String, Int>?>(null)
-            }
-
-            val currentTimelineItems by rememberUpdatedState(reversedTimelineItems)
-            val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
-
-            LaunchedEffect(
-                effectiveHighlightedMessageId,
-                effectiveHighlightJumpNonce,
-                reversedTimelineItems,
-                scheduledCount,
-                state.hasMoreOlderMessages,
-                state.isLoadingOlderMessages,
-            ) {
-                val targetId = effectiveHighlightedMessageId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-                val targetKey = targetId to effectiveHighlightJumpNonce
-                if (targetKey == lastScrolledHighlightKey) return@LaunchedEffect
-                val targetReversedIndex =
-                    reversedTimelineItems.indexOfFirst { item ->
-                        item is ConversationTimelineItem.MessageItem &&
-                            item.entry.item.sms.messageId == targetId
+                                ),
+                        )
                     }
-                val canPaginateOlder = state.hasMoreOlderMessages && !state.isLoadingOlderMessages
-                val isSearchSettled = !state.isThreadSearchJumpCapped && !state.isSearchingThreadHistory
-                if (targetReversedIndex >= 0) {
-                    listState.scrollToItem(index = (scheduledCount + targetReversedIndex).coerceAtLeast(0))
-                    lastScrolledHighlightKey = targetKey
-                } else if (canPaginateOlder && isSearchSettled) {
-                    currentOnLoadOlderMessages()
+                    effectiveSearchOpen -> {
+                        ConversationThreadSearchTopBar(
+                            query = effectiveSearchQuery,
+                            matchCount = effectiveSearchMatchIds.size,
+                            activeMatchIndex = effectiveActiveSearchIndex,
+                            hasMoreOlderMessages = state.hasMoreOlderMessages,
+                            isLoadingOlderMessages = state.isLoadingOlderMessages,
+                            onQueryChange = handleThreadSearchQueryChange,
+                            onCloseClick = handleCloseThreadSearch,
+                            onPreviousMatchClick = handlePreviousThreadMatch,
+                            onNextMatchClick = handleNextThreadMatch,
+                            onLoadOlderClick = onLoadOlderMessages,
+                            isSearchingFullHistory = state.isSearchingThreadHistory,
+                            isFullHistorySearchSupported = onThreadSearchQueryChange != null,
+                            isSearchTruncated = state.isThreadSearchTruncated,
+                            isJumpLoadCapped = state.isThreadSearchJumpCapped,
+                            onContinueSearchClick = state.actionBridge?.onContinueThreadSearch,
+                            onJumpToDateClick = { showJumpToDatePicker = true },
+                        )
+                    }
+                    else -> {
+                        val effectiveHeaderDisplaySubtitle =
+                            if (state.isGroupMmsThread) {
+                                pluralStringResource(
+                                    R.plurals.inbox_group_mms_header_subtitle,
+                                    state.groupTotalPeopleCount,
+                                    state.groupTotalPeopleCount,
+                                )
+                            } else {
+                                state.headerDisplaySubtitle
+                            }
+                        ConversationTopBar(
+                            header = state.threadHeader,
+                            displayTitle = effectiveHeaderDisplayTitle,
+                            displaySubtitle = effectiveHeaderDisplaySubtitle,
+                            contactPhotoUri = state.contactPhotoUri,
+                            isGroupMmsThread = state.isGroupMmsThread,
+                            groupParticipants = state.groupParticipants,
+                            canCallSender = canDirectPhoneAction,
+                            canOpenOrAddContact = canDirectPhoneAction,
+                            isSavedContact = isSavedContact,
+                            onCallSender = handleCallSender,
+                            onOpenOrAddContact = handleOpenOrAddContact,
+                            onOpenThreadSearch = handleOpenThreadSearch,
+                            onOpenThreadGallery = handleOpenThreadGallery,
+                            onOpenGroupParticipants = handleOpenGroupParticipants,
+                            onRenameGroup = { showGroupRenameDialog = true },
+                            onBackClick = {
+                                state.actionBridge?.onFlushDelayedSendOnExit?.invoke()
+                                onBackClick()
+                            },
+                            canSelectMessages = state.messages.isNotEmpty(),
+                            onSelectMessages = handleEnterSelectionMode,
+                            onLockConversationToVault = { showLockToVaultDialog = true },
+                            onBlockSender = onBlockSender,
+                            onReportSpam1909 = onReportSpam1909,
+                            onMoveConversationToTrash = onMoveConversationToTrash,
+                            triageActions =
+                                ConversationTopBarTriageActions(
+                                    starredCount = state.starredMessageIds.size,
+                                    isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+                                    isMuted = effectiveChatMuted,
+                                    showEmptySpam = canEmptySpam,
+                                    onOpenStarredMessages = handleOpenStarredMessages,
+                                    onOpenTextSizeControls = { showTextSizeControlBar = !showTextSizeControlBar },
+                                    onOpenChatThemePicker = { showChatThemePickerSheet = true },
+                                    onOpenNotificationSettings = { showNotificationSettingsSheet = true },
+                                    onOpenSnoozeSheet = { showChatSnoozeSheet = true },
+                                    onOpenRemindMeSheet = {
+                                        remindMeTargetMessage = selectedItem ?: state.messages.lastOrNull()
+                                        showRemindMeSheet = true
+                                    },
+                                    onRequestEmptySpam = { showEmptySpamDialog = true },
+                                    onExportChat =
+                                        onExportChat ?: if (state.messages.isNotEmpty()) {
+                                            {
+                                                if (!isExportInProgress) {
+                                                    showExportFormatDialog = true
+                                                }
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                    isSubjectFieldVisible =
+                                        state.isSubjectFieldVisible || state.replySubject.isNotBlank(),
+                                    onToggleSubjectField = state.actionBridge?.onToggleSubjectField,
+                                    onOpenJumpToDate = { showJumpToDatePicker = true },
+                                ),
+                        )
+                    }
                 }
-            }
 
-            LaunchedEffect(
-                state.firstUnreadMessageId,
-                effectiveHighlightedMessageId,
-                reversedTimelineItems,
-                scheduledCount,
-            ) {
-                if (hasAnchoredInitialUnread || !effectiveHighlightedMessageId.isNullOrBlank()) {
-                    return@LaunchedEffect
-                }
-                if (state.firstUnreadMessageId.isNullOrBlank() || reversedTimelineItems.isEmpty()) {
-                    return@LaunchedEffect
-                }
-                val unreadDividerIndex =
-                    reversedTimelineItems.indexOfFirst { it is ConversationTimelineItem.UnreadDivider }
-                if (unreadDividerIndex >= 0) {
-                    listState.scrollToItem(index = (scheduledCount + unreadDividerIndex).coerceAtLeast(0))
-                    hasAnchoredInitialUnread = true
-                }
-            }
-
-            LaunchedEffect(reversedTimelineItems, scheduledCount, state.isInitialLoading) {
-                val currentNewestKey =
-                    reversedTimelineItems
-                        .firstOrNull { it is ConversationTimelineItem.MessageItem }
-                        ?.key
-                val prevNewestKey = previousNewestMessageKey
-                val newestChanged = prevNewestKey != null && currentNewestKey != null && prevNewestKey != currentNewestKey
-                if (newestChanged &&
-                    listState.firstVisibleItemIndex <= scheduledCount + 1 &&
-                    !listState.isScrollInProgress
-                ) {
-                    listState.scrollToItem(0)
-                }
-                previousNewestMessageKey = currentNewestKey
-                if (reversedTimelineItems.isNotEmpty() && !state.isInitialLoading) {
-                    hasInitializedScroll = true
-                }
-            }
-
-            LaunchedEffect(
-                listState,
-                state.hasMoreOlderMessages,
-                state.isLoadingOlderMessages,
-                state.isInitialLoading,
-                hasInitializedScroll,
-            ) {
-                val isReadyForPagination = hasInitializedScroll && !state.isInitialLoading
-                val canLoadOlder = state.hasMoreOlderMessages && !state.isLoadingOlderMessages
-                if (!isReadyForPagination || !canLoadOlder) {
-                    return@LaunchedEffect
-                }
-                snapshotFlow {
-                    val layoutInfo = listState.layoutInfo
-                    Triple(
-                        listState.isScrollInProgress,
-                        layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
-                        layoutInfo.totalItemsCount,
+                effectivePinnedMessage?.let { pinned ->
+                    ConversationPinnedMessageBanner(
+                        pinnedMessage = pinned,
+                        onJumpClick = handleJumpToPinnedMessage,
+                        onUnpinClick = handleUnpinMessage,
                     )
-                }.collect { (isScrolling, lastVisibleItemIndex, totalItemsCount) ->
-                    val isNearTop =
-                        isScrolling &&
-                            totalItemsCount > 0 &&
-                            lastVisibleItemIndex >= (totalItemsCount - 4).coerceAtLeast(0) &&
-                            currentTimelineItems.isNotEmpty()
-                    if (isNearTop) {
+                }
+
+                effectiveDateJumpStatusMessage?.let { statusMessage ->
+                    ConversationDateJumpStatusBanner(
+                        message = statusMessage,
+                        showLoadOlderAction = state.isDateJumpLoadCapped && state.hasMoreOlderMessages,
+                        isLoadingOlderMessages = state.isLoadingOlderMessages,
+                        onLoadOlderClick = onLoadOlderMessages,
+                        onDismiss = handleDismissDateJumpStatus,
+                    )
+                }
+
+                if (showTextSizeControlBar) {
+                    ConversationTextSizeControlBar(
+                        chatFontScale = localChatFontScale,
+                        onScaleChange = { nextScale ->
+                            val sanitized = sanitizeChatFontScale(nextScale)
+                            localChatFontScale = sanitized
+                            currentOnChatFontScaleChanged?.invoke(sanitized)
+                        },
+                        onClose = { showTextSizeControlBar = false },
+                    )
+                }
+
+                if (effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L) {
+                    ConversationSnoozeBanner(
+                        snoozedUntilEpochMillis = effectiveSnoozedUntil,
+                        onUnsnooze = handleClearChatSnooze,
+                    )
+                }
+
+                if (effectiveUnansweredNudge != null) {
+                    val nudgeDismissedText = stringResource(R.string.inbox_feedback_nudge_dismissed)
+                    val nudgeSnoozedText = stringResource(R.string.inbox_feedback_nudge_snoozed)
+                    UnansweredNudgeBanner(
+                        nudge = effectiveUnansweredNudge,
+                        onDismiss = {
+                            val callback = state.actionBridge?.onDismissUnansweredNudge
+                            if (callback != null) {
+                                callback()
+                            } else {
+                                localDismissedNudgeMessageId = effectiveUnansweredNudge.latestMessageId
+                                reportActionFeedback(nudgeDismissedText)
+                            }
+                        },
+                        onSnooze = {
+                            val callback = state.actionBridge?.onSnoozeUnansweredNudge
+                            if (callback != null) {
+                                callback()
+                            } else {
+                                localDismissedNudgeMessageId = effectiveUnansweredNudge.latestMessageId
+                                reportActionFeedback(nudgeSnoozedText)
+                            }
+                        },
+                    )
+                }
+
+                val hasDatePill = state.messages.isNotEmpty() && !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
+                val reversedTimelineItems =
+                    remember(messageListState.timelineItems) {
+                        messageListState.timelineItems.asReversed()
+                    }
+                val reversedPendingScheduledMessages =
+                    remember(state.pendingScheduledMessages) {
+                        state.pendingScheduledMessages.asReversed()
+                    }
+                val scheduledCount = reversedPendingScheduledMessages.size
+                val listState = rememberLazyListState()
+                var previousNewestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+                var hasInitializedScroll by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+                var hasAnchoredInitialUnread by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+                var lastScrolledHighlightKey by remember(state.threadHeader.rawSender) {
+                    mutableStateOf<Pair<String, Int>?>(null)
+                }
+
+                val currentTimelineItems by rememberUpdatedState(reversedTimelineItems)
+                val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+
+                LaunchedEffect(
+                    effectiveHighlightedMessageId,
+                    effectiveHighlightJumpNonce,
+                    reversedTimelineItems,
+                    scheduledCount,
+                    state.hasMoreOlderMessages,
+                    state.isLoadingOlderMessages,
+                ) {
+                    val targetId = effectiveHighlightedMessageId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+                    val targetKey = targetId to effectiveHighlightJumpNonce
+                    if (targetKey == lastScrolledHighlightKey) return@LaunchedEffect
+                    val targetReversedIndex =
+                        reversedTimelineItems.indexOfFirst { item ->
+                            item is ConversationTimelineItem.MessageItem &&
+                                item.entry.item.sms.messageId == targetId
+                        }
+                    val canPaginateOlder = state.hasMoreOlderMessages && !state.isLoadingOlderMessages
+                    val isSearchSettled = !state.isThreadSearchJumpCapped && !state.isSearchingThreadHistory
+                    if (targetReversedIndex >= 0) {
+                        listState.scrollToItem(index = (scheduledCount + targetReversedIndex).coerceAtLeast(0))
+                        lastScrolledHighlightKey = targetKey
+                    } else if (canPaginateOlder && isSearchSettled) {
                         currentOnLoadOlderMessages()
                     }
                 }
-            }
 
-            val showJumpToLatest by remember(listState) {
-                derivedStateOf {
-                    listState.layoutInfo.totalItemsCount > 0 && listState.canScrollBackward
-                }
-            }
-            val isDualSimThread = state.availableSims.size > 1
-            val isDarkBubbleTheme = colors.surface.luminance() < 0.5f
-            val incomingBubbleSurface = chatBubblePalette?.incomingContainer ?: colors.surfaceContainerHigh
-            val resolvedBubbleSimColorsBySubId =
-                remember(state.availableSims, incomingBubbleSurface, isDarkBubbleTheme) {
-                    InboxSimColorResolver.resolveColorsForSims(
-                        availableSims = state.availableSims,
-                        surfaceColor = incomingBubbleSurface,
-                        isDarkTheme = isDarkBubbleTheme,
-                    )
+                LaunchedEffect(
+                    state.firstUnreadMessageId,
+                    effectiveHighlightedMessageId,
+                    reversedTimelineItems,
+                    scheduledCount,
+                ) {
+                    if (hasAnchoredInitialUnread || !effectiveHighlightedMessageId.isNullOrBlank()) {
+                        return@LaunchedEffect
+                    }
+                    if (state.firstUnreadMessageId.isNullOrBlank() || reversedTimelineItems.isEmpty()) {
+                        return@LaunchedEffect
+                    }
+                    val unreadDividerIndex =
+                        reversedTimelineItems.indexOfFirst { it is ConversationTimelineItem.UnreadDivider }
+                    if (unreadDividerIndex >= 0) {
+                        listState.scrollToItem(index = (scheduledCount + unreadDividerIndex).coerceAtLeast(0))
+                        hasAnchoredInitialUnread = true
+                    }
                 }
 
-            Box(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-            ) {
-                when {
-                    state.isInitialLoading && state.messages.isEmpty() -> {
-                        ConversationLoadingSkeleton(
-                            modifier = Modifier.fillMaxSize(),
+                LaunchedEffect(reversedTimelineItems, scheduledCount, state.isInitialLoading) {
+                    val currentNewestKey =
+                        reversedTimelineItems
+                            .firstOrNull { it is ConversationTimelineItem.MessageItem }
+                            ?.key
+                    val prevNewestKey = previousNewestMessageKey
+                    val newestChanged = prevNewestKey != null && currentNewestKey != null && prevNewestKey != currentNewestKey
+                    if (newestChanged &&
+                        listState.firstVisibleItemIndex <= scheduledCount + 1 &&
+                        !listState.isScrollInProgress
+                    ) {
+                        listState.scrollToItem(0)
+                    }
+                    previousNewestMessageKey = currentNewestKey
+                    if (reversedTimelineItems.isNotEmpty() && !state.isInitialLoading) {
+                        hasInitializedScroll = true
+                    }
+                }
+
+                LaunchedEffect(
+                    listState,
+                    state.hasMoreOlderMessages,
+                    state.isLoadingOlderMessages,
+                    state.isInitialLoading,
+                    hasInitializedScroll,
+                ) {
+                    val isReadyForPagination = hasInitializedScroll && !state.isInitialLoading
+                    val canLoadOlder = state.hasMoreOlderMessages && !state.isLoadingOlderMessages
+                    if (!isReadyForPagination || !canLoadOlder) {
+                        return@LaunchedEffect
+                    }
+                    snapshotFlow {
+                        val layoutInfo = listState.layoutInfo
+                        Triple(
+                            listState.isScrollInProgress,
+                            layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                            layoutInfo.totalItemsCount,
+                        )
+                    }.collect { (isScrolling, lastVisibleItemIndex, totalItemsCount) ->
+                        val isNearTop =
+                            isScrolling &&
+                                totalItemsCount > 0 &&
+                                lastVisibleItemIndex >= (totalItemsCount - 4).coerceAtLeast(0) &&
+                                currentTimelineItems.isNotEmpty()
+                        if (isNearTop) {
+                            currentOnLoadOlderMessages()
+                        }
+                    }
+                }
+
+                val showJumpToLatest by remember(listState) {
+                    derivedStateOf {
+                        listState.layoutInfo.totalItemsCount > 0 && listState.canScrollBackward
+                    }
+                }
+                val isDualSimThread = state.availableSims.size > 1
+                val isDarkBubbleTheme = colors.surface.luminance() < 0.5f
+                val incomingBubbleSurface = chatBubblePalette?.incomingContainer ?: colors.surfaceContainerHigh
+                val resolvedBubbleSimColorsBySubId =
+                    remember(state.availableSims, incomingBubbleSurface, isDarkBubbleTheme) {
+                        InboxSimColorResolver.resolveColorsForSims(
+                            availableSims = state.availableSims,
+                            surfaceColor = incomingBubbleSurface,
+                            isDarkTheme = isDarkBubbleTheme,
                         )
                     }
 
-                    !state.isInitialLoading &&
-                        state.messages.isEmpty() &&
-                        reversedPendingScheduledMessages.isEmpty() -> {
-                        ConversationEmptyState(
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                Box(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                ) {
+                    when {
+                        state.isInitialLoading && state.messages.isEmpty() -> {
+                            ConversationLoadingSkeleton(
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
 
-                    else -> {
-                        LazyColumn(
-                            state = listState,
-                            reverseLayout = true,
-                            modifier =
-                                Modifier
-                                    .fillMaxSize()
-                                    .testTag("conversation_message_list")
-                                    .pointerInput(pinchToZoomEnabled) {
-                                        if (!pinchToZoomEnabled) return@pointerInput
-                                        awaitEachGesture {
-                                            awaitFirstDown(requireUnconsumed = false)
-                                            var gestureDidZoom = false
-                                            try {
-                                                do {
-                                                    val event = awaitPointerEvent()
-                                                    if (event.changes.count { it.pressed } >= 2) {
-                                                        isPinchingChatFontScale = true
-                                                        val zoomChange = event.calculateZoom()
-                                                        if (zoomChange.isFinite() && zoomChange != 1f) {
-                                                            val nextScale = sanitizeChatFontScale(localChatFontScale * zoomChange)
-                                                            if (nextScale != localChatFontScale) {
-                                                                localChatFontScale = nextScale
-                                                                gestureDidZoom = true
-                                                            }
-                                                            event.changes.forEach { change ->
-                                                                if (change.pressed) {
-                                                                    change.consume()
+                        !state.isInitialLoading &&
+                            state.messages.isEmpty() &&
+                            reversedPendingScheduledMessages.isEmpty() -> {
+                            ConversationEmptyState(
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        else -> {
+                            LazyColumn(
+                                state = listState,
+                                reverseLayout = true,
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .testTag("conversation_message_list")
+                                        .pointerInput(pinchToZoomEnabled) {
+                                            if (!pinchToZoomEnabled) return@pointerInput
+                                            awaitEachGesture {
+                                                awaitFirstDown(requireUnconsumed = false)
+                                                var gestureDidZoom = false
+                                                try {
+                                                    do {
+                                                        val event = awaitPointerEvent()
+                                                        if (event.changes.count { it.pressed } >= 2) {
+                                                            isPinchingChatFontScale = true
+                                                            val zoomChange = event.calculateZoom()
+                                                            if (zoomChange.isFinite() && zoomChange != 1f) {
+                                                                val nextScale = sanitizeChatFontScale(localChatFontScale * zoomChange)
+                                                                if (nextScale != localChatFontScale) {
+                                                                    localChatFontScale = nextScale
+                                                                    gestureDidZoom = true
+                                                                }
+                                                                event.changes.forEach { change ->
+                                                                    if (change.pressed) {
+                                                                        change.consume()
+                                                                    }
                                                                 }
                                                             }
                                                         }
+                                                    } while (event.changes.any { it.pressed })
+                                                } finally {
+                                                    isPinchingChatFontScale = false
+                                                    if (gestureDidZoom) {
+                                                        currentOnChatFontScaleChanged?.invoke(localChatFontScale)
                                                     }
-                                                } while (event.changes.any { it.pressed })
-                                            } finally {
-                                                isPinchingChatFontScale = false
-                                                if (gestureDidZoom) {
-                                                    currentOnChatFontScaleChanged?.invoke(localChatFontScale)
                                                 }
                                             }
+                                        },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
+                                if (reversedPendingScheduledMessages.isNotEmpty()) {
+                                    items(
+                                        items = reversedPendingScheduledMessages,
+                                        key = { "inline_scheduled_${it.scheduleUuid}" },
+                                    ) { scheduled ->
+                                        InlineScheduledMessageCard(
+                                            scheduled = scheduled,
+                                            onEditClick = { editingScheduledMessage = scheduled },
+                                            onSendNowClick = {
+                                                resolvedOnSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
+                                            },
+                                            onCancelClick = {
+                                                resolvedOnCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
+                                            },
+                                            modifier = Modifier.padding(top = 8.dp),
+                                        )
+                                    }
+                                }
+
+                                items(
+                                    items = reversedTimelineItems,
+                                    key = { it.key },
+                                ) { timelineItem ->
+                                    when (timelineItem) {
+                                        is ConversationTimelineItem.DayHeader -> {
+                                            ConversationDateSeparator(
+                                                label = timelineItem.label,
+                                                modifier =
+                                                    Modifier.padding(
+                                                        top = if (timelineItem.isFirst) 2.dp else 16.dp,
+                                                        bottom = 10.dp,
+                                                    ),
+                                            )
+                                        }
+
+                                        is ConversationTimelineItem.UnreadDivider -> {
+                                            ConversationUnreadDivider(
+                                                unreadCount = timelineItem.unreadCount,
+                                                modifier = Modifier.padding(vertical = 10.dp),
+                                            )
+                                        }
+
+                                        is ConversationTimelineItem.MessageItem -> {
+                                            val messageId = timelineItem.entry.item.sms.messageId
+                                            val isNonSelectionHighlighted =
+                                                messageId == effectiveHighlightedMessageId ||
+                                                    (
+                                                        state.activeSheetMode != ActiveSheetMode.NONE &&
+                                                            messageId == selectedItem?.sms?.messageId
+                                                    )
+                                            val isItemStarred = messageId in state.starredMessageIds
+                                            val mmsMeta = state.mmsMetaByMessageId[messageId]
+                                            val messageSubId =
+                                                timelineItem.entry.outboundMeta
+                                                    ?.subscriptionId
+                                                    ?.takeIf { it >= 0 }
+                                                    ?: state.messageSubIdByMessageId[messageId]
+                                                    ?: mmsMeta?.subscriptionId?.takeIf { it >= 0 }
+                                                    ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                                            val itemResolvedSimColors =
+                                                if (messageSubId >= 0) resolvedBubbleSimColorsBySubId[messageSubId] else null
+                                            val incomingSimLabel =
+                                                if (isDualSimThread && timelineItem.entry.outboundMeta == null) {
+                                                    state.messageSimLabelByMessageId[messageId]
+                                                        ?.takeIf { it.isNotBlank() }
+                                                        ?: mmsMeta?.simLabel?.takeIf { it.isNotBlank() }
+                                                } else {
+                                                    null
+                                                }
+                                            val senderAttributionLabel =
+                                                if (timelineItem.entry.outboundMeta == null &&
+                                                    state.isGroupMmsThread &&
+                                                    timelineItem.entry.isFirstInGroup
+                                                ) {
+                                                    val rawSender =
+                                                        timelineItem.entry.item.sms.sender
+                                                            .trim()
+                                                    val normalizedKey = ActiveSimProvider.normalizePhoneKey(rawSender)
+                                                    state.senderDisplayNamesByAddress[rawSender]
+                                                        ?: state.senderDisplayNamesByAddress[normalizedKey]
+                                                        ?: rawSender.takeIf { it.isNotEmpty() }
+                                                } else {
+                                                    null
+                                                }
+                                            ConversationMessageSelectionSlot(
+                                                entry = timelineItem.entry,
+                                                selectedIdsState = currentEffectiveSelectedIdsState,
+                                                isNonSelectionHighlighted = isNonSelectionHighlighted,
+                                                mmsMeta = mmsMeta,
+                                                isStarred = isItemStarred,
+                                                senderAttributionLabel = senderAttributionLabel,
+                                                incomingSimLabel = incomingSimLabel,
+                                                resolvedSimColors = itemResolvedSimColors,
+                                                availableSims = state.availableSims,
+                                                searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
+                                                chatFontScale = localChatFontScale,
+                                                chatBubblePalette = chatBubblePalette,
+                                                suppressEntityActionChips = state.isSpamThread || hasPhishingBanner,
+                                                swipeToReplyEnabled = !effectiveMultiSelectActive,
+                                                callbacks = rowCallbacks,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Requirement 2: Phishing banner when OTP or banking text arrives on -P
+                                if (hasPhishingBanner) {
+                                    item(key = "conversation_phishing_banner") {
+                                        PromotionalPhishingWarningBanner(
+                                            banner = checkNotNull(activePhishingBanner),
+                                            onBlockSender = if (!state.isGroupMmsThread) onBlockSender else null,
+                                            onReportNotSpam = handleReportNotSpam,
+                                            onEmptySpam = { showEmptySpamDialog = true },
+                                            modifier = Modifier.padding(bottom = 12.dp),
+                                        )
+                                    }
+                                }
+
+                                if (hasDatePill) {
+                                    item(key = "conversation_date_pill") {
+                                        ConversationDateSeparator(
+                                            label = state.dateLabel,
+                                            modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (showJumpToLatest) {
+                                ConversationJumpToLatestButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            listState.animateScrollToItem(0)
                                         }
                                     },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            if (reversedPendingScheduledMessages.isNotEmpty()) {
-                                items(
-                                    items = reversedPendingScheduledMessages,
-                                    key = { "inline_scheduled_${it.scheduleUuid}" },
-                                ) { scheduled ->
-                                    InlineScheduledMessageCard(
-                                        scheduled = scheduled,
-                                        onEditClick = { editingScheduledMessage = scheduled },
-                                        onSendNowClick = {
-                                            resolvedOnSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
-                                        },
-                                        onCancelClick = {
-                                            resolvedOnCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
-                                        },
-                                        modifier = Modifier.padding(top = 8.dp),
-                                    )
-                                }
-                            }
-
-                            items(
-                                items = reversedTimelineItems,
-                                key = { it.key },
-                            ) { timelineItem ->
-                                when (timelineItem) {
-                                    is ConversationTimelineItem.DayHeader -> {
-                                        ConversationDateSeparator(
-                                            label = timelineItem.label,
-                                            modifier =
-                                                Modifier.padding(
-                                                    top = if (timelineItem.isFirst) 2.dp else 16.dp,
-                                                    bottom = 10.dp,
-                                                ),
-                                        )
-                                    }
-
-                                    is ConversationTimelineItem.UnreadDivider -> {
-                                        ConversationUnreadDivider(
-                                            unreadCount = timelineItem.unreadCount,
-                                            modifier = Modifier.padding(vertical = 10.dp),
-                                        )
-                                    }
-
-                                    is ConversationTimelineItem.MessageItem -> {
-                                        val messageId = timelineItem.entry.item.sms.messageId
-                                        val isNonSelectionHighlighted =
-                                            messageId == effectiveHighlightedMessageId ||
-                                                (
-                                                    state.activeSheetMode != ActiveSheetMode.NONE &&
-                                                        messageId == selectedItem?.sms?.messageId
-                                                )
-                                        val isItemStarred = messageId in state.starredMessageIds
-                                        val mmsMeta = state.mmsMetaByMessageId[messageId]
-                                        val messageSubId =
-                                            timelineItem.entry.outboundMeta
-                                                ?.subscriptionId
-                                                ?.takeIf { it >= 0 }
-                                                ?: state.messageSubIdByMessageId[messageId]
-                                                ?: mmsMeta?.subscriptionId?.takeIf { it >= 0 }
-                                                ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-                                        val itemResolvedSimColors =
-                                            if (messageSubId >= 0) resolvedBubbleSimColorsBySubId[messageSubId] else null
-                                        val incomingSimLabel =
-                                            if (isDualSimThread && timelineItem.entry.outboundMeta == null) {
-                                                state.messageSimLabelByMessageId[messageId]
-                                                    ?.takeIf { it.isNotBlank() }
-                                                    ?: mmsMeta?.simLabel?.takeIf { it.isNotBlank() }
-                                            } else {
-                                                null
-                                            }
-                                        val senderAttributionLabel =
-                                            if (timelineItem.entry.outboundMeta == null &&
-                                                state.isGroupMmsThread &&
-                                                timelineItem.entry.isFirstInGroup
-                                            ) {
-                                                val rawSender =
-                                                    timelineItem.entry.item.sms.sender
-                                                        .trim()
-                                                val normalizedKey = ActiveSimProvider.normalizePhoneKey(rawSender)
-                                                state.senderDisplayNamesByAddress[rawSender]
-                                                    ?: state.senderDisplayNamesByAddress[normalizedKey]
-                                                    ?: rawSender.takeIf { it.isNotEmpty() }
-                                            } else {
-                                                null
-                                            }
-                                        ConversationMessageSelectionSlot(
-                                            entry = timelineItem.entry,
-                                            selectedIdsState = currentEffectiveSelectedIdsState,
-                                            isNonSelectionHighlighted = isNonSelectionHighlighted,
-                                            mmsMeta = mmsMeta,
-                                            isStarred = isItemStarred,
-                                            senderAttributionLabel = senderAttributionLabel,
-                                            incomingSimLabel = incomingSimLabel,
-                                            resolvedSimColors = itemResolvedSimColors,
-                                            availableSims = state.availableSims,
-                                            searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
-                                            chatFontScale = localChatFontScale,
-                                            chatBubblePalette = chatBubblePalette,
-                                            suppressEntityActionChips = state.isSpamThread || hasPhishingBanner,
-                                            swipeToReplyEnabled = !effectiveMultiSelectActive,
-                                            callbacks = rowCallbacks,
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Requirement 2: Phishing banner when OTP or banking text arrives on -P
-                            if (hasPhishingBanner) {
-                                item(key = "conversation_phishing_banner") {
-                                    PromotionalPhishingWarningBanner(
-                                        banner = checkNotNull(activePhishingBanner),
-                                        onBlockSender = if (!state.isGroupMmsThread) onBlockSender else null,
-                                        onReportNotSpam = handleReportNotSpam,
-                                        onEmptySpam = { showEmptySpamDialog = true },
-                                        modifier = Modifier.padding(bottom = 12.dp),
-                                    )
-                                }
-                            }
-
-                            if (hasDatePill) {
-                                item(key = "conversation_date_pill") {
-                                    ConversationDateSeparator(
-                                        label = state.dateLabel,
-                                        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        if (showJumpToLatest) {
-                            ConversationJumpToLatestButton(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        listState.animateScrollToItem(0)
-                                    }
-                                },
-                                modifier =
-                                    Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
-                val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
-                val isSelectedPinned = effectivePinnedMessage?.messageId == selectedItem.sms.messageId
-                MessageActionBar(
-                    isStarred = isSelectedStarred,
-                    isPinned = isSelectedPinned,
-                    onReplyClick = {
-                        handleStartQuotedReply(selectedItem.sms.messageId)
-                        onDismissSheet()
-                    },
-                    onCopyClick = {
-                        val isOtp = MessageLabel.OTP in selectedItem.decision.labels
-                        copyTextToClipboard(
-                            context = context,
-                            label =
-                                if (isOtp) {
-                                    SensitiveClipboardCopier.OTP_CLIP_LABEL
-                                } else {
-                                    clipboardLabelSms
-                                },
-                            text = selectedItem.sms.body,
-                            isSensitive = isOtp,
-                        )
-                        onCopyMessage(selectedItem.sms.body)
-                    },
-                    onForwardClick = {
-                        val attachmentUris =
-                            state.mmsMetaByMessageId[selectedItem.sms.messageId]
-                                ?.parts
-                                ?.mapNotNull { it.partUri.toString().takeIf(String::isNotBlank) }
-                                .orEmpty()
-                        if (onForwardMessageWithAttachments != null) {
-                            onForwardMessageWithAttachments(selectedItem, attachmentUris)
-                        } else {
-                            onForwardMessage(selectedItem)
-                        }
-                    },
-                    onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
-                    onPinClick = { handleTogglePinMessage(selectedItem) },
-                    onDeleteClick = { pendingDeleteMessage = selectedItem },
-                    onMoveToClick = onMoveSelectedMessage,
-                    onSelectTextClick =
-                        if (selectedItem.sms.body.isNotBlank()) {
-                            handleOpenSelectText
-                        } else {
-                            null
-                        },
-                    onInfoClick = handleOpenMessageDetails,
-                )
-            }
-
-            effectivePendingUndo?.let { undoAction ->
-                ConversationUndoBanner(
-                    action = undoAction,
-                    onUndo = handleUndoAction,
-                    onDismiss = {
-                        localPendingUndoAction = null
-                        onDismissPendingUndo?.invoke()
-                    },
-                )
-            }
-
-            exportProgressMessage?.let { progressText ->
-                AccessibleStatusBanner(
-                    message = progressText,
-                    severity = AccessibleStatusBannerSeverity.Progress,
-                    modifier = Modifier.testTag("conversation_export_progress_banner"),
-                    progressContent = {
-                        AccessibleProgressIndicator(
-                            contentDescription = progressText,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    },
-                )
-            }
-
-            val activeRemindMeBlockedMessage =
-                remindMeBlockedMessage.takeUnless { notificationPermissionGuard.canPostNotifications }
-            activeRemindMeBlockedMessage?.let { blockedMessage ->
-                NotificationPermissionBlockedBanner(
-                    message = blockedMessage,
-                    onOpenSettings = notificationPermissionGuard::openSettings,
-                    bannerTestTag = "conversation_remind_me_permission_blocked_banner",
-                    settingsButtonTestTag = "conversation_remind_me_open_settings_button",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
-
-            effectiveActionFeedback
-                ?.takeUnless { activeRemindMeBlockedMessage != null && it == activeRemindMeBlockedMessage }
-                ?.let { feedback ->
-                    AccessibleStatusBanner(
-                        message = feedback,
-                        severity = AccessibleStatusBannerSeverity.Info,
-                        modifier = Modifier.testTag("conversation_action_feedback_banner"),
-                        trailingContent = {
-                            TextButton(
-                                onClick = {
-                                    localActionFeedback = null
-                                    onDismissActionFeedback()
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(stringResource(R.string.inbox_action_ok), color = colors.primary)
-                            }
-                        },
-                    )
-                }
-
-            effectiveMmsStatusMessage?.let { statusText ->
-                AccessibleStatusBanner(
-                    message = statusText,
-                    severity = AccessibleStatusBannerSeverity.Error,
-                    modifier = Modifier.testTag("conversation_mms_status_banner"),
-                    trailingContent = {
-                        if (state.canRetryReplySend && localMediaError == null) {
-                            TextButton(
-                                onClick = onSendReply,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("conversation_mms_status_retry_button"),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.inbox_mms_status_retry),
-                                    color = colors.primary,
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(16.dp),
                                 )
                             }
                         }
-                        TextButton(
-                            onClick = {
-                                localMediaError = null
-                                onDismissMmsStatus()
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.inbox_mms_status_dismiss),
-                                color = colors.error,
-                            )
-                        }
-                    },
-                )
-            }
+                    }
+                }
 
-            state.scheduleConfirmationMessage?.let { confirmationText ->
-                AccessibleStatusBanner(
-                    message = confirmationText,
-                    severity = AccessibleStatusBannerSeverity.Info,
-                    modifier = Modifier.testTag("conversation_schedule_confirmation_banner"),
-                    trailingContent = {
-                        TextButton(
-                            onClick = onOpenSchedulerClick,
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("conversation_open_scheduler_button"),
-                        ) {
-                            Text(stringResource(R.string.inbox_schedule_view_queue), color = colors.primary)
-                        }
-                        TextButton(
-                            onClick = onDismissScheduleConfirmation,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.inbox_schedule_dismiss),
-                                color = colors.onSecondaryContainer,
-                            )
-                        }
-                    },
-                )
-            }
-
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                        .testTag("conversation_snackbar_host"),
-            )
-
-            state.pendingDelayedSend?.let { delayedSend ->
-                ConversationDelayedSendBanner(
-                    pendingSend = delayedSend,
-                    onCancelClick = { state.actionBridge?.onCancelDelayedSend?.invoke() },
-                    onSendNowClick = state.actionBridge?.onSendDelayedNow,
-                )
-            }
-
-            ConversationReplyBar(
-                threadKey = state.threadHeader.rawSender,
-                replyDraftStateFlow = replyDraftStateFlow,
-                fallbackDraft = state.replyDraft,
-                fallbackIsDraftSaved = state.isDraftSaved,
-                pendingAttachments = state.pendingAttachments,
-                mmsBudget = state.mmsBudget,
-                selectedSimLabel = state.selectedSimChipLabel,
-                availableSims = state.availableSims,
-                hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
-                isSmsRoleHeld = state.isSmsRoleHeld,
-                isSendingReply = state.isSendingReply || state.pendingDelayedSend != null,
-                isGroupMmsThread = state.isGroupMmsThread,
-                groupTotalPeopleCount = state.groupTotalPeopleCount,
-                activeSignature = state.activeSignature,
-                quickReplyTemplates = state.quickReplyTemplates,
-                contextualSmartReplies = contextualSmartReplies,
-                onDraftChanged = onReplyDraftChanged,
-                onSendClick = onSendReply,
-                onScheduleClick = onOpenScheduleSheet,
-                onAttachClick = onAttachClick,
-                onAttachVisualMediaClick = effectiveAttachVisualMediaClick,
-                onAttachContactClick = effectiveAttachContactClick,
-                onInsertContactTextClick = effectiveInsertContactTextClick,
-                onAttachDocumentClick = onAttachDocumentClick,
-                onRemoveAttachment = onRemoveAttachment,
-                onSelectSim = onSelectSim,
-                onRequestSimPermissionRationale = onRequestSimPermissionRationale,
-                onInsertQuickReplyTemplate = onInsertQuickReplyTemplate,
-                onVoiceTypingClick = onVoiceTypingClick,
-                onVoiceTypingResult = onVoiceTypingResult,
-                onVoiceTypingUnavailable = reportActionFeedback,
-                onDisableSignatureClick = onToggleSignatureEnabled?.let { toggle -> { toggle(false) } },
-                simpleCharactersEnabled = state.simpleCharactersEnabled,
-                onToggleSimpleCharacters = onToggleSimpleCharacters,
-                fallbackSubject = state.replySubject,
-                isSubjectFieldVisible = state.isSubjectFieldVisible,
-                onSubjectChanged = state.actionBridge?.onSubjectChanged,
-                outgoingSendMode = state.outgoingSendMode,
-                forceSmsForLongDraft = state.forceSmsForLongDraft,
-                onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
-                quotedReplyTarget = effectiveQuotedReply,
-                onDismissQuotedReply = handleDismissQuotedReply,
-            )
-        }
-
-        if (multiNumberContactTextChoices.isNotEmpty()) {
-            ConversationMultiNumberContactDialog(
-                choices = multiNumberContactTextChoices,
-                onSelect = { selected ->
-                    multiNumberContactTextChoices = emptyList()
-                    appendContactAsPlainText(selected)
-                },
-                onDismiss = { multiNumberContactTextChoices = emptyList() },
-            )
-        }
-
-        if (showJumpToDatePicker) {
-            val todayEpochDay = remember { LocalDate.now(ZoneId.systemDefault()).toEpochDay() }
-            MySmsDatePickerModal(
-                initialEpochDay = todayEpochDay,
-                onDismiss = { showJumpToDatePicker = false },
-                onConfirmEpochDay = { selectedEpochDay ->
-                    showJumpToDatePicker = false
-                    handleJumpToDateEpochDay(selectedEpochDay)
-                },
-                confirmLabel = stringResource(R.string.inbox_date_jump_confirm_cta),
-                dialogTestTag = "conversation_jump_to_date_dialog",
-                confirmTestTag = "conversation_jump_to_date_confirm",
-                dismissTestTag = "conversation_jump_to_date_dismiss",
-            )
-        }
-
-        if (state.showScheduleSheet) {
-            ConversationScheduleSheetOverlay(
-                state = state,
-                replyDraftStateFlow = replyDraftStateFlow,
-                effectiveQuotedReply = effectiveQuotedReply,
-                onSelectSchedulePreset = onSelectSchedulePreset,
-                onAdjustCustomSchedule = onAdjustCustomSchedule,
-                onSetCustomScheduleEpochMillis = resolvedOnSetCustomScheduleEpochMillis,
-                onConfirmScheduleReply = onConfirmScheduleReply,
-                onDismissScheduleSheet = onDismissScheduleSheet,
-                onSelectScheduleRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule,
-                onSelectScheduleRecurrenceEndEpochMillis = resolvedOnSelectScheduleRecurrenceEndEpochMillis,
-                onSelectScheduleRecurrenceMaxOccurrences = resolvedOnSelectScheduleRecurrenceMaxOccurrences,
-            )
-        } else {
-            ConversationModalSheetOverlay(
-                state = state,
-                selectedItem = selectedItem,
-                showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
-                showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
-                showLocalSelectTextSheet = showLocalSelectTextSheet,
-                reactionDetailRecords =
-                    localReactionDetailMessageId?.let { messageListState.reactionRecordsByMessageId[it] }
-                        ?: selectedItem?.sms?.messageId?.let { messageListState.reactionRecordsByMessageId[it] }
-                        ?: emptyList(),
-                showLocalReactionsSheet = localReactionDetailMessageId != null,
-                effectiveCustomGroupName = effectiveCustomGroupName,
-                onOpenRenameGroup = {
-                    handleDismissSheet()
-                    showGroupRenameDialog = true
-                },
-                onSendQuickReaction =
-                    if (state.isSmsRoleHeld && (!state.isGroupMmsThread || state.isGroupMmsSupportedByCarrier)) {
-                        state.actionBridge?.onSendQuickReaction?.let { callback ->
-                            { targetMsg, emoji ->
-                                handleDismissSheet()
-                                callback(targetMsg, emoji)
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                onDismissSheet = handleDismissSheet,
-                onOpenMessageDetails = handleOpenMessageDetails,
-                onOpenSelectText = handleOpenSelectText,
-                onOpenWhyIsThisHere = onOpenWhyIsThisHere,
-                onSelectDestination = onSelectDestination,
-                onSelectScope = onSelectScope,
-                onApplyScopedMove = onApplyScopedMove,
-                onJustThisMessageClick = onJustThisMessageClick,
-                onEditRuleFromWhySheet = onEditRuleFromWhySheet,
-                onDeleteActiveRule = onDeleteActiveRule,
-                onCopyOtp = onCopyOtp,
-                onCopyMessage = onCopyMessage,
-                onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
-                onBlockSender = onBlockSender,
-                onReportSpam1909 = onReportSpam1909,
-                onBlockSenderAddress = onBlockSenderAddress,
-                onReportSpam1909Address = onReportSpam1909Address,
-                onMoveConversationToTrash = onMoveConversationToTrash,
-                onRemindMeForMessage = { targetItem ->
-                    handleDismissSheet()
-                    remindMeTargetMessage = targetItem
-                    showRemindMeSheet = true
-                },
-                onMessageParticipant = { participant ->
-                    val trimmedAddress = participant.address.trim()
-                    when {
-                        trimmedAddress.isEmpty() ->
-                            reportActionFeedback(
-                                context.resources.getString(
-                                    R.string.inbox_feedback_no_phone_number_format,
-                                    participant.displayName.orEmpty(),
-                                ),
-                            )
-                        onMessageParticipant != null ->
-                            onMessageParticipant(participant)
-                        else -> {
+                if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
+                    val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
+                    val isSelectedPinned = effectivePinnedMessage?.messageId == selectedItem.sms.messageId
+                    MessageActionBar(
+                        isStarred = isSelectedStarred,
+                        isPinned = isSelectedPinned,
+                        onReplyClick = {
+                            handleStartQuotedReply(selectedItem.sms.messageId)
+                            onDismissSheet()
+                        },
+                        onCopyClick = {
+                            val isOtp = MessageLabel.OTP in selectedItem.decision.labels
                             copyTextToClipboard(
                                 context = context,
-                                label = clipboardLabelPhone,
-                                text = trimmedAddress,
-                                isSensitive = false,
+                                label =
+                                    if (isOtp) {
+                                        SensitiveClipboardCopier.OTP_CLIP_LABEL
+                                    } else {
+                                        clipboardLabelSms
+                                    },
+                                text = selectedItem.sms.body,
+                                isSensitive = isOtp,
                             )
-                            reportActionFeedback(
-                                context.resources.getString(
-                                    R.string.inbox_feedback_copied_address_format,
-                                    trimmedAddress,
-                                ),
-                            )
-                        }
-                    }
-                    handleDismissSheet()
-                },
-            )
-        }
-
-        if (state.showCustomFolderDialog) {
-            CustomFolderPickerOverlay(
-                existingFolders = state.customFolders,
-                selectedFolderName = state.selectedCustomFolderName,
-                onSelectFolder = onSelectCustomFolder,
-                onDismiss = onDismissCustomFolderDialog,
-            )
-        }
-
-        if (showGroupRenameDialog && state.isGroupMmsThread) {
-            val fallbackTitle =
-                if (state.groupParticipants.isNotEmpty()) {
-                    formatGroupParticipantTitle(state.groupParticipants, state.groupTotalPeopleCount)
-                } else {
-                    state.threadHeader.rawSender
-                }
-            GroupRenameDialog(
-                currentName = effectiveCustomGroupName,
-                fallbackTitle = fallbackTitle,
-                onSave = { normalizedName ->
-                    showGroupRenameDialog = false
-                    val callback = state.actionBridge?.onRenameGroup
-                    if (callback != null) {
-                        hasLocalCustomGroupNameOverride = false
-                        callback(normalizedName)
-                    } else {
-                        hasLocalCustomGroupNameOverride = true
-                        localCustomGroupName = normalizedName
-                        val feedback =
-                            if (normalizedName != null) {
-                                resources.getString(R.string.inbox_feedback_group_renamed, normalizedName)
+                            onCopyMessage(selectedItem.sms.body)
+                        },
+                        onForwardClick = {
+                            val attachmentUris =
+                                state.mmsMetaByMessageId[selectedItem.sms.messageId]
+                                    ?.parts
+                                    ?.mapNotNull { it.partUri.toString().takeIf(String::isNotBlank) }
+                                    .orEmpty()
+                            if (onForwardMessageWithAttachments != null) {
+                                onForwardMessageWithAttachments(selectedItem, attachmentUris)
                             } else {
-                                resources.getString(R.string.inbox_feedback_group_name_cleared)
+                                onForwardMessage(selectedItem)
                             }
-                        reportActionFeedback(feedback)
-                    }
-                },
-                onDismiss = { showGroupRenameDialog = false },
-            )
-        }
-
-        if (showExportFormatDialog) {
-            val allowShare = !state.isVaultOwnedThread
-            val effectiveDelivery =
-                if (allowShare) selectedExportDelivery else ChatExportDelivery.SAVE_TO_DEVICE
-            ChatExportFormatDialog(
-                conversationTitle = effectiveHeaderDisplayTitle,
-                messageCount = state.messages.size,
-                selectedFormat = selectedExportFormat,
-                hasMoreOlderMessages = state.hasMoreOlderMessages,
-                selectedScope = selectedExportScope,
-                onSelectScope = { selectedExportScope = it },
-                allowShare = allowShare,
-                selectedDelivery = effectiveDelivery,
-                onSelectDelivery = { delivery ->
-                    selectedExportDelivery =
-                        if (allowShare) delivery else ChatExportDelivery.SAVE_TO_DEVICE
-                },
-                onSelectFormat = { format ->
-                    selectedExportFormat = format
-                },
-                selectedDateRange = selectedExportDateRange,
-                onSelectDateRange = { dateRange ->
-                    selectedExportDateRange = dateRange
-                },
-                onConfirmExport = {
-                    showExportFormatDialog = false
-                    launchChatExport(
-                        PendingChatExportRequest(
-                            format = selectedExportFormat,
-                            scope = selectedExportScope,
-                            delivery = effectiveDelivery,
-                            dateRangeFilter = selectedExportDateRange,
-                        ),
+                        },
+                        onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
+                        onPinClick = { handleTogglePinMessage(selectedItem) },
+                        onDeleteClick = { pendingDeleteMessage = selectedItem },
+                        onMoveToClick = onMoveSelectedMessage,
+                        onSelectTextClick =
+                            if (selectedItem.sms.body.isNotBlank()) {
+                                handleOpenSelectText
+                            } else {
+                                null
+                            },
+                        onInfoClick = handleOpenMessageDetails,
                     )
-                },
-                onDismiss = { showExportFormatDialog = false },
-            )
+                }
+
+                effectivePendingUndo?.let { undoAction ->
+                    ConversationUndoBanner(
+                        action = undoAction,
+                        onUndo = handleUndoAction,
+                        onDismiss = {
+                            localPendingUndoAction = null
+                            onDismissPendingUndo?.invoke()
+                        },
+                    )
+                }
+
+                exportProgressMessage?.let { progressText ->
+                    AccessibleStatusBanner(
+                        message = progressText,
+                        severity = AccessibleStatusBannerSeverity.Progress,
+                        modifier = Modifier.testTag("conversation_export_progress_banner"),
+                        progressContent = {
+                            AccessibleProgressIndicator(
+                                contentDescription = progressText,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        },
+                    )
+                }
+
+                val activeRemindMeBlockedMessage =
+                    remindMeBlockedMessage.takeUnless { notificationPermissionGuard.canPostNotifications }
+                activeRemindMeBlockedMessage?.let { blockedMessage ->
+                    NotificationPermissionBlockedBanner(
+                        message = blockedMessage,
+                        onOpenSettings = notificationPermissionGuard::openSettings,
+                        bannerTestTag = "conversation_remind_me_permission_blocked_banner",
+                        settingsButtonTestTag = "conversation_remind_me_open_settings_button",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+
+                effectiveActionFeedback
+                    ?.takeUnless { activeRemindMeBlockedMessage != null && it == activeRemindMeBlockedMessage }
+                    ?.let { feedback ->
+                        AccessibleStatusBanner(
+                            message = feedback,
+                            severity = AccessibleStatusBannerSeverity.Info,
+                            modifier = Modifier.testTag("conversation_action_feedback_banner"),
+                            trailingContent = {
+                                TextButton(
+                                    onClick = {
+                                        localActionFeedback = null
+                                        onDismissActionFeedback()
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text(stringResource(R.string.inbox_action_ok), color = colors.primary)
+                                }
+                            },
+                        )
+                    }
+
+                effectiveMmsStatusMessage?.let { statusText ->
+                    AccessibleStatusBanner(
+                        message = statusText,
+                        severity = AccessibleStatusBannerSeverity.Error,
+                        modifier = Modifier.testTag("conversation_mms_status_banner"),
+                        trailingContent = {
+                            if (state.canRetryReplySend && localMediaError == null) {
+                                TextButton(
+                                    onClick = onSendReply,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("conversation_mms_status_retry_button"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.inbox_mms_status_retry),
+                                        color = colors.primary,
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    localMediaError = null
+                                    onDismissMmsStatus()
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.inbox_mms_status_dismiss),
+                                    color = colors.error,
+                                )
+                            }
+                        },
+                    )
+                }
+
+                state.scheduleConfirmationMessage?.let { confirmationText ->
+                    AccessibleStatusBanner(
+                        message = confirmationText,
+                        severity = AccessibleStatusBannerSeverity.Info,
+                        modifier = Modifier.testTag("conversation_schedule_confirmation_banner"),
+                        trailingContent = {
+                            TextButton(
+                                onClick = onOpenSchedulerClick,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("conversation_open_scheduler_button"),
+                            ) {
+                                Text(stringResource(R.string.inbox_schedule_view_queue), color = colors.primary)
+                            }
+                            TextButton(
+                                onClick = onDismissScheduleConfirmation,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.inbox_schedule_dismiss),
+                                    color = colors.onSecondaryContainer,
+                                )
+                            }
+                        },
+                    )
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .testTag("conversation_snackbar_host"),
+                )
+
+                state.pendingDelayedSend?.let { delayedSend ->
+                    ConversationDelayedSendBanner(
+                        pendingSend = delayedSend,
+                        onCancelClick = { state.actionBridge?.onCancelDelayedSend?.invoke() },
+                        onSendNowClick = state.actionBridge?.onSendDelayedNow,
+                    )
+                }
+
+                ConversationReplyBar(
+                    threadKey = state.threadHeader.rawSender,
+                    replyDraftStateFlow = replyDraftStateFlow,
+                    fallbackDraft = state.replyDraft,
+                    fallbackIsDraftSaved = state.isDraftSaved,
+                    pendingAttachments = state.pendingAttachments,
+                    mmsBudget = state.mmsBudget,
+                    selectedSimLabel = state.selectedSimChipLabel,
+                    availableSims = state.availableSims,
+                    hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
+                    isSmsRoleHeld = state.isSmsRoleHeld,
+                    isSendingReply = state.isSendingReply || state.pendingDelayedSend != null,
+                    isGroupMmsThread = state.isGroupMmsThread,
+                    groupTotalPeopleCount = state.groupTotalPeopleCount,
+                    activeSignature = state.activeSignature,
+                    quickReplyTemplates = state.quickReplyTemplates,
+                    contextualSmartReplies = contextualSmartReplies,
+                    onDraftChanged = onReplyDraftChanged,
+                    onSendClick = onSendReply,
+                    onScheduleClick = onOpenScheduleSheet,
+                    onAttachClick = onAttachClick,
+                    onAttachVisualMediaClick = effectiveAttachVisualMediaClick,
+                    onAttachContactClick = effectiveAttachContactClick,
+                    onInsertContactTextClick = effectiveInsertContactTextClick,
+                    onAttachDocumentClick = onAttachDocumentClick,
+                    onRemoveAttachment = onRemoveAttachment,
+                    onSelectSim = onSelectSim,
+                    onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                    onInsertQuickReplyTemplate = onInsertQuickReplyTemplate,
+                    onVoiceTypingClick = onVoiceTypingClick,
+                    onVoiceTypingResult = onVoiceTypingResult,
+                    onVoiceTypingUnavailable = reportActionFeedback,
+                    onDisableSignatureClick = onToggleSignatureEnabled?.let { toggle -> { toggle(false) } },
+                    simpleCharactersEnabled = state.simpleCharactersEnabled,
+                    onToggleSimpleCharacters = onToggleSimpleCharacters,
+                    fallbackSubject = state.replySubject,
+                    isSubjectFieldVisible = state.isSubjectFieldVisible,
+                    onSubjectChanged = state.actionBridge?.onSubjectChanged,
+                    outgoingSendMode = state.outgoingSendMode,
+                    forceSmsForLongDraft = state.forceSmsForLongDraft,
+                    onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
+                    quotedReplyTarget = effectiveQuotedReply,
+                    onDismissQuotedReply = handleDismissQuotedReply,
+                )
+            }
+
+            if (multiNumberContactTextChoices.isNotEmpty()) {
+                ConversationMultiNumberContactDialog(
+                    choices = multiNumberContactTextChoices,
+                    onSelect = { selected ->
+                        multiNumberContactTextChoices = emptyList()
+                        appendContactAsPlainText(selected)
+                    },
+                    onDismiss = { multiNumberContactTextChoices = emptyList() },
+                )
+            }
+
+            if (showJumpToDatePicker) {
+                val todayEpochDay = remember { LocalDate.now(ZoneId.systemDefault()).toEpochDay() }
+                MySmsDatePickerModal(
+                    initialEpochDay = todayEpochDay,
+                    onDismiss = { showJumpToDatePicker = false },
+                    onConfirmEpochDay = { selectedEpochDay ->
+                        showJumpToDatePicker = false
+                        handleJumpToDateEpochDay(selectedEpochDay)
+                    },
+                    confirmLabel = stringResource(R.string.inbox_date_jump_confirm_cta),
+                    dialogTestTag = "conversation_jump_to_date_dialog",
+                    confirmTestTag = "conversation_jump_to_date_confirm",
+                    dismissTestTag = "conversation_jump_to_date_dismiss",
+                )
+            }
+
+            if (state.showScheduleSheet) {
+                ConversationScheduleSheetOverlay(
+                    state = state,
+                    replyDraftStateFlow = replyDraftStateFlow,
+                    effectiveQuotedReply = effectiveQuotedReply,
+                    onSelectSchedulePreset = onSelectSchedulePreset,
+                    onAdjustCustomSchedule = onAdjustCustomSchedule,
+                    onSetCustomScheduleEpochMillis = resolvedOnSetCustomScheduleEpochMillis,
+                    onConfirmScheduleReply = onConfirmScheduleReply,
+                    onDismissScheduleSheet = onDismissScheduleSheet,
+                    onSelectScheduleRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule,
+                    onSelectScheduleRecurrenceEndEpochMillis = resolvedOnSelectScheduleRecurrenceEndEpochMillis,
+                    onSelectScheduleRecurrenceMaxOccurrences = resolvedOnSelectScheduleRecurrenceMaxOccurrences,
+                )
+            } else {
+                ConversationModalSheetOverlay(
+                    state = state,
+                    selectedItem = selectedItem,
+                    showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
+                    showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
+                    showLocalSelectTextSheet = showLocalSelectTextSheet,
+                    reactionDetailRecords =
+                        localReactionDetailMessageId?.let { messageListState.reactionRecordsByMessageId[it] }
+                            ?: selectedItem?.sms?.messageId?.let { messageListState.reactionRecordsByMessageId[it] }
+                            ?: emptyList(),
+                    showLocalReactionsSheet = localReactionDetailMessageId != null,
+                    effectiveCustomGroupName = effectiveCustomGroupName,
+                    onOpenRenameGroup = {
+                        handleDismissSheet()
+                        showGroupRenameDialog = true
+                    },
+                    onSendQuickReaction =
+                        if (state.isSmsRoleHeld && (!state.isGroupMmsThread || state.isGroupMmsSupportedByCarrier)) {
+                            state.actionBridge?.onSendQuickReaction?.let { callback ->
+                                { targetMsg, emoji ->
+                                    handleDismissSheet()
+                                    callback(targetMsg, emoji)
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    onDismissSheet = handleDismissSheet,
+                    onOpenMessageDetails = handleOpenMessageDetails,
+                    onOpenSelectText = handleOpenSelectText,
+                    onOpenWhyIsThisHere = onOpenWhyIsThisHere,
+                    onSelectDestination = onSelectDestination,
+                    onSelectScope = onSelectScope,
+                    onApplyScopedMove = onApplyScopedMove,
+                    onJustThisMessageClick = onJustThisMessageClick,
+                    onEditRuleFromWhySheet = onEditRuleFromWhySheet,
+                    onDeleteActiveRule = onDeleteActiveRule,
+                    onCopyOtp = onCopyOtp,
+                    onCopyMessage = onCopyMessage,
+                    onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
+                    onBlockSender = onBlockSender,
+                    onReportSpam1909 = onReportSpam1909,
+                    onBlockSenderAddress = onBlockSenderAddress,
+                    onReportSpam1909Address = onReportSpam1909Address,
+                    onMoveConversationToTrash = onMoveConversationToTrash,
+                    onRemindMeForMessage = { targetItem ->
+                        handleDismissSheet()
+                        remindMeTargetMessage = targetItem
+                        showRemindMeSheet = true
+                    },
+                    onMessageParticipant = { participant ->
+                        val trimmedAddress = participant.address.trim()
+                        when {
+                            trimmedAddress.isEmpty() ->
+                                reportActionFeedback(
+                                    context.resources.getString(
+                                        R.string.inbox_feedback_no_phone_number_format,
+                                        participant.displayName.orEmpty(),
+                                    ),
+                                )
+                            onMessageParticipant != null ->
+                                onMessageParticipant(participant)
+                            else -> {
+                                copyTextToClipboard(
+                                    context = context,
+                                    label = clipboardLabelPhone,
+                                    text = trimmedAddress,
+                                    isSensitive = false,
+                                )
+                                reportActionFeedback(
+                                    context.resources.getString(
+                                        R.string.inbox_feedback_copied_address_format,
+                                        trimmedAddress,
+                                    ),
+                                )
+                            }
+                        }
+                        handleDismissSheet()
+                    },
+                )
+            }
+
+            if (state.showCustomFolderDialog) {
+                CustomFolderPickerOverlay(
+                    existingFolders = state.customFolders,
+                    selectedFolderName = state.selectedCustomFolderName,
+                    onSelectFolder = onSelectCustomFolder,
+                    onDismiss = onDismissCustomFolderDialog,
+                )
+            }
+
+            if (showGroupRenameDialog && state.isGroupMmsThread) {
+                val fallbackTitle =
+                    if (state.groupParticipants.isNotEmpty()) {
+                        formatGroupParticipantTitle(state.groupParticipants, state.groupTotalPeopleCount)
+                    } else {
+                        state.threadHeader.rawSender
+                    }
+                GroupRenameDialog(
+                    currentName = effectiveCustomGroupName,
+                    fallbackTitle = fallbackTitle,
+                    onSave = { normalizedName ->
+                        showGroupRenameDialog = false
+                        val callback = state.actionBridge?.onRenameGroup
+                        if (callback != null) {
+                            hasLocalCustomGroupNameOverride = false
+                            callback(normalizedName)
+                        } else {
+                            hasLocalCustomGroupNameOverride = true
+                            localCustomGroupName = normalizedName
+                            val feedback =
+                                if (normalizedName != null) {
+                                    resources.getString(R.string.inbox_feedback_group_renamed, normalizedName)
+                                } else {
+                                    resources.getString(R.string.inbox_feedback_group_name_cleared)
+                                }
+                            reportActionFeedback(feedback)
+                        }
+                    },
+                    onDismiss = { showGroupRenameDialog = false },
+                )
+            }
+
+            if (showExportFormatDialog) {
+                val allowShare = !state.isVaultOwnedThread
+                val effectiveDelivery =
+                    if (allowShare) selectedExportDelivery else ChatExportDelivery.SAVE_TO_DEVICE
+                ChatExportFormatDialog(
+                    conversationTitle = effectiveHeaderDisplayTitle,
+                    messageCount = state.messages.size,
+                    selectedFormat = selectedExportFormat,
+                    hasMoreOlderMessages = state.hasMoreOlderMessages,
+                    selectedScope = selectedExportScope,
+                    onSelectScope = { selectedExportScope = it },
+                    allowShare = allowShare,
+                    selectedDelivery = effectiveDelivery,
+                    onSelectDelivery = { delivery ->
+                        selectedExportDelivery =
+                            if (allowShare) delivery else ChatExportDelivery.SAVE_TO_DEVICE
+                    },
+                    onSelectFormat = { format ->
+                        selectedExportFormat = format
+                    },
+                    selectedDateRange = selectedExportDateRange,
+                    onSelectDateRange = { dateRange ->
+                        selectedExportDateRange = dateRange
+                    },
+                    onConfirmExport = {
+                        showExportFormatDialog = false
+                        launchChatExport(
+                            PendingChatExportRequest(
+                                format = selectedExportFormat,
+                                scope = selectedExportScope,
+                                delivery = effectiveDelivery,
+                                dateRangeFilter = selectedExportDateRange,
+                            ),
+                        )
+                    },
+                    onDismiss = { showExportFormatDialog = false },
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun ConversationScreenContainer(content: @Composable () -> Unit) {
+    content()
 }
 
 private data class PendingChatExportRequest(

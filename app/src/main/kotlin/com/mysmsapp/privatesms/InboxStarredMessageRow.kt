@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
@@ -51,7 +53,10 @@ import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
 import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensity
 import com.mysmsapp.privatesms.feature.inbox.InboxSimColorResolver
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -76,23 +81,30 @@ internal object StarredMessageTimeFormatters {
         monthDayYearFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(MONTH_DAY_YEAR_PATTERN, it) }
 }
 
+internal data class StarredTimestampLabels(
+    val now: String = "Now",
+    val yesterday: String = "Yesterday",
+    val formatMinutesAgo: (Long) -> String = { minutes -> "${minutes}m" },
+)
+
 internal fun formatStarredMessageTimestamp(
     timestampEpochMs: Long,
     nowEpochMs: Long,
     zoneId: ZoneId = ZoneId.systemDefault(),
     locale: Locale = Locale.getDefault(),
+    labels: StarredTimestampLabels = StarredTimestampLabels(),
 ): String {
     if (timestampEpochMs <= 0L) return ""
     val diffMs = (nowEpochMs - timestampEpochMs).coerceAtLeast(0L)
-    if (diffMs < ONE_MINUTE_MILLIS) return "Now"
-    if (diffMs < ONE_HOUR_MILLIS) return "${diffMs / ONE_MINUTE_MILLIS}m"
+    if (diffMs < ONE_MINUTE_MILLIS) return labels.now
+    if (diffMs < ONE_HOUR_MILLIS) return labels.formatMinutesAgo(diffMs / ONE_MINUTE_MILLIS)
 
     val zonedMsgDateTime = Instant.ofEpochMilli(timestampEpochMs).atZone(zoneId)
     val msgDate = zonedMsgDateTime.toLocalDate()
     val today = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId).toLocalDate()
     return when {
         msgDate == today -> TelephonyTimeFormatters.formatTimeOnly(timestampEpochMs, zoneId, locale)
-        msgDate == today.minusDays(1) -> "Yesterday"
+        msgDate == today.minusDays(1) -> labels.yesterday
         msgDate.year == today.year -> StarredMessageTimeFormatters.monthDayFormatter(locale).format(zonedMsgDateTime)
         else -> StarredMessageTimeFormatters.monthDayYearFormatter(locale).format(zonedMsgDateTime)
     }
@@ -150,13 +162,31 @@ internal fun InboxStarredMessageRow(
             parentAvatarInitials?.trim()?.takeIf { it.isNotEmpty() }
                 ?: computeStarredAvatarInitials(senderTitle)
         }
+    val resources = LocalContext.current.resources
+    val nowLabel = stringResource(R.string.inbox_starred_timestamp_now)
+    val yesterdayLabel = stringResource(R.string.inbox_starred_timestamp_yesterday)
     val nowMinuteBucket = nowEpochMs / ONE_MINUTE_MILLIS
     val formattedTimestamp =
-        remember(item.formattedTimestamp, item.timestampEpochMs, nowMinuteBucket) {
+        remember(
+            item.formattedTimestamp,
+            item.timestampEpochMs,
+            nowMinuteBucket,
+            nowLabel,
+            yesterdayLabel,
+            resources,
+        ) {
             item.formattedTimestamp.trim().ifEmpty {
                 formatStarredMessageTimestamp(
                     timestampEpochMs = item.timestampEpochMs,
                     nowEpochMs = nowEpochMs,
+                    labels =
+                        StarredTimestampLabels(
+                            now = nowLabel,
+                            yesterday = yesterdayLabel,
+                            formatMinutesAgo = { minutes ->
+                                resources.getString(R.string.inbox_starred_timestamp_minutes_ago, minutes)
+                            },
+                        ),
                 )
             }
         }
@@ -423,5 +453,83 @@ private fun StarredMessageSimBadgeRow(
             contentColor = simColors?.contentColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
             bold = simColors != null,
         )
+    }
+}
+
+internal data class StarredMessageUnstarMessages(
+    val unstarredMessage: String,
+    val unstarFailedMessage: String,
+    val restarFailedMessage: String,
+)
+
+internal data class StarredMessageUnstarDependencies(
+    val unstarMessage: suspend (String) -> Unit,
+    val restarMessage: suspend (StarredMessageEntity) -> Unit,
+    val messages: StarredMessageUnstarMessages,
+    val showStatus: (message: String, isError: Boolean, undoAction: (() -> Unit)?) -> Unit,
+    val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
+)
+
+/**
+ * Optimistically hides [item] via [pendingUnstarredMessageIds], unstars it on [ioDispatcher],
+ * rolls back [pendingUnstarredMessageIds] immediately if unstarring fails or when Undo runs, and
+ * wires an Undo callback that re-stars the message via [StarredMessageUnstarDependencies.restarMessage].
+ *
+ * Repeated rapid taps for the same [InboxStarredMessageItem.messageId] while already pending are
+ * ignored idempotently.
+ */
+internal fun launchStarredMessageUnstar(
+    item: InboxStarredMessageItem,
+    scope: CoroutineScope,
+    pendingUnstarredMessageIds: MutableState<Set<String>>,
+    dependencies: StarredMessageUnstarDependencies,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    val messageId = item.messageId
+    if (messageId in pendingUnstarredMessageIds.value) return
+    pendingUnstarredMessageIds.value = pendingUnstarredMessageIds.value + messageId
+    scope.launch {
+        val result =
+            withContext(ioDispatcher) {
+                runCatchingNonCancellation {
+                    dependencies.unstarMessage(messageId)
+                }
+            }
+        if (result.isSuccess) {
+            dependencies.showStatus(
+                dependencies.messages.unstarredMessage,
+                false,
+                {
+                    pendingUnstarredMessageIds.value = pendingUnstarredMessageIds.value - messageId
+                    scope.launch {
+                        val restoreResult =
+                            withContext(ioDispatcher) {
+                                runCatchingNonCancellation {
+                                    dependencies.restarMessage(
+                                        StarredMessageEntity(
+                                            messageId = messageId,
+                                            starredAtEpochMillis = dependencies.nowEpochMsProvider(),
+                                        ),
+                                    )
+                                }
+                            }
+                        if (restoreResult.isFailure) {
+                            dependencies.showStatus(
+                                dependencies.messages.restarFailedMessage,
+                                true,
+                                null,
+                            )
+                        }
+                    }
+                },
+            )
+        } else {
+            pendingUnstarredMessageIds.value = pendingUnstarredMessageIds.value - messageId
+            dependencies.showStatus(
+                dependencies.messages.unstarFailedMessage,
+                true,
+                null,
+            )
+        }
     }
 }

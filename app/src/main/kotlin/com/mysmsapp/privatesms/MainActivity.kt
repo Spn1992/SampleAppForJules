@@ -1233,6 +1233,7 @@ class MainActivity : FragmentActivity() {
                                     var inboxBannerActionLabel by remember { mutableStateOf<String?>(null) }
                                     var inboxBannerAction by remember { mutableStateOf<(() -> Unit)?>(null) }
                                     var retryingMmsThreadKeys by remember { mutableStateOf(setOf<String>()) }
+                                    val pendingUnstarredMessageIdsState = remember { mutableStateOf(emptySet<String>()) }
                                     val resumeScope = rememberCoroutineScope()
 
                                     fun showInboxStatus(
@@ -1475,6 +1476,17 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    LaunchedEffect(starredMessages) {
+                                        val currentPending = pendingUnstarredMessageIdsState.value
+                                        if (currentPending.isNotEmpty()) {
+                                            val activeIds = starredMessages.mapTo(HashSet()) { it.messageId }
+                                            val stillPending = currentPending.filterTo(HashSet()) { it in activeIds }
+                                            if (stillPending.size != currentPending.size) {
+                                                pendingUnstarredMessageIdsState.value = stillPending
+                                            }
+                                        }
+                                    }
+
                                     val previewDensity by produceState(initialValue = InboxPreviewDensity.DEFAULT) {
                                         val densityFlow =
                                             withContext(Dispatchers.IO) {
@@ -1669,6 +1681,7 @@ class MainActivity : FragmentActivity() {
                                         threads = displayThreads,
                                         starredMessageIndex = starredMessageIndex,
                                         starredMessages = starredMessages,
+                                        pendingUnstarredMessageIds = pendingUnstarredMessageIdsState.value,
                                         defaultInboxTab = defaultInboxTab,
                                         onStarredTabActiveChange = { isStarredInboxTabActive = it },
                                         customFolders = customFolders,
@@ -1932,30 +1945,42 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         onUnstarMessageClick = { item ->
-                                            resumeScope.launch(Dispatchers.IO) {
-                                                val result =
-                                                    runCatchingNonCancellation {
-                                                        privateSmsDatabase
-                                                            .get()
-                                                            .starredMessageDao()
-                                                            .unstar(item.messageId)
-                                                    }
-                                                withContext(Dispatchers.Main) {
-                                                    if (result.isSuccess) {
-                                                        showInboxStatus(
-                                                            getString(R.string.inbox_feedback_unstarred_message),
-                                                        )
-                                                    } else {
-                                                        showInboxStatus(
-                                                            message =
-                                                                getString(
-                                                                    R.string.inbox_feedback_unstar_message_failed,
-                                                                ),
-                                                            isError = true,
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            launchStarredMessageUnstar(
+                                                item = item,
+                                                scope = resumeScope,
+                                                pendingUnstarredMessageIds = pendingUnstarredMessageIdsState,
+                                                dependencies =
+                                                    StarredMessageUnstarDependencies(
+                                                        unstarMessage = { messageId ->
+                                                            privateSmsDatabase
+                                                                .get()
+                                                                .starredMessageDao()
+                                                                .unstar(messageId)
+                                                        },
+                                                        restarMessage = { entity ->
+                                                            privateSmsDatabase
+                                                                .get()
+                                                                .starredMessageDao()
+                                                                .star(entity)
+                                                        },
+                                                        messages =
+                                                            StarredMessageUnstarMessages(
+                                                                unstarredMessage =
+                                                                    getString(R.string.inbox_feedback_unstarred_message),
+                                                                unstarFailedMessage =
+                                                                    getString(R.string.inbox_feedback_unstar_message_failed),
+                                                                restarFailedMessage =
+                                                                    getString(R.string.inbox_feedback_restar_message_failed),
+                                                            ),
+                                                        showStatus = { message, isError, undoAction ->
+                                                            showInboxStatus(
+                                                                message = message,
+                                                                isError = isError,
+                                                                undoAction = undoAction,
+                                                            )
+                                                        },
+                                                    ),
+                                            )
                                         },
                                         onOpenSearchConversation = { sender, threadId, highlightSmsId ->
                                             navController.navigate(
@@ -3650,6 +3675,7 @@ internal fun MainWorkspaceShell(
     onOpenThreadClick: (InboxThreadSummary) -> Unit = {},
     onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
     onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    pendingUnstarredMessageIds: Set<String>? = null,
     onOpenSearchConversation: (String, Long, String?) -> Unit = { _, _, _ -> },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
@@ -3722,6 +3748,7 @@ internal fun MainWorkspaceShell(
                                 threads = threads,
                                 starredMessageIndex = starredMessageIndex,
                                 starredMessages = starredMessages,
+                                pendingUnstarredMessageIds = pendingUnstarredMessageIds,
                                 defaultInboxTab = defaultInboxTab,
                                 onStarredTabActiveChange = onStarredTabActiveChange,
                                 customFolders = customFolders,
@@ -3861,6 +3888,7 @@ fun InboxHomeScreen(
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
     onOpenStarredMessageClick: (InboxStarredMessageItem) -> Unit = {},
     onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
+    pendingUnstarredMessageIds: Set<String>? = null,
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
     statusBannerMessage: String? = null,
     statusBannerIsError: Boolean = false,
@@ -3947,14 +3975,15 @@ fun InboxHomeScreen(
         }
     var moveToSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var localOtpCopiedBanner by remember { mutableStateOf<String?>(null) }
-    var pendingUnstarredMessageIds by remember { mutableStateOf(emptySet<String>()) }
+    var localPendingUnstarredMessageIds by remember { mutableStateOf(emptySet<String>()) }
+    val effectivePendingUnstarredMessageIds = pendingUnstarredMessageIds ?: localPendingUnstarredMessageIds
 
-    LaunchedEffect(starredMessages) {
-        if (pendingUnstarredMessageIds.isNotEmpty()) {
+    LaunchedEffect(starredMessages, pendingUnstarredMessageIds) {
+        if (pendingUnstarredMessageIds == null && localPendingUnstarredMessageIds.isNotEmpty()) {
             val activeIds = starredMessages.mapTo(HashSet()) { it.messageId }
-            val stillPending = pendingUnstarredMessageIds.filterTo(HashSet()) { it in activeIds }
-            if (stillPending.size != pendingUnstarredMessageIds.size) {
-                pendingUnstarredMessageIds = stillPending
+            val stillPending = localPendingUnstarredMessageIds.filterTo(HashSet()) { it in activeIds }
+            if (stillPending.size != localPendingUnstarredMessageIds.size) {
+                localPendingUnstarredMessageIds = stillPending
             }
         }
     }
@@ -4089,7 +4118,7 @@ fun InboxHomeScreen(
             availableSims,
             unreadOnly,
             draftsOnly,
-            pendingUnstarredMessageIds,
+            effectivePendingUnstarredMessageIds,
         ) {
             if (!isStarredTabActive) {
                 emptyList()
@@ -4103,7 +4132,7 @@ fun InboxHomeScreen(
                             availableSims = availableSims,
                             unreadOnly = unreadOnly,
                             draftsOnly = draftsOnly,
-                            pendingUnstarredMessageIds = pendingUnstarredMessageIds,
+                            pendingUnstarredMessageIds = effectivePendingUnstarredMessageIds,
                         ),
                 )
             }
@@ -4896,11 +4925,16 @@ fun InboxHomeScreen(
                                 remember(starredItem, onOpenStarredMessageClick) {
                                     { onOpenStarredMessageClick(starredItem) }
                                 }
+                            val isUncontrolledPendingUnstar = pendingUnstarredMessageIds == null
                             val onStarredRowUnstarClick =
-                                remember(starredItem, onUnstarMessageClick) {
+                                remember(starredItem, onUnstarMessageClick, isUncontrolledPendingUnstar) {
                                     {
-                                        pendingUnstarredMessageIds =
-                                            pendingUnstarredMessageIds + starredItem.messageId
+                                        if (isUncontrolledPendingUnstar) {
+                                            if (starredItem.messageId !in localPendingUnstarredMessageIds) {
+                                                localPendingUnstarredMessageIds =
+                                                    localPendingUnstarredMessageIds + starredItem.messageId
+                                            }
+                                        }
                                         onUnstarMessageClick(starredItem)
                                     }
                                 }

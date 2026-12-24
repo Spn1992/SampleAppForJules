@@ -7,10 +7,14 @@ import android.graphics.Canvas
 import android.os.Build
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.assertIsDisplayed
@@ -36,6 +40,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -332,6 +337,215 @@ class InboxStarredMessageListTest {
         }
     }
 
+    @Test
+    fun inboxHomeScreen_starredTabUnstarShowsUndoBannerAndUndoRestoresMessageInDbAndUi() {
+        val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            runBlocking { seedStarredMessagesDatabase(db) }
+            val messages =
+                StarredMessageUnstarMessages(
+                    unstarredMessage = context.getString(R.string.inbox_feedback_unstarred_message),
+                    unstarFailedMessage = context.getString(R.string.inbox_feedback_unstar_message_failed),
+                    restarFailedMessage = context.getString(R.string.inbox_feedback_restar_message_failed),
+                )
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContentView(
+                        ComposeView(activity).apply {
+                            setContent {
+                                StarredInboxDbUndoTestHost(db = db, messages = messages)
+                            }
+                        },
+                    )
+                }
+                composeRule.waitForIdle()
+                composeRule.waitUntil(timeoutMillis = 5_000L) {
+                    runCatching {
+                        composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
+                    }.isSuccess
+                }
+
+                composeRule.onNodeWithTag(InboxTestTags.starredMessageUnstarButton("sms:502")).performClick()
+                composeRule.waitUntil(timeoutMillis = 5_000L) {
+                    runCatching {
+                        composeRule.onNodeWithTag(InboxTestTags.STATUS_BANNER_UNDO_BUTTON).assertIsDisplayed()
+                    }.isSuccess
+                }
+                composeRule.onNodeWithText(messages.unstarredMessage).assertIsDisplayed()
+                composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertDoesNotExist()
+                assertFalse(runBlocking { db.starredMessageDao().isStarred("sms:502") })
+                scenario.onActivity { activity ->
+                    captureViewToPng(
+                        view = activity.window.decorView.rootView,
+                        outputFile = File("/tmp/inbox_starred_unstar_undo_banner.png"),
+                    )
+                }
+
+                composeRule.onNodeWithTag(InboxTestTags.STATUS_BANNER_UNDO_BUTTON).performClick()
+                composeRule.waitUntil(timeoutMillis = 5_000L) {
+                    runCatching {
+                        composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
+                    }.isSuccess
+                }
+                composeRule.onNodeWithTag(InboxTestTags.STATUS_BANNER_UNDO_BUTTON).assertDoesNotExist()
+                assertTrue(runBlocking { db.starredMessageDao().isStarred("sms:502") })
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun inboxHomeScreen_starredTabUnstarFailureImmediatelyRestoresRowBesideErrorBanner() {
+        val unstarGate = CompletableDeferred<Unit>()
+        val pendingIdsState = mutableStateOf(emptySet<String>())
+        val messages =
+            StarredMessageUnstarMessages(
+                unstarredMessage = context.getString(R.string.inbox_feedback_unstarred_message),
+                unstarFailedMessage = context.getString(R.string.inbox_feedback_unstar_message_failed),
+                restarFailedMessage = context.getString(R.string.inbox_feedback_restar_message_failed),
+            )
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContentView(
+                    ComposeView(activity).apply {
+                        setContent {
+                            StarredInboxFailureRollbackTestHost(
+                                pendingIdsState = pendingIdsState,
+                                unstarGate = unstarGate,
+                                messages = messages,
+                            )
+                        }
+                    },
+                )
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
+
+            composeRule.onNodeWithTag(InboxTestTags.starredMessageUnstarButton("sms:502")).performClick()
+            composeRule.waitForIdle()
+            assertTrue("sms:502" in pendingIdsState.value)
+            composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertDoesNotExist()
+
+            unstarGate.complete(Unit)
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                runCatching {
+                    composeRule.onNodeWithText(messages.unstarFailedMessage).assertIsDisplayed()
+                }.isSuccess
+            }
+            assertFalse("sms:502" in pendingIdsState.value)
+            composeRule.onNodeWithText("Wi-Fi password: sunset-valley-99").assertIsDisplayed()
+            composeRule.onNodeWithTag(InboxTestTags.STATUS_BANNER_UNDO_BUTTON).assertDoesNotExist()
+            scenario.onActivity { activity ->
+                captureViewToPng(
+                    view = activity.window.decorView.rootView,
+                    outputFile = File("/tmp/inbox_starred_unstar_failure_rollback.png"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun launchStarredMessageUnstar_isIdempotentOnRapidTapsAndShowsErrorOnUndoFailure() =
+        runBlocking {
+            val item = sampleStarredMessagesForUi().first()
+            val pendingIdsState = mutableStateOf(emptySet<String>())
+            val unstarGate = CompletableDeferred<Unit>()
+            val unstarCalls = AtomicInteger(0)
+            var lastMessage: String? = null
+            var lastIsError = false
+            var capturedUndo: (() -> Unit)? = null
+            val messages =
+                StarredMessageUnstarMessages(
+                    unstarredMessage = "Removed star from message.",
+                    unstarFailedMessage = "Could not remove star from message. Try again.",
+                    restarFailedMessage = "Could not restore star on message. Try again.",
+                )
+            val dependencies =
+                StarredMessageUnstarDependencies(
+                    unstarMessage = {
+                        unstarCalls.incrementAndGet()
+                        unstarGate.await()
+                    },
+                    restarMessage = { error("Database busy during undo") },
+                    messages = messages,
+                    showStatus = { msg, isError, undo ->
+                        lastMessage = msg
+                        lastIsError = isError
+                        capturedUndo = undo
+                    },
+                )
+
+            // Two rapid taps while the first unstar is in flight should only invoke unstar once.
+            launchStarredMessageUnstar(item, this, pendingIdsState, dependencies, Dispatchers.Unconfined)
+            launchStarredMessageUnstar(item, this, pendingIdsState, dependencies, Dispatchers.Unconfined)
+            assertEquals(setOf(item.messageId), pendingIdsState.value)
+            kotlinx.coroutines.yield()
+            assertEquals(1, unstarCalls.get())
+
+            unstarGate.complete(Unit)
+            while (capturedUndo == null) {
+                kotlinx.coroutines.yield()
+            }
+            assertEquals(messages.unstarredMessage, lastMessage)
+            assertFalse(lastIsError)
+
+            capturedUndo!!.invoke()
+            assertFalse(item.messageId in pendingIdsState.value)
+            while (lastMessage != messages.restarFailedMessage) {
+                kotlinx.coroutines.yield()
+            }
+            assertTrue(lastIsError)
+            assertEquals(null, capturedUndo)
+        }
+
+    @Test
+    fun formatStarredMessageTimestamp_usesLocalizedLabelsAndRowRendersResourceStrings() {
+        val zoneId = ZoneId.of("UTC")
+        val nowMs = ZonedDateTime.of(2026, 12, 23, 14, 30, 45, 0, zoneId).toInstant().toEpochMilli()
+        val yesterdayMs = ZonedDateTime.of(2026, 12, 22, 18, 0, 0, 0, zoneId).toInstant().toEpochMilli()
+        val frenchLabels =
+            StarredTimestampLabels(
+                now = "Maintenant",
+                yesterday = "Hier",
+                formatMinutesAgo = { minutes -> "$minutes min" },
+            )
+
+        assertEquals(
+            "Maintenant",
+            formatStarredMessageTimestamp(nowMs - 15_000L, nowMs, zoneId, Locale.FRANCE, frenchLabels),
+        )
+        assertEquals(
+            "12 min",
+            formatStarredMessageTimestamp(nowMs - 12 * 60_000L, nowMs, zoneId, Locale.FRANCE, frenchLabels),
+        )
+        assertEquals(
+            "Hier",
+            formatStarredMessageTimestamp(yesterdayMs, nowMs, zoneId, Locale.FRANCE, frenchLabels),
+        )
+
+        val baseNowMs = ZonedDateTime.of(2026, 12, 23, 14, 30, 45, 0, ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val rowYesterdayMs = ZonedDateTime.of(2026, 12, 22, 12, 0, 0, 0, ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val items =
+            listOf(
+                InboxStarredMessageItem("sms:701", 11L, "+919876543210", "Aarav Sharma", "Just now note", baseNowMs - 10_000L),
+                InboxStarredMessageItem("sms:702", 12L, "+919811112222", "Priya Nair", "Minutes note", baseNowMs - 8 * 60_000L),
+                InboxStarredMessageItem("sms:703", 13L, "AX-HDFCBK", "HDFC Bank", "Yesterday note", rowYesterdayMs),
+            )
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            launchStarredInbox(
+                scenario = scenario,
+                threads = sampleThreadsForStarredMessageUi(),
+                starredIndex = StarredMessageThreadIndex(threadIds = setOf(11L, 12L, 13L)),
+                starredMessagesProvider = { items },
+                nowEpochMsProvider = { baseNowMs },
+            )
+            composeRule.onNodeWithText(context.getString(R.string.inbox_starred_timestamp_now)).assertIsDisplayed()
+            composeRule.onNodeWithText(context.getString(R.string.inbox_starred_timestamp_minutes_ago, 8)).assertIsDisplayed()
+            composeRule.onNodeWithText(context.getString(R.string.inbox_starred_timestamp_yesterday)).assertIsDisplayed()
+        }
+    }
+
     @Suppress("LongParameterList")
     private fun launchGatedStarredWorkspace(
         scenario: ActivityScenario<ComponentActivity>,
@@ -432,116 +646,239 @@ class InboxStarredMessageListTest {
         }
         composeRule.waitForIdle()
     }
+}
 
-    private suspend fun seedStarredMessagesDatabase(db: PrivateSmsDatabase) {
-        seedStarredSmsFixtures(db)
-        seedStarredMmsAndVaultFixtures(db)
-        db.starredMessageDao().starAll(
-            listOf(
-                StarredMessageEntity("sms:501", 1_796_400_100_000L),
-                StarredMessageEntity("sms:502", 1_796_410_100_000L),
-                StarredMessageEntity("sms:701", 1_796_430_100_000L),
-                StarredMessageEntity("mms:801", 1_796_405_100_000L),
-            ),
-        )
-    }
+private suspend fun seedStarredMessagesDatabase(db: PrivateSmsDatabase) {
+    seedStarredSmsFixtures(db)
+    seedStarredMmsAndVaultFixtures(db)
+    db.starredMessageDao().starAll(
+        listOf(
+            StarredMessageEntity("sms:501", 1_796_400_100_000L),
+            StarredMessageEntity("sms:502", 1_796_410_100_000L),
+            StarredMessageEntity("sms:701", 1_796_430_100_000L),
+            StarredMessageEntity("mms:801", 1_796_405_100_000L),
+        ),
+    )
+}
 
-    private suspend fun seedStarredSmsFixtures(db: PrivateSmsDatabase) {
-        val metaDao = db.vaultTrashDao()
-        val ftsDao = db.boundedMessageQueryDao()
-        val olderId =
-            metaDao.insertMessageMeta(
-                metaEntity(
-                    101L,
-                    "+14155550101",
-                    501L,
-                    1_796_400_000_000L,
-                    displayTitle = "Aarav Sharma",
-                    previewSummary = "Truncated...",
-                    simSlot = 1,
-                ),
-            )
-        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(olderId, "+14155550101", "Aarav Sharma", "Gate code for Saturday is 4829#"))
-        val newerId =
-            metaDao.insertMessageMeta(
-                metaEntity(
-                    101L,
-                    "+14155550101",
-                    502L,
-                    1_796_410_000_000L,
-                    isRead = false,
-                    displayTitle = "Aarav Sharma",
-                    previewSummary = "Wi-Fi password: sunset-valley-99",
-                    simSlot = 2,
-                ),
-            )
-        ftsDao.upsertFtsEntry(MessageSearchFtsEntity(newerId, "+14155550101", "Aarav Sharma", "Wi-Fi password: sunset-valley-99"))
-    }
-
-    private suspend fun seedStarredMmsAndVaultFixtures(db: PrivateSmsDatabase) {
-        val metaDao = db.vaultTrashDao()
-        metaDao.insertMessageMeta(
-            metaEntity(202L, "+14155550202", 601L, 1_796_420_000_000L, displayTitle = "Unstarred", previewSummary = "Hidden"),
-        )
+private suspend fun seedStarredSmsFixtures(db: PrivateSmsDatabase) {
+    val metaDao = db.vaultTrashDao()
+    val ftsDao = db.boundedMessageQueryDao()
+    val olderId =
         metaDao.insertMessageMeta(
             metaEntity(
-                303L,
-                "+14155550303",
-                701L,
-                1_796_430_000_000L,
-                storageState = MessageStorageState.VAULT_OWNED,
-                displayTitle = "Vault Secret",
-                previewSummary = "Secret",
-            ),
-        )
-        metaDao.insertMessageMeta(
-            metaEntity(
-                404L,
-                "+14155550404",
-                801L,
-                1_796_405_000_000L,
-                protocol = MessageProtocol.MMS,
-                displayTitle = "Priya Nair",
-                previewSummary = "",
-                attachmentCount = 2,
-                mmsPhotoCount = 2,
+                101L,
+                "+14155550101",
+                501L,
+                1_796_400_000_000L,
+                displayTitle = "Aarav Sharma",
+                previewSummary = "Truncated...",
                 simSlot = 1,
             ),
         )
-    }
-
-    @Suppress("LongParameterList")
-    private fun metaEntity(
-        threadId: Long,
-        address: String,
-        providerId: Long,
-        timestampMillis: Long,
-        protocol: MessageProtocol = MessageProtocol.SMS,
-        storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
-        isRead: Boolean = true,
-        displayTitle: String,
-        previewSummary: String,
-        attachmentCount: Int = 0,
-        mmsPhotoCount: Int = 0,
-        simSlot: Int? = null,
-    ): MessageMetaEntity =
-        MessageMetaEntity(
-            threadId = threadId,
-            address = address,
-            protocol = protocol,
-            providerMessageId = providerId,
-            storageState = storageState,
-            timestampMillis = timestampMillis,
-            isRead = isRead,
-            displayTitle = displayTitle,
-            previewSummary = previewSummary,
-            attachmentCount = attachmentCount,
-            mmsPhotoCount = mmsPhotoCount,
-            subscriptionId = simSlot,
-            simSlot = simSlot,
-            createdAtMillis = timestampMillis,
-            updatedAtMillis = timestampMillis,
+    ftsDao.upsertFtsEntry(MessageSearchFtsEntity(olderId, "+14155550101", "Aarav Sharma", "Gate code for Saturday is 4829#"))
+    val newerId =
+        metaDao.insertMessageMeta(
+            metaEntity(
+                101L,
+                "+14155550101",
+                502L,
+                1_796_410_000_000L,
+                isRead = false,
+                displayTitle = "Aarav Sharma",
+                previewSummary = "Wi-Fi password: sunset-valley-99",
+                simSlot = 2,
+            ),
         )
+    ftsDao.upsertFtsEntry(MessageSearchFtsEntity(newerId, "+14155550101", "Aarav Sharma", "Wi-Fi password: sunset-valley-99"))
+}
+
+private suspend fun seedStarredMmsAndVaultFixtures(db: PrivateSmsDatabase) {
+    val metaDao = db.vaultTrashDao()
+    metaDao.insertMessageMeta(
+        metaEntity(202L, "+14155550202", 601L, 1_796_420_000_000L, displayTitle = "Unstarred", previewSummary = "Hidden"),
+    )
+    metaDao.insertMessageMeta(
+        metaEntity(
+            303L,
+            "+14155550303",
+            701L,
+            1_796_430_000_000L,
+            storageState = MessageStorageState.VAULT_OWNED,
+            displayTitle = "Vault Secret",
+            previewSummary = "Secret",
+        ),
+    )
+    metaDao.insertMessageMeta(
+        metaEntity(
+            404L,
+            "+14155550404",
+            801L,
+            1_796_405_000_000L,
+            protocol = MessageProtocol.MMS,
+            displayTitle = "Priya Nair",
+            previewSummary = "",
+            attachmentCount = 2,
+            mmsPhotoCount = 2,
+            simSlot = 1,
+        ),
+    )
+}
+
+@Suppress("LongParameterList")
+private fun metaEntity(
+    threadId: Long,
+    address: String,
+    providerId: Long,
+    timestampMillis: Long,
+    protocol: MessageProtocol = MessageProtocol.SMS,
+    storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+    isRead: Boolean = true,
+    displayTitle: String,
+    previewSummary: String,
+    attachmentCount: Int = 0,
+    mmsPhotoCount: Int = 0,
+    simSlot: Int? = null,
+): MessageMetaEntity =
+    MessageMetaEntity(
+        threadId = threadId,
+        address = address,
+        protocol = protocol,
+        providerMessageId = providerId,
+        storageState = storageState,
+        timestampMillis = timestampMillis,
+        isRead = isRead,
+        displayTitle = displayTitle,
+        previewSummary = previewSummary,
+        attachmentCount = attachmentCount,
+        mmsPhotoCount = mmsPhotoCount,
+        subscriptionId = simSlot,
+        simSlot = simSlot,
+        createdAtMillis = timestampMillis,
+        updatedAtMillis = timestampMillis,
+    )
+
+@Composable
+private fun StarredInboxDbUndoTestHost(
+    db: PrivateSmsDatabase,
+    messages: StarredMessageUnstarMessages,
+) {
+    MySmsTheme(themePreference = ThemePreference.LIGHT) {
+        val scope = rememberCoroutineScope()
+        val pendingIdsState = remember { mutableStateOf(emptySet<String>()) }
+        var bannerMessage by remember { mutableStateOf<String?>(null) }
+        var bannerIsError by remember { mutableStateOf(false) }
+        var undoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+        val starredMessages by produceState(emptyList<InboxStarredMessageItem>()) {
+            observeStarredMessageItems(db, Dispatchers.IO).collect { nextItems ->
+                if (nextItems != value) value = nextItems
+            }
+        }
+        LaunchedEffect(starredMessages) {
+            val currentPending = pendingIdsState.value
+            if (currentPending.isNotEmpty()) {
+                val activeIds = starredMessages.mapTo(HashSet()) { it.messageId }
+                val stillPending = currentPending.filterTo(HashSet()) { it in activeIds }
+                if (stillPending.size != currentPending.size) {
+                    pendingIdsState.value = stillPending
+                }
+            }
+        }
+        InboxHomeScreen(
+            appName = "PrivateSMS",
+            isSmsRoleHeld = true,
+            sortingState = InboxSortingState.UpToDate(categorizedMessages = 3),
+            onOpenSettingsClick = {},
+            threads = sampleThreadsForStarredMessageUi(),
+            starredMessageIndex = StarredMessageThreadIndex(threadIds = setOf(101L, 404L)),
+            starredMessages = starredMessages,
+            pendingUnstarredMessageIds = pendingIdsState.value,
+            defaultInboxTab = InboxFilterTab.STARRED,
+            statusBannerMessage = bannerMessage,
+            statusBannerIsError = bannerIsError,
+            onDismissStatusBanner = {
+                bannerMessage = null
+                bannerIsError = false
+                undoAction = null
+            },
+            onUndoStatusBanner =
+                undoAction?.let { undo ->
+                    {
+                        bannerMessage = null
+                        bannerIsError = false
+                        undoAction = null
+                        undo()
+                    }
+                },
+            onUnstarMessageClick = { item ->
+                launchStarredMessageUnstar(
+                    item = item,
+                    scope = scope,
+                    pendingUnstarredMessageIds = pendingIdsState,
+                    dependencies =
+                        StarredMessageUnstarDependencies(
+                            unstarMessage = { messageId -> db.starredMessageDao().unstar(messageId) },
+                            restarMessage = { entity -> db.starredMessageDao().star(entity) },
+                            messages = messages,
+                            showStatus = { msg, isError, undo ->
+                                bannerMessage = msg
+                                bannerIsError = isError
+                                undoAction = undo
+                            },
+                        ),
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun StarredInboxFailureRollbackTestHost(
+    pendingIdsState: MutableState<Set<String>>,
+    unstarGate: CompletableDeferred<Unit>,
+    messages: StarredMessageUnstarMessages,
+) {
+    MySmsTheme(themePreference = ThemePreference.LIGHT) {
+        val scope = rememberCoroutineScope()
+        var bannerMessage by remember { mutableStateOf<String?>(null) }
+        var bannerIsError by remember { mutableStateOf(false) }
+        var undoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+        InboxHomeScreen(
+            appName = "PrivateSMS",
+            isSmsRoleHeld = true,
+            sortingState = InboxSortingState.UpToDate(categorizedMessages = 3),
+            onOpenSettingsClick = {},
+            threads = sampleThreadsForStarredMessageUi(),
+            starredMessageIndex = StarredMessageThreadIndex(threadIds = setOf(11L, 12L)),
+            starredMessages = sampleStarredMessagesForUi(),
+            pendingUnstarredMessageIds = pendingIdsState.value,
+            defaultInboxTab = InboxFilterTab.STARRED,
+            statusBannerMessage = bannerMessage,
+            statusBannerIsError = bannerIsError,
+            onUndoStatusBanner = undoAction,
+            onUnstarMessageClick = { item ->
+                launchStarredMessageUnstar(
+                    item = item,
+                    scope = scope,
+                    pendingUnstarredMessageIds = pendingIdsState,
+                    dependencies =
+                        StarredMessageUnstarDependencies(
+                            unstarMessage = {
+                                unstarGate.await()
+                                error("Simulated SQLite write failure")
+                            },
+                            restarMessage = {},
+                            messages = messages,
+                            showStatus = { msg, isError, undo ->
+                                bannerMessage = msg
+                                bannerIsError = isError
+                                undoAction = undo
+                            },
+                        ),
+                )
+            },
+        )
+    }
 }
 
 private fun sampleThreadsForStarredMessageUi(): List<InboxThreadSummary> =
