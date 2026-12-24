@@ -11,6 +11,8 @@ import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -81,6 +83,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var launcherAliasManager: Lazy<LauncherAliasManager>
 
+    @Inject
+    lateinit var notificationPreviewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -103,6 +108,7 @@ class PrivateSmsApplication :
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val appLockObserverStarted = AtomicBoolean(false)
     private val inboxThreadsObserverStarted = AtomicBoolean(false)
+    private val previewPrivacyObserverStarted = AtomicBoolean(false)
 
     private val userUnlockedReceiver =
         object : BroadcastReceiver() {
@@ -113,6 +119,7 @@ class PrivateSmsApplication :
                 if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
                     startAppLockWidgetObserverIfNeeded()
                     startInboxThreadsWidgetObserverIfNeeded()
+                    startPreviewPrivacyWidgetObserverIfNeeded()
                     applicationScope.launch(Dispatchers.IO) {
                         if (::onboardingStateStoreProvider.isInitialized) {
                             runCatching { onboardingStateStoreProvider.get() }
@@ -178,6 +185,7 @@ class PrivateSmsApplication :
             }
             startAppLockWidgetObserverIfNeeded()
             startInboxThreadsWidgetObserverIfNeeded()
+            startPreviewPrivacyWidgetObserverIfNeeded()
         }
         registerUserUnlockedHydrationReceiver()
         registerDataErasureCleanupListener()
@@ -251,6 +259,24 @@ class PrivateSmsApplication :
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
                 inboxThreadsObserverStarted.set(false)
+            }
+        }
+    }
+
+    private fun startPreviewPrivacyWidgetObserverIfNeeded() {
+        if (!::notificationPreviewPreferencesStore.isInitialized) return
+        if (!previewPrivacyObserverStarted.compareAndSet(false, true)) return
+        applicationScope.launch {
+            runCatching {
+                collectPreviewPrivacyWidgetRefreshes(
+                    previewPrivacyModeFlow = notificationPreviewPreferencesStore.get().observeMode(),
+                    onRefreshWidget = {
+                        InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    },
+                )
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                previewPrivacyObserverStarted.set(false)
             }
         }
     }
@@ -350,6 +376,18 @@ internal suspend fun collectAppLockWidgetRefreshes(
             if (appLockEnabled) {
                 onClearShortcuts()
             }
+            onRefreshWidget()
+        }
+}
+
+internal suspend fun collectPreviewPrivacyWidgetRefreshes(
+    previewPrivacyModeFlow: Flow<NotificationPreviewPrivacyMode>,
+    onRefreshWidget: () -> Unit,
+) {
+    previewPrivacyModeFlow
+        .distinctUntilChanged()
+        .drop(1)
+        .collect {
             onRefreshWidget()
         }
 }

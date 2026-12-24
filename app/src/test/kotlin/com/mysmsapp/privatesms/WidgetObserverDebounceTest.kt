@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import kotlinx.coroutines.Dispatchers
@@ -169,12 +170,46 @@ class WidgetObserverDebounceTest {
             val lockedState =
                 loadInboxUnreadWidgetState(
                     isUserUnlocked = true,
-                    authSessionManager = auth,
-                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
-                    privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                        ),
                 )
             assertEquals(InboxUnreadWidgetState.Locked, lockedState)
             lockObserverJob.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun changingNotificationPreviewPrivacyModeImmediatelyTriggersWidgetRefresh() =
+        runTest {
+            val modeFlow = MutableStateFlow(NotificationPreviewPrivacyMode.HIDE_OTP_CODES)
+            val refreshCount = AtomicInteger(0)
+            val observerJob =
+                launch {
+                    collectPreviewPrivacyWidgetRefreshes(
+                        previewPrivacyModeFlow = modeFlow,
+                        onRefreshWidget = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+            assertEquals("Initial mode emission must not trigger a widget refresh", 0, refreshCount.get())
+
+            modeFlow.value = NotificationPreviewPrivacyMode.HIDE_OTP_CODES
+            runCurrent()
+            assertEquals("Duplicate mode emission must not trigger a widget refresh", 0, refreshCount.get())
+
+            modeFlow.value = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+            runCurrent()
+            assertEquals("Switching to HIDE_SENDER_AND_CONTENT must immediately refresh widget", 1, refreshCount.get())
+
+            modeFlow.value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS
+            runCurrent()
+            assertEquals("Switching to SHOW_FULL_PREVIEWS must immediately refresh widget", 2, refreshCount.get())
+
+            observerJob.cancel()
         }
 
     private suspend fun seedUnreadSummaryAndShortcut() {

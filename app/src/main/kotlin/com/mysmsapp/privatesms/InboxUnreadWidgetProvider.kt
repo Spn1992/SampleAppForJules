@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.UserManager
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import dagger.hilt.EntryPoint
@@ -89,10 +91,15 @@ class InboxUnreadWidgetProvider : AppWidgetProvider() {
                 )
             loadInboxUnreadWidgetState(
                 isUserUnlocked = isUserUnlocked,
-                authSessionManager = entryPoint.vaultAuthSessionManager(),
-                inboxThreadSummaryDao = entryPoint.inboxThreadSummaryDao(),
-                privacyFilter = entryPoint.messageNotificationPrivacyFilter(),
-                contactsResolver = entryPoint.contactsResolver(),
+                dependencies =
+                    InboxUnreadWidgetDependencies(
+                        authSessionManager = entryPoint.vaultAuthSessionManager(),
+                        inboxThreadSummaryDao = entryPoint.inboxThreadSummaryDao(),
+                        privacyFilter = entryPoint.messageNotificationPrivacyFilter(),
+                        contactsResolver = entryPoint.contactsResolver(),
+                        previewPreferencesStore = entryPoint.notificationPreviewPreferencesStore(),
+                        threadTriageStateDao = entryPoint.threadTriageStateDao(),
+                    ),
             )
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
@@ -152,4 +159,8 @@ interface InboxUnreadWidgetEntryPoint {
     fun messageNotificationPrivacyFilter(): MessageNotificationPrivacyFilter
 
     fun contactsResolver(): ContactsResolver
+
+    fun notificationPreviewPreferencesStore(): NotificationPreviewPreferencesStore
+
+    fun threadTriageStateDao(): ThreadTriageStateDao
 }

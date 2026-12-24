@@ -81,12 +81,14 @@ class AppMetadataNotificationPreviewPreferencesStore
             }.distinctUntilChanged()
 
         override suspend fun getMode(): NotificationPreviewPrivacyMode {
-            val hideEntity = appMetadataDao.getByKey(NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS)
-            if (hideEntity?.metadataValue?.trim()?.equals("true", ignoreCase = true) == true) {
-                return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
-            }
-            val entity = appMetadataDao.getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)
-            return NotificationPreviewPrivacyMode.fromPersistedValue(entity?.metadataValue)
+            val valuesByKey =
+                appMetadataDao
+                    .getByKeys(PREVIEW_PRIVACY_METADATA_KEYS)
+                    .associateBy({ it.metadataKey }, { it.metadataValue })
+            return NotificationPreviewPrivacyMode.resolveEffectiveMode(
+                persistedModeRaw = valuesByKey[NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE],
+                hideSensitivePreviewsRaw = valuesByKey[NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS],
+            )
         }
 
         override suspend fun setMode(mode: NotificationPreviewPrivacyMode) {
@@ -106,6 +108,14 @@ class AppMetadataNotificationPreviewPreferencesStore
                     )
                 }
             }
+        }
+
+        private companion object {
+            val PREVIEW_PRIVACY_METADATA_KEYS =
+                listOf(
+                    NotificationActionContract.METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS,
+                    NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                )
         }
     }
 
@@ -203,4 +213,14 @@ internal object NotificationPreviewPrivacyModeResolver {
     }
 
     private fun Char.isAsciiAlphanumeric(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
+}
+
+/**
+ * Extracts any one-time verification code from [text] and masks it with a redaction placeholder.
+ * Returns [text] unchanged when [text] is blank or contains no detectable OTP code.
+ */
+fun maskOtpCodesInPreviewText(text: String): String {
+    if (text.isBlank()) return text
+    val otpCode = NotificationChannelRouter.extractOtpCode(text) ?: return text
+    return NotificationPreviewPrivacyModeResolver.maskOtpCodeInText(text = text, otpCode = otpCode)
 }

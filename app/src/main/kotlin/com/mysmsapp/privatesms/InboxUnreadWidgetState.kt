@@ -6,15 +6,20 @@ import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.UnreadInboxThreadSummaryProjection
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.notifications.IncomingNotificationCandidate
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
+import com.mysmsapp.privatesms.core.notifications.maskOtpCodesInPreviewText
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -49,14 +54,21 @@ internal sealed interface InboxUnreadWidgetState {
     ) : InboxUnreadWidgetState
 }
 
+internal data class InboxUnreadWidgetDependencies(
+    val authSessionManager: VaultAuthSessionManager,
+    val inboxThreadSummaryDao: InboxThreadSummaryDao,
+    val privacyFilter: MessageNotificationPrivacyFilter,
+    val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    val previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
+    val threadTriageStateDao: ThreadTriageStateDao? = null,
+)
+
 internal suspend fun loadInboxUnreadWidgetState(
     isUserUnlocked: Boolean,
-    authSessionManager: VaultAuthSessionManager,
-    inboxThreadSummaryDao: InboxThreadSummaryDao,
-    privacyFilter: MessageNotificationPrivacyFilter,
-    contactsResolver: ContactsResolver = EmptyContactsResolver,
+    dependencies: InboxUnreadWidgetDependencies,
 ): InboxUnreadWidgetState {
     if (!isUserUnlocked) return InboxUnreadWidgetState.Locked
+    val authSessionManager = dependencies.authSessionManager
     authSessionManager.awaitHydration()
     val mustRedact =
         !authSessionManager.isAuthStateHydrated.value ||
@@ -64,19 +76,25 @@ internal suspend fun loadInboxUnreadWidgetState(
             authSessionManager.hasPinStorageReadError.value
     if (mustRedact) return InboxUnreadWidgetState.Locked
 
-    val unreadSummaries = inboxThreadSummaryDao.getUnreadSummaries()
+    val previewPrivacyMode = resolveWidgetPreviewPrivacyMode(dependencies.previewPreferencesStore)
+    if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
+        return InboxUnreadWidgetState.Locked
+    }
+
+    val unreadSummaries = dependencies.inboxThreadSummaryDao.getUnreadSummaries()
 
     val visibleUnread =
         filterVisibleUnreadSummaries(
             unreadSummaries = unreadSummaries,
-            privacyFilter = privacyFilter,
+            privacyFilter = dependencies.privacyFilter,
+            threadTriageStateDao = dependencies.threadTriageStateDao,
         )
     if (visibleUnread.isEmpty()) return InboxUnreadWidgetState.Empty
 
     val topRows = visibleUnread.take(MAX_WIDGET_UNREAD_ROWS)
     val resolvedContacts =
         runCatching {
-            contactsResolver.lookupBatchByPhoneNumbers(topRows.map { it.senderAddress })
+            dependencies.contactsResolver.lookupBatchByPhoneNumbers(topRows.map { it.senderAddress })
         }.getOrDefault(emptyMap())
 
     val rows =
@@ -87,12 +105,19 @@ internal suspend fun loadInboxUnreadWidgetState(
                     ?.trim()
                     .orEmpty()
                     .ifBlank { entity.senderAddress }
+            val rawSnippet = entity.snippet.trim()
+            val snippet =
+                if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_OTP_CODES) {
+                    maskOtpCodesInPreviewText(rawSnippet)
+                } else {
+                    rawSnippet
+                }
             InboxWidgetRow(
                 threadKey = entity.threadKey,
                 threadId = entity.threadId,
                 senderAddress = entity.senderAddress,
                 displayTitle = title,
-                snippet = entity.snippet.trim(),
+                snippet = snippet,
                 timestampEpochMs = entity.timestampEpochMs,
                 unreadCount = entity.unreadCount,
             )
@@ -103,13 +128,44 @@ internal suspend fun loadInboxUnreadWidgetState(
     )
 }
 
+private suspend fun resolveWidgetPreviewPrivacyMode(
+    previewPreferencesStore: NotificationPreviewPreferencesStore?,
+): NotificationPreviewPrivacyMode {
+    val store = previewPreferencesStore ?: return NotificationPreviewPrivacyMode.DEFAULT
+    return runCatching {
+        store.getMode()
+    }.getOrElse { throwable ->
+        if (throwable is CancellationException) throw throwable
+        NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+    }
+}
+
 private suspend fun filterVisibleUnreadSummaries(
     unreadSummaries: List<UnreadInboxThreadSummaryProjection>,
     privacyFilter: MessageNotificationPrivacyFilter,
+    threadTriageStateDao: ThreadTriageStateDao?,
 ): List<UnreadInboxThreadSummaryProjection> {
     if (unreadSummaries.isEmpty()) return emptyList()
+    val nonArchivedSummaries =
+        if (threadTriageStateDao != null) {
+            val archivedKeys =
+                threadTriageStateDao
+                    .getByThreadKeys(unreadSummaries.map { it.threadKey })
+                    .asSequence()
+                    .filter { it.isArchived }
+                    .map { it.threadKey }
+                    .toHashSet()
+            if (archivedKeys.isEmpty()) {
+                unreadSummaries
+            } else {
+                unreadSummaries.filterNot { it.threadKey in archivedKeys }
+            }
+        } else {
+            unreadSummaries
+        }
+    if (nonArchivedSummaries.isEmpty()) return emptyList()
     val candidates =
-        unreadSummaries.map { summary ->
+        nonArchivedSummaries.map { summary ->
             IncomingNotificationCandidate(
                 threadId = summary.threadId.takeIf { it > 0L },
                 senderAddress = summary.senderAddress,
@@ -118,8 +174,8 @@ private suspend fun filterVisibleUnreadSummaries(
             )
         }
     val allowedFlags = privacyFilter.evaluateIncomingNotifications(candidates)
-    val visible = ArrayList<UnreadInboxThreadSummaryProjection>(unreadSummaries.size)
-    unreadSummaries.forEachIndexed { index, summary ->
+    val visible = ArrayList<UnreadInboxThreadSummaryProjection>(nonArchivedSummaries.size)
+    nonArchivedSummaries.forEachIndexed { index, summary ->
         if (allowedFlags.getOrElse(index) { false }) {
             visible += summary
         }

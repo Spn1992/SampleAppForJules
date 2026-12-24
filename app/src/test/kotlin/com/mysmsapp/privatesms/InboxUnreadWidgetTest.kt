@@ -29,15 +29,21 @@ import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.AppMetadataNotificationPreviewPreferencesStore
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPreferencesStore
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -45,6 +51,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -131,10 +138,15 @@ class InboxUnreadWidgetTest {
             val state =
                 loadInboxUnreadWidgetState(
                     isUserUnlocked = true,
-                    authSessionManager = auth,
-                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
-                    privacyFilter = filter,
-                    contactsResolver = contacts,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = filter,
+                            contactsResolver = contacts,
+                            previewPreferencesStore = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao()),
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                        ),
                 )
 
             assertTrue("Expected Content state, got $state", state is InboxUnreadWidgetState.Content)
@@ -212,9 +224,12 @@ class InboxUnreadWidgetTest {
             val state =
                 loadInboxUnreadWidgetState(
                     isUserUnlocked = true,
-                    authSessionManager = auth,
-                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
-                    privacyFilter = filter,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = filter,
+                        ),
                 )
             assertEquals(InboxUnreadWidgetState.Locked, state)
 
@@ -336,9 +351,12 @@ class InboxUnreadWidgetTest {
                 val state10 =
                     loadInboxUnreadWidgetState(
                         isUserUnlocked = true,
-                        authSessionManager = auth,
-                        inboxThreadSummaryDao = noGetAllSummaryDao,
-                        privacyFilter = filter,
+                        dependencies =
+                            InboxUnreadWidgetDependencies(
+                                authSessionManager = auth,
+                                inboxThreadSummaryDao = noGetAllSummaryDao,
+                                privacyFilter = filter,
+                            ),
                     )
                 val queriesAt10Unread = sqlCount.get()
                 assertTrue(state10 is InboxUnreadWidgetState.Content)
@@ -375,9 +393,12 @@ class InboxUnreadWidgetTest {
                 val state100 =
                     loadInboxUnreadWidgetState(
                         isUserUnlocked = true,
-                        authSessionManager = auth,
-                        inboxThreadSummaryDao = noGetAllSummaryDao,
-                        privacyFilter = filter,
+                        dependencies =
+                            InboxUnreadWidgetDependencies(
+                                authSessionManager = auth,
+                                inboxThreadSummaryDao = noGetAllSummaryDao,
+                                privacyFilter = filter,
+                            ),
                     )
                 val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                 val queriesAt100Unread = sqlCount.get()
@@ -523,74 +544,254 @@ class InboxUnreadWidgetTest {
             assertEquals("Only the latest coalesced broadcast should complete widget rendering", 1, completedCount.get())
         }
 
-    private fun createPendingResult(resultCode: Int): BroadcastReceiver.PendingResult =
-        ReflectionHelpers.callConstructor(
-            BroadcastReceiver.PendingResult::class.java,
-            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, resultCode),
-            ReflectionHelpers.ClassParameter.from(String::class.java, null),
-            ReflectionHelpers.ClassParameter.from(Bundle::class.java, null),
-            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
-            ReflectionHelpers.ClassParameter.from(IBinder::class.java, null),
-            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
-            ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
-        )
+    @Test
+    fun hideOtpCodesMasksOtpSnippetsWhilePreservingNonOtpText() =
+        runBlocking {
+            val auth = newUnlockedAuthSession(appLockEnabled = false)
+            val now = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    sampleSummary(1L, "AD-HDFCBK-S", "Use OTP 739104 to verify your login.", now + 2_000L, 1),
+                    sampleSummary(2L, "+15550000002", "Dinner at 7pm near Gate 4", now + 1_000L, 1),
+                ),
+            )
+            val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
+            val state =
+                loadInboxUnreadWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                            previewPreferencesStore = store,
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                        ),
+                )
 
-    private fun attachPendingResult(
-        receiver: BroadcastReceiver,
-        pendingResult: BroadcastReceiver.PendingResult,
-    ) {
-        ReflectionHelpers.setField(receiver, "mPendingResult", pendingResult)
-    }
+            assertTrue(state is InboxUnreadWidgetState.Content)
+            val content = state as InboxUnreadWidgetState.Content
+            assertEquals("Use OTP •••••• to verify your login.", content.rows[0].snippet)
+            assertEquals("Dinner at 7pm near Gate 4", content.rows[1].snippet)
 
-    private fun isPendingResultFinished(pendingResult: BroadcastReceiver.PendingResult): Boolean =
-        Shadow.extract<ShadowBroadcastPendingResult>(pendingResult).future.isDone
-
-    private fun widgetTimestampRow(
-        threadId: Long,
-        timestampEpochMs: Long,
-    ): InboxWidgetRow =
-        InboxWidgetRow(
-            threadKey = "thread:$threadId",
-            threadId = threadId,
-            senderAddress = "+1555000000$threadId",
-            displayTitle = "Sender $threadId",
-            snippet = "Message $threadId",
-            timestampEpochMs = timestampEpochMs,
-            unreadCount = 1,
-        )
-
-    private fun newUnlockedAuthSession(appLockEnabled: Boolean): VaultAuthSessionManager =
-        VaultAuthSessionManager(
-            pinStore = InMemoryVaultPinStore(),
-            ioDispatcher = Dispatchers.Unconfined,
-        ).apply {
-            setAppLockEnabled(appLockEnabled)
+            val inflated = InboxUnreadWidgetRenderer.buildRemoteViews(context, content).apply(context, FrameLayout(context))
+            val renderedSnippet = inflated.findViewById<TextView>(R.id.widget_row_0_snippet).text.toString()
+            assertFalse("OTP must not leak into widget RemoteViews", renderedSnippet.contains("739104"))
+            assertTrue(renderedSnippet.contains("••••••"))
         }
 
-    private fun sampleSummary(
-        threadId: Long,
-        sender: String,
-        snippet: String,
-        timestampMs: Long,
-        unreadCount: Int,
-    ): InboxThreadSummaryEntity =
-        InboxThreadSummaryEntity(
-            threadKey = "thread:$threadId",
-            threadId = threadId,
-            latestMessageRowId = 100L + threadId,
-            latestMessageIsMms = false,
-            senderAddress = sender,
-            snippet = snippet,
-            timestampEpochMs = timestampMs,
-            latestMessageIsRead = unreadCount == 0,
-            subId = 1,
-            mmsDownloadState = "NOT_APPLICABLE",
-            unreadCount = unreadCount,
-            isOtp = false,
-            hasAutoPayNotice = false,
-            category = SmsCategory.PERSONAL.name,
-            updatedAtEpochMs = timestampMs,
-        )
+    @Test
+    fun showFullPreviewsLeavesOtpSnippetsUnmasked() =
+        runBlocking {
+            val auth = newUnlockedAuthSession(appLockEnabled = false)
+            val now = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(sampleSummary(1L, "AD-HDFCBK-S", "Use OTP 739104 to verify your login.", now, 1)),
+            )
+            val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
+            store.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+
+            val state =
+                loadInboxUnreadWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                            previewPreferencesStore = store,
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                        ),
+                )
+
+            val content = state as InboxUnreadWidgetState.Content
+            assertEquals("Use OTP 739104 to verify your login.", content.rows.single().snippet)
+        }
+
+    @Test
+    fun hideSenderAndContentRedactsWidgetToLockedWithoutExposingContent() =
+        runBlocking {
+            val auth = newUnlockedAuthSession(appLockEnabled = false)
+            val now = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(sampleSummary(1L, "SecretBank", "Your OTP is 987654", now, 2)),
+            )
+            val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
+            store.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+
+            val state =
+                loadInboxUnreadWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                            previewPreferencesStore = store,
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                        ),
+                )
+
+            assertEquals(InboxUnreadWidgetState.Locked, state)
+            val inflated = InboxUnreadWidgetRenderer.buildRemoteViews(context, state).apply(context, FrameLayout(context))
+            assertEquals(View.VISIBLE, inflated.findViewById<View>(R.id.widget_locked_container).visibility)
+            assertEquals(View.GONE, inflated.findViewById<View>(R.id.widget_rows_container).visibility)
+            assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_0_sender).text.toString())
+            assertEquals("", inflated.findViewById<TextView>(R.id.widget_row_0_snippet).text.toString())
+        }
+
+    @Test
+    fun previewPreferencesStoreErrorFailsClosedToLockedAndRethrowsCancellation() =
+        runBlocking {
+            val auth = newUnlockedAuthSession(appLockEnabled = false)
+            val now = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(sampleSummary(1L, "SecretBank", "Your OTP is 987654", now, 1)),
+            )
+            val failingStore = throwingPreviewPreferencesStore(IllegalStateException("db unreadable"))
+            val state =
+                loadInboxUnreadWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                            previewPreferencesStore = failingStore,
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                        ),
+                )
+            assertEquals(InboxUnreadWidgetState.Locked, state)
+
+            val cancelledStore = throwingPreviewPreferencesStore(CancellationException("cancelled"))
+            try {
+                loadInboxUnreadWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                            previewPreferencesStore = cancelledStore,
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                        ),
+                )
+                fail("Expected CancellationException to be rethrown")
+            } catch (_: CancellationException) {
+                // Expected cancellation propagation.
+            }
+        }
+
+    @Test
+    fun archivedUnreadThreadsAreExcludedFromWidgetRowsAndCount() =
+        runBlocking {
+            val auth = newUnlockedAuthSession(appLockEnabled = false)
+            val now = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    sampleSummary(1L, "+15550000001", "Visible unread", now + 1_000L, 1),
+                    sampleSummary(2L, "+15550000002", "Archived unread", now + 2_000L, 3),
+                ),
+            )
+            db.threadTriageStateDao().upsert(
+                ThreadTriageStateEntity(threadKey = "thread:2", isArchived = true, updatedAtMillis = now),
+            )
+
+            val deps =
+                InboxUnreadWidgetDependencies(
+                    authSessionManager = auth,
+                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                    previewPreferencesStore = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao()),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                )
+            val content = loadInboxUnreadWidgetState(isUserUnlocked = true, dependencies = deps) as InboxUnreadWidgetState.Content
+            assertEquals(1, content.totalUnreadThreads)
+            assertEquals(listOf(1L), content.rows.map { it.threadId })
+
+            db.threadTriageStateDao().upsert(
+                ThreadTriageStateEntity(threadKey = "thread:1", isArchived = true, updatedAtMillis = now + 1_000L),
+            )
+            assertEquals(InboxUnreadWidgetState.Empty, loadInboxUnreadWidgetState(isUserUnlocked = true, dependencies = deps))
+        }
 }
+
+private fun throwingPreviewPreferencesStore(error: Throwable): NotificationPreviewPreferencesStore =
+    object : NotificationPreviewPreferencesStore {
+        override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = emptyFlow()
+
+        override suspend fun getMode(): NotificationPreviewPrivacyMode = throw error
+
+        override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = throw error
+    }
+
+private fun createPendingResult(resultCode: Int): BroadcastReceiver.PendingResult =
+    ReflectionHelpers.callConstructor(
+        BroadcastReceiver.PendingResult::class.java,
+        ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, resultCode),
+        ReflectionHelpers.ClassParameter.from(String::class.java, null),
+        ReflectionHelpers.ClassParameter.from(Bundle::class.java, null),
+        ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        ReflectionHelpers.ClassParameter.from(IBinder::class.java, null),
+        ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+        ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, 0),
+    )
+
+private fun attachPendingResult(
+    receiver: BroadcastReceiver,
+    pendingResult: BroadcastReceiver.PendingResult,
+) {
+    ReflectionHelpers.setField(receiver, "mPendingResult", pendingResult)
+}
+
+private fun isPendingResultFinished(pendingResult: BroadcastReceiver.PendingResult): Boolean =
+    Shadow.extract<ShadowBroadcastPendingResult>(pendingResult).future.isDone
+
+private fun widgetTimestampRow(
+    threadId: Long,
+    timestampEpochMs: Long,
+): InboxWidgetRow =
+    InboxWidgetRow(
+        threadKey = "thread:$threadId",
+        threadId = threadId,
+        senderAddress = "+1555000000$threadId",
+        displayTitle = "Sender $threadId",
+        snippet = "Message $threadId",
+        timestampEpochMs = timestampEpochMs,
+        unreadCount = 1,
+    )
+
+private fun newUnlockedAuthSession(appLockEnabled: Boolean): VaultAuthSessionManager =
+    VaultAuthSessionManager(
+        pinStore = InMemoryVaultPinStore(),
+        ioDispatcher = Dispatchers.Unconfined,
+    ).apply {
+        setAppLockEnabled(appLockEnabled)
+    }
+
+private fun sampleSummary(
+    threadId: Long,
+    sender: String,
+    snippet: String,
+    timestampMs: Long,
+    unreadCount: Int,
+): InboxThreadSummaryEntity =
+    InboxThreadSummaryEntity(
+        threadKey = "thread:$threadId",
+        threadId = threadId,
+        latestMessageRowId = 100L + threadId,
+        latestMessageIsMms = false,
+        senderAddress = sender,
+        snippet = snippet,
+        timestampEpochMs = timestampMs,
+        latestMessageIsRead = unreadCount == 0,
+        subId = 1,
+        mmsDownloadState = "NOT_APPLICABLE",
+        unreadCount = unreadCount,
+        isOtp = false,
+        hasAutoPayNotice = false,
+        category = SmsCategory.PERSONAL.name,
+        updatedAtEpochMs = timestampMs,
+    )
