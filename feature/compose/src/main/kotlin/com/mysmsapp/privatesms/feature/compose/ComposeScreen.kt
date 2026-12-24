@@ -1341,16 +1341,16 @@ class ComposeViewModel(
         signature: String,
     ) {
         if (_uiState.value.isSendCountdownActive) return
-        overriddenPerSimSignatureIds += subscriptionId
-        val cleaned = signature.trim()
         _uiState.update { current ->
-            val updated =
-                if (cleaned.isEmpty()) {
-                    current.perSimSignatures - subscriptionId
-                } else {
-                    current.perSimSignatures + (subscriptionId to cleaned)
-                }
-            current.copy(perSimSignatures = updated)
+            current.copy(
+                perSimSignatures =
+                    applyPerSimSignatureOverride(
+                        current = current.perSimSignatures,
+                        overriddenSubscriptionIds = overriddenPerSimSignatureIds,
+                        subscriptionId = subscriptionId,
+                        signature = signature,
+                    ),
+            )
         }
         recalculateMmsBudget()
     }
@@ -2483,34 +2483,18 @@ class ComposeViewModel(
     }
 
     private fun recalculateMmsBudget() {
-        val snapshot = _uiState.value
-        val attachments = snapshot.pendingAttachments
-        if (attachments.isEmpty()) {
-            _uiState.update { it.copy(mmsBudget = null) }
-            return
-        }
-        val body = snapshot.effectiveBodyWithSignature
-        val subId = snapshot.selectedSubscriptionId
-        viewModelScope.launch {
-            val budget =
-                withContext(ioDispatcher) {
-                    calculateDraftMmsBudgetOrNull(
-                        attachments = attachments,
-                        textBody = body,
-                        subscriptionId = subId,
-                        carrierConfigResolver = mmsCarrierConfigResolver,
-                        attachmentUriLoader = mmsAttachmentUriLoader,
-                        attachmentPreparer = mmsAttachmentPreparer,
-                    )
-                }
-            _uiState.update { current ->
-                if (current.pendingAttachments == attachments) {
-                    current.copy(mmsBudget = budget?.withTextBody(current.effectiveBodyWithSignature))
-                } else {
-                    current
-                }
-            }
-        }
+        recalculateDraftMmsBudget(
+            scope = viewModelScope,
+            ioDispatcher = ioDispatcher,
+            uiState = _uiState,
+            readPendingAttachments = { it.pendingAttachments },
+            readTextBody = { it.effectiveBodyWithSignature },
+            readSubscriptionId = { it.selectedSubscriptionId },
+            withMmsBudget = { state, budget -> state.copy(mmsBudget = budget) },
+            carrierConfigResolver = mmsCarrierConfigResolver,
+            attachmentUriLoader = mmsAttachmentUriLoader,
+            attachmentPreparer = mmsAttachmentPreparer,
+        )
     }
 
     fun onOpenScheduleSheet() {
@@ -2545,16 +2529,15 @@ class ComposeViewModel(
                 statusText = null,
             )
         }
-        viewModelScope.launch {
-            val refreshedCanExact = effectiveCapabilityCoordinator.refreshExactAlarmCapability()
-            _uiState.update { current ->
-                if (current.canScheduleExactAlarms == refreshedCanExact) {
-                    current
-                } else {
-                    current.copy(canScheduleExactAlarms = refreshedCanExact)
-                }
-            }
-        }
+        refreshExactAlarmCapabilityIntoState(
+            scope = viewModelScope,
+            capabilityCoordinator = effectiveCapabilityCoordinator,
+            uiState = _uiState,
+            readCanScheduleExactAlarms = { it.canScheduleExactAlarms },
+            withCanScheduleExactAlarms = { state, canScheduleExactAlarms ->
+                state.copy(canScheduleExactAlarms = canScheduleExactAlarms)
+            },
+        )
     }
 
     fun onDismissScheduleSheet() {
