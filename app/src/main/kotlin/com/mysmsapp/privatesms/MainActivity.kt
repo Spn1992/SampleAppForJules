@@ -2533,7 +2533,9 @@ class MainActivity : FragmentActivity() {
                                                                 attachmentUris = attachmentUris,
                                                             )
                                                         }
-                                                    navController.navigate(route)
+                                                    navController.navigate(route) {
+                                                        launchSingleTop = true
+                                                    }
                                                 },
                                                 onOpenBlocking = { targetSender, reportBody, openReport ->
                                                     navController.navigate(
@@ -2656,10 +2658,22 @@ class MainActivity : FragmentActivity() {
                                             if (hideVaultEntryPoints) {
                                                 null
                                             } else {
-                                                { navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) }
+                                                {
+                                                    navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
                                             },
-                                        onOpenBackupClick = { navController.navigate(AppRoutes.BACKUP) },
-                                        onOpenAppLockClick = { navController.navigate(AppRoutes.APP_LOCK) },
+                                        onOpenBackupClick = {
+                                            navController.navigate(AppRoutes.BACKUP) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenAppLockClick = {
+                                            navController.navigate(AppRoutes.APP_LOCK) {
+                                                launchSingleTop = true
+                                            }
+                                        },
                                         onOpenSpamAndBlockedClick = {
                                             navController.navigate(BlockingDestination.createRoute()) {
                                                 launchSingleTop = true
@@ -2692,7 +2706,9 @@ class MainActivity : FragmentActivity() {
                                         onBackClick = { navController.popBackStack() },
                                         selectedLauncherIconPreset = selectedLauncherIconPreset,
                                         onOpenAppIconDisguiseClick = {
-                                            navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN)
+                                            navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                                launchSingleTop = true
+                                            }
                                         },
                                     )
                                 }
@@ -2734,12 +2750,16 @@ class MainActivity : FragmentActivity() {
                                             onScheduleSmsClick = {
                                                 navController.navigate(
                                                     ComposeDestination.createRoute(openSchedule = true),
-                                                )
+                                                ) {
+                                                    launchSingleTop = true
+                                                }
                                             },
                                             onEditScheduledSmsClick = { scheduleUuid ->
                                                 navController.navigate(
                                                     ComposeDestination.createRoute(scheduleUuid = scheduleUuid),
-                                                )
+                                                ) {
+                                                    launchSingleTop = true
+                                                }
                                             },
                                             initialSelectedScheduleUuid = selectedScheduleUuid,
                                             showBottomNavBar = false,
@@ -2793,7 +2813,9 @@ class MainActivity : FragmentActivity() {
                                             }.isSuccess
                                         },
                                         onRequestEncryptedSafBackup = {
-                                            navController.navigate(AppRoutes.BACKUP)
+                                            navController.navigate(AppRoutes.BACKUP) {
+                                                launchSingleTop = true
+                                            }
                                         },
                                         selectedLauncherIconPreset = selectedLauncherIconPreset,
                                         onSelectLauncherIconPreset = { preset ->
