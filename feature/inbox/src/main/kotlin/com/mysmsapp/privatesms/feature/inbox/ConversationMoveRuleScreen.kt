@@ -9073,7 +9073,7 @@ private fun formatThreadDateSeparator(
     }
 }
 
-private fun extractSenderInitials(
+internal fun extractSenderInitials(
     rawSender: String,
     locale: Locale = Locale.getDefault(),
 ): String? {

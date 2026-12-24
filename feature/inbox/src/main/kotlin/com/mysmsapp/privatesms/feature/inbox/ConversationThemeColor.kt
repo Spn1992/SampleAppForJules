@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.roundToInt
 
@@ -449,7 +449,7 @@ private fun ChatWallpaperPickerSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val choosePhotoCd = stringResource(R.string.inbox_wallpaper_choose_photo_cd)
-            FilledTonalButton(
+            PrivateSmsTonalButton(
                 onClick = { onChooseWallpaperPhoto?.invoke() },
                 enabled = onChooseWallpaperPhoto != null,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
