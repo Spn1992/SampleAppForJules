@@ -546,6 +546,7 @@ fun PassbookScreen(
     var editingManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var pendingDeleteManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var showManageAccountsSheet by remember { mutableStateOf(false) }
+    var openManageAccountsInCashEditMode by remember { mutableStateOf(false) }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
@@ -1419,7 +1420,16 @@ fun PassbookScreen(
                                             onToggleAccountFilter = onToggleAccountFilter,
                                             hiddenAccounts = state.hiddenAccounts,
                                             accountNicknames = state.accountNicknames,
-                                            onOpenManageAccounts = { showManageAccountsSheet = true },
+                                            onOpenManageAccounts = {
+                                                openManageAccountsInCashEditMode = false
+                                                showManageAccountsSheet = true
+                                            },
+                                            onOpenCashOpeningBalanceSetup = {
+                                                if (!state.isFinanceLocked) {
+                                                    openManageAccountsInCashEditMode = true
+                                                    showManageAccountsSheet = true
+                                                }
+                                            },
                                             cardBillDueByAccountId = effectiveState.cardBillDueByAccountId,
                                             referenceTimeMillis = effectiveState.referenceTimeMillis,
                                             onOpenBillReminder = onOpenBillReminder,
@@ -1845,11 +1855,15 @@ fun PassbookScreen(
                 onRestoreAllHiddenAccounts = effectiveOnRestoreAllHiddenAccounts,
                 onSetAccountNickname = effectiveOnSetAccountNickname,
                 onSetCreditCardConfig = effectiveOnSetCreditCardConfig,
-                onDismiss = { showManageAccountsSheet = false },
+                onDismiss = {
+                    showManageAccountsSheet = false
+                    openManageAccountsInCashEditMode = false
+                },
                 cashWalletOpeningBalance = state.cashWalletOpeningBalance,
                 referenceTimeMillis = effectiveState.referenceTimeMillis,
                 onSetCashWalletOpeningBalance = effectiveOnSetCashWalletOpeningBalance,
                 onClearCashWalletOpeningBalance = effectiveOnClearCashWalletOpeningBalance,
+                initialEditCashOpeningBalance = openManageAccountsInCashEditMode,
             )
         }
 
