@@ -3063,7 +3063,16 @@ class PassbookViewModel(
         transactionIds: Set<String>,
         excludedFromSpend: Boolean,
     ) {
-        val targetIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        val spendEligibleIds =
+            _uiState.value.summary.allTransactions
+                .asSequence()
+                .filter { it.countsTowardMonthlySpend }
+                .map { it.id }
+                .toHashSet()
+        val targetIds =
+            transactionIds.filterTo(LinkedHashSet()) { txnId ->
+                txnId.isNotBlank() && txnId in spendEligibleIds
+            }
         if (targetIds.isEmpty()) return
         val existingAnnotations = localMetadataStore.annotations.value
         val priorAnnotations = targetIds.associateWith { existingAnnotations[it] }

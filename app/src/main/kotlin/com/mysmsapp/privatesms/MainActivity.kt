@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -121,6 +122,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -172,11 +174,13 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -340,6 +344,8 @@ object InboxTestTags {
     const val LOADING_GATE = "main_onboarding_loading_gate"
     const val TOP_BAR_TITLE = "inbox_top_bar_title"
     const val OPEN_SETTINGS_BUTTON = "inbox_open_settings_button"
+    const val OPEN_VAULT_BUTTON = "inbox_open_vault_button"
+    const val PROMOTIONS_OFFERS_BUTTON = "inbox_promotions_offers_button"
     const val OPEN_BLOCKING_BUTTON = "inbox_open_blocking_card"
     const val MORE_MENU_BUTTON = "inbox_more_menu_button"
     const val MORE_MENU_SCHEDULED = "inbox_more_menu_scheduled"
@@ -352,7 +358,11 @@ object InboxTestTags {
     const val SELECTION_TOP_BAR = "inbox_selection_top_bar"
     const val SELECTION_CLOSE_BUTTON = "inbox_selection_close"
     const val SELECTION_COUNT_TEXT = "inbox_selection_count"
+    const val SELECTION_SELECT_ALL_BUTTON = "inbox_selection_select_all"
     const val SELECTION_LOCK_TO_VAULT_BUTTON = "inbox_action_lock_to_vault"
+    const val VAULT_LOCK_CONFIRM_DIALOG = "inbox_vault_lock_confirm_dialog"
+    const val VAULT_LOCK_CONFIRM_BUTTON = "inbox_vault_lock_confirm_btn"
+    const val VAULT_LOCK_CANCEL_BUTTON = "inbox_vault_lock_cancel_btn"
     const val SELECTION_MOVE_TO_TRASH_BUTTON = "inbox_action_move_to_trash"
     const val SELECTION_PIN_BUTTON = "inbox_action_pin"
     const val SELECTION_STAR_BUTTON = "inbox_action_star"
@@ -1993,6 +2003,7 @@ class MainActivity : FragmentActivity() {
                                                 launchSingleTop = true
                                             }
                                         },
+                                        isVaultPinConfigured = { vaultAuthSessionManager.get().isPinConfigured.value },
                                         onLockThreadsToVault = { selectedThreads ->
                                             if (!vaultAuthSessionManager.get().isPinConfigured.value) {
                                                 preLockPinError = null
@@ -3699,6 +3710,7 @@ internal fun MainWorkspaceShell(
     onUnstarMessageClick: (InboxStarredMessageItem) -> Unit = {},
     pendingUnstarredMessageIds: Set<String>? = null,
     onOpenSearchConversation: (String, Long, String?) -> Unit = { _, _, _ -> },
+    isVaultPinConfigured: () -> Boolean = { true },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
     onTogglePinThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
@@ -3795,6 +3807,7 @@ internal fun MainWorkspaceShell(
                                 onOpenThreadClick = onOpenThreadClick,
                                 onOpenStarredMessageClick = onOpenStarredMessageClick,
                                 onUnstarMessageClick = onUnstarMessageClick,
+                                isVaultPinConfigured = isVaultPinConfigured,
                                 onLockThreadsToVault = onLockThreadsToVault,
                                 onMoveThreadsToTrash = onMoveThreadsToTrash,
                                 onTogglePinThreads = onTogglePinThreads,
@@ -3920,6 +3933,7 @@ fun InboxHomeScreen(
     onStatusBannerAction: (() -> Unit)? = null,
     leftSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_LEFT,
     rightSwipeAction: InboxSwipeAction = InboxSwipeAction.DEFAULT_RIGHT,
+    isVaultPinConfigured: () -> Boolean = { true },
     onLockThreadsToVault: (List<InboxThreadSummary>) -> Unit = {},
     onMoveThreadsToTrash: (List<InboxThreadSummary>) -> Unit = {},
     onTogglePinThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
@@ -3996,6 +4010,8 @@ fun InboxHomeScreen(
             derivedStateOf { selectedThreadKeysState.value.isNotEmpty() }
         }
     var moveToSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
+    var pendingVaultLockConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
+    var clearSelectionOnVaultLockConfirm by remember { mutableStateOf(false) }
     var localOtpCopiedBanner by remember { mutableStateOf<String?>(null) }
     var localPendingUnstarredMessageIds by remember { mutableStateOf(emptySet<String>()) }
     val effectivePendingUnstarredMessageIds = pendingUnstarredMessageIds ?: localPendingUnstarredMessageIds
@@ -4200,6 +4216,26 @@ fun InboxHomeScreen(
         remember(selectedThreadKeysState) {
             { selectedThreadKeysState.value = emptySet() }
         }
+    val requestLockThreadsToVault: (List<InboxThreadSummary>, Boolean) -> Unit =
+        remember(isVaultPinConfigured, onLockThreadsToVault, selectedThreadKeysState) {
+            { targets, clearSelectionOnConfirm ->
+                if (targets.isNotEmpty()) {
+                    if (isVaultPinConfigured()) {
+                        pendingVaultLockConfirmThreads = targets
+                        clearSelectionOnVaultLockConfirm = clearSelectionOnConfirm
+                    } else {
+                        if (clearSelectionOnConfirm) {
+                            selectedThreadKeysState.value = emptySet()
+                        }
+                        onLockThreadsToVault(targets)
+                    }
+                }
+            }
+        }
+    val displayedThreadKeys =
+        remember(displayedThreads) {
+            displayedThreads.mapTo(LinkedHashSet()) { it.threadKey }
+        }
     InboxSelectionBackHandler(
         isSelectionModeState = isSelectionModeState,
         onClearSelection = clearSelection,
@@ -4251,6 +4287,8 @@ fun InboxHomeScreen(
                 val allMuted = selectedThreads.isNotEmpty() && selectedThreads.all { it.isMuted }
                 val allArchived = selectedThreads.isNotEmpty() && selectedThreads.all { it.isArchived }
                 val anyUnread = selectedThreads.any { it.isUnread }
+                val allDisplayedSelected =
+                    displayedThreadKeys.isNotEmpty() && displayedThreadKeys.all { it in selectedKeys }
 
                 PrivateSmsSelectionTopBar(
                     selectedCount = selectedKeys.size,
@@ -4258,6 +4296,21 @@ fun InboxHomeScreen(
                     modifier = Modifier.testTag(InboxTestTags.SELECTION_TOP_BAR),
                     closeButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_CLOSE_BUTTON),
                     countTextModifier = Modifier.testTag(InboxTestTags.SELECTION_COUNT_TEXT),
+                    onSelectAll =
+                        if (displayedThreadKeys.isNotEmpty()) {
+                            {
+                                selectedThreadKeysState.value =
+                                    if (allDisplayedSelected) {
+                                        emptySet()
+                                    } else {
+                                        displayedThreadKeys
+                                    }
+                            }
+                        } else {
+                            null
+                        },
+                    allSelected = allDisplayedSelected,
+                    selectAllButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON),
                     bottomContent = {
                         Row(
                             modifier =
@@ -4448,11 +4501,7 @@ fun InboxHomeScreen(
                     },
                 ) {
                     TextButton(
-                        onClick = {
-                            val targets = selectedThreads
-                            selectedThreadKeysState.value = emptySet()
-                            onLockThreadsToVault(targets)
-                        },
+                        onClick = { requestLockThreadsToVault(selectedThreads, true) },
                         colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
                         modifier =
                             Modifier
@@ -4495,123 +4544,93 @@ fun InboxHomeScreen(
                     }
                 }
             } else {
-                FlowRow(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val stealthTitleModifier =
-                        if (hideVaultEntryPoints && onOpenVaultAndRecycleBinClick != null) {
-                            Modifier
-                                .onPreviewKeyEvent { keyEvent ->
-                                    if (!isStealthVaultTriggerKey(keyEvent)) {
-                                        false
-                                    } else {
-                                        if (keyEvent.type == KeyEventType.KeyUp) {
-                                            onOpenVaultAndRecycleBinClick()
-                                        }
-                                        keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp
-                                    }
-                                }.combinedClickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {},
-                                    onLongClick = onOpenVaultAndRecycleBinClick,
-                                )
-                        } else {
-                            Modifier
-                        }
-                    Text(
-                        text = appName,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier =
                             Modifier
-                                .padding(end = 8.dp)
-                                .then(stealthTitleModifier)
-                                .testTag(InboxTestTags.TOP_BAR_TITLE)
-                                .semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OfflinePrivateBadge()
-                        if (tabMatchingUnreadThreads.isNotEmpty()) {
-                            IconButton(
-                                enabled = isSmsRoleHeld,
-                                onClick = { onMarkAllRead(tabMatchingUnreadThreads) },
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag(InboxTestTags.MARK_ALL_READ_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DoneAll,
-                                    contentDescription = stringResource(R.string.inbox_mark_all_read_cd),
-                                    tint =
-                                        if (isSmsRoleHeld) {
-                                            MaterialTheme.colorScheme.primary
+                        val stealthTitleModifier =
+                            if (hideVaultEntryPoints && onOpenVaultAndRecycleBinClick != null) {
+                                Modifier
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (!isStealthVaultTriggerKey(keyEvent)) {
+                                            false
                                         } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                        },
-                                )
+                                            if (keyEvent.type == KeyEventType.KeyUp) {
+                                                onOpenVaultAndRecycleBinClick()
+                                            }
+                                            keyEvent.type == KeyEventType.KeyDown || keyEvent.type == KeyEventType.KeyUp
+                                        }
+                                    }.combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                        onLongClick = onOpenVaultAndRecycleBinClick,
+                                    )
+                            } else {
+                                Modifier
                             }
-                        }
-                        if (selectedTab == InboxFilterTab.PROMOTIONS) {
-                            IconButton(
-                                onClick = onOpenOffersClick,
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("inbox_promotions_offers_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocalOffer,
-                                    contentDescription = stringResource(R.string.inbox_open_offers_cd),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                        if (onOpenVaultAndRecycleBinClick != null && !hideVaultEntryPoints) {
-                            IconButton(
-                                onClick = onOpenVaultAndRecycleBinClick,
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("inbox_open_vault_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = stringResource(R.string.inbox_open_vault_cd),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onOpenSettingsClick,
+                        Text(
+                            text = appName,
                             modifier =
                                 Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag(InboxTestTags.OPEN_SETTINGS_BUTTON),
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                                    .then(stealthTitleModifier)
+                                    .testTag(InboxTestTags.TOP_BAR_TITLE)
+                                    .semantics { heading() },
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Settings,
-                                contentDescription = stringResource(R.string.inbox_open_settings_cd),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (tabMatchingUnreadThreads.isNotEmpty()) {
+                                IconButton(
+                                    enabled = isSmsRoleHeld,
+                                    onClick = { onMarkAllRead(tabMatchingUnreadThreads) },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag(InboxTestTags.MARK_ALL_READ_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DoneAll,
+                                        contentDescription = stringResource(R.string.inbox_mark_all_read_cd),
+                                        tint =
+                                            if (isSmsRoleHeld) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                            },
+                                    )
+                                }
+                            }
+                            InboxTopBarOverflowMenu(
+                                onOpenSchedulerClick = onOpenSchedulerClick,
+                                onOpenBlockingClick = onOpenBlockingClick,
+                                onOpenSettingsClick = onOpenSettingsClick,
+                                onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+                                hideVaultEntryPoints = hideVaultEntryPoints,
+                                showOffersItem = selectedTab == InboxFilterTab.PROMOTIONS,
+                                onOpenOffersClick = onOpenOffersClick,
                             )
                         }
-                        InboxTopBarOverflowMenu(
-                            onOpenSchedulerClick = onOpenSchedulerClick,
-                            onOpenBlockingClick = onOpenBlockingClick,
-                        )
+                    }
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OfflinePrivateBadge()
                     }
                 }
             }
@@ -5004,7 +5023,7 @@ fun InboxHomeScreen(
                                 onToggleReadThreads,
                                 onToggleArchiveThreads,
                                 onToggleMuteThreads,
-                                onLockThreadsToVault,
+                                requestLockThreadsToVault,
                                 onMoveThreadsToTrash,
                             ) {
                                 InboxThreadMenuActions(
@@ -5014,7 +5033,7 @@ fun InboxHomeScreen(
                                     onToggleArchive = { onToggleArchiveThreads(listOf(thread), !thread.isArchived) },
                                     onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isMuted) },
                                     onMoveTo = { moveToSheetThreads = listOf(thread) },
-                                    onLockToVault = { onLockThreadsToVault(listOf(thread)) },
+                                    onLockToVault = { requestLockThreadsToVault(listOf(thread), false) },
                                     onMoveToTrash = { onMoveThreadsToTrash(listOf(thread)) },
                                 )
                             }
@@ -5099,6 +5118,26 @@ fun InboxHomeScreen(
                 val targets = moveToSheetThreads
                 moveToSheetThreads = emptyList()
                 onMoveThreadsToCustomFolder(targets, destination, scope, customFolderName)
+            },
+        )
+    }
+
+    if (pendingVaultLockConfirmThreads.isNotEmpty()) {
+        InboxVaultLockConfirmDialog(
+            threadCount = pendingVaultLockConfirmThreads.size,
+            onConfirmLock = {
+                val targets = pendingVaultLockConfirmThreads
+                val shouldClearSelection = clearSelectionOnVaultLockConfirm
+                pendingVaultLockConfirmThreads = emptyList()
+                clearSelectionOnVaultLockConfirm = false
+                if (shouldClearSelection) {
+                    selectedThreadKeysState.value = emptySet()
+                }
+                onLockThreadsToVault(targets)
+            },
+            onDismiss = {
+                pendingVaultLockConfirmThreads = emptyList()
+                clearSelectionOnVaultLockConfirm = false
             },
         )
     }
@@ -5272,10 +5311,18 @@ private fun InboxDualSimFilterRow(
 private fun InboxTopBarOverflowMenu(
     onOpenSchedulerClick: () -> Unit,
     onOpenBlockingClick: () -> Unit,
+    onOpenSettingsClick: () -> Unit,
+    onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
+    hideVaultEntryPoints: Boolean = false,
+    showOffersItem: Boolean = false,
+    onOpenOffersClick: () -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
     val scheduledCd = stringResource(R.string.inbox_shortcut_scheduled_cd)
     val blockedCd = stringResource(R.string.inbox_shortcut_blocked_cd)
+    val offersCd = stringResource(R.string.inbox_open_offers_cd)
+    val vaultCd = stringResource(R.string.inbox_open_vault_cd)
+    val settingsCd = stringResource(R.string.inbox_open_settings_cd)
     Box {
         IconButton(
             onClick = { expanded = true },
@@ -5330,6 +5377,121 @@ private fun InboxTopBarOverflowMenu(
                         .semantics { contentDescription = blockedCd }
                         .testTag(InboxTestTags.MORE_MENU_BLOCKED),
             )
+            if (showOffersItem) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.inbox_shortcut_offers)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.LocalOffer,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onOpenOffersClick()
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = offersCd }
+                            .testTag(InboxTestTags.PROMOTIONS_OFFERS_BUTTON),
+                )
+            }
+            if (onOpenVaultAndRecycleBinClick != null && !hideVaultEntryPoints) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.inbox_shortcut_vault)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onOpenVaultAndRecycleBinClick()
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = vaultCd }
+                            .testTag(InboxTestTags.OPEN_VAULT_BUTTON),
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_shortcut_settings)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenSettingsClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = settingsCd }
+                        .testTag(InboxTestTags.OPEN_SETTINGS_BUTTON),
+            )
+        }
+    }
+}
+
+@Composable
+private fun InboxVaultLockConfirmDialog(
+    threadCount: Int,
+    onConfirmLock: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    MySmsModalDialog(
+        onDismissRequest = onDismiss,
+        testTag = InboxTestTags.VAULT_LOCK_CONFIRM_DIALOG,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = pluralStringResource(R.plurals.inbox_vault_lock_confirm_title, threadCount, threadCount),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = pluralStringResource(R.plurals.inbox_vault_lock_confirm_body, threadCount, threadCount),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(InboxTestTags.VAULT_LOCK_CANCEL_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.action_cancel))
+                }
+                Button(
+                    onClick = onConfirmLock,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(InboxTestTags.VAULT_LOCK_CONFIRM_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.inbox_action_lock_to_vault))
+                }
+            }
         }
     }
 }

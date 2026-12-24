@@ -225,7 +225,6 @@ class ConversationLinksAndTopBarActionsTest {
         assertEquals("+919820144510", calledNumber)
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
         composeRule.onNodeWithTag("conversation_menu_contact_action").assertIsDisplayed()
         composeRule.onNodeWithText("View contact").assertIsDisplayed().performClick()
         assertEquals("+919820144510" to "lookup-ananya-1", openedContact)
@@ -251,7 +250,6 @@ class ConversationLinksAndTopBarActionsTest {
 
         composeRule.onNodeWithTag("conversation_call_button").assertDoesNotExist()
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
         composeRule.onNodeWithTag("conversation_menu_contact_action").assertDoesNotExist()
     }
 
@@ -288,7 +286,6 @@ class ConversationLinksAndTopBarActionsTest {
         assertEquals("m1", longPressedId)
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
         composeRule.onNodeWithText("Add to contacts").assertIsDisplayed().performClick()
         assertEquals("+919820144510" to null, openedContact)
     }

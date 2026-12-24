@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -71,7 +72,10 @@ class InboxStealthBannerPrivacyTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("inbox_open_vault_button").assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_VAULT_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_VAULT_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag("role_banner_offboarding_guard").assertDoesNotExist()
         composeRule.onNodeWithTag("role_banner_open_offboarding_btn").assertDoesNotExist()
         composeRule.onNodeWithText("2 vault · 1 trash").assertDoesNotExist()

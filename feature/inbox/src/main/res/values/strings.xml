@@ -249,11 +249,11 @@
     <string name="inbox_menu_notification_settings">Notification settings</string>
     <string name="inbox_menu_notification_settings_muted">Notification settings (Muted)</string>
     <string name="inbox_menu_media_links_starred">Media, links &amp; starred</string>
-    <string name="inbox_menu_conversation_options">Conversation options</string>
     <string name="inbox_options_sheet_title">Conversation options</string>
     <string name="inbox_options_sheet_subtitle">Thread details, appearance, and composer controls</string>
     <string name="inbox_options_section_thread">Thread &amp; contact</string>
     <string name="inbox_options_section_appearance">Appearance &amp; composer</string>
+    <string name="inbox_options_section_privacy">Privacy &amp; safety</string>
     <string name="inbox_menu_auto_delete_timer">Auto-delete timer</string>
     <string name="inbox_menu_auto_delete_timer_cd">Auto-delete timer, %1$s</string>
     <string name="inbox_auto_delete_sheet_title">Auto-delete timer</string>

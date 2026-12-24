@@ -490,6 +490,98 @@ class PassbookBulkActionsUnitTest {
         assertNull(vm.uiState.value.categoryKeyOverrides[txnB.id])
     }
 
+    @Test
+    fun bulkExcludeMixedDebitAndNonDebit_excludesOnlyEligibleDebitsReportsDebitCountAndRestoresOnUndo() {
+        val localStore = InMemoryPassbookLocalMetadataStore()
+        val creditSms =
+            PassbookSmsRecord(
+                smsId = "SMS-CREDIT-01",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "INR 50,000.00 credited to HDFC Bank A/c XX1234 from Acme Payroll " +
+                        "via NEFT. Avl Bal: INR 95,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 28, 10, 0),
+            )
+        val vm =
+            createSeededViewModel(
+                messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() + creditSms,
+                localMetadataStore = localStore,
+            )
+
+        val allVisible = vm.uiState.value.visibleActivityTransactions
+        val debit = allVisible.first { it.countsTowardMonthlySpend }
+        val credit = allVisible.first { it.sourceSmsId == "SMS-CREDIT-01" }
+        val nonDebitTransfer = allVisible.first { !it.countsTowardMonthlySpend && it.id != credit.id }
+        assertFalse(credit.countsTowardMonthlySpend)
+        assertFalse(nonDebitTransfer.countsTowardMonthlySpend)
+
+        // Enter selection mode with mixed debit + credit + transfer selection
+        vm.toggleTransactionSelection(debit.id)
+        vm.toggleTransactionSelection(credit.id)
+        vm.toggleTransactionSelection(nonDebitTransfer.id)
+        assertTrue(vm.uiState.value.isActivitySelectionMode)
+        assertEquals(3, vm.uiState.value.selectedTransactionIds.size)
+
+        val spendBefore = vm.uiState.value.activePeriodNetSpendPaise
+        vm.bulkSetExcludedFromSpend(
+            transactionIds = setOf(debit.id, credit.id, nonDebitTransfer.id),
+            excludedFromSpend = true,
+        )
+
+        val afterExclude = vm.uiState.value
+        assertTrue(afterExclude.selectedTransactionIds.isEmpty())
+        assertFalse(afterExclude.isActivitySelectionMode)
+        assertEquals(spendBefore - debit.amountPaise, afterExclude.activePeriodNetSpendPaise)
+        assertTrue(afterExclude.transactionAnnotations[debit.id]?.excludedFromSpend == true)
+        assertNull(afterExclude.transactionAnnotations[credit.id])
+        assertNull(afterExclude.transactionAnnotations[nonDebitTransfer.id])
+        val feedback = afterExclude.pendingBulkActionFeedback!!
+        assertEquals(PassbookBulkActionKind.ExcludedFromSpend(1), feedback.kind)
+
+        // Undo restores exact prior state and spend
+        vm.undoBulkAction(feedback.undoAction)
+        val afterUndo = vm.uiState.value
+        assertEquals(spendBefore, afterUndo.activePeriodNetSpendPaise)
+        assertNull(afterUndo.transactionAnnotations[debit.id])
+        assertNull(afterUndo.transactionAnnotations[credit.id])
+        assertNull(afterUndo.transactionAnnotations[nonDebitTransfer.id])
+    }
+
+    @Test
+    fun bulkExcludeNonDebitOnlySelection_isNoOpAndEmitsNoFeedback() {
+        val localStore = InMemoryPassbookLocalMetadataStore()
+        val creditSms =
+            PassbookSmsRecord(
+                smsId = "SMS-CREDIT-02",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "INR 25,000.00 credited to HDFC Bank A/c XX1234 from Freelance Client " +
+                        "via IMPS. Avl Bal: INR 70,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 27, 11, 0),
+            )
+        val vm =
+            createSeededViewModel(
+                messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() + creditSms,
+                localMetadataStore = localStore,
+            )
+
+        val nonDebits =
+            vm.uiState.value.visibleActivityTransactions
+                .filter { !it.countsTowardMonthlySpend }
+        assertTrue("Expected at least 2 non-debit transactions", nonDebits.size >= 2)
+        val targetIds = nonDebits.take(2).mapTo(LinkedHashSet()) { it.id }
+        val spendBefore = vm.uiState.value.activePeriodNetSpendPaise
+
+        vm.bulkSetExcludedFromSpend(transactionIds = targetIds, excludedFromSpend = true)
+
+        val stateAfter = vm.uiState.value
+        assertEquals(spendBefore, stateAfter.activePeriodNetSpendPaise)
+        assertNull(stateAfter.pendingBulkActionFeedback)
+        targetIds.forEach { txnId ->
+            assertNull(stateAfter.transactionAnnotations[txnId])
+        }
+    }
+
     private fun createSeededViewModel(
         messages: List<PassbookSmsRecord> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
         categoryOverrideStore: PassbookCategoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),

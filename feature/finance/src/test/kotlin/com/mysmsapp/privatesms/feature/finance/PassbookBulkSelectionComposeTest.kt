@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -24,11 +26,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import kotlinx.coroutines.Dispatchers
@@ -356,6 +360,105 @@ class PassbookBulkSelectionComposeTest {
         )
     }
 
+    @Test
+    fun pinnedBulkBar_staysVisibleAfterScrollingAndHidesOnTabSwitch() {
+        val extraDebits =
+            (1..20).map { index ->
+                PassbookSmsRecord(
+                    smsId = "SMS-SCROLL-$index",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "INR ${100 + index}.00 debited from HDFC Bank A/c XX1234 to Merchant$index " +
+                            "via UPI. UPI Ref 63091000${1000 + index}. Avl Bal: INR 40,000.00.",
+                    timestampEpochMillis =
+                        SamplePassbookCorpus.istEpochMillis(2026, 11, (index % 25) + 1, 10, index),
+                )
+            }
+        val viewModel =
+            createSeededViewModel(
+                messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() + extraDebits,
+            )
+        val visible = viewModel.uiState.value.visibleActivityTransactions
+        assertTrue("Expected enough rows to scroll", visible.size >= 20)
+        val firstTxn = visible.first()
+        val lastTxn = visible.last()
+
+        mountPassbookScreen(viewModel)
+
+        composeRule.onNodeWithTag("txn_row_${firstTxn.sourceSmsId}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertIsDisplayed()
+
+        // Scroll to the bottom of the Activity list; the pinned bulk bar must stay visible
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(lastTxn.id)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertIsDisplayed()
+
+        // Switching away from Activity tab hides the pinned bar immediately
+        composeRule.runOnIdle {
+            viewModel.selectTab(PassbookTab.OVERVIEW)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertDoesNotExist()
+    }
+
+    @Test
+    fun excludeButton_disabledForNonDebitSelectionAndExcludesOnlyDebitsInMixedSelection() {
+        val creditSms =
+            PassbookSmsRecord(
+                smsId = "SMS-CREDIT-UI",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "INR 50,000.00 credited to HDFC Bank A/c XX1234 from Acme Payroll " +
+                        "via NEFT. Avl Bal: INR 95,000.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 29, 23, 0),
+            )
+        val viewModel =
+            createSeededViewModel(
+                messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus() + creditSms,
+            )
+        val visible = viewModel.uiState.value.visibleActivityTransactions
+        val creditTxn = visible.first { it.sourceSmsId == "SMS-CREDIT-UI" }
+        val debitTxn = visible.first { it.countsTowardMonthlySpend }
+        assertFalse(creditTxn.countsTowardMonthlySpend)
+
+        mountPassbookScreen(viewModel)
+
+        // Select only the credit transaction -> Exclude must be disabled while Category/Tag remain enabled
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(creditTxn.id)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("txn_row_${creditTxn.sourceSmsId}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT).assertTextContains("1 selected")
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.RECATEGORIZE_BUTTON).assertIsEnabled()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.ADD_TAG_BUTTON).assertIsEnabled()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON).assertIsNotEnabled()
+
+        // Add a spend-eligible debit -> Exclude becomes enabled and excludes only the debit
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey(debitTxn.id)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("txn_row_${debitTxn.sourceSmsId}").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT).assertTextContains("2 selected")
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.TOGGLE_EXCLUDE_BUTTON)
+            .assertIsEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(
+            viewModel.uiState.value.transactionAnnotations[debitTxn.id]
+                ?.excludedFromSpend == true,
+        )
+        assertNull(viewModel.uiState.value.transactionAnnotations[creditTxn.id])
+        assertFalse(viewModel.uiState.value.isActivitySelectionMode)
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTION_BAR).assertDoesNotExist()
+        composeRule.onNodeWithText("Excluded 1 transaction from spend").assertIsDisplayed()
+    }
+
     private fun assertOnlyToggledRowRecomposed(
         composedRowIds: Set<String>,
         toggledRowId: String,
@@ -378,7 +481,9 @@ class PassbookBulkSelectionComposeTest {
         }
     }
 
-    private fun createSeededViewModel(): PassbookViewModel =
+    private fun createSeededViewModel(
+        messages: List<PassbookSmsRecord> = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+    ): PassbookViewModel =
         PassbookViewModel(
             financeAuthSessionManager = FinanceAuthSessionManager(),
             defaultDispatcher = Dispatchers.Main.immediate,
@@ -386,7 +491,7 @@ class PassbookBulkSelectionComposeTest {
         ).apply {
             runBlocking {
                 ingestMessages(
-                    messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),
+                    messages = messages,
                     referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
                     monthLabelOverride = "Nov 2026",
                 )

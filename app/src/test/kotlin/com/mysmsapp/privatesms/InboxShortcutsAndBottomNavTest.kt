@@ -232,12 +232,15 @@ class InboxShortcutsAndBottomNavTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertIsDisplayed()
 
-        // Promotions tab hides OTP strip and Offers banner, keeping only top-bar Offers button
+        // Promotions tab hides OTP strip and Offers banner, keeping Offers inside the overflow menu
         composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.PROMOTIONS)).performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertDoesNotExist()
         composeRule.onNodeWithTag("inbox_promotions_offers_banner").assertDoesNotExist()
-        composeRule.onNodeWithTag("inbox_promotions_offers_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag(InboxTestTags.PROMOTIONS_OFFERS_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.PROMOTIONS_OFFERS_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(1, offersClicks)
 

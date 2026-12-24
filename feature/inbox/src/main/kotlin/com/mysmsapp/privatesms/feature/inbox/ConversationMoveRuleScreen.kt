@@ -83,10 +83,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
@@ -97,11 +95,8 @@ import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -732,9 +727,6 @@ fun ConversationMoveRuleScreen(
     var showLocalMessageDetailsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showLocalSelectTextSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showLocalThreadGallery by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
-    var localThreadGalleryInitialTab by remember(state.threadHeader.rawSender) {
-        mutableStateOf(ThreadGalleryTab.MEDIA)
-    }
     var showTextSizeControlBar by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showChatSnoozeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localSnoozedUntilEpochMillis by remember(state.threadHeader.rawSender) { mutableStateOf<Long?>(null) }
@@ -1357,15 +1349,6 @@ fun ConversationMoveRuleScreen(
         }
     }
     val handleOpenThreadGallery: () -> Unit = {
-        localThreadGalleryInitialTab = ThreadGalleryTab.MEDIA
-        if (onOpenThreadGallery != null) {
-            onOpenThreadGallery()
-        } else {
-            showLocalThreadGallery = true
-        }
-    }
-    val handleOpenStarredMessages: () -> Unit = {
-        localThreadGalleryInitialTab = ThreadGalleryTab.STARRED
         if (onOpenThreadGallery != null) {
             onOpenThreadGallery()
         } else {
@@ -1978,7 +1961,6 @@ fun ConversationMoveRuleScreen(
             content = galleryContent,
             isLoading = isGalleryLoading,
             isEnrichingSizes = state.isThreadGalleryOpen && state.isThreadGalleryEnrichingSizes,
-            initialTab = localThreadGalleryInitialTab,
             onDismiss = handleCloseThreadGallery,
             onOpenPhoto = { parts, initialIndex ->
                 viewerPhotoSession = parts to initialIndex
@@ -2568,15 +2550,11 @@ fun ConversationMoveRuleScreen(
                         onMoveConversationToTrash = onMoveConversationToTrash,
                         triageActions =
                             ConversationTopBarTriageActions(
-                                starredCount = state.starredMessageIds.size,
-                                isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
                                 isMuted = effectiveChatMuted,
                                 showEmptySpam = canEmptySpam,
-                                onOpenStarredMessages = handleOpenStarredMessages,
                                 onOpenTextSizeControls = { showTextSizeControlBar = !showTextSizeControlBar },
                                 onOpenChatThemePicker = { showChatThemePickerSheet = true },
                                 onOpenNotificationSettings = { showNotificationSettingsSheet = true },
-                                onOpenSnoozeSheet = { showChatSnoozeSheet = true },
                                 onOpenRemindMeSheet = {
                                     remindMeTargetMessage = selectedItem ?: state.messages.lastOrNull()
                                     showRemindMeSheet = true
@@ -4764,15 +4742,11 @@ private fun resolveTopBarTitleClick(
     }
 
 internal data class ConversationTopBarTriageActions(
-    val starredCount: Int = 0,
-    val isSnoozed: Boolean = false,
     val isMuted: Boolean = false,
     val showEmptySpam: Boolean = false,
-    val onOpenStarredMessages: () -> Unit = {},
     val onOpenTextSizeControls: () -> Unit = {},
     val onOpenChatThemePicker: () -> Unit = {},
     val onOpenNotificationSettings: () -> Unit = {},
-    val onOpenSnoozeSheet: () -> Unit = {},
     val onOpenRemindMeSheet: () -> Unit = {},
     val onRequestEmptySpam: () -> Unit = {},
     val onExportChat: (() -> Unit)? = null,
@@ -4812,7 +4786,6 @@ private fun ConversationTopBar(
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val currentLocale = LocalLocale.current.platformLocale
-    var overflowExpanded by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
     val avatarInitials = remember(displayTitle, currentLocale) { extractSenderInitials(displayTitle, currentLocale) }
     val groupParticipantsActionLabel = stringResource(R.string.inbox_view_group_participants_action)
@@ -4961,59 +4934,37 @@ private fun ConversationTopBar(
                             )
                         }
                     }
-                    Box {
-                        IconButton(
-                            onClick = { overflowExpanded = true },
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("conversation_overflow_menu_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = stringResource(R.string.inbox_more_options_cd),
-                                tint = colors.onSurface,
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = overflowExpanded,
-                            onDismissRequest = { overflowExpanded = false },
-                        ) {
-                            ConversationTopBarPrimaryMenuSection(
-                                triageActions = triageActions,
-                                onDismissMenu = { overflowExpanded = false },
-                                onOpenThreadGallery = onOpenThreadGallery,
-                                onOpenOptionsSheet = { showOptionsSheet = true },
-                            )
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = LocalPrivateSmsExtendedColors.current.cardBorder,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            )
-                            ConversationTopBarPrivacyMenuSection(
-                                isGroupMmsThread = isGroupMmsThread,
-                                triageActions = triageActions,
-                                onDismissMenu = { overflowExpanded = false },
-                                onLockConversationToVault = onLockConversationToVault,
-                                onBlockSender = onBlockSender,
-                                onReportSpam1909 = onReportSpam1909,
-                                onMoveConversationToTrash = onMoveConversationToTrash,
-                            )
-                        }
-                        if (showOptionsSheet) {
-                            ConversationOptionsSheet(
-                                isGroupMmsThread = isGroupMmsThread,
-                                canOpenOrAddContact = canOpenOrAddContact,
-                                isSavedContact = isSavedContact,
-                                contactActionLabel = contactActionLabel,
-                                canSelectMessages = canSelectMessages,
-                                triageActions = triageActions,
-                                onDismiss = { showOptionsSheet = false },
-                                onRenameGroup = onRenameGroup,
-                                onOpenOrAddContact = onOpenOrAddContact,
-                                onSelectMessages = onSelectMessages,
-                            )
-                        }
+                    IconButton(
+                        onClick = { showOptionsSheet = true },
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("conversation_overflow_menu_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.inbox_more_options_cd),
+                            tint = colors.onSurface,
+                        )
+                    }
+                    if (showOptionsSheet) {
+                        ConversationOptionsSheet(
+                            isGroupMmsThread = isGroupMmsThread,
+                            canOpenOrAddContact = canOpenOrAddContact,
+                            isSavedContact = isSavedContact,
+                            contactActionLabel = contactActionLabel,
+                            canSelectMessages = canSelectMessages,
+                            triageActions = triageActions,
+                            onDismiss = { showOptionsSheet = false },
+                            onOpenThreadGallery = onOpenThreadGallery,
+                            onRenameGroup = onRenameGroup,
+                            onOpenOrAddContact = onOpenOrAddContact,
+                            onSelectMessages = onSelectMessages,
+                            onLockConversationToVault = onLockConversationToVault,
+                            onBlockSender = onBlockSender,
+                            onReportSpam1909 = onReportSpam1909,
+                            onMoveConversationToTrash = onMoveConversationToTrash,
+                        )
                     }
                 },
                 modifier =
@@ -8245,156 +8196,6 @@ private fun ConversationScheduleMetadataChip(onClick: () -> Unit) {
             )
         }
     }
-}
-
-@Composable
-private fun ConversationTopBarPrimaryMenuSection(
-    triageActions: ConversationTopBarTriageActions,
-    onDismissMenu: () -> Unit,
-    onOpenThreadGallery: () -> Unit,
-    onOpenOptionsSheet: () -> Unit,
-) {
-    DropdownMenuItem(
-        text = {
-            Text(
-                if (triageActions.isMuted) {
-                    stringResource(R.string.inbox_menu_notification_settings_muted)
-                } else {
-                    stringResource(R.string.inbox_menu_notification_settings)
-                },
-            )
-        },
-        leadingIcon = {
-            Icon(
-                imageVector =
-                    if (triageActions.isMuted) {
-                        Icons.Outlined.NotificationsOff
-                    } else {
-                        Icons.Outlined.NotificationsActive
-                    },
-                contentDescription = null,
-            )
-        },
-        onClick = {
-            onDismissMenu()
-            triageActions.onOpenNotificationSettings()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_notification_settings"),
-    )
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.inbox_menu_remind_me)) },
-        leadingIcon = { Icon(imageVector = Icons.Outlined.NotificationsActive, contentDescription = null) },
-        onClick = {
-            onDismissMenu()
-            triageActions.onOpenRemindMeSheet()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_remind_me"),
-    )
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.inbox_menu_media_links_starred)) },
-        leadingIcon = { Icon(imageVector = Icons.Outlined.Folder, contentDescription = null) },
-        onClick = {
-            onDismissMenu()
-            onOpenThreadGallery()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_media_links_files"),
-    )
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.inbox_menu_conversation_options)) },
-        leadingIcon = { Icon(imageVector = Icons.Outlined.Tune, contentDescription = null) },
-        onClick = {
-            onDismissMenu()
-            onOpenOptionsSheet()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_more_options"),
-    )
-}
-
-@Suppress("LongParameterList")
-@Composable
-private fun ConversationTopBarPrivacyMenuSection(
-    isGroupMmsThread: Boolean,
-    triageActions: ConversationTopBarTriageActions,
-    onDismissMenu: () -> Unit,
-    onLockConversationToVault: () -> Unit,
-    onBlockSender: () -> Unit,
-    onReportSpam1909: () -> Unit,
-    onMoveConversationToTrash: () -> Unit,
-) {
-    val errorColor = MaterialTheme.colorScheme.error
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.inbox_menu_lock_to_vault)) },
-        leadingIcon = { Icon(imageVector = Icons.Outlined.Lock, contentDescription = null) },
-        onClick = {
-            onDismissMenu()
-            onLockConversationToVault()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_lock_to_vault"),
-    )
-    if (triageActions.showEmptySpam) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.inbox_menu_empty_spam), color = errorColor) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteSweep,
-                    contentDescription = null,
-                    tint = errorColor,
-                )
-            },
-            onClick = {
-                onDismissMenu()
-                triageActions.onRequestEmptySpam()
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_empty_spam"),
-        )
-    }
-    if (!isGroupMmsThread) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.inbox_menu_block_sender), color = errorColor) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Block,
-                    contentDescription = null,
-                    tint = errorColor,
-                )
-            },
-            onClick = {
-                onDismissMenu()
-                onBlockSender()
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_block_sender"),
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.inbox_menu_report_spam), color = errorColor) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Report,
-                    contentDescription = null,
-                    tint = errorColor,
-                )
-            },
-            onClick = {
-                onDismissMenu()
-                onReportSpam1909()
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_report_1909"),
-        )
-    }
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.inbox_message_actions_move_to_trash), color = errorColor) },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Outlined.Delete,
-                contentDescription = null,
-                tint = errorColor,
-            )
-        },
-        onClick = {
-            onDismissMenu()
-            onMoveConversationToTrash()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_move_to_trash"),
-    )
 }
 
 @Composable

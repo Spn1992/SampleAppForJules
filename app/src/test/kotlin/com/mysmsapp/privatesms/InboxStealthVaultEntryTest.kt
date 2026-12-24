@@ -72,12 +72,14 @@ class InboxStealthVaultEntryTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("inbox_open_vault_button").assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_VAULT_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(InboxTestTags.TOP_BAR_TITLE).performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertEquals(0, vaultOpenCount)
 
-        composeRule.onNodeWithTag("inbox_open_vault_button").performClick()
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_VAULT_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(1, vaultOpenCount)
     }
@@ -100,7 +102,10 @@ class InboxStealthVaultEntryTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("inbox_open_vault_button").assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_VAULT_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_VAULT_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(InboxTestTags.TOP_BAR_TITLE).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.TOP_BAR_TITLE).performTouchInput { longClick() }
         composeRule.waitForIdle()

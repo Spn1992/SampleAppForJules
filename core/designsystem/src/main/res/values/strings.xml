@@ -105,6 +105,8 @@
     <!-- PrivateSmsSelectionTopBar -->
     <string name="selection_top_bar_close_cd">Close selection</string>
     <string name="selection_top_bar_count_format">%1$d selected</string>
+    <string name="selection_top_bar_select_all_cd">Select all</string>
+    <string name="selection_top_bar_deselect_all_cd">Deselect all</string>
 
     <!-- PrivateSmsLabeledTextField -->
     <string name="labeled_text_field_invalid_fallback_error">Invalid input</string>

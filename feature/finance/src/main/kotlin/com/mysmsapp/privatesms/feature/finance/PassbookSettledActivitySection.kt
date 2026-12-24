@@ -134,11 +134,6 @@ internal fun LazyListScope.settledActivityItems(
     selectedTransactionIdsState: State<Set<String>> = EmptySelectedTransactionIdsState,
     onToggleSelectionMode: (() -> Unit)? = null,
     onToggleTransactionSelection: ((String) -> Unit)? = null,
-    onSelectAllVisible: (() -> Unit)? = null,
-    onClearSelection: (() -> Unit)? = null,
-    onBulkRecategorizeClick: (() -> Unit)? = null,
-    onBulkAddTagClick: (() -> Unit)? = null,
-    onBulkToggleExcludeSpendClick: (() -> Unit)? = null,
     activityViewMode: PassbookActivityViewMode = PassbookActivityViewMode.LIST,
     calendarMonth: PassbookActivityCalendarMonth? = null,
     onSelectActivityViewMode: ((PassbookActivityViewMode) -> Unit)? = null,
@@ -228,17 +223,6 @@ internal fun LazyListScope.settledActivityItems(
             onOpenAmountFilterClick = onOpenAmountFilterClick,
         )
     }
-
-    settledActivityBulkSelectionBarItem(
-        isSelectionMode = isSelectionMode,
-        selectedTransactionIdsState = selectedTransactionIdsState,
-        transactionAnnotations = transactionAnnotations,
-        onSelectAllVisible = onSelectAllVisible,
-        onClearSelection = onClearSelection,
-        onBulkRecategorizeClick = onBulkRecategorizeClick,
-        onBulkAddTagClick = onBulkAddTagClick,
-        onBulkToggleExcludeSpendClick = onBulkToggleExcludeSpendClick,
-    )
 
     if (activityViewMode == PassbookActivityViewMode.CALENDAR && calendarMonth != null) {
         item(key = "settled_activity_calendar_grid") {
@@ -412,38 +396,6 @@ private fun SettledActivityRowSelectionSlot(
         onClick = onClick,
         onLongClick = onLongClick,
     )
-}
-
-@Suppress("LongParameterList")
-private fun LazyListScope.settledActivityBulkSelectionBarItem(
-    isSelectionMode: Boolean,
-    selectedTransactionIdsState: State<Set<String>>,
-    transactionAnnotations: Map<String, TransactionAnnotation>,
-    onSelectAllVisible: (() -> Unit)?,
-    onClearSelection: (() -> Unit)?,
-    onBulkRecategorizeClick: (() -> Unit)?,
-    onBulkAddTagClick: (() -> Unit)?,
-    onBulkToggleExcludeSpendClick: (() -> Unit)?,
-) {
-    if (!isSelectionMode || onSelectAllVisible == null || onClearSelection == null) return
-    item(key = "settled_activity_bulk_selection_bar") {
-        val selectedTransactionIds = selectedTransactionIdsState.value
-        val allSelectedExcluded =
-            selectedTransactionIds.isNotEmpty() &&
-                selectedTransactionIds.all { txnId ->
-                    transactionAnnotations[txnId]?.excludedFromSpend == true
-                }
-        PassbookActivityBulkSelectionBar(
-            selectedCount = selectedTransactionIds.size,
-            allSelectedExcludedFromSpend = allSelectedExcluded,
-            onSelectAllVisible = onSelectAllVisible,
-            onClearSelection = onClearSelection,
-            onRecategorizeClick = { onBulkRecategorizeClick?.invoke() },
-            onAddTagClick = { onBulkAddTagClick?.invoke() },
-            onToggleExcludeSpendClick = { onBulkToggleExcludeSpendClick?.invoke() },
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-    }
 }
 
 @Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")

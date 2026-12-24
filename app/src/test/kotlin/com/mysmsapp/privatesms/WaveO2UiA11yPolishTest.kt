@@ -249,16 +249,15 @@ class WaveO2UiA11yPolishTest {
         val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
         val maxRight = rootBounds.right
 
-        val headerNodes =
-            listOf(
-                composeRule.onNodeWithText("MySMSApp").assertIsDisplayed().fetchSemanticsNode(),
-                composeRule.onNodeWithTag(UnlockGuideTestTags.OFFLINE_BADGE).assertIsDisplayed().fetchSemanticsNode(),
-                composeRule.onNodeWithTag(InboxTestTags.MARK_ALL_READ_BUTTON).assertIsDisplayed().fetchSemanticsNode(),
-                composeRule.onNodeWithTag("inbox_promotions_offers_button").assertIsDisplayed().fetchSemanticsNode(),
-                composeRule.onNodeWithTag("inbox_open_vault_button").assertIsDisplayed().fetchSemanticsNode(),
-                composeRule.onNodeWithTag(InboxTestTags.OPEN_SETTINGS_BUTTON).assertIsDisplayed().fetchSemanticsNode(),
-                composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().fetchSemanticsNode(),
-            )
+        val titleNode = composeRule.onNodeWithText("MySMSApp").assertIsDisplayed().fetchSemanticsNode()
+        val offlineBadgeNode =
+            composeRule.onNodeWithTag(UnlockGuideTestTags.OFFLINE_BADGE).assertIsDisplayed().fetchSemanticsNode()
+        val markAllReadNode =
+            composeRule.onNodeWithTag(InboxTestTags.MARK_ALL_READ_BUTTON).assertIsDisplayed().fetchSemanticsNode()
+        val moreMenuNode =
+            composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().fetchSemanticsNode()
+
+        val headerNodes = listOf(titleNode, offlineBadgeNode, markAllReadNode, moreMenuNode)
 
         for (node in headerNodes) {
             val b = node.boundsInRoot
@@ -267,6 +266,14 @@ class WaveO2UiA11yPolishTest {
             assertTrue("Node left must not clip past 0: $b", b.left >= -1f)
             assertTrue("Node right ($b) must not clip past root right ($maxRight)", b.right <= maxRight + 1f)
         }
+        assertTrue(
+            "Mark all read and More menu should remain on the same top bar row",
+            kotlin.math.abs(markAllReadNode.boundsInRoot.center.y - moreMenuNode.boundsInRoot.center.y) <= 4f,
+        )
+        assertTrue(
+            "OfflinePrivateBadge should sit below the title row",
+            offlineBadgeNode.boundsInRoot.top >= titleNode.boundsInRoot.bottom - 2f,
+        )
     }
 
     private fun contrastRatio(
