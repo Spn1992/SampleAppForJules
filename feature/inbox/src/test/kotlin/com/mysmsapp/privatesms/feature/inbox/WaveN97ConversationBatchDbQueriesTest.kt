@@ -282,6 +282,10 @@ class WaveN97ConversationBatchDbQueriesTest {
 
         override suspend fun deleteById(trustedId: String): Int = 0
 
+        override suspend fun deleteByIdsChunk(trustedIds: List<String>): Int = 0
+
+        override suspend fun deleteAll(): Int = 0
+
         override suspend fun existsByNormalizedAddress(normalizedAddress: String): Boolean {
             existsCalls.incrementAndGet()
             return normalizedAddress in normalizedSet

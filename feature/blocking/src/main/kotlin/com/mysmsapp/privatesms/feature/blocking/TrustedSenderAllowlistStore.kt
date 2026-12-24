@@ -335,7 +335,7 @@ class TrustedSenderAllowlistStore private constructor(
                     )
             }
         if (matches.isEmpty()) return TrustedSenderMutationResult.NotFound
-        matches.forEach { entity -> dao.deleteById(entity.trustedId) }
+        dao.deleteByIds(matches.map { it.trustedId })
         return TrustedSenderMutationResult.Success
     }
 
@@ -362,35 +362,7 @@ class TrustedSenderAllowlistStore private constructor(
         if (senders.isEmpty()) return 0
         val dao = trustedSenderDao
         if (dao != null) {
-            migrateLegacyMetadataIfNeeded(dao)
-            val existing = dao.getAll()
-            val existingNormalized = existing.mapTo(HashSet(existing.size)) { it.normalizedAddress }
-            val existingComparison =
-                existing.mapTo(HashSet(existing.size)) {
-                    TrustedSenderMatcher.normalizeComparisonKey(it.displayAddress)
-                }
-            var addedCount = 0
-            for (raw in senders) {
-                val candidate = BlocklistTransferCodec.normalizeTrustedSender(raw) ?: continue
-                if (candidate.normalizedAddress in existingNormalized ||
-                    candidate.comparisonKey in existingComparison
-                ) {
-                    continue
-                }
-                existingNormalized.add(candidate.normalizedAddress)
-                existingComparison.add(candidate.comparisonKey)
-                dao.upsert(
-                    TrustedSenderEntity(
-                        trustedId = UUID.randomUUID().toString(),
-                        displayAddress = candidate.displayAddress,
-                        normalizedAddress = candidate.normalizedAddress,
-                        createdAtEpochMillis = nowEpochMillis,
-                        updatedAtEpochMillis = nowEpochMillis,
-                    ),
-                )
-                addedCount++
-            }
-            return addedCount
+            return mergeTrustedSendersWithDao(dao, senders, nowEpochMillis)
         }
         val current = getTrustedSenders()
         val existingComparison = current.mapTo(HashSet(current.size)) { TrustedSenderMatcher.normalizeComparisonKey(it) }
@@ -406,6 +378,44 @@ class TrustedSenderAllowlistStore private constructor(
             persistLegacy(updated, nowEpochMillis)
         }
         return additions.size
+    }
+
+    private suspend fun mergeTrustedSendersWithDao(
+        dao: TrustedSenderDao,
+        senders: List<String>,
+        nowEpochMillis: Long,
+    ): Int {
+        migrateLegacyMetadataIfNeeded(dao)
+        val existing = dao.getAll()
+        val existingNormalized = existing.mapTo(HashSet(existing.size)) { it.normalizedAddress }
+        val existingComparison =
+            existing.mapTo(HashSet(existing.size)) {
+                TrustedSenderMatcher.normalizeComparisonKey(it.displayAddress)
+            }
+        val newEntities = mutableListOf<TrustedSenderEntity>()
+        for (raw in senders) {
+            val candidate = BlocklistTransferCodec.normalizeTrustedSender(raw) ?: continue
+            if (candidate.normalizedAddress in existingNormalized ||
+                candidate.comparisonKey in existingComparison
+            ) {
+                continue
+            }
+            existingNormalized.add(candidate.normalizedAddress)
+            existingComparison.add(candidate.comparisonKey)
+            newEntities.add(
+                TrustedSenderEntity(
+                    trustedId = UUID.randomUUID().toString(),
+                    displayAddress = candidate.displayAddress,
+                    normalizedAddress = candidate.normalizedAddress,
+                    createdAtEpochMillis = nowEpochMillis,
+                    updatedAtEpochMillis = nowEpochMillis,
+                ),
+            )
+        }
+        if (newEntities.isNotEmpty()) {
+            dao.upsertAll(newEntities)
+        }
+        return newEntities.size
     }
 
     internal suspend fun replaceTrustedSenders(
@@ -426,20 +436,18 @@ class TrustedSenderAllowlistStore private constructor(
         val dao = trustedSenderDao
         if (dao != null) {
             migrateLegacyMetadataIfNeeded(dao)
-            val existing = dao.getAll()
-            existing.forEach { entity -> dao.deleteById(entity.trustedId) }
-            deduped.forEach { candidate ->
-                dao.upsert(
+            val entities =
+                deduped.map { candidate ->
                     TrustedSenderEntity(
                         trustedId = UUID.randomUUID().toString(),
                         displayAddress = candidate.displayAddress,
                         normalizedAddress = candidate.normalizedAddress,
                         createdAtEpochMillis = nowEpochMillis,
                         updatedAtEpochMillis = nowEpochMillis,
-                    ),
-                )
-            }
-            return deduped.size
+                    )
+                }
+            dao.replaceAll(entities)
+            return entities.size
         }
         val sortedDisplays = deduped.map { it.displayAddress }.sortedBy { it.lowercase(Locale.ROOT) }
         persistLegacy(sortedDisplays, nowEpochMillis)
@@ -453,20 +461,27 @@ class TrustedSenderAllowlistStore private constructor(
             val legacyEntity = appMetadataDao?.getByKey(KEY_TRUSTED_SENDERS)
             if (legacyEntity != null) {
                 val legacySenders = decodeList(legacyEntity.metadataValue)
-                val now = legacyEntity.updatedAtEpochMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
-                val created = legacyEntity.createdAtEpochMillis.takeIf { it > 0L } ?: now
-                legacySenders.forEach { display ->
-                    val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(display)
-                    if (normalized.isNotEmpty() && !dao.existsByNormalizedAddress(normalized)) {
-                        dao.upsert(
-                            TrustedSenderEntity(
-                                trustedId = UUID.randomUUID().toString(),
-                                displayAddress = display,
-                                normalizedAddress = normalized,
-                                createdAtEpochMillis = created,
-                                updatedAtEpochMillis = now,
-                            ),
-                        )
+                if (legacySenders.isNotEmpty()) {
+                    val now = legacyEntity.updatedAtEpochMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    val created = legacyEntity.createdAtEpochMillis.takeIf { it > 0L } ?: now
+                    val existingNormalized = dao.getAll().mapTo(HashSet()) { it.normalizedAddress }
+                    val entitiesToInsert = mutableListOf<TrustedSenderEntity>()
+                    legacySenders.forEach { display ->
+                        val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(display)
+                        if (normalized.isNotEmpty() && existingNormalized.add(normalized)) {
+                            entitiesToInsert.add(
+                                TrustedSenderEntity(
+                                    trustedId = UUID.randomUUID().toString(),
+                                    displayAddress = display,
+                                    normalizedAddress = normalized,
+                                    createdAtEpochMillis = created,
+                                    updatedAtEpochMillis = now,
+                                ),
+                            )
+                        }
+                    }
+                    if (entitiesToInsert.isNotEmpty()) {
+                        dao.upsertAll(entitiesToInsert)
                     }
                 }
                 appMetadataDao.deleteByKey(KEY_TRUSTED_SENDERS)
