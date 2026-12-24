@@ -53,6 +53,17 @@
     <string name="inbox_shortcut_scheduled_cd">Open Scheduled Messages queue</string>
     <string name="inbox_shortcut_blocked">Blocked</string>
     <string name="inbox_shortcut_blocked_cd">Open Blocked &amp; Spam</string>
+    <string name="inbox_shortcut_offers">Offers</string>
+    <string name="inbox_shortcut_vault">Vault</string>
+    <string name="inbox_shortcut_settings">Settings</string>
+    <plurals name="inbox_vault_lock_confirm_title">
+        <item quantity="one">Lock 1 conversation to Vault?</item>
+        <item quantity="other">Lock %1$d conversations to Vault?</item>
+    </plurals>
+    <plurals name="inbox_vault_lock_confirm_body">
+        <item quantity="one">This conversation will be hidden from your inbox and moved to your encrypted Private Vault. You can unlock it later with your Vault PIN.</item>
+        <item quantity="other">These %1$d conversations will be hidden from your inbox and moved to your encrypted Private Vault. You can unlock them later with your Vault PIN.</item>
+    </plurals>
 
     <!-- Inbox sorting status -->
     <string name="inbox_sorting_progress_cd">Sorting messages in the background</string>

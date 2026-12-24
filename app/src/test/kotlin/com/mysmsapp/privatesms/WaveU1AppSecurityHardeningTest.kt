@@ -351,7 +351,9 @@ class WaveU1AppSecurityHardeningTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
         // App features remain fully interactive (non-blocking) while warning is visible.
-        composeRule.onNodeWithTag(InboxTestTags.OPEN_SETTINGS_BUTTON).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_SETTINGS_BUTTON).assertIsDisplayed().performClick()
         assertTrue(settingsClicked)
 
         // Dismiss action has >= 48.dp touch target and hides the banner on tap.

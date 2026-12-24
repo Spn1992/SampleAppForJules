@@ -571,8 +571,13 @@ class ComposeAndInboxAcceptanceTest {
             saveActivityScreenshotToFile(scenario, File("/tmp/inbox_multiselect_verification.png"))
             assertTrue(File("/tmp/inbox_multiselect_verification.png").length() > 0L)
 
-            // Tap Lock to Vault
+            // Tap Lock to Vault and confirm in bulk Vault lock confirmation dialog
             composeRule.onNodeWithTag(InboxTestTags.SELECTION_LOCK_TO_VAULT_BUTTON).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(InboxTestTags.VAULT_LOCK_CONFIRM_DIALOG).assertIsDisplayed()
+            composeRule.onNodeWithText("Lock 2 conversations to Vault?").assertIsDisplayed()
+            assertEquals(0, lockedBatches.size)
+            composeRule.onNodeWithTag(InboxTestTags.VAULT_LOCK_CONFIRM_BUTTON).performClick()
             composeRule.waitForIdle()
             assertEquals(1, lockedBatches.size)
             assertEquals(listOf("thread:1", "thread:2"), lockedBatches.single().map { it.threadKey })
