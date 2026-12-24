@@ -91,8 +91,9 @@ class WaveN10QueryPlanAndRuleMatcherTest {
                         .replace(":threadIds", "5, 6"),
                 )
             assertTrue(
-                "Expected index_message_meta_thread_id_storage_state, got: $byThreadPlan",
-                byThreadPlan.contains("index_message_meta_thread_id_storage_state"),
+                "Expected {thread_id, storage_state} composite index, got: $byThreadPlan",
+                byThreadPlan.contains("index_message_meta_thread_id_storage_state") ||
+                    byThreadPlan.contains("index_message_meta_storage_state_thread_id"),
             )
             assertFalse(
                 "Must not scan index_message_meta_storage_state_timestamp_millis, got: $byThreadPlan",

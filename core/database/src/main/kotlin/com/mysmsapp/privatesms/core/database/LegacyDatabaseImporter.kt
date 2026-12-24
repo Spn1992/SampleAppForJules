@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.io.File
 import java.security.KeyStore
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -566,7 +567,7 @@ class LegacyDatabaseImporter(
                 rows +=
                     SingleMessageOverrideEntity(
                         messageId = c.str("messageId"),
-                        targetCategory = c.str("targetCategory"),
+                        targetCategory = c.str("targetCategory").trim().uppercase(Locale.ROOT),
                         customFolderName = c.strOrNull("customFolderName"),
                         updatedAtEpochMs = c.lng("updatedAtEpochMs"),
                     )

@@ -433,6 +433,45 @@ class LegacyDatabaseImporterTest {
         }
     }
 
+    @Test
+    fun `LegacyDatabaseImporter normalizes mixed-case single_message_overrides targetCategory to uppercase`() =
+        runTest {
+            val legacyIntelFile = context.getDatabasePath(LegacyDatabaseImporter.LEGACY_INTELLIGENCE_DB_NAME)
+            seedLegacyIntelligenceDb(legacyIntelFile)
+            SQLiteDatabase.openOrCreateDatabase(legacyIntelFile, null).use { db ->
+                db.execSQL(
+                    "INSERT INTO single_message_overrides VALUES ('msg_legacy_spam_lower', 'spam', NULL, 2001)",
+                )
+                db.execSQL(
+                    "INSERT INTO single_message_overrides VALUES ('msg_legacy_personal_mixed', ' Personal ', NULL, 2002)",
+                )
+            }
+
+            val importer =
+                LegacyDatabaseImporter(
+                    context = context,
+                    targetDatabase = targetDb,
+                    opener = hostSqliteOpener(),
+                    keyCleanup = {},
+                    clockMillis = { 1_765_000_000_000L },
+                )
+
+            val result = importer.importIfNeeded()
+            assertTrue(result is LegacyImportResult.Migrated)
+
+            val imported =
+                targetDb
+                    .singleMessageOverrideDao()
+                    .getAllOverrides()
+                    .associate { it.messageId to it.targetCategory }
+            assertEquals("SPAM", imported["msg_legacy_spam_lower"])
+            assertEquals("PERSONAL", imported["msg_legacy_personal_mixed"])
+            assertEquals(
+                setOf("msg_legacy_override_1", "msg_legacy_personal_mixed"),
+                targetDb.singleMessageOverrideDao().getNonSpamMessageIds().toSet(),
+            )
+        }
+
     private fun cleanupDbFiles(vararg names: String) {
         for (name in names) {
             val base = context.getDatabasePath(name)

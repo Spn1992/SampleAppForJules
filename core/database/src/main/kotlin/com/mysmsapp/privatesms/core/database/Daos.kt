@@ -124,7 +124,7 @@ interface SingleMessageOverrideDao {
         return distinctIds.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk -> getByMessageIds(chunk) }
     }
 
-    @Query("SELECT messageId FROM single_message_overrides WHERE UPPER(targetCategory) != 'SPAM'")
+    @Query("SELECT messageId FROM single_message_overrides WHERE targetCategory < 'SPAM' OR targetCategory > 'SPAM'")
     suspend fun getNonSpamMessageIds(): List<String>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)

@@ -1508,8 +1508,9 @@ class PrivateSmsDatabaseMigrationTest {
                 """.trimIndent(),
             )
         assertTrue(
-            "Expected index_message_meta_thread_id_storage_state, got: $threadStatePlan",
-            threadStatePlan.contains("index_message_meta_thread_id_storage_state"),
+            "Expected {thread_id, storage_state} composite index, got: $threadStatePlan",
+            threadStatePlan.contains("index_message_meta_thread_id_storage_state") ||
+                threadStatePlan.contains("index_message_meta_storage_state_thread_id"),
         )
         assertFalse("Must not SCAN message_meta, got: $threadStatePlan", threadStatePlan.contains("SCAN message_meta"))
 

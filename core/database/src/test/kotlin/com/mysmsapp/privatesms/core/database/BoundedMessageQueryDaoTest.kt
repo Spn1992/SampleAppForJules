@@ -662,8 +662,11 @@ class BoundedMessageQueryDaoTest {
                 }
             }
             assertTrue(
-                "Expected older-record existence check to use (thread_id, storage_state) index, got: $olderPlanDetails",
-                olderPlanDetails.any { it.contains("index_message_meta_thread_id_storage_state", ignoreCase = true) },
+                "Expected older-record existence check to use {thread_id, storage_state} composite index, got: $olderPlanDetails",
+                olderPlanDetails.any { detail ->
+                    detail.contains("index_message_meta_thread_id_storage_state", ignoreCase = true) ||
+                        detail.contains("index_message_meta_storage_state_thread_id", ignoreCase = true)
+                },
             )
         }
 
@@ -915,8 +918,11 @@ class BoundedMessageQueryDaoTest {
                 }
             }
             assertTrue(
-                "Expected thread substring query to use (thread_id, storage_state) index, got: $planDetails",
-                planDetails.any { it.contains("index_message_meta_thread_id_storage_state", ignoreCase = true) },
+                "Expected thread substring query to use {thread_id, storage_state} composite index, got: $planDetails",
+                planDetails.any { detail ->
+                    detail.contains("index_message_meta_thread_id_storage_state", ignoreCase = true) ||
+                        detail.contains("index_message_meta_storage_state_thread_id", ignoreCase = true)
+                },
             )
             assertTrue(
                 "Expected no full table scan on message_meta, got: $planDetails",

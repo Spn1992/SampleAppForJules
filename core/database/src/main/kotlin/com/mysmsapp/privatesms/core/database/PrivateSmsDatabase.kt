@@ -2697,6 +2697,43 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v44 -> v45: Non-destructive migration normalizing legacy mixed-case `targetCategory` values
+     * in `single_message_overrides` to uppercase and adding four composite indexes for hot Room
+     * queries (`keyword_sorting_rules`, `scoped_move_rules`, `single_message_overrides`, and
+     * `message_meta`).
+     */
+    val MIGRATION_44_45: Migration =
+        object : Migration(44, 45) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE `single_message_overrides` " +
+                        "SET `targetCategory` = UPPER(TRIM(`targetCategory`)) " +
+                        "WHERE `targetCategory` != UPPER(TRIM(`targetCategory`))",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_keyword_sorting_rules_is_enabled_priority_updated_at_epoch_ms` " +
+                        "ON `keyword_sorting_rules` (`is_enabled` ASC, `priority` DESC, `updated_at_epoch_ms` DESC)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_scoped_move_rules_normalizedSender_updatedAtEpochMs` " +
+                        "ON `scoped_move_rules` (`normalizedSender` ASC, `updatedAtEpochMs` DESC)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_single_message_overrides_targetCategory_messageId` " +
+                        "ON `single_message_overrides` (`targetCategory`, `messageId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_message_meta_storage_state_thread_id` " +
+                        "ON `message_meta` (`storage_state`, `thread_id`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2742,6 +2779,7 @@ object DatabaseMigrations {
             MIGRATION_41_42,
             MIGRATION_42_43,
             MIGRATION_43_44,
+            MIGRATION_44_45,
         )
 }
 
@@ -2786,7 +2824,7 @@ object DatabaseMigrations {
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
     ],
-    version = 44,
+    version = 45,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
