@@ -195,18 +195,30 @@ class TelephonySyncReconciler(
         chunk: List<Pair<Long, String>>,
         now: Long,
     ): Int {
+        if (chunk.isEmpty()) return 0
         var updatedCount = 0
         runInTransaction {
+            val providerBackedIds = dao.getProviderBackedIdsByIds(chunk.map { it.first }).toHashSet()
+            if (providerBackedIds.isEmpty()) return@runInTransaction
+            val idsByTitle = LinkedHashMap<String, MutableList<Long>>()
             for ((messageMetaId, nextDisplayTitle) in chunk) {
+                if (messageMetaId in providerBackedIds) {
+                    idsByTitle.getOrPut(nextDisplayTitle) { ArrayList() }.add(messageMetaId)
+                }
+            }
+            for ((nextDisplayTitle, ids) in idsByTitle) {
                 val updated =
-                    dao.updateProviderBackedDisplayTitle(
-                        messageMetaId = messageMetaId,
+                    dao.updateProviderBackedDisplayTitles(
+                        messageMetaIds = ids,
                         displayTitle = nextDisplayTitle,
                         updatedAtMillis = now,
                     )
                 if (updated > 0) {
-                    dao.updateFtsDisplayTitle(messageMetaId, nextDisplayTitle)
-                    updatedCount += 1
+                    dao.updateFtsDisplayTitles(
+                        messageMetaIds = ids,
+                        displayTitle = nextDisplayTitle,
+                    )
+                    updatedCount += updated
                 }
             }
         }
@@ -666,17 +678,6 @@ class TelephonySyncReconciler(
         }
 
         val hiddenCounts = countHiddenMessagesBounded(includeHiddenCounts)
-        val tombstones = dao.getAllSuppressionTombstones()
-        val suppressedSmsIds =
-            tombstones
-                .filter { it.protocol == MessageProtocol.SMS }
-                .map { it.suppressedProviderId }
-                .toSet()
-        val suppressedMmsIds =
-            tombstones
-                .filter { it.protocol == MessageProtocol.MMS }
-                .map { it.suppressedProviderId }
-                .toSet()
 
         val vaultedThreads = dao.getAllVaultedThreads()
         val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
@@ -688,13 +689,11 @@ class TelephonySyncReconciler(
             pullProtocolDelta(
                 protocol = MessageProtocol.SMS,
                 trackedMap = trackedSmsMetaByProviderId,
-                suppressedIds = suppressedSmsIds,
             )
         val mmsDelta =
             pullProtocolDelta(
                 protocol = MessageProtocol.MMS,
                 trackedMap = trackedMmsMetaByProviderId,
-                suppressedIds = suppressedMmsIds,
             )
         diffState.suppressedMatches += smsDelta.suppressedCount + mmsDelta.suppressedCount
 
@@ -705,7 +704,6 @@ class TelephonySyncReconciler(
             protocol = MessageProtocol.SMS,
             trackedMap = trackedSmsMetaByProviderId,
             delta = smsDelta,
-            suppressedIds = suppressedSmsIds,
             now = now,
             slotBySubId = slotBySubId,
             diffState = diffState,
@@ -715,7 +713,6 @@ class TelephonySyncReconciler(
             protocol = MessageProtocol.MMS,
             trackedMap = trackedMmsMetaByProviderId,
             delta = mmsDelta,
-            suppressedIds = suppressedMmsIds,
             now = now,
             slotBySubId = slotBySubId,
             diffState = diffState,
@@ -768,10 +765,9 @@ class TelephonySyncReconciler(
         return report to pendingAutoVaultIds
     }
 
-    private fun pullProtocolDelta(
+    private suspend fun pullProtocolDelta(
         protocol: MessageProtocol,
         trackedMap: Map<Long, Long>,
-        suppressedIds: Set<Long>,
     ): PulledProtocolDelta {
         val newIds = ArrayList<Long>()
         var suppressedCount = 0
@@ -790,7 +786,7 @@ class TelephonySyncReconciler(
             if (delta.newRows.isEmpty()) break
 
             val (maxSeenInPage, pageSuppressed) =
-                collectDeltaPage(delta.newRows, watermark, trackedMap, suppressedIds, newIds)
+                collectDeltaPage(protocol, delta.newRows, watermark, trackedMap, newIds)
             suppressedCount += pageSuppressed
             if (maxSeenInPage <= watermark) break
             watermark = maxSeenInPage
@@ -842,24 +838,44 @@ class TelephonySyncReconciler(
             MessageProtocol.MMS -> providerGateway.queryMmsSyncDelta(watermark, IMPORT_BATCH_SIZE)
         }
 
-    private fun collectDeltaPage(
+    private suspend fun collectDeltaPage(
+        protocol: MessageProtocol,
         rows: List<ProviderMessageMetadata>,
         currentWatermark: Long,
         trackedMap: Map<Long, Long>,
-        suppressedIds: Set<Long>,
         newIds: MutableList<Long>,
     ): Pair<Long, Int> {
         var maxSeen = currentWatermark
-        var suppressed = 0
+        val untrackedCandidateIds = ArrayList<Long>()
         for (row in rows) {
             if (row.providerId > maxSeen) maxSeen = row.providerId
-            when {
-                row.providerId in trackedMap -> Unit
-                row.providerId in suppressedIds -> suppressed += 1
-                else -> newIds += row.providerId
+            if (row.providerId !in trackedMap) {
+                untrackedCandidateIds += row.providerId
+            }
+        }
+        if (untrackedCandidateIds.isEmpty()) {
+            return maxSeen to 0
+        }
+        val suppressedIds = findSuppressedProviderIds(protocol, untrackedCandidateIds)
+        var suppressed = 0
+        for (candidateId in untrackedCandidateIds) {
+            if (candidateId in suppressedIds) {
+                suppressed += 1
+            } else {
+                newIds += candidateId
             }
         }
         return maxSeen to suppressed
+    }
+
+    private suspend fun findSuppressedProviderIds(
+        protocol: MessageProtocol,
+        candidateIds: List<Long>,
+    ): Set<Long> {
+        if (candidateIds.isEmpty()) return emptySet()
+        return dao
+            .findTombstonesByProviderIds(protocol, candidateIds)
+            .mapTo(HashSet()) { it.suppressedProviderId }
     }
 
     private data class DeletionVerifyPlan(
@@ -874,7 +890,6 @@ class TelephonySyncReconciler(
         protocol: MessageProtocol,
         trackedMap: MutableMap<Long, Long>,
         delta: PulledProtocolDelta,
-        suppressedIds: Set<Long>,
         now: Long,
         slotBySubId: Map<Int, Int>,
         diffState: CollectionDiffState,
@@ -893,6 +908,8 @@ class TelephonySyncReconciler(
                 }.associateBy { it.providerId }
             val chunkMetaIds = chunk.mapNotNull { trackedMap[it] }
             val existingMetaById = dao.getMessageMetasByIds(chunkMetaIds).associateBy { it.messageMetaId }
+            val missingProviderIds = findMissingProviderBackedIds(chunk, trackedMap, existingMetaById, presentById)
+            val suppressedIds = findSuppressedProviderIds(protocol, missingProviderIds)
 
             for (pid in chunk) {
                 val metaId = trackedMap[pid] ?: continue
@@ -925,6 +942,20 @@ class TelephonySyncReconciler(
             totalTrackedCount = plan.totalTrackedCount,
         )
     }
+
+    private fun findMissingProviderBackedIds(
+        chunk: List<Long>,
+        trackedMap: Map<Long, Long>,
+        existingMetaById: Map<Long, MessageMetaEntity>,
+        presentById: Map<Long, ProviderMessageMetadata>,
+    ): List<Long> =
+        chunk.filter { pid ->
+            val metaId = trackedMap[pid] ?: return@filter false
+            val existingMeta = existingMetaById[metaId]
+            existingMeta != null &&
+                existingMeta.storageState == MessageStorageState.PROVIDER_BACKED &&
+                pid !in presentById
+        }
 
     private fun selectIdsToVerify(
         protocol: MessageProtocol,
@@ -1067,9 +1098,7 @@ class TelephonySyncReconciler(
         if (diffState.pendingUpdates.isNotEmpty()) {
             for (chunk in diffState.pendingUpdates.chunked(WRITE_BATCH_CHUNK_SIZE)) {
                 runInTransaction {
-                    for (updatedMeta in chunk) {
-                        dao.updateMessageMeta(updatedMeta)
-                    }
+                    dao.updateMessageMetas(chunk)
                 }
             }
             diffState.pendingUpdates.clear()
@@ -1257,6 +1286,8 @@ class TelephonySyncReconciler(
                         protocol = MessageProtocol.SMS,
                         providerMessageIds = untrackedProviderIds,
                     ).toHashSet()
+            val toInsertEnvelopes = ArrayList<com.mysmsapp.privatesms.core.model.SmsEnvelope>(untrackedEnvelopes.size)
+            val metasToInsert = ArrayList<MessageMetaEntity>(untrackedEnvelopes.size)
             for (sms in untrackedEnvelopes) {
                 if (
                     trackedSmsMetaByProviderId.containsKey(sms.originalProviderId) ||
@@ -1264,22 +1295,65 @@ class TelephonySyncReconciler(
                 ) {
                     continue
                 }
-                val insertedId =
-                    insertSmsMetaAndFts(
+                existingProviderIds += sms.originalProviderId
+                toInsertEnvelopes += sms
+                metasToInsert +=
+                    buildSmsMetaEntity(
                         sms = sms,
                         now = now,
                         slotBySubId = slotBySubId,
                         hasContactsPermission = hasContactsPermission,
                         perPassContactCache = perPassContactCache,
                     )
-                existingProviderIds += sms.originalProviderId
-                importedCount += 1
-                if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
-                    pendingAutoVaultIds += insertedId
-                    autoVaultedCount += 1
-                } else {
-                    trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
-                }
+            }
+            if (metasToInsert.isEmpty()) {
+                return@runInTransaction
+            }
+            val (chunkImported, chunkAutoVaulted) =
+                persistSmsWriteBatch(
+                    toInsertEnvelopes = toInsertEnvelopes,
+                    metasToInsert = metasToInsert,
+                    vaultedThreadsById = vaultedThreadsById,
+                    vaultedAddresses = vaultedAddresses,
+                    pendingAutoVaultIds = pendingAutoVaultIds,
+                )
+            importedCount += chunkImported
+            autoVaultedCount += chunkAutoVaulted
+        }
+        return importedCount to autoVaultedCount
+    }
+
+    private suspend fun persistSmsWriteBatch(
+        toInsertEnvelopes: List<com.mysmsapp.privatesms.core.model.SmsEnvelope>,
+        metasToInsert: List<MessageMetaEntity>,
+        vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
+        vaultedAddresses: Set<String>,
+        pendingAutoVaultIds: MutableList<Long>,
+    ): Pair<Int, Int> {
+        val insertedIds = dao.insertMessageMetas(metasToInsert)
+        val ftsEntries =
+            insertedIds.mapIndexed { index, insertedId ->
+                val sms = toInsertEnvelopes[index]
+                val meta = metasToInsert[index]
+                MessageSearchFtsEntity(
+                    rowId = insertedId,
+                    senderAddress = sms.address,
+                    displayTitle = meta.displayTitle,
+                    searchableBody = sms.body,
+                )
+            }
+        dao.upsertFtsEntries(ftsEntries)
+        var importedCount = 0
+        var autoVaultedCount = 0
+        for (index in toInsertEnvelopes.indices) {
+            val sms = toInsertEnvelopes[index]
+            val insertedId = insertedIds[index]
+            importedCount += 1
+            if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
+                pendingAutoVaultIds += insertedId
+                autoVaultedCount += 1
+            } else {
+                trackedSmsMetaByProviderId[sms.originalProviderId] = insertedId
             }
         }
         return importedCount to autoVaultedCount
@@ -1355,6 +1429,8 @@ class TelephonySyncReconciler(
                         protocol = MessageProtocol.MMS,
                         providerMessageIds = untrackedProviderIds,
                     ).toHashSet()
+            val toInsertItems = ArrayList<Pair<ProviderMmsRecord, ParsedMmsMetaFields>>(untrackedRecords.size)
+            val metasToInsert = ArrayList<MessageMetaEntity>(untrackedRecords.size)
             for (mms in untrackedRecords) {
                 if (
                     trackedMmsMetaByProviderId.containsKey(mms.pdu.originalPduId) ||
@@ -1362,22 +1438,64 @@ class TelephonySyncReconciler(
                 ) {
                     continue
                 }
+                existingProviderIds += mms.pdu.originalPduId
                 val parsed = buildMmsMetaFields(mms, hasContactsPermission, perPassContactCache)
-                val insertedId =
-                    insertMmsMetaAndFts(
+                toInsertItems += mms to parsed
+                metasToInsert +=
+                    buildMmsMetaEntity(
                         mms = mms,
                         parsed = parsed,
                         now = now,
                         slotBySubId = slotBySubId,
                     )
-                existingProviderIds += mms.pdu.originalPduId
-                importedCount += 1
-                if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
-                    pendingAutoVaultIds += insertedId
-                    autoVaultedCount += 1
-                } else {
-                    trackedMmsMetaByProviderId[mms.pdu.originalPduId] = insertedId
-                }
+            }
+            if (metasToInsert.isEmpty()) {
+                return@runInTransaction
+            }
+            val (chunkImported, chunkAutoVaulted) =
+                persistMmsWriteBatch(
+                    toInsertItems = toInsertItems,
+                    metasToInsert = metasToInsert,
+                    vaultedThreadsById = vaultedThreadsById,
+                    vaultedAddresses = vaultedAddresses,
+                    pendingAutoVaultIds = pendingAutoVaultIds,
+                )
+            importedCount += chunkImported
+            autoVaultedCount += chunkAutoVaulted
+        }
+        return importedCount to autoVaultedCount
+    }
+
+    private suspend fun persistMmsWriteBatch(
+        toInsertItems: List<Pair<ProviderMmsRecord, ParsedMmsMetaFields>>,
+        metasToInsert: List<MessageMetaEntity>,
+        vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
+        vaultedAddresses: Set<String>,
+        pendingAutoVaultIds: MutableList<Long>,
+    ): Pair<Int, Int> {
+        val insertedIds = dao.insertMessageMetas(metasToInsert)
+        val ftsEntries =
+            insertedIds.mapIndexed { index, insertedId ->
+                val parsed = toInsertItems[index].second
+                MessageSearchFtsEntity(
+                    rowId = insertedId,
+                    senderAddress = parsed.allParticipantDisplay,
+                    displayTitle = parsed.displayTitle,
+                    searchableBody = parsed.searchableBody,
+                )
+            }
+        dao.upsertFtsEntries(ftsEntries)
+        var importedCount = 0
+        var autoVaultedCount = 0
+        for (index in toInsertItems.indices) {
+            val (mms, parsed) = toInsertItems[index]
+            val insertedId = insertedIds[index]
+            importedCount += 1
+            if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
+                pendingAutoVaultIds += insertedId
+                autoVaultedCount += 1
+            } else {
+                trackedMmsMetaByProviderId[mms.pdu.originalPduId] = insertedId
             }
         }
         return importedCount to autoVaultedCount
@@ -1402,6 +1520,38 @@ class TelephonySyncReconciler(
     }
 
     @Suppress("LongParameterList")
+    private fun buildSmsMetaEntity(
+        sms: com.mysmsapp.privatesms.core.model.SmsEnvelope,
+        now: Long,
+        slotBySubId: Map<Int, Int>,
+        hasContactsPermission: Boolean,
+        perPassContactCache: MutableMap<String, String?>?,
+        displayTitleOverride: String? = null,
+    ): MessageMetaEntity {
+        val (subscriptionId, simSlot) = simMetadataHelper.resolveSimMetadata(sms.subId, slotBySubId)
+        val resolvedDisplayTitle =
+            displayTitleOverride ?: resolveSmsDisplayTitle(sms.address, hasContactsPermission, perPassContactCache)
+        return MessageMetaEntity(
+            threadId = sms.originalThreadId,
+            address = sms.address,
+            protocol = MessageProtocol.SMS,
+            providerMessageId = sms.originalProviderId,
+            storageState = MessageStorageState.PROVIDER_BACKED,
+            timestampMillis = sms.dateMillis,
+            isRead = sms.read,
+            displayTitle = resolvedDisplayTitle,
+            previewSummary = sms.body.take(120),
+            attachmentCount = 0,
+            mmsPhotoCount = 0,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            subscriptionId = subscriptionId,
+            simSlot = simSlot,
+            normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(sms.address),
+        )
+    }
+
+    @Suppress("LongParameterList")
     private suspend fun insertSmsMetaAndFts(
         sms: com.mysmsapp.privatesms.core.model.SmsEnvelope,
         now: Long,
@@ -1410,27 +1560,14 @@ class TelephonySyncReconciler(
         perPassContactCache: MutableMap<String, String?>?,
         displayTitleOverride: String? = null,
     ): Long {
-        val (subscriptionId, simSlot) = simMetadataHelper.resolveSimMetadata(sms.subId, slotBySubId)
-        val resolvedDisplayTitle =
-            displayTitleOverride ?: resolveSmsDisplayTitle(sms.address, hasContactsPermission, perPassContactCache)
         val meta =
-            MessageMetaEntity(
-                threadId = sms.originalThreadId,
-                address = sms.address,
-                protocol = MessageProtocol.SMS,
-                providerMessageId = sms.originalProviderId,
-                storageState = MessageStorageState.PROVIDER_BACKED,
-                timestampMillis = sms.dateMillis,
-                isRead = sms.read,
-                displayTitle = resolvedDisplayTitle,
-                previewSummary = sms.body.take(120),
-                attachmentCount = 0,
-                mmsPhotoCount = 0,
-                createdAtMillis = now,
-                updatedAtMillis = now,
-                subscriptionId = subscriptionId,
-                simSlot = simSlot,
-                normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(sms.address),
+            buildSmsMetaEntity(
+                sms = sms,
+                now = now,
+                slotBySubId = slotBySubId,
+                hasContactsPermission = hasContactsPermission,
+                perPassContactCache = perPassContactCache,
+                displayTitleOverride = displayTitleOverride,
             )
         val insertedId = dao.insertMessageMeta(meta)
         dao.upsertFtsEntry(
@@ -1444,32 +1581,40 @@ class TelephonySyncReconciler(
         return insertedId
     }
 
+    private fun buildMmsMetaEntity(
+        mms: ProviderMmsRecord,
+        parsed: ParsedMmsMetaFields,
+        now: Long,
+        slotBySubId: Map<Int, Int>,
+    ): MessageMetaEntity {
+        val (subscriptionId, simSlot) = simMetadataHelper.resolveSimMetadata(mms.pdu.subId, slotBySubId)
+        return MessageMetaEntity(
+            threadId = mms.pdu.originalThreadId,
+            address = parsed.allParticipantDisplay,
+            protocol = MessageProtocol.MMS,
+            providerMessageId = mms.pdu.originalPduId,
+            storageState = MessageStorageState.PROVIDER_BACKED,
+            timestampMillis = parsed.timestampMillis,
+            isRead = mms.pdu.read,
+            displayTitle = parsed.displayTitle,
+            previewSummary = parsed.previewSummary,
+            attachmentCount = parsed.binaryParts,
+            mmsPhotoCount = parsed.imageParts,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            subscriptionId = subscriptionId,
+            simSlot = simSlot,
+            normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(parsed.allParticipantDisplay),
+        )
+    }
+
     private suspend fun insertMmsMetaAndFts(
         mms: ProviderMmsRecord,
         parsed: ParsedMmsMetaFields,
         now: Long,
         slotBySubId: Map<Int, Int>,
     ): Long {
-        val (subscriptionId, simSlot) = simMetadataHelper.resolveSimMetadata(mms.pdu.subId, slotBySubId)
-        val meta =
-            MessageMetaEntity(
-                threadId = mms.pdu.originalThreadId,
-                address = parsed.allParticipantDisplay,
-                protocol = MessageProtocol.MMS,
-                providerMessageId = mms.pdu.originalPduId,
-                storageState = MessageStorageState.PROVIDER_BACKED,
-                timestampMillis = parsed.timestampMillis,
-                isRead = mms.pdu.read,
-                displayTitle = parsed.displayTitle,
-                previewSummary = parsed.previewSummary,
-                attachmentCount = parsed.binaryParts,
-                mmsPhotoCount = parsed.imageParts,
-                createdAtMillis = now,
-                updatedAtMillis = now,
-                subscriptionId = subscriptionId,
-                simSlot = simSlot,
-                normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(parsed.allParticipantDisplay),
-            )
+        val meta = buildMmsMetaEntity(mms, parsed, now, slotBySubId)
         val insertedId = dao.insertMessageMeta(meta)
         dao.upsertFtsEntry(
             MessageSearchFtsEntity(
