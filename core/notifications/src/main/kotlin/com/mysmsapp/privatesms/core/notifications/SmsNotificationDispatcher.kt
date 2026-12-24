@@ -1597,27 +1597,29 @@ class AndroidSmsNotificationDispatcher private constructor(
         redactedRepeatContexts.clear()
         resolveRepeatAlertScheduler().cancelAllRepeats()
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val idsToCancel = LinkedHashSet<Int>()
         for (id in trackedIds) {
             if (id > 0) {
-                manager.cancel(id)
+                idsToCancel.add(id)
             }
         }
-        val activeIdsToCancel =
-            runCatching {
-                manager.activeNotifications
-                    .filter { sbn ->
-                        sbn.id == NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID ||
-                            sbn.id == NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID ||
-                            sbn.notification.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES ||
-                            sbn.notification.channelId in MESSAGE_NOTIFICATION_CHANNEL_IDS ||
-                            PerThreadNotificationChannelManager.isPerThreadChannelId(sbn.notification.channelId)
-                    }.map { it.id }
-            }.getOrDefault(emptyList())
-        for (id in activeIdsToCancel) {
+        runCatching {
+            manager.activeNotifications
+                .filter { sbn ->
+                    sbn.id == NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID ||
+                        sbn.id == NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID ||
+                        sbn.notification.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES ||
+                        sbn.notification.channelId in MESSAGE_NOTIFICATION_CHANNEL_IDS ||
+                        PerThreadNotificationChannelManager.isPerThreadChannelId(sbn.notification.channelId)
+                }.forEach { sbn ->
+                    idsToCancel.add(sbn.id)
+                }
+        }
+        idsToCancel.add(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID)
+        idsToCancel.add(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID)
+        for (id in idsToCancel) {
             manager.cancel(id)
         }
-        manager.cancel(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID)
-        manager.cancel(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID)
     }
 
     override fun cancelActiveBudgetAlertNotifications() {

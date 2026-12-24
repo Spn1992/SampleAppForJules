@@ -222,7 +222,7 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
             foregroundActivityTracker = tracker,
             vaultAuthSessionManager = vaultAuth,
             financeAuthSessionManager = financeAuth,
-            smsNotificationDispatcher = dispatcher,
+            smsNotificationDispatcherProvider = { dispatcher },
         )
         assertTrue(vaultAuth.isUnlocked.value)
         assertTrue(financeAuth.isFinanceUnlocked.value)
@@ -232,7 +232,7 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
             foregroundActivityTracker = tracker,
             vaultAuthSessionManager = vaultAuth,
             financeAuthSessionManager = financeAuth,
-            smsNotificationDispatcher = dispatcher,
+            smsNotificationDispatcherProvider = { dispatcher },
         )
         assertFalse(vaultAuth.isUnlocked.value)
         assertFalse(financeAuth.isFinanceUnlocked.value)

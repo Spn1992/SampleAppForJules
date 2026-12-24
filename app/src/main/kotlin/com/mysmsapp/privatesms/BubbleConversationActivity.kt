@@ -163,8 +163,9 @@ class BubbleConversationActivity : FragmentActivity() {
                 if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
             financeAuthSessionManager =
                 if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
-            smsNotificationDispatcher =
-                if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher.get() else null,
+            smsNotificationDispatcherProvider = {
+                if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher.get() else null
+            },
         )
         super.onStop()
     }

@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -320,13 +321,15 @@ class WaveV9BubbleActionsAndLifecycleTest {
 
         // When the last remaining activity stops, both sessions lock and sensitive notifications cancel.
         assertTrue(tracker.shouldLockOnActivityStop(mainStandIn))
-        lockAppSessionsOnBackground(
-            vaultAuthSessionManager = vaultAuth,
-            financeAuthSessionManager = financeAuth,
-            smsNotificationDispatcher = dispatcher,
-        )
+        val cancelJob =
+            lockAppSessionsOnBackground(
+                vaultAuthSessionManager = vaultAuth,
+                financeAuthSessionManager = financeAuth,
+                smsNotificationDispatcherProvider = { dispatcher },
+            )
         assertFalse("Vault must lock when last activity stops", vaultAuth.isAppUnlocked.value)
         assertFalse("Finance must lock when last activity stops", financeAuth.isFinanceUnlocked.value)
+        runBlocking { cancelJob?.join() }
         assertEquals(1, cancelledNotifications)
     }
 
