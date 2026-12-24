@@ -43,32 +43,4 @@ object BackupArchiveViewerCacheCleaner {
         }
         return deleted
     }
-
-    /**
-     * Sweeps all stale archive viewer database files under [cacheRoot] (e.g., after an unexpected
-     * process crash or forced stop).
-     */
-    fun sweepStaleViewerCaches(cacheRoot: File): Int {
-        if (!cacheRoot.exists() || !cacheRoot.isDirectory) return 0
-        var deletedCount = 0
-        val viewerDir = File(cacheRoot, ARCHIVE_VIEWER_CACHE_DIR)
-        if (viewerDir.exists() && viewerDir.isDirectory) {
-            viewerDir
-                .walkBottomUp()
-                .forEach { entry ->
-                    if (entry.delete() && entry != viewerDir) {
-                        deletedCount++
-                    }
-                }
-        }
-        cacheRoot
-            .walkTopDown()
-            .filter { it.isFile && it.name.startsWith(ARCHIVE_VIEWER_DB_PREFIX) }
-            .forEach { file ->
-                if (file.delete()) {
-                    deletedCount++
-                }
-            }
-        return deletedCount
-    }
 }
