@@ -11,7 +11,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -27,6 +30,7 @@ import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -188,19 +192,137 @@ class ConversationReplySemanticsTest {
         }
     }
 
-    private fun sampleEvaluatedMessage(): EvaluatedSmsMessage =
+    @Test
+    fun conversationTopBarAvatar_unsavedNumericSenderExposesLabelAndNonClickableIsHidden() {
+        val headerState = androidx.compose.runtime.mutableStateOf(TraiHeaderParser.parse("+919876543210"))
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = headerState.value,
+                            messages = emptyList(),
+                            selectedMessageId = null,
+                            activeSheetMode = ActiveSheetMode.NONE,
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val clickableAvatar = composeRule.onNodeWithTag("conversation_top_bar_avatar")
+        clickableAvatar
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals("+919876543210")
+        assertEquals(
+            "Add to contacts",
+            clickableAvatar.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+        )
+
+        headerState.value = sampleHeader
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("conversation_top_bar_avatar")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+    }
+
+    @Test
+    fun messageBubbles_normalModeExposesButtonWithoutSelectionStateAndPreservesCustomActions() {
+        val incoming = sampleEvaluatedMessage(messageId = "msg-in-1", body = "Hello incoming")
+        val outbound = sampleEvaluatedMessage(messageId = "msg-out-1", body = "Hello outbound")
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = sampleHeader,
+                            messages = listOf(incoming, outbound),
+                            selectedMessageId = null,
+                            activeSheetMode = ActiveSheetMode.NONE,
+                            outboundMetaByMessageId =
+                                mapOf("msg-out-1" to OutboundMessageMeta("content://sms/2", OutboundMessageStatus.SENT)),
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        listOf("sms_bubble_msg-in-1", "outbound_sms_bubble_msg-out-1").forEach { tag ->
+            val node = composeRule.onNodeWithTag(tag)
+            node
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+            val actionLabels = node.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
+            assertTrue("Expected Select message action on $tag", "Select message" in actionLabels)
+            assertTrue("Expected Reply action on $tag", "Reply" in actionLabels)
+        }
+    }
+
+    @Test
+    fun messageBubbles_multiSelectModeExposesCheckboxStateAndPreservesReplyAction() {
+        val incoming = sampleEvaluatedMessage(messageId = "msg-in-1", body = "Hello incoming")
+        val outbound = sampleEvaluatedMessage(messageId = "msg-out-1", body = "Hello outbound")
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = sampleHeader,
+                            messages = listOf(incoming, outbound),
+                            selectedMessageId = null,
+                            selectedMessageIds = setOf("msg-in-1"),
+                            activeSheetMode = ActiveSheetMode.NONE,
+                            outboundMetaByMessageId =
+                                mapOf("msg-out-1" to OutboundMessageMeta("content://sms/2", OutboundMessageStatus.SENT)),
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val selectedBubble = composeRule.onNodeWithTag("sms_bubble_msg-in-1")
+        selectedBubble
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+        assertTrue(
+            "Reply" in selectedBubble.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label },
+        )
+
+        val unselectedBubble = composeRule.onNodeWithTag("outbound_sms_bubble_msg-out-1")
+        unselectedBubble
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertIsOff()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+        assertTrue(
+            "Reply" in unselectedBubble.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label },
+        )
+    }
+
+    private fun sampleEvaluatedMessage(
+        messageId: String = "msg-sheet-1",
+        body: String = "HDFC Bank alert: Rs 1,250 debited.",
+    ): EvaluatedSmsMessage =
         EvaluatedSmsMessage(
             sms =
                 IncomingSms(
-                    messageId = "msg-sheet-1",
+                    messageId = messageId,
                     sender = "AX-HDFCBK-S",
-                    body = "HDFC Bank alert: Rs 1,250 debited.",
+                    body = body,
                     timestampEpochMs = 1_764_000_000_000L,
                     formattedTime = "10:15 AM",
                 ),
             decision =
                 ClassificationDecision(
-                    messageId = "msg-sheet-1",
+                    messageId = messageId,
                     category = SmsCategory.TRANSACTIONS,
                     labels = emptySet(),
                     transactionScore = 0.95,

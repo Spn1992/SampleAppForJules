@@ -160,6 +160,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -204,6 +207,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
@@ -4874,6 +4878,7 @@ private fun ConversationTopBarContactAvatar(
     onOpenOrAddContact: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val avatarContentDescription = displayTitle.trim().takeIf { it.isNotEmpty() } ?: contactActionLabel
     Box(
         contentAlignment = Alignment.Center,
         modifier =
@@ -4881,17 +4886,21 @@ private fun ConversationTopBarContactAvatar(
                 .padding(end = 6.dp)
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(CircleShape)
+                .testTag("conversation_top_bar_avatar")
                 .then(
                     if (canOpenOrAddContact) {
-                        Modifier.clickable(
-                            role = Role.Button,
-                            onClickLabel = contactActionLabel,
-                            onClick = onOpenOrAddContact,
-                        )
-                    } else {
                         Modifier
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = contactActionLabel,
+                                onClick = onOpenOrAddContact,
+                            ).semantics {
+                                contentDescription = avatarContentDescription
+                            }
+                    } else {
+                        Modifier.decorativeSemantics()
                     },
-                ).testTag("conversation_top_bar_avatar"),
+                ),
     ) {
         Surface(
             color = colors.secondaryContainer,
@@ -4902,25 +4911,30 @@ private fun ConversationTopBarContactAvatar(
                 if (contactBitmap != null) {
                     Image(
                         bitmap = contactBitmap,
-                        contentDescription = displayTitle,
+                        contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier =
                             Modifier
                                 .fillMaxSize()
-                                .clip(CircleShape),
+                                .clip(CircleShape)
+                                .decorativeSemantics(),
                     )
                 } else if (avatarInitials != null) {
                     Text(
                         text = avatarInitials,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = colors.onSecondaryContainer,
+                        modifier = Modifier.decorativeSemantics(),
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Outlined.Person,
                         contentDescription = null,
                         tint = colors.onSecondaryContainer,
-                        modifier = Modifier.size(20.dp),
+                        modifier =
+                            Modifier
+                                .size(20.dp)
+                                .decorativeSemantics(),
                     )
                 }
             }
@@ -5478,15 +5492,35 @@ private fun MmsMessageMeta?.isPendingOrFailedDownload(): Boolean =
                 downloadState == MmsDownloadState.DOWNLOADING
         )
 
+@Composable
 private fun Modifier.messageSelectionSemantics(
+    isSelectionMode: Boolean,
     isSelected: Boolean,
-    selectActionLabel: String,
     onToggleSelectionAction: (() -> Unit)?,
-    replyActionLabel: String? = null,
     onReplyAction: (() -> Unit)? = null,
-): Modifier =
-    semantics {
-        selected = isSelected
+): Modifier {
+    val selectActionLabel =
+        stringResource(if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message)
+    val replyActionLabel = stringResource(R.string.inbox_a11y_reply_message)
+    val selectionStateDescription =
+        if (isSelectionMode) {
+            stringResource(
+                if (isSelected) {
+                    R.string.inbox_gallery_item_selected_state
+                } else {
+                    R.string.inbox_gallery_item_not_selected_state
+                },
+            )
+        } else {
+            null
+        }
+    return semantics {
+        if (isSelectionMode) {
+            toggleableState = ToggleableState(isSelected)
+            if (!selectionStateDescription.isNullOrBlank()) {
+                stateDescription = selectionStateDescription
+            }
+        }
         val actions =
             buildList {
                 onToggleSelectionAction?.let { toggle ->
@@ -5497,7 +5531,7 @@ private fun Modifier.messageSelectionSemantics(
                         },
                     )
                 }
-                if (replyActionLabel != null && onReplyAction != null) {
+                if (onReplyAction != null) {
                     add(
                         CustomAccessibilityAction(label = replyActionLabel) {
                             onReplyAction()
@@ -5510,6 +5544,7 @@ private fun Modifier.messageSelectionSemantics(
             customActions = actions
         }
     }
+}
 
 private data class SmsBubbleVisualStyle(
     val containerColor: Color,
@@ -5533,6 +5568,7 @@ private fun SmsBubbleContainer(
     style: SmsBubbleVisualStyle,
     searchQuery: String,
     chatFontScale: Float,
+    isSelectionMode: Boolean = false,
     isSelected: Boolean,
     suppressEntityActionChips: Boolean,
     swipeToReplyEnabled: Boolean,
@@ -5555,7 +5591,6 @@ private fun SmsBubbleContainer(
     val colors = MaterialTheme.colorScheme
     val selectActionLabel =
         stringResource(if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message)
-    val replyActionLabel = stringResource(R.string.inbox_a11y_reply_message)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -5577,13 +5612,16 @@ private fun SmsBubbleContainer(
                         Modifier
                             .widthIn(max = style.maxWidth)
                             .messageSelectionSemantics(
+                                isSelectionMode = isSelectionMode,
                                 isSelected = isSelected,
-                                selectActionLabel = selectActionLabel,
                                 onToggleSelectionAction = onToggleSelectionAction,
-                                replyActionLabel = replyActionLabel,
                                 onReplyAction = onReplyAction,
-                            ).combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
-                            .testTag(style.testTag),
+                            ).combinedClickable(
+                                role = if (isSelectionMode) Role.Checkbox else Role.Button,
+                                onClickLabel = if (isSelectionMode) selectActionLabel else null,
+                                onClick = onClick,
+                                onLongClick = onLongClick,
+                            ).testTag(style.testTag),
                 ) {
                     Column(
                         modifier = style.innerColumnWidthModifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -5706,6 +5744,7 @@ private fun IncomingSmsBubble(
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
     isHighlighted: Boolean,
+    isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
     suppressEntityActionChips: Boolean = false,
@@ -5765,6 +5804,7 @@ private fun IncomingSmsBubble(
             ),
         searchQuery = searchQuery,
         chatFontScale = chatFontScale,
+        isSelectionMode = isSelectionMode,
         isSelected = isSelected,
         suppressEntityActionChips = suppressEntityActionChips,
         swipeToReplyEnabled = swipeToReplyEnabled,
@@ -5801,6 +5841,7 @@ private fun OutboundSmsBubble(
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
     isHighlighted: Boolean = false,
+    isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
     suppressEntityActionChips: Boolean = false,
@@ -5845,6 +5886,7 @@ private fun OutboundSmsBubble(
             ),
         searchQuery = searchQuery,
         chatFontScale = chatFontScale,
+        isSelectionMode = isSelectionMode,
         isSelected = isSelected,
         suppressEntityActionChips = suppressEntityActionChips,
         swipeToReplyEnabled = swipeToReplyEnabled,
@@ -6896,6 +6938,9 @@ private fun ConversationMessageSelectionSlot(
     callbacks: ConversationRowCallbacks,
 ) {
     val messageId = entry.item.sms.messageId
+    val isSelectionMode by remember(selectedIdsState) {
+        derivedStateOf { selectedIdsState.value.isNotEmpty() }
+    }
     val isSelected by remember(messageId, selectedIdsState) {
         derivedStateOf { messageId in selectedIdsState.value }
     }
@@ -6915,6 +6960,7 @@ private fun ConversationMessageSelectionSlot(
     ConversationMessageListItem(
         entry = entry,
         isHighlighted = isSelected || isNonSelectionHighlighted,
+        isSelectionMode = isSelectionMode,
         isSelected = isSelected,
         isStarred = isStarred,
         resolvedSimColors = resolvedSimColors,
@@ -6932,6 +6978,7 @@ private fun ConversationMessageSelectionSlot(
 private fun ConversationMessageListItem(
     entry: ConversationMessageEntry,
     isHighlighted: Boolean,
+    isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     isStarred: Boolean,
     resolvedSimColors: SimChipColors? = null,
@@ -6960,6 +7007,7 @@ private fun ConversationMessageListItem(
                 chatFontScale = chatFontScale,
                 chatBubblePalette = chatBubblePalette,
                 isHighlighted = isHighlighted,
+                isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
                 isStarred = isStarred,
                 suppressEntityActionChips = suppressEntityActionChips,
@@ -6974,6 +7022,7 @@ private fun ConversationMessageListItem(
                 chatFontScale = chatFontScale,
                 chatBubblePalette = chatBubblePalette,
                 isHighlighted = isHighlighted,
+                isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
                 isStarred = isStarred,
                 suppressEntityActionChips = suppressEntityActionChips,

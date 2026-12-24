@@ -5,11 +5,12 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -381,7 +382,10 @@ class WaveQ2InboxA11yDeliveryAndMultiSelectTest {
             .onNodeWithTag("multiselect_count_label")
             .assertTextContains("1 selected")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        composeRule.onNodeWithTag("sms_bubble_m1").assertIsSelected()
+        composeRule
+            .onNodeWithTag("sms_bubble_m1")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertIsOn()
 
         composeRule.onNodeWithTag("multiselect_star_btn").performClick()
         assertTrue(batchStarred)
