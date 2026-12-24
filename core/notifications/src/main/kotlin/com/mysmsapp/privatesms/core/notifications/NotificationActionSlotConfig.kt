@@ -69,9 +69,6 @@ enum class NotificationShadeMuteDuration(
                 it.hours.toLong() == numeric || it.durationMillis == numeric
             } ?: DEFAULT
         }
-
-        fun fromDurationMillis(durationMillis: Long): NotificationShadeMuteDuration =
-            entries.firstOrNull { it.durationMillis == durationMillis } ?: DEFAULT
     }
 }
 
@@ -96,14 +93,6 @@ data class NotificationActionSlotsConfig(
 
     val isDefault: Boolean
         get() = isDefaultSlots && defaultMuteDuration == DEFAULT.defaultMuteDuration
-
-    fun slotAt(slotIndex: Int): NotificationActionSlotOption =
-        when (slotIndex) {
-            SLOT_INDEX_1 -> slot1
-            SLOT_INDEX_2 -> slot2
-            SLOT_INDEX_3 -> slot3
-            else -> throw IllegalArgumentException("slotIndex must be in 0..2, was $slotIndex")
-        }
 
     /**
      * Ensures no duplicate active (non-[NotificationActionSlotOption.NONE]) actions appear across

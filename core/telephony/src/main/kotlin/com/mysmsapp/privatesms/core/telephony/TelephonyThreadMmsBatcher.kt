@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.core.telephony
 import android.content.Context
 import android.provider.BaseColumns
 import android.provider.Telephony
-import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import java.util.Locale
 
 internal data class RawThreadMmsHeader(
@@ -158,11 +157,6 @@ internal class TelephonyThreadMmsBatcher(
         resolveThreadIdFromMmsAddress(context = context, address = address) { mmsId ->
             queryMmsAddressesForMessage(mmsId = mmsId, preferRecipient = false).primaryAddress
         }
-
-    fun resolveMmsDownloadState(
-        messageType: Int,
-        status: Int,
-    ): MmsDownloadState = MmsDownloadStateResolver.resolve(messageType, status)
 
     private fun tryQueryMmsAddressesBatchChunk(
         chunk: List<Long>,
