@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
@@ -39,6 +40,14 @@ object BackupSettingsAllowlist {
         PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
     const val PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY: String =
         PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
+    const val PASSBOOK_HIDE_BALANCES_DEFAULT_KEY: String = "passbook_hide_balances_default"
+    const val RETENTION_KEEP_UNREAD_KEY: String = "retention_keep_unread"
+    const val RETENTION_RECYCLE_BIN_WINDOW_KEY: String = "retention_recycle_bin_window"
+    const val INCOGNITO_KEYBOARD_ENABLED_KEY: String = "incognito_keyboard_enabled"
+    const val NOTIFICATION_ACTION_SLOT_1_KEY: String = "notification_action_slot_1"
+    const val NOTIFICATION_ACTION_SLOT_2_KEY: String = "notification_action_slot_2"
+    const val NOTIFICATION_ACTION_SLOT_3_KEY: String = "notification_action_slot_3"
+    const val NOTIFICATION_SHADE_MUTE_DURATION_KEY: String = "notification_shade_mute_duration"
 
     val PASSBOOK_METADATA_KEYS: Set<String> =
         setOf(
@@ -46,6 +55,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
+            PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
         )
 
     val ALLOWED_KEYS: Set<String> =
@@ -55,6 +65,8 @@ object BackupSettingsAllowlist {
             "retention_promotions_window",
             "retention_blocked_window",
             "retention_spam_window",
+            RETENTION_KEEP_UNREAD_KEY,
+            RETENTION_RECYCLE_BIN_WINDOW_KEY,
             "inbox_swipe_left_action",
             "inbox_swipe_right_action",
             "inbox_swipe_left_override",
@@ -62,6 +74,7 @@ object BackupSettingsAllowlist {
             "blocking_quarantine_unknown_senders",
             "sms_delivery_reports_enabled",
             "whole_app_flag_secure_enabled",
+            INCOGNITO_KEYBOARD_ENABLED_KEY,
             "sms_signature_enabled",
             "sms_signature_global",
             "otp_clipboard_auto_clear_seconds",
@@ -79,6 +92,10 @@ object BackupSettingsAllowlist {
             "notification_quiet_hours_delivery_mode",
             "notification_quiet_hours_allow_otp",
             "notification_quiet_hours_allow_vip",
+            NOTIFICATION_ACTION_SLOT_1_KEY,
+            NOTIFICATION_ACTION_SLOT_2_KEY,
+            NOTIFICATION_ACTION_SLOT_3_KEY,
+            NOTIFICATION_SHADE_MUTE_DURATION_KEY,
             DualSimSelectionState.METADATA_KEY_ASK_SIM_EVERY_TIME,
             "mms_auto_download_enabled",
             "mms_auto_download_roaming_enabled",
@@ -102,6 +119,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
+            PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
         )
 
     fun isAllowedKey(key: String): Boolean =
@@ -130,9 +148,40 @@ object BackupSettingsAllowlist {
                 normalizeIntInRange(value = value, validRange = REPEAT_UNREAD_INTERVAL_MINUTES_RANGE)
             NOTIFICATION_REPEAT_UNREAD_MAX_COUNT_KEY ->
                 normalizeIntInRange(value = value, validRange = REPEAT_UNREAD_MAX_COUNT_RANGE)
-            VAULT_DISCREET_NOTIFICATION_LABEL_KEY -> value.trim().takeIf { it.isNotEmpty() }
+            RETENTION_KEEP_UNREAD_KEY,
+            INCOGNITO_KEYBOARD_ENABLED_KEY,
+            PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
+            -> normalizeBooleanValue(value)
+            RETENTION_RECYCLE_BIN_WINDOW_KEY -> normalizeRecycleBinRetentionWindow(value)
+            VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
+            NOTIFICATION_ACTION_SLOT_1_KEY,
+            NOTIFICATION_ACTION_SLOT_2_KEY,
+            NOTIFICATION_ACTION_SLOT_3_KEY,
+            NOTIFICATION_SHADE_MUTE_DURATION_KEY,
+            -> value.trim().takeIf { it.isNotEmpty() }
             else -> value
         }
+    }
+
+    private fun normalizeBooleanValue(value: String): String? =
+        value
+            .trim()
+            .lowercase()
+            .toBooleanStrictOrNull()
+            ?.toString()
+
+    private fun normalizeRecycleBinRetentionWindow(value: String): String? {
+        val trimmed = value.trim()
+        val matched =
+            if (trimmed.isEmpty()) {
+                null
+            } else {
+                RecycleBinRetentionWindow.entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+                    ?: trimmed.toIntOrNull()?.let { parsedDays ->
+                        RecycleBinRetentionWindow.entries.firstOrNull { it.days == parsedDays }
+                    }
+            }
+        return matched?.name
     }
 
     private fun normalizeIntInRange(

@@ -5,8 +5,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.BackupPayload
@@ -355,6 +357,144 @@ class PassbookBackupStateRelinkTest {
                 assertNull(freshTarget2.appMetadataDao().getByKey(key))
             } finally {
                 freshTarget2.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun hideBalancesDefault_validatesBooleanAndGatesByIncludeFinance() =
+        runBlocking {
+            val key = BackupSettingsAllowlist.PASSBOOK_HIDE_BALANCES_DEFAULT_KEY
+            assertEquals(PassbookPrivacyPreferencesStore.KEY_PASSBOOK_HIDE_BALANCES_DEFAULT, key)
+            assertTrue(key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS)
+            assertTrue(BackupSettingsAllowlist.isAllowedKey(key))
+
+            assertEquals(mapOf(key to "true"), BackupSettingsAllowlist.filterAllowed(mapOf(key to "true")))
+            assertEquals(mapOf(key to "true"), BackupSettingsAllowlist.filterAllowed(mapOf(key to " TRUE ")))
+            assertEquals(mapOf(key to "false"), BackupSettingsAllowlist.filterAllowed(mapOf(key to " false ")))
+            for (invalid in listOf("", "   ", "yes", "1", "0", "maybe")) {
+                assertTrue(
+                    "Expected '$invalid' to be rejected",
+                    BackupSettingsAllowlist.filterAllowed(mapOf(key to invalid)).isEmpty(),
+                )
+            }
+
+            val now = 1_766_500_000_000L
+            sourceDb.appMetadataDao().upsert(AppMetadataEntity(key, "true", now, now))
+            sourceDb.appMetadataDao().upsert(
+                AppMetadataEntity(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY, "true", now, now),
+            )
+            sourceDb.appMetadataDao().upsert(
+                AppMetadataEntity(RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD, "false", now, now),
+            )
+
+            // Finance-only export + finance-only restore preserves passbook_hide_balances_default while excluding general settings.
+            val financeOnlyArchive =
+                runOrchestratorBackup(
+                    db = sourceDb,
+                    safDir = tempFolder.newFolder("hide_balances_finance_only"),
+                    contentSelection =
+                        BackupContentSelection(
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = true,
+                            includeSettings = false,
+                        ),
+                    now = now,
+                )
+            val financeRestore =
+                restoreArchiveToDb(
+                    archiveFile = financeOnlyArchive,
+                    db = targetDb,
+                    contentSelection =
+                        RestoreContentSelection(
+                            includeSms = false,
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = true,
+                            includeSettings = false,
+                        ),
+                )
+            assertEquals(1, financeRestore.organizationCounts.settingsRestored)
+            assertEquals("true", targetDb.appMetadataDao().getByKey(key)?.metadataValue)
+            assertNull(targetDb.appMetadataDao().getByKey(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY))
+            assertNull(targetDb.appMetadataDao().getByKey(RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD))
+
+            // Export with includeFinance = false omits passbook_hide_balances_default while exporting general settings.
+            val noFinanceExportArchive =
+                runOrchestratorBackup(
+                    db = sourceDb,
+                    safDir = tempFolder.newFolder("hide_balances_no_finance_export"),
+                    contentSelection =
+                        BackupContentSelection(
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = false,
+                            includeSettings = true,
+                        ),
+                    now = now,
+                )
+            val freshTarget1 = buildInMemoryDb()
+            try {
+                restoreArchiveToDb(archiveFile = noFinanceExportArchive, db = freshTarget1)
+                assertNull(freshTarget1.appMetadataDao().getByKey(key))
+                assertEquals(
+                    "true",
+                    freshTarget1.appMetadataDao().getByKey(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY)?.metadataValue,
+                )
+                assertEquals(
+                    "false",
+                    freshTarget1.appMetadataDao().getByKey(RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD)?.metadataValue,
+                )
+            } finally {
+                freshTarget1.close()
+            }
+
+            // Restore with includeFinance = false omits passbook_hide_balances_default even if present in archive.
+            val freshTarget2 = buildInMemoryDb()
+            try {
+                restoreArchiveToDb(
+                    archiveFile = financeOnlyArchive,
+                    db = freshTarget2,
+                    contentSelection =
+                        RestoreContentSelection(
+                            includeSms = false,
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = false,
+                            includeSettings = true,
+                        ),
+                )
+                assertNull(freshTarget2.appMetadataDao().getByKey(key))
+            } finally {
+                freshTarget2.close()
+            }
+
+            // Crafted archive header with malformed boolean is rejected on restore.
+            val malformedArchive =
+                writeRawNdjsonArchive(
+                    records =
+                        listOf(
+                            NdjsonArchiveRecord.Header(
+                                schemaVersion = 2,
+                                backupId = UUID.randomUUID().toString(),
+                                createdAtEpochMs = now,
+                                settings = mapOf(key to "maybe"),
+                            ),
+                        ),
+                    now = now,
+                )
+            val freshTarget3 = buildInMemoryDb()
+            try {
+                val malformedOutcome = restoreArchiveToDb(archiveFile = malformedArchive, db = freshTarget3)
+                assertEquals(0, malformedOutcome.organizationCounts.settingsRestored)
+                assertNull(freshTarget3.appMetadataDao().getByKey(key))
+            } finally {
+                freshTarget3.close()
             }
         }
 

@@ -779,26 +779,7 @@ class MainActivity : FragmentActivity() {
                     // during cold start.
                     LaunchedEffect(onboardingState, isAuthStateHydrated, securityPreferencesStore) {
                         if (onboardingState == OnboardingCompletionState.Completed && isAuthStateHydrated) {
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    wholeAppFlagSecurePreferencesStore
-                                        .get()
-                                        .getExplicitWholeAppFlagSecureEnabled()
-                                        ?.let(securityPreferencesStore::setWholeAppFlagSecureEnabled)
-                                }
-                                runCatchingNonCancellation {
-                                    wholeAppFlagSecurePreferencesStore
-                                        .get()
-                                        .getExplicitIncognitoKeyboardEnabled()
-                                        ?.let(securityPreferencesStore::setIncognitoKeyboardEnabled)
-                                }
-                                runCatchingNonCancellation {
-                                    otpClipboardAutoClearPreferencesStore
-                                        .get()
-                                        .getExplicitDelaySeconds()
-                                        ?.let(securityPreferencesStore::setOtpClipboardAutoClearSeconds)
-                                }
-                            }
+                            reconcileSecurityPreferencesFromMetadata(securityPreferencesStore)
                         }
                     }
 
@@ -2849,6 +2830,11 @@ class MainActivity : FragmentActivity() {
                                             completedBackupRestoreDuringOnboarding = true
                                         }
                                     }
+                                    LaunchedEffect(backupState.lastRestoreSummary, securityPreferencesStore) {
+                                        if (backupState.lastRestoreSummary != null) {
+                                            reconcileSecurityPreferencesFromMetadata(securityPreferencesStore)
+                                        }
+                                    }
                                     BackupSettingsRoute(
                                         viewModel = vm,
                                         onNavigateBack = {
@@ -3085,6 +3071,29 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         removeOnNewIntentListener(newIntentListener)
         super.onDestroy()
+    }
+
+    private suspend fun reconcileSecurityPreferencesFromMetadata(securityPreferencesStore: AppSecurityPreferencesStore) {
+        withContext(Dispatchers.IO) {
+            runCatchingNonCancellation {
+                wholeAppFlagSecurePreferencesStore
+                    .get()
+                    .getExplicitWholeAppFlagSecureEnabled()
+                    ?.let(securityPreferencesStore::setWholeAppFlagSecureEnabled)
+            }
+            runCatchingNonCancellation {
+                wholeAppFlagSecurePreferencesStore
+                    .get()
+                    .getExplicitIncognitoKeyboardEnabled()
+                    ?.let(securityPreferencesStore::setIncognitoKeyboardEnabled)
+            }
+            runCatchingNonCancellation {
+                otpClipboardAutoClearPreferencesStore
+                    .get()
+                    .getExplicitDelaySeconds()
+                    ?.let(securityPreferencesStore::setOtpClipboardAutoClearSeconds)
+            }
+        }
     }
 
     private suspend fun hydrateThreadDraftPreviews(

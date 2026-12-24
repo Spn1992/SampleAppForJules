@@ -13,9 +13,12 @@ import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
@@ -217,6 +220,68 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
         assertEquals("New message", BackupSettingsAllowlist.normalizeAllowedValue(labelKey, "  New message  "))
         assertNull(BackupSettingsAllowlist.normalizeAllowedValue(labelKey, ""))
         assertNull(BackupSettingsAllowlist.normalizeAllowedValue(labelKey, "   "))
+    }
+
+    @Test
+    fun backupSettingsAllowlist_waveN483Keys_validateAndNormalizeValues() {
+        val waveN483Keys =
+            listOf(
+                RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD,
+                RetentionPreferencesStore.KEY_RETENTION_RECYCLE_BIN,
+                BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY,
+                PassbookPrivacyPreferencesStore.KEY_PASSBOOK_HIDE_BALANCES_DEFAULT,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_2,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION,
+            )
+        for (key in waveN483Keys) {
+            assertTrue("Expected allowlist to contain $key", BackupSettingsAllowlist.isAllowedKey(key))
+        }
+        assertTrue(
+            PassbookPrivacyPreferencesStore.KEY_PASSBOOK_HIDE_BALANCES_DEFAULT in
+                BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS,
+        )
+
+        val booleanKeys =
+            listOf(
+                RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD,
+                BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY,
+                PassbookPrivacyPreferencesStore.KEY_PASSBOOK_HIDE_BALANCES_DEFAULT,
+            )
+        for (key in booleanKeys) {
+            assertEquals("true", BackupSettingsAllowlist.normalizeAllowedValue(key, "true"))
+            assertEquals("true", BackupSettingsAllowlist.normalizeAllowedValue(key, " TRUE "))
+            assertEquals("false", BackupSettingsAllowlist.normalizeAllowedValue(key, " False "))
+            for (invalid in listOf("", "   ", "yes", "1", "0", "maybe")) {
+                assertNull("Expected '$invalid' rejected for $key", BackupSettingsAllowlist.normalizeAllowedValue(key, invalid))
+            }
+        }
+
+        val recycleBinKey = RetentionPreferencesStore.KEY_RETENTION_RECYCLE_BIN
+        assertEquals(RecycleBinRetentionWindow.DAYS_7.name, BackupSettingsAllowlist.normalizeAllowedValue(recycleBinKey, "DAYS_7"))
+        assertEquals(RecycleBinRetentionWindow.DAYS_14.name, BackupSettingsAllowlist.normalizeAllowedValue(recycleBinKey, " days_14 "))
+        assertEquals(RecycleBinRetentionWindow.DAYS_30.name, BackupSettingsAllowlist.normalizeAllowedValue(recycleBinKey, "30"))
+        assertEquals(RecycleBinRetentionWindow.DAYS_90.name, BackupSettingsAllowlist.normalizeAllowedValue(recycleBinKey, " 90 "))
+        for (invalid in listOf("", "   ", "OFF", "DAYS_3", "15", "-7", "999", "invalid")) {
+            assertNull(
+                "Expected '$invalid' rejected for $recycleBinKey",
+                BackupSettingsAllowlist.normalizeAllowedValue(recycleBinKey, invalid),
+            )
+        }
+
+        val actionKeys =
+            listOf(
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_2,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3,
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION,
+            )
+        for (key in actionKeys) {
+            assertEquals("MARK_READ", BackupSettingsAllowlist.normalizeAllowedValue(key, "  MARK_READ  "))
+            assertNull(BackupSettingsAllowlist.normalizeAllowedValue(key, ""))
+            assertNull(BackupSettingsAllowlist.normalizeAllowedValue(key, "   "))
+        }
     }
 
     @Test
@@ -441,6 +506,13 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
                     NotificationActionContract.METADATA_KEY_QUIET_HOURS_ALLOW_OTP to "true",
                     NotificationActionContract.METADATA_KEY_QUIET_HOURS_ALLOW_VIP to "true",
                     DualSimSelectionState.METADATA_KEY_ASK_SIM_EVERY_TIME to "true",
+                    RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD to " false ",
+                    RetentionPreferencesStore.KEY_RETENTION_RECYCLE_BIN to " 60 ",
+                    BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY to " TRUE ",
+                    NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1 to "  REPLY  ",
+                    NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_2 to "MARK_READ",
+                    NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3 to "MUTE",
+                    NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION to "  EIGHT_HOURS  ",
                 )
             val nowMs = 1_766_000_300_000L
             for ((k, v) in seededSettings) {
@@ -516,14 +588,23 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
                 ) as RestoreOutcome.Completed
 
             for ((k, rawValue) in seededSettings) {
-                val expected =
-                    if (k == NotificationActionContract.METADATA_KEY_DISCREET_VAULT_NOTIFICATION_LABEL) {
-                        rawValue.trim()
-                    } else {
-                        rawValue
-                    }
+                val expected = BackupSettingsAllowlist.normalizeAllowedValue(k, rawValue)
                 assertEquals("Mismatch for $k", expected, database.appMetadataDao().getByKey(k)?.metadataValue)
             }
+            assertEquals("false", database.appMetadataDao().getByKey(RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD)?.metadataValue)
+            assertEquals(
+                RecycleBinRetentionWindow.DAYS_60.name,
+                database.appMetadataDao().getByKey(RetentionPreferencesStore.KEY_RETENTION_RECYCLE_BIN)?.metadataValue,
+            )
+            assertEquals("true", database.appMetadataDao().getByKey(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY)?.metadataValue)
+            assertEquals(
+                "REPLY",
+                database.appMetadataDao().getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1)?.metadataValue,
+            )
+            assertEquals(
+                "EIGHT_HOURS",
+                database.appMetadataDao().getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION)?.metadataValue,
+            )
             assertNull(database.appMetadataDao().getByKey("vault_pin_hash"))
 
             // Repeat override remapped from thread:10 -> thread:77; unmappable thread:999 skipped
