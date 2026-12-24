@@ -24,6 +24,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -597,7 +598,11 @@ class ConversationMoveRuleScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Aarav Sharma").assertIsDisplayed()
-        composeRule.onNodeWithText("AS").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation_top_bar_avatar")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility))
+        composeRule.onNodeWithText("AS").assertDoesNotExist()
         composeRule.onNodeWithText("On my way!").assertIsDisplayed()
         composeRule.onNodeWithText("10:13 AM · SIM 1 · Sent").assertIsDisplayed()
         composeRule.onNodeWithText("Failed to send · SIM 1").assertIsDisplayed()
@@ -801,7 +806,12 @@ class ConversationMoveRuleScreenTest {
             .onNodeWithText("+91 98201 44510", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
-        composeRule.onNodeWithText("AS").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation_top_bar_avatar")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals("Ananya Sharma")
+        composeRule.onNodeWithText("AS").assertDoesNotExist()
     }
 
     private fun SemanticsNodeInteraction.assertMinTouchTarget48dp(label: String): SemanticsNodeInteraction {
