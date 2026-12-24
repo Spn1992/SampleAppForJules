@@ -250,4 +250,106 @@ class BackupArchiveViewerViewModelTest {
                 !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
             )
         }
+
+    @Test
+    fun onRevokeBackupAuthState_closesViewerDeletesDbZeroizesPassphraseAndBlocksRestore() =
+        runTest(testDispatcher) {
+            val passphrase = "vm-viewer-revoke-passphrase"
+            val archiveBytes = buildTwoThreadArchiveBytes(passphrase)
+            val restoreStore = InMemorySmsRestoreStore()
+            val viewModel =
+                createViewModel(
+                    restoreStore = restoreStore,
+                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                )
+            advanceUntilIdle()
+
+            viewModel.onViewSafArchive(
+                SafArchiveEntry(
+                    uriString = "content://docs/backup-revoke.psmsbak",
+                    name = "backup-revoke.psmsbak",
+                    lastModifiedEpochMs = 1_700_000_000_000L,
+                    sizeBytes = archiveBytes.size.toLong(),
+                ),
+            )
+            val passphraseChars = passphrase.toCharArray()
+            viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphraseChars))
+            advanceUntilIdle()
+
+            val viewerDir = File(cacheRoot, "archive_viewer")
+            assertNotNull(viewModel.uiState.value.archiveViewer)
+            assertTrue(
+                "Expected ephemeral viewer DB file while viewer session is open",
+                viewerDir.listFiles().orEmpty().isNotEmpty(),
+            )
+
+            viewModel.onRevokeBackupAuthState()
+
+            assertNull(viewModel.uiState.value.archiveViewer)
+            assertTrue(
+                "Ephemeral viewer DB files must be deleted on auth revocation",
+                viewerDir.listFiles().orEmpty().isEmpty(),
+            )
+            assertTrue(
+                "Held passphrase CharArray must be zeroized on auth revocation",
+                passphraseChars.all { it == '\u0000' },
+            )
+
+            viewModel.onArchiveViewerRestoreConversation("+15551112222")
+            viewModel.onConfirmRestorePreview()
+            advanceUntilIdle()
+            assertTrue(
+                "Post-revocation restore attempts must not write to live store",
+                restoreStore.currentMessages().isEmpty(),
+            )
+        }
+
+    @Test
+    fun onRevokeBackupAuthState_duringInFlightIndexingCancelsJobCleansUpAndKeepsViewerNull() =
+        runTest(testDispatcher) {
+            val passphrase = "vm-viewer-inflight-passphrase"
+            val archiveBytes = buildTwoThreadArchiveBytes(passphrase)
+            val restoreStore = InMemorySmsRestoreStore()
+            lateinit var viewModel: BackupSettingsViewModel
+            viewModel =
+                createViewModel(
+                    restoreStore = restoreStore,
+                    archiveStreamOpener =
+                        BackupArchiveStreamOpener {
+                            // Simulate ON_STOP firing while archive indexing is in flight.
+                            viewModel.onRevokeBackupAuthState()
+                            ByteArrayInputStream(archiveBytes)
+                        },
+                )
+            advanceUntilIdle()
+
+            viewModel.onViewSafArchive(
+                SafArchiveEntry(
+                    uriString = "content://docs/backup-inflight.psmsbak",
+                    name = "backup-inflight.psmsbak",
+                    lastModifiedEpochMs = 1_700_000_000_000L,
+                    sizeBytes = archiveBytes.size.toLong(),
+                ),
+            )
+            val passphraseChars = passphrase.toCharArray()
+            viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphraseChars))
+            assertTrue(
+                viewModel.uiState.value.archiveViewer
+                    ?.isIndexing == true,
+            )
+
+            advanceUntilIdle()
+
+            assertNull(viewModel.uiState.value.archiveViewer)
+            val viewerDir = File(cacheRoot, "archive_viewer")
+            assertTrue(
+                "No ephemeral viewer DB files may remain after in-flight cancellation",
+                !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
+            )
+            assertTrue(
+                "Passphrase CharArray must be zeroized when in-flight indexing is revoked",
+                passphraseChars.all { it == '\u0000' },
+            )
+            assertTrue(restoreStore.currentMessages().isEmpty())
+        }
 }
