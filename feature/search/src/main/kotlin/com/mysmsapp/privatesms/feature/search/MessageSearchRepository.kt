@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ProviderBackedSearchRow
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
@@ -23,6 +24,8 @@ import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.util.Locale
@@ -142,9 +145,38 @@ class MessageSearchRepository private constructor(
     private val singleMessageOverrideDao: SingleMessageOverrideDao?,
     private val appMetadataDao: AppMetadataDao?,
     private val backgroundInboxSorter: BackgroundInboxSorter?,
+    private val database: PrivateSmsDatabase? = null,
+    private val customInvalidationFlow: Flow<Unit>? = null,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
+    constructor(
+        dao: VaultTrashDao,
+        boundedQueryDao: BoundedMessageQueryDao,
+        recentSearchQueryDao: RecentSearchQueryDao,
+        classificationAuditDao: ClassificationAuditDao,
+        activeSimProvider: ActiveSimProvider,
+        starredMessageDao: StarredMessageDao,
+        contactsResolver: ContactsResolver,
+        singleMessageOverrideDao: SingleMessageOverrideDao,
+        appMetadataDao: AppMetadataDao,
+        backgroundInboxSorter: BackgroundInboxSorter,
+        database: PrivateSmsDatabase,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = boundedQueryDao,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = classificationAuditDao,
+        activeSimProvider = activeSimProvider,
+        starredMessageDao = starredMessageDao,
+        contactsResolver = contactsResolver,
+        singleMessageOverrideDao = singleMessageOverrideDao,
+        appMetadataDao = appMetadataDao,
+        backgroundInboxSorter = backgroundInboxSorter,
+        database = database,
+        internalMarker = 0,
+    )
+
     constructor(
         dao: VaultTrashDao,
         boundedQueryDao: BoundedMessageQueryDao,
@@ -398,7 +430,60 @@ class MessageSearchRepository private constructor(
         internalMarker = 0,
     )
 
+    constructor(
+        dao: VaultTrashDao,
+        database: PrivateSmsDatabase,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = database.boundedMessageQueryDao(),
+        recentSearchQueryDao = database.recentSearchQueryDao(),
+        classificationAuditDao = database.classificationAuditDao(),
+        activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = database.starredMessageDao(),
+        contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = database.singleMessageOverrideDao(),
+        appMetadataDao = database.appMetadataDao(),
+        backgroundInboxSorter = null,
+        database = database,
+        internalMarker = 0,
+    )
+
+    internal constructor(
+        dao: VaultTrashDao,
+        searchInvalidations: Flow<Unit>,
+        recentSearchQueryDao: RecentSearchQueryDao? = null,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = null,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = null,
+        activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = null,
+        contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
+        customInvalidationFlow = searchInvalidations,
+        internalMarker = 0,
+    )
+
     private val inMemoryRecentQueries = MutableStateFlow<List<String>>(emptyList())
+
+    /**
+     * Emits a conflated signal whenever any Room table backing offline search results is
+     * invalidated. Falls back to [emptyFlow] when constructed without a Room database (e.g.
+     * isolated DAO-only unit tests).
+     */
+    fun observeSearchInvalidations(): Flow<Unit> =
+        when {
+            customInvalidationFlow != null -> customInvalidationFlow.conflate()
+            database != null ->
+                database.invalidationTracker
+                    .createFlow(*SEARCH_INVALIDATION_TABLES, emitInitialState = false)
+                    .conflate()
+                    .map { }
+            else -> emptyFlow()
+        }
 
     @Suppress("LongMethod")
     suspend fun searchFilteredInboxMessagesWithMetadata(
@@ -1529,6 +1614,15 @@ class MessageSearchRepository private constructor(
     companion object {
         const val DEFAULT_SEARCH_PAGE_LIMIT = 200
         const val MAX_SCANNED_PAGES_PER_SEARCH = 10
+        internal val SEARCH_INVALIDATION_TABLES =
+            arrayOf(
+                "message_meta",
+                "message_search_fts",
+                "starred_messages",
+                "single_message_overrides",
+                "classification_audit_records",
+                "app_metadata",
+            )
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val REPLY_DRAFT_THREAD_PREFIX = "reply_draft:thread:"
         private const val REPLY_DRAFT_ADDR_PREFIX = "reply_draft:addr:"
