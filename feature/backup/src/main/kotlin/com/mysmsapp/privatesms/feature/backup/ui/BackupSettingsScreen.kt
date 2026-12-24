@@ -1233,10 +1233,13 @@ fun BackupSettingsScreen(
 
                     val isRestorePreviewOpen = state.pendingRestorePreview != null && !suspendRestorePreviewSheet
                     if (!recoveryAuthError.isNullOrBlank() && !isRestorePreviewOpen) {
-                        RecoveryAuthErrorBanner(
-                            recoveryAuthError = recoveryAuthError,
+                        BackupRecoveryAuthErrorBanner(
+                            errorMessage = recoveryAuthError,
                             onSetupVaultPinForRecovery = onSetupVaultPinForRecovery,
                             onDismiss = onDismissRecoveryAuthError,
+                            bannerTestTag = "recovery_auth_error_banner",
+                            setupVaultPinButtonTestTag = "backup_setup_vault_pin_btn",
+                            dismissButtonTestTag = "recovery_auth_error_dismiss_button",
                         )
                     }
 
@@ -3207,67 +3210,6 @@ internal fun shouldAutoScrollBackupStatusToTop(
     if (state.statusMessage.isNullOrBlank()) return false
     if (isBackupStatusError(state)) return true
     return state.statusKind != BackupStatusKind.CONTENT_UPDATED
-}
-
-@Composable
-private fun RecoveryAuthErrorBanner(
-    recoveryAuthError: String,
-    onSetupVaultPinForRecovery: (() -> Unit)?,
-    onDismiss: () -> Unit,
-) {
-    AccessibleStatusBanner(
-        message = recoveryAuthError,
-        severity = AccessibleStatusBannerSeverity.Error,
-        leadingIcon = Icons.Filled.Warning,
-        modifier = Modifier.testTag("recovery_auth_error_banner"),
-        actionsContent = {
-            if (onSetupVaultPinForRecovery != null) {
-                OutlinedButton(
-                    onClick = onSetupVaultPinForRecovery,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
-                    colors =
-                        ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("backup_setup_vault_pin_btn"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.backup_setup_vault_pin),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("recovery_auth_error_dismiss_button"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.backup_status_dismiss),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-            }
-        },
-    )
 }
 
 internal fun formatBackupScheduleTime(

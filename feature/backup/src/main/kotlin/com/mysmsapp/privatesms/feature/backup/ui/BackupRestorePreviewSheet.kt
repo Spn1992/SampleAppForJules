@@ -4,33 +4,25 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,8 +40,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -145,10 +135,14 @@ internal fun RestorePreviewBottomSheet(
             )
 
             if (!vaultAuthError.isNullOrBlank()) {
-                RestorePreviewVaultAuthErrorBanner(
+                BackupRecoveryAuthErrorBanner(
                     errorMessage = vaultAuthError,
+                    modifier = Modifier.padding(top = 4.dp),
                     onSetupVaultPinForRecovery = onSetupVaultPinForRecovery,
                     onDismiss = onDismissVaultAuthError,
+                    bannerTestTag = RESTORE_PREVIEW_AUTH_ERROR_BANNER_TAG,
+                    setupVaultPinButtonTestTag = RESTORE_PREVIEW_SETUP_VAULT_PIN_BTN_TAG,
+                    dismissButtonTestTag = RESTORE_PREVIEW_AUTH_ERROR_DISMISS_BTN_TAG,
                 )
             }
 
@@ -262,78 +256,6 @@ private fun RestorePreviewOptionalSections(
             onConflictPolicyChange = onConflictPolicyChange,
         )
     }
-}
-
-@Composable
-private fun RestorePreviewVaultAuthErrorBanner(
-    errorMessage: String,
-    onSetupVaultPinForRecovery: (() -> Unit)?,
-    onDismiss: (() -> Unit)?,
-) {
-    val hasActions = onSetupVaultPinForRecovery != null || onDismiss != null
-    AccessibleStatusBanner(
-        message = errorMessage,
-        severity = AccessibleStatusBannerSeverity.Error,
-        leadingIcon = Icons.Filled.Warning,
-        modifier =
-            Modifier
-                .padding(top = 4.dp)
-                .testTag(RESTORE_PREVIEW_AUTH_ERROR_BANNER_TAG),
-        actionsContent =
-            if (hasActions) {
-                {
-                    if (onSetupVaultPinForRecovery != null) {
-                        OutlinedButton(
-                            onClick = onSetupVaultPinForRecovery,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
-                            colors =
-                                ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                ),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag(RESTORE_PREVIEW_SETUP_VAULT_PIN_BTN_TAG),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.backup_setup_vault_pin),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                    }
-                    if (onDismiss != null) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            TextButton(
-                                onClick = onDismiss,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag(RESTORE_PREVIEW_AUTH_ERROR_DISMISS_BTN_TAG),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.backup_status_dismiss),
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                null
-            },
-    )
 }
 
 @Composable
