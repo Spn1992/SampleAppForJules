@@ -145,7 +145,72 @@ class VaultTrashStateMachine(
     private val pinnedMessageCleanupHook: PinnedMessageCleanupHook = PinnedMessageCleanupHook.NO_OP,
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
 ) {
-    private val transitionMutex = Mutex()
+    private class RefCountedMutex {
+        val mutex = Mutex()
+        var refCount = 0
+    }
+
+    private val perMessageMutexes = HashMap<Long, RefCountedMutex>()
+
+    internal fun activePerMessageLockCount(): Int = synchronized(perMessageMutexes) { perMessageMutexes.size }
+
+    private suspend fun <T> withPerMessageLock(
+        messageMetaId: Long,
+        block: suspend () -> T,
+    ): T {
+        val entry =
+            synchronized(perMessageMutexes) {
+                perMessageMutexes.getOrPut(messageMetaId) { RefCountedMutex() }.also { it.refCount++ }
+            }
+        return try {
+            entry.mutex.withLock {
+                block()
+            }
+        } finally {
+            synchronized(perMessageMutexes) {
+                entry.refCount--
+                if (entry.refCount <= 0) {
+                    perMessageMutexes.remove(messageMetaId, entry)
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> withPerMessageLocks(
+        messageMetaIds: Collection<Long>,
+        block: suspend () -> T,
+    ): T {
+        val sortedIds = messageMetaIds.distinct().sorted()
+        if (sortedIds.isEmpty()) return block()
+        if (sortedIds.size == 1) return withPerMessageLock(sortedIds[0], block)
+
+        val entries =
+            synchronized(perMessageMutexes) {
+                sortedIds.map { id ->
+                    id to perMessageMutexes.getOrPut(id) { RefCountedMutex() }.also { it.refCount++ }
+                }
+            }
+        val acquired = ArrayList<Mutex>(entries.size)
+        return try {
+            for ((_, entry) in entries) {
+                entry.mutex.lock()
+                acquired += entry.mutex
+            }
+            block()
+        } finally {
+            for (i in acquired.lastIndex downTo 0) {
+                acquired[i].unlock()
+            }
+            synchronized(perMessageMutexes) {
+                for ((id, entry) in entries) {
+                    entry.refCount--
+                    if (entry.refCount <= 0) {
+                        perMessageMutexes.remove(id, entry)
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * Transition 1: `PROVIDER_BACKED -> VAULT_OWNED`
@@ -153,44 +218,42 @@ class VaultTrashStateMachine(
      * tombstone in SQLCipher BEFORE deleting cleartext rows from `TelephonyProvider`.
      */
     suspend fun lockToVault(messageMetaIds: List<Long>): List<MessageMetaRecord> =
-        transitionMutex.withLock {
-            executeBulkHideTransition(
-                messageMetaIds = messageMetaIds,
-                targetState = MessageStorageState.VAULT_OWNED,
-                providerTransition = VaultTrashTransition.LOCK_INBOX_TO_VAULT,
-                encryptedTransition = VaultTrashTransition.RESTORE_TRASH_TO_VAULT,
-            )
-        }
+        executeBulkHideTransition(
+            messageMetaIds = messageMetaIds,
+            targetState = MessageStorageState.VAULT_OWNED,
+            providerTransition = VaultTrashTransition.LOCK_INBOX_TO_VAULT,
+            encryptedTransition = VaultTrashTransition.RESTORE_TRASH_TO_VAULT,
+        )
 
     /**
      * Transition 2: `VAULT_OWNED -> PROVIDER_BACKED`
      * Re-materializes archived SMS/MMS `pdu`, `addr`, SMIL `part`, and decrypted `_data` media
      * into `TelephonyProvider`, then updates SQLCipher back to `PROVIDER_BACKED`.
      */
-    suspend fun unvaultToInbox(messageMetaIds: List<Long>): List<MessageMetaRecord> =
-        transitionMutex.withLock {
-            val prefetched =
-                if (messageMetaIds.isEmpty()) {
-                    emptyMap()
-                } else {
-                    dao.getMessageMetasByIds(messageMetaIds).associateBy { it.messageMetaId }
-                }
-            val seen = HashSet<Long>(messageMetaIds.size)
-            messageMetaIds.map { id ->
-                val current =
-                    if (seen.add(id)) {
-                        prefetched[id] ?: throw VaultTrashTransitionException("MessageMeta $id does not exist.")
-                    } else {
-                        requireMeta(id)
-                    }
-                val transition =
-                    VaultTrashTransition.resolve(
-                        currentState = current.storageState,
-                        targetState = MessageStorageState.PROVIDER_BACKED,
+    suspend fun unvaultToInbox(messageMetaIds: List<Long>): List<MessageMetaRecord> {
+        if (messageMetaIds.isEmpty()) return emptyList()
+        return messageMetaIds.map { id ->
+            val ciphertextPathsToDelete = mutableListOf<String>()
+            val restored =
+                withPerMessageLock(id) {
+                    val current = requireMeta(id)
+                    val transition =
+                        VaultTrashTransition.resolve(
+                            currentState = current.storageState,
+                            targetState = MessageStorageState.PROVIDER_BACKED,
+                        )
+                    rematerializeToProvider(
+                        meta = current,
+                        transition = transition,
+                        deferredCiphertextPathsToDelete = ciphertextPathsToDelete,
                     )
-                rematerializeToProvider(current, transition)
+                }
+            ciphertextPathsToDelete.forEach { path ->
+                attachmentCrypto.deleteCiphertextAttachment(path)
             }
+            restored
         }
+    }
 
     /**
      * Transitions 3 & 5:
@@ -198,14 +261,12 @@ class VaultTrashStateMachine(
      * - `VAULT_OWNED -> TRASH_OWNED` (`TRASH_FROM_VAULT`)
      */
     suspend fun moveToTrash(messageMetaIds: List<Long>): List<MessageMetaRecord> =
-        transitionMutex.withLock {
-            executeBulkHideTransition(
-                messageMetaIds = messageMetaIds,
-                targetState = MessageStorageState.TRASH_OWNED,
-                providerTransition = VaultTrashTransition.TRASH_FROM_INBOX,
-                encryptedTransition = VaultTrashTransition.TRASH_FROM_VAULT,
-            )
-        }
+        executeBulkHideTransition(
+            messageMetaIds = messageMetaIds,
+            targetState = MessageStorageState.TRASH_OWNED,
+            providerTransition = VaultTrashTransition.TRASH_FROM_INBOX,
+            encryptedTransition = VaultTrashTransition.TRASH_FROM_VAULT,
+        )
 
     /**
      * Transitions 4 & 6:
@@ -219,81 +280,118 @@ class VaultTrashStateMachine(
         messageMetaIds: List<Long>,
         destinationOverride: MessageStorageState? = null,
         allowVaultToCleartext: Boolean = false,
-    ): List<MessageMetaRecord> =
-        transitionMutex.withLock {
-            val prefetched =
-                if (messageMetaIds.isEmpty()) {
-                    emptyMap()
-                } else {
-                    dao.getMessageMetasByIds(messageMetaIds).associateBy { it.messageMetaId }
-                }
-            val seen = HashSet<Long>(messageMetaIds.size)
-            messageMetaIds.map { id ->
-                val current =
-                    if (seen.add(id)) {
-                        prefetched[id] ?: throw VaultTrashTransitionException("MessageMeta $id does not exist.")
-                    } else {
-                        requireMeta(id)
+    ): List<MessageMetaRecord> {
+        if (messageMetaIds.isEmpty()) return emptyList()
+        val deferred = DeferredCleanupBuffers()
+
+        try {
+            return messageMetaIds.map { id ->
+                val ciphertextPathsToDelete = mutableListOf<String>()
+                val restored =
+                    withPerMessageLock(id) {
+                        restoreSingleFromTrashLocked(
+                            id = id,
+                            destinationOverride = destinationOverride,
+                            allowVaultToCleartext = allowVaultToCleartext,
+                            ciphertextPathsToDelete = ciphertextPathsToDelete,
+                            deferred = deferred,
+                        )
                     }
-                if (current.storageState != MessageStorageState.TRASH_OWNED) {
-                    throw VaultTrashTransitionException(
-                        "Cannot restore message $id from Recycle Bin because its state is ${current.storageState}.",
-                    )
-                }
-                val target =
-                    destinationOverride
-                        ?: current.originBeforeTrash
-                        ?: MessageStorageState.PROVIDER_BACKED
-                if (
-                    target == MessageStorageState.PROVIDER_BACKED &&
-                    current.originBeforeTrash == MessageStorageState.VAULT_OWNED &&
-                    !allowVaultToCleartext
-                ) {
-                    throw VaultTrashTransitionException(
-                        "Refusing to restore Vault-originated trashed message $id to cleartext Inbox without explicit Vault authorization.",
-                    )
-                }
-                when (target) {
-                    MessageStorageState.PROVIDER_BACKED ->
-                        rematerializeToProvider(
-                            meta = current,
-                            transition = VaultTrashTransition.RESTORE_TRASH_TO_INBOX,
-                        )
-                    MessageStorageState.VAULT_OWNED ->
-                        moveEncryptedInternal(
-                            meta = current,
-                            transition = VaultTrashTransition.RESTORE_TRASH_TO_VAULT,
-                            targetState = MessageStorageState.VAULT_OWNED,
-                        )
-                    MessageStorageState.TRASH_OWNED -> current.toDomainModel()
-                }
+                unlinkCiphertextAttachments(ciphertextPathsToDelete, swallowErrors = false)
+                restored
             }
+        } finally {
+            flushDeferredCleanupHooks(deferred)
         }
+    }
+
+    private suspend fun restoreSingleFromTrashLocked(
+        id: Long,
+        destinationOverride: MessageStorageState?,
+        allowVaultToCleartext: Boolean,
+        ciphertextPathsToDelete: MutableList<String>,
+        deferred: DeferredCleanupBuffers,
+    ): MessageMetaRecord {
+        val current = requireMeta(id)
+        if (current.storageState != MessageStorageState.TRASH_OWNED) {
+            throw VaultTrashTransitionException(
+                "Cannot restore message $id from Recycle Bin because its state is ${current.storageState}.",
+            )
+        }
+        val target =
+            destinationOverride
+                ?: current.originBeforeTrash
+                ?: MessageStorageState.PROVIDER_BACKED
+        if (
+            target == MessageStorageState.PROVIDER_BACKED &&
+            current.originBeforeTrash == MessageStorageState.VAULT_OWNED &&
+            !allowVaultToCleartext
+        ) {
+            throw VaultTrashTransitionException(
+                "Refusing to restore Vault-originated trashed message $id to cleartext Inbox without explicit Vault authorization.",
+            )
+        }
+        return when (target) {
+            MessageStorageState.PROVIDER_BACKED ->
+                rematerializeToProvider(
+                    meta = current,
+                    transition = VaultTrashTransition.RESTORE_TRASH_TO_INBOX,
+                    deferredCiphertextPathsToDelete = ciphertextPathsToDelete,
+                )
+            MessageStorageState.VAULT_OWNED ->
+                moveEncryptedInternal(
+                    meta = current,
+                    transition = VaultTrashTransition.RESTORE_TRASH_TO_VAULT,
+                    targetState = MessageStorageState.VAULT_OWNED,
+                    deferredPassbookIds = deferred.passbookIds,
+                    deferredOfferSourceSmsIds = deferred.offerSourceSmsIds,
+                    deferredPinnedMessageIds = deferred.pinnedMessageIds,
+                    deferredReminderSmsIds = deferred.reminderSmsIds,
+                    deferredVaultedThreadIds = deferred.vaultedThreadIds,
+                    deferredVaultedAddresses = deferred.vaultedAddresses,
+                )
+            MessageStorageState.TRASH_OWNED -> current.toDomainModel()
+        }
+    }
 
     /**
      * Transition 7: `TRASH_OWNED -> PURGED` for items past their 30-day retention window.
      * Never touches `TelephonyProvider`.
      */
-    suspend fun purgeExpiredTrash(nowMillis: Long = clockMillis()): Int =
-        transitionMutex.withLock {
-            val expired = dao.getExpiredTrashMessages(nowMillis)
-            purgeOwnedMessagesInternal(
-                metas = expired,
-                expectedTransition = VaultTrashTransition.PURGE_TRASH_PERMANENTLY,
-            )
-        }
+    suspend fun purgeExpiredTrash(nowMillis: Long = clockMillis()): Int {
+        val expiredIds = dao.getExpiredTrashMessages(nowMillis).map { it.messageMetaId }
+        return purgeByIdsInBatches(
+            candidateIds = expiredIds,
+            expectedTransition = VaultTrashTransition.PURGE_TRASH_PERMANENTLY,
+            validateAndFilter = { metas ->
+                metas.filter {
+                    it.storageState == MessageStorageState.TRASH_OWNED &&
+                        (it.purgeEligibleAtMillis ?: Long.MAX_VALUE) <= nowMillis
+                }
+            },
+            cleanupVaultRules = false,
+        )
+    }
 
     /**
      * Transition 7 (manual Empty Bin / permanent delete of selected `TRASH_OWNED` items).
      * Never touches `TelephonyProvider`.
      */
-    suspend fun emptyRecycleBin(specificMessageIds: List<Long>? = null): Int =
-        transitionMutex.withLock {
-            val targets =
+    suspend fun emptyRecycleBin(specificMessageIds: List<Long>? = null): Int {
+        val candidateIds =
+            if (specificMessageIds == null) {
+                dao.getMessagesByState(MessageStorageState.TRASH_OWNED).map { it.messageMetaId }
+            } else {
+                specificMessageIds
+            }
+        return purgeByIdsInBatches(
+            candidateIds = candidateIds,
+            expectedTransition = VaultTrashTransition.PURGE_TRASH_PERMANENTLY,
+            validateAndFilter = { metas ->
                 if (specificMessageIds == null) {
-                    dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
+                    metas.filter { it.storageState == MessageStorageState.TRASH_OWNED }
                 } else {
-                    dao.getMessageMetasByIds(specificMessageIds).onEach {
+                    metas.onEach {
                         if (it.storageState != MessageStorageState.TRASH_OWNED) {
                             throw VaultTrashTransitionException(
                                 "Message ${it.messageMetaId} is not in TRASH_OWNED state.",
@@ -301,37 +399,29 @@ class VaultTrashStateMachine(
                         }
                     }
                 }
-            purgeOwnedMessagesInternal(
-                metas = targets,
-                expectedTransition = VaultTrashTransition.PURGE_TRASH_PERMANENTLY,
-            )
-        }
+            },
+            cleanupVaultRules = false,
+        )
+    }
 
     /**
      * Transition 8: `VAULT_OWNED -> PURGED` without touching `TelephonyProvider`.
      */
     suspend fun purgeVaultMessagesPermanently(messageMetaIds: List<Long>): Int =
-        transitionMutex.withLock {
-            val targets =
-                dao.getMessageMetasByIds(messageMetaIds).onEach {
+        purgeByIdsInBatches(
+            candidateIds = messageMetaIds,
+            expectedTransition = VaultTrashTransition.PURGE_VAULT_PERMANENTLY,
+            validateAndFilter = { metas ->
+                metas.onEach {
                     if (it.storageState != MessageStorageState.VAULT_OWNED) {
                         throw VaultTrashTransitionException(
                             "Message ${it.messageMetaId} is not in VAULT_OWNED state.",
                         )
                     }
                 }
-            val count =
-                purgeOwnedMessagesInternal(
-                    metas = targets,
-                    expectedTransition = VaultTrashTransition.PURGE_VAULT_PERMANENTLY,
-                )
-            // Clean up vaulted thread rules (by thread ID and sender address) if no vaulted messages remain
-            cleanupVaultedThreadRulesIfEmpty(
-                threadIds = targets.map { it.threadId },
-                senderAddresses = targets.map { it.address },
-            )
-            count
-        }
+            },
+            cleanupVaultRules = true,
+        )
 
     /**
      * Guided Default-SMS Offboarding action (Requirement 8 & Acceptance Criterion 5):
@@ -339,54 +429,81 @@ class VaultTrashStateMachine(
      * `TRASH_OWNED`) into `TelephonyProvider` (`PROVIDER_BACKED`) before launching the system
      * default-SMS role picker.
      */
-    suspend fun restoreHiddenThreadsForOffboarding(selectedHiddenKeys: Set<HiddenThreadSelectionKey>): OffboardingRestoreOutcome =
-        transitionMutex.withLock {
-            if (selectedHiddenKeys.isEmpty()) {
-                val remaining = countHiddenMessagesBounded()
-                return@withLock OffboardingRestoreOutcome(
-                    restoredMessageCount = 0,
-                    restoredThreadCount = 0,
-                    restoredMmsAttachmentCount = 0,
-                    remainingHiddenMessageCount = remaining,
-                )
-            }
-
-            val matchingMessages =
-                selectedHiddenKeys
-                    .asSequence()
-                    .filter {
-                        it.storageState == MessageStorageState.VAULT_OWNED ||
-                            it.storageState == MessageStorageState.TRASH_OWNED
-                    }.groupBy(keySelector = { it.storageState }, valueTransform = { it.threadId })
-                    .flatMap { (storageState, threadIds) ->
-                        dao.getMessagesByStateAndThreadIds(
-                            state = storageState,
-                            threadIds = threadIds,
-                        )
-                    }
-
-            var restoredAttachments = 0
-            val restoredThreads = mutableSetOf<Long>()
-            matchingMessages.sortedBy { it.timestampMillis }.forEach { meta ->
-                val transition =
-                    VaultTrashTransition.resolve(
-                        currentState = meta.storageState,
-                        targetState = MessageStorageState.PROVIDER_BACKED,
-                    )
-                rematerializeToProvider(meta, transition)
-                restoredAttachments += meta.attachmentCount
-                restoredThreads += meta.threadId
-            }
-
-            val remainingHidden = countHiddenMessagesBounded()
-
-            OffboardingRestoreOutcome(
-                restoredMessageCount = matchingMessages.size,
-                restoredThreadCount = restoredThreads.size,
-                restoredMmsAttachmentCount = restoredAttachments,
-                remainingHiddenMessageCount = remainingHidden,
+    suspend fun restoreHiddenThreadsForOffboarding(selectedHiddenKeys: Set<HiddenThreadSelectionKey>): OffboardingRestoreOutcome {
+        if (selectedHiddenKeys.isEmpty()) {
+            val remaining = countHiddenMessagesBounded()
+            return OffboardingRestoreOutcome(
+                restoredMessageCount = 0,
+                restoredThreadCount = 0,
+                restoredMmsAttachmentCount = 0,
+                remainingHiddenMessageCount = remaining,
             )
         }
+
+        val matchingMessages =
+            selectedHiddenKeys
+                .asSequence()
+                .filter {
+                    it.storageState == MessageStorageState.VAULT_OWNED ||
+                        it.storageState == MessageStorageState.TRASH_OWNED
+                }.groupBy(keySelector = { it.storageState }, valueTransform = { it.threadId })
+                .flatMap { (storageState, threadIds) ->
+                    dao.getMessagesByStateAndThreadIds(
+                        state = storageState,
+                        threadIds = threadIds,
+                    )
+                }
+
+        var restoredMessages = 0
+        var restoredAttachments = 0
+        val restoredThreads = mutableSetOf<Long>()
+        matchingMessages.sortedBy { it.timestampMillis }.forEach { candidate ->
+            val restoredMeta = restoreOffboardingCandidate(candidate.messageMetaId)
+            if (restoredMeta != null) {
+                restoredMessages += 1
+                restoredAttachments += restoredMeta.attachmentCount
+                restoredThreads += restoredMeta.threadId
+            }
+        }
+
+        return OffboardingRestoreOutcome(
+            restoredMessageCount = restoredMessages,
+            restoredThreadCount = restoredThreads.size,
+            restoredMmsAttachmentCount = restoredAttachments,
+            remainingHiddenMessageCount = countHiddenMessagesBounded(),
+        )
+    }
+
+    private suspend fun restoreOffboardingCandidate(messageMetaId: Long): MessageMetaEntity? {
+        val ciphertextPathsToDelete = mutableListOf<String>()
+        val restoredMeta =
+            withPerMessageLock(messageMetaId) {
+                val fresh = dao.getMessageMetasByIds(listOf(messageMetaId)).firstOrNull()
+                if (
+                    fresh == null ||
+                    (
+                        fresh.storageState != MessageStorageState.VAULT_OWNED &&
+                            fresh.storageState != MessageStorageState.TRASH_OWNED
+                    )
+                ) {
+                    null
+                } else {
+                    val transition =
+                        VaultTrashTransition.resolve(
+                            currentState = fresh.storageState,
+                            targetState = MessageStorageState.PROVIDER_BACKED,
+                        )
+                    rematerializeToProvider(
+                        meta = fresh,
+                        transition = transition,
+                        deferredCiphertextPathsToDelete = ciphertextPathsToDelete,
+                    )
+                    fresh
+                }
+            }
+        unlinkCiphertextAttachments(ciphertextPathsToDelete, swallowErrors = false)
+        return restoredMeta
+    }
 
     fun observeInventory(biometricLockedFlow: Flow<Boolean>): Flow<VaultTrashInventory> =
         observeInventory(
@@ -530,6 +647,39 @@ class VaultTrashStateMachine(
         )
     }
 
+    private class DeferredCleanupBuffers {
+        val passbookIds = LinkedHashSet<String>()
+        val offerSourceSmsIds = LinkedHashSet<String>()
+        val pinnedMessageIds = LinkedHashSet<String>()
+        val reminderSmsIds = LinkedHashSet<Long>()
+        val vaultedThreadIds = LinkedHashSet<Long>()
+        val vaultedAddresses = LinkedHashSet<String>()
+    }
+
+    private suspend fun flushDeferredCleanupHooks(buffers: DeferredCleanupBuffers) {
+        flushDeferredCleanupHooks(
+            passbookIds = buffers.passbookIds,
+            offerSourceSmsIds = buffers.offerSourceSmsIds,
+            pinnedMessageIds = buffers.pinnedMessageIds,
+            reminderSmsIds = buffers.reminderSmsIds,
+            vaultedThreadIds = buffers.vaultedThreadIds,
+            vaultedAddresses = buffers.vaultedAddresses,
+        )
+    }
+
+    private fun unlinkCiphertextAttachments(
+        paths: List<String>,
+        swallowErrors: Boolean,
+    ) {
+        paths.forEach { path ->
+            if (swallowErrors) {
+                runCatching { attachmentCrypto.deleteCiphertextAttachment(path) }
+            } else {
+                attachmentCrypto.deleteCiphertextAttachment(path)
+            }
+        }
+    }
+
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     private suspend fun executeBulkHideTransition(
         messageMetaIds: List<Long>,
@@ -538,16 +688,11 @@ class VaultTrashStateMachine(
         encryptedTransition: VaultTrashTransition,
     ): List<MessageMetaRecord> {
         if (messageMetaIds.isEmpty()) return emptyList()
-        val prefetchedById = dao.getMessageMetasByIds(messageMetaIds).associateBy { it.messageMetaId }
+        val initialPrefetchedById = dao.getMessageMetasByIds(messageMetaIds).associateBy { it.messageMetaId }
         val distinctIds = messageMetaIds.distinct()
         val hasDuplicates = distinctIds.size != messageMetaIds.size
-        val providerPrefetch = prefetchProviderRecords(prefetchedById.values)
-        val pendingPassbookIds = LinkedHashSet<String>()
-        val pendingOfferSourceSmsIds = LinkedHashSet<String>()
-        val pendingPinnedMessageIds = LinkedHashSet<String>()
-        val pendingReminderSmsIds = LinkedHashSet<Long>()
-        val pendingVaultedThreadIds = LinkedHashSet<Long>()
-        val pendingVaultedAddresses = LinkedHashSet<String>()
+        val providerPrefetch = prefetchProviderRecords(initialPrefetchedById.values)
+        val deferred = DeferredCleanupBuffers()
 
         val expectedEncryptedSource =
             when (targetState) {
@@ -558,121 +703,164 @@ class VaultTrashStateMachine(
 
         try {
             if (!hasDuplicates) {
-                val orderedMetas =
-                    messageMetaIds.map { id ->
-                        prefetchedById[id] ?: throw VaultTrashTransitionException("MessageMeta $id does not exist.")
-                    }
-                val encryptedMetas = orderedMetas.filter { it.storageState == expectedEncryptedSource }
-                val encryptedResultsById =
-                    if (encryptedMetas.size > 1) {
-                        moveEncryptedBatchInternal(
-                            metas = encryptedMetas,
-                            transition = encryptedTransition,
-                            targetState = targetState,
-                            deferredPassbookIds = pendingPassbookIds,
-                            deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
-                            deferredPinnedMessageIds = pendingPinnedMessageIds,
-                            deferredReminderSmsIds = pendingReminderSmsIds,
-                            deferredVaultedThreadIds = pendingVaultedThreadIds,
-                            deferredVaultedAddresses = pendingVaultedAddresses,
-                        ).associateBy { it.messageMetaId }
-                    } else {
-                        emptyMap()
-                    }
-                return orderedMetas.map { current ->
-                    when (current.storageState) {
-                        MessageStorageState.PROVIDER_BACKED ->
-                            snapshotAndHideFromProvider(
-                                meta = current,
-                                transition = providerTransition,
+                val resultsById = HashMap<Long, MessageMetaRecord>(messageMetaIds.size)
+                val initialEncryptedIds =
+                    messageMetaIds.filter { id -> initialPrefetchedById[id]?.storageState == expectedEncryptedSource }
+                if (initialEncryptedIds.size > 1) {
+                    processEncryptedHideChunks(
+                        encryptedIds = initialEncryptedIds,
+                        targetState = targetState,
+                        expectedEncryptedSource = expectedEncryptedSource,
+                        providerTransition = providerTransition,
+                        encryptedTransition = encryptedTransition,
+                        providerPrefetch = providerPrefetch,
+                        deferred = deferred,
+                        resultsById = resultsById,
+                    )
+                }
+                return messageMetaIds.map { id ->
+                    resultsById[id]
+                        ?: withPerMessageLock(id) {
+                            val current = requireMeta(id)
+                            transitionSingleHideLocked(
+                                current = current,
                                 targetState = targetState,
-                                prefetchedSms = current.providerMessageId?.let { providerPrefetch.smsByProviderId[it] },
-                                prefetchedMms = current.providerMessageId?.let { providerPrefetch.mmsByProviderId[it] },
-                                deferredPassbookIds = pendingPassbookIds,
-                                deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
-                                deferredPinnedMessageIds = pendingPinnedMessageIds,
-                                deferredReminderSmsIds = pendingReminderSmsIds,
-                                deferredVaultedThreadIds = pendingVaultedThreadIds,
-                                deferredVaultedAddresses = pendingVaultedAddresses,
+                                expectedEncryptedSource = expectedEncryptedSource,
+                                providerTransition = providerTransition,
+                                encryptedTransition = encryptedTransition,
+                                providerPrefetch = providerPrefetch,
+                                useProviderPrefetch = true,
+                                deferred = deferred,
                             )
-                        expectedEncryptedSource ->
-                            encryptedResultsById[current.messageMetaId]
-                                ?: moveEncryptedInternal(
-                                    meta = current,
-                                    transition = encryptedTransition,
-                                    targetState = targetState,
-                                    deferredPassbookIds = pendingPassbookIds,
-                                    deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
-                                    deferredPinnedMessageIds = pendingPinnedMessageIds,
-                                    deferredReminderSmsIds = pendingReminderSmsIds,
-                                    deferredVaultedThreadIds = pendingVaultedThreadIds,
-                                    deferredVaultedAddresses = pendingVaultedAddresses,
-                                )
-                        else -> current.toDomainModel()
-                    }
+                        }
                 }
             }
 
             val seen = HashSet<Long>(messageMetaIds.size)
             return messageMetaIds.map { id ->
                 val isFirstSeen = seen.add(id)
-                val current =
-                    if (isFirstSeen) {
-                        prefetchedById[id] ?: throw VaultTrashTransitionException("MessageMeta $id does not exist.")
-                    } else {
-                        requireMeta(id)
-                    }
-                when (current.storageState) {
-                    MessageStorageState.PROVIDER_BACKED ->
-                        snapshotAndHideFromProvider(
-                            meta = current,
-                            transition = providerTransition,
-                            targetState = targetState,
-                            prefetchedSms =
-                                if (isFirstSeen) {
-                                    current.providerMessageId?.let { providerPrefetch.smsByProviderId[it] }
-                                } else {
-                                    null
-                                },
-                            prefetchedMms =
-                                if (isFirstSeen) {
-                                    current.providerMessageId?.let { providerPrefetch.mmsByProviderId[it] }
-                                } else {
-                                    null
-                                },
-                            deferredPassbookIds = pendingPassbookIds,
-                            deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
-                            deferredPinnedMessageIds = pendingPinnedMessageIds,
-                            deferredReminderSmsIds = pendingReminderSmsIds,
-                            deferredVaultedThreadIds = pendingVaultedThreadIds,
-                            deferredVaultedAddresses = pendingVaultedAddresses,
-                        )
-                    expectedEncryptedSource ->
-                        moveEncryptedInternal(
-                            meta = current,
-                            transition = encryptedTransition,
-                            targetState = targetState,
-                            deferredPassbookIds = pendingPassbookIds,
-                            deferredOfferSourceSmsIds = pendingOfferSourceSmsIds,
-                            deferredPinnedMessageIds = pendingPinnedMessageIds,
-                            deferredReminderSmsIds = pendingReminderSmsIds,
-                            deferredVaultedThreadIds = pendingVaultedThreadIds,
-                            deferredVaultedAddresses = pendingVaultedAddresses,
-                        )
-                    else -> current.toDomainModel()
+                withPerMessageLock(id) {
+                    val current = requireMeta(id)
+                    transitionSingleHideLocked(
+                        current = current,
+                        targetState = targetState,
+                        expectedEncryptedSource = expectedEncryptedSource,
+                        providerTransition = providerTransition,
+                        encryptedTransition = encryptedTransition,
+                        providerPrefetch = providerPrefetch,
+                        useProviderPrefetch = isFirstSeen,
+                        deferred = deferred,
+                    )
                 }
             }
         } finally {
-            flushDeferredCleanupHooks(
-                passbookIds = pendingPassbookIds,
-                offerSourceSmsIds = pendingOfferSourceSmsIds,
-                pinnedMessageIds = pendingPinnedMessageIds,
-                reminderSmsIds = pendingReminderSmsIds,
-                vaultedThreadIds = pendingVaultedThreadIds,
-                vaultedAddresses = pendingVaultedAddresses,
-            )
+            flushDeferredCleanupHooks(deferred)
         }
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun processEncryptedHideChunks(
+        encryptedIds: List<Long>,
+        targetState: MessageStorageState,
+        expectedEncryptedSource: MessageStorageState,
+        providerTransition: VaultTrashTransition,
+        encryptedTransition: VaultTrashTransition,
+        providerPrefetch: PrefetchedProviderRecords,
+        deferred: DeferredCleanupBuffers,
+        resultsById: MutableMap<Long, MessageMetaRecord>,
+    ) {
+        for (chunk in encryptedIds.chunked(LOCK_BATCH_SIZE)) {
+            withPerMessageLocks(chunk) {
+                val freshById = dao.getMessageMetasByIds(chunk).associateBy { it.messageMetaId }
+                val orderedFresh =
+                    chunk.map { id ->
+                        freshById[id] ?: throw VaultTrashTransitionException("MessageMeta $id does not exist.")
+                    }
+                val stillEncrypted = orderedFresh.filter { it.storageState == expectedEncryptedSource }
+                val batchResultsById =
+                    if (stillEncrypted.size > 1) {
+                        moveEncryptedBatchInternal(
+                            metas = stillEncrypted,
+                            transition = encryptedTransition,
+                            targetState = targetState,
+                            deferredPassbookIds = deferred.passbookIds,
+                            deferredOfferSourceSmsIds = deferred.offerSourceSmsIds,
+                            deferredPinnedMessageIds = deferred.pinnedMessageIds,
+                            deferredReminderSmsIds = deferred.reminderSmsIds,
+                            deferredVaultedThreadIds = deferred.vaultedThreadIds,
+                            deferredVaultedAddresses = deferred.vaultedAddresses,
+                        ).associateBy { it.messageMetaId }
+                    } else {
+                        emptyMap()
+                    }
+                for (current in orderedFresh) {
+                    resultsById[current.messageMetaId] =
+                        batchResultsById[current.messageMetaId]
+                            ?: transitionSingleHideLocked(
+                                current = current,
+                                targetState = targetState,
+                                expectedEncryptedSource = expectedEncryptedSource,
+                                providerTransition = providerTransition,
+                                encryptedTransition = encryptedTransition,
+                                providerPrefetch = providerPrefetch,
+                                useProviderPrefetch = true,
+                                deferred = deferred,
+                            )
+                }
+            }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun transitionSingleHideLocked(
+        current: MessageMetaEntity,
+        targetState: MessageStorageState,
+        expectedEncryptedSource: MessageStorageState,
+        providerTransition: VaultTrashTransition,
+        encryptedTransition: VaultTrashTransition,
+        providerPrefetch: PrefetchedProviderRecords,
+        useProviderPrefetch: Boolean,
+        deferred: DeferredCleanupBuffers,
+    ): MessageMetaRecord =
+        when (current.storageState) {
+            MessageStorageState.PROVIDER_BACKED ->
+                snapshotAndHideFromProvider(
+                    meta = current,
+                    transition = providerTransition,
+                    targetState = targetState,
+                    prefetchedSms =
+                        if (useProviderPrefetch) {
+                            current.providerMessageId?.let { providerPrefetch.smsByProviderId[it] }
+                        } else {
+                            null
+                        },
+                    prefetchedMms =
+                        if (useProviderPrefetch) {
+                            current.providerMessageId?.let { providerPrefetch.mmsByProviderId[it] }
+                        } else {
+                            null
+                        },
+                    deferredPassbookIds = deferred.passbookIds,
+                    deferredOfferSourceSmsIds = deferred.offerSourceSmsIds,
+                    deferredPinnedMessageIds = deferred.pinnedMessageIds,
+                    deferredReminderSmsIds = deferred.reminderSmsIds,
+                    deferredVaultedThreadIds = deferred.vaultedThreadIds,
+                    deferredVaultedAddresses = deferred.vaultedAddresses,
+                )
+            expectedEncryptedSource ->
+                moveEncryptedInternal(
+                    meta = current,
+                    transition = encryptedTransition,
+                    targetState = targetState,
+                    deferredPassbookIds = deferred.passbookIds,
+                    deferredOfferSourceSmsIds = deferred.offerSourceSmsIds,
+                    deferredPinnedMessageIds = deferred.pinnedMessageIds,
+                    deferredReminderSmsIds = deferred.reminderSmsIds,
+                    deferredVaultedThreadIds = deferred.vaultedThreadIds,
+                    deferredVaultedAddresses = deferred.vaultedAddresses,
+                )
+            else -> current.toDomainModel()
+        }
 
     @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
     private suspend fun snapshotAndHideFromProvider(
@@ -964,9 +1152,11 @@ class VaultTrashStateMachine(
         return committedMeta.toDomainModel()
     }
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     private suspend fun rematerializeToProvider(
         meta: MessageMetaEntity,
         transition: VaultTrashTransition,
+        deferredCiphertextPathsToDelete: MutableList<String>? = null,
     ): MessageMetaRecord {
         require(transition.requiresProviderRematerialization)
         val now = clockMillis()
@@ -1095,8 +1285,14 @@ class VaultTrashStateMachine(
                 )
 
                 // Remove Tink ciphertext files only after provider + SQLCipher commits succeeded
-                partEntities.mapNotNull { it.encryptedFileRelativePath }.forEach { path ->
-                    attachmentCrypto.deleteCiphertextAttachment(path)
+                // (deferred until after per-message lock release when caller supplies a collector).
+                val ciphertextPaths = partEntities.mapNotNull { it.encryptedFileRelativePath }
+                if (deferredCiphertextPathsToDelete != null) {
+                    deferredCiphertextPathsToDelete.addAll(ciphertextPaths)
+                } else {
+                    ciphertextPaths.forEach { path ->
+                        attachmentCrypto.deleteCiphertextAttachment(path)
+                    }
                 }
 
                 restoredMeta.toDomainModel()
@@ -1320,49 +1516,116 @@ class VaultTrashStateMachine(
         )
     }
 
-    private suspend fun purgeOwnedMessagesInternal(
-        metas: List<MessageMetaEntity>,
+    private data class PreparedPurgeBatch(
+        val eligibleIds: List<Long>,
+        val passbookIds: List<String>,
+    )
+
+    private data class CommittedPurgeBatch(
+        val purgedCount: Int,
+        val attachmentPaths: List<String>,
+    )
+
+    private suspend fun purgeByIdsInBatches(
+        candidateIds: List<Long>,
         expectedTransition: VaultTrashTransition,
+        validateAndFilter: (List<MessageMetaEntity>) -> List<MessageMetaEntity>,
+        cleanupVaultRules: Boolean,
     ): Int {
         require(expectedTransition.isPermanentPurge)
-        if (metas.isEmpty()) return 0
-        val ids = metas.map { it.messageMetaId }
-        val passbookIds = resolvePassbookSmsIds(metas)
-        val attachmentPaths = dao.getEncryptedAttachmentPathsForMessages(ids)
-        metas.forEach { databaseCommitInterceptor.beforeDatabaseCommit(expectedTransition, it.messageMetaId) }
+        val distinctIds = candidateIds.distinct()
+        if (distinctIds.isEmpty()) return 0
 
-        if (passbookIds.isNotEmpty()) {
-            val smsIds = extractSmsRowIds(passbookIds)
-            runCleanupHooksIndependently(
-                {
-                    deletionCleanupCoordinator?.cleanupDeletedMessages(
-                        canonicalMessageIds = passbookIds,
-                        includePassbook = true,
-                        includeOffers = true,
-                    )
-                },
-                { passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
-                { offerCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
-                { pinnedMessageCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
-                {
-                    if (smsIds.isNotEmpty()) {
-                        reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)
+        var totalPurged = 0
+        for (chunk in distinctIds.chunked(LOCK_BATCH_SIZE)) {
+            totalPurged +=
+                purgeSingleChunk(
+                    chunk = chunk,
+                    expectedTransition = expectedTransition,
+                    validateAndFilter = validateAndFilter,
+                    cleanupVaultRules = cleanupVaultRules,
+                )
+        }
+        return totalPurged
+    }
+
+    private suspend fun purgeSingleChunk(
+        chunk: List<Long>,
+        expectedTransition: VaultTrashTransition,
+        validateAndFilter: (List<MessageMetaEntity>) -> List<MessageMetaEntity>,
+        cleanupVaultRules: Boolean,
+    ): Int {
+        val prepared =
+            withPerMessageLocks(chunk) {
+                val freshMetas = dao.getMessageMetasByIds(chunk)
+                val eligible = validateAndFilter(freshMetas)
+                if (eligible.isEmpty()) {
+                    null
+                } else {
+                    eligible.forEach {
+                        databaseCommitInterceptor.beforeDatabaseCommit(expectedTransition, it.messageMetaId)
                     }
-                },
-            )
-        }
+                    PreparedPurgeBatch(
+                        eligibleIds = eligible.map { it.messageMetaId },
+                        passbookIds = resolvePassbookSmsIds(eligible),
+                    )
+                }
+            } ?: return 0
 
-        // Delete SQLCipher MessageMeta + FTS entries in chunked transaction
-        // (cascades archived_sms, archived_mms_pdu/addr/part, and tombstones)
-        dao.deleteMessageMetasAndFtsByIds(ids)
+        // Run downstream cleanup hooks outside per-message locks and BEFORE deleting message_meta
+        // so failed hooks can retry safely without blocking unrelated concurrent transitions.
+        runPurgeCleanupHooksOutsideLocks(prepared.passbookIds)
 
-        // Unlink Tink StreamingAead ciphertext files from app-private storage (zero TelephonyProvider I/O)
-        attachmentPaths.forEach { path ->
-            runCatching {
-                attachmentCrypto.deleteCiphertextAttachment(path)
+        // Re-acquire per-message locks in deterministic ascending order, re-verify rows are still
+        // in the expected purgeable state (e.g. not restored while cleanup hooks ran), and delete.
+        val committed =
+            withPerMessageLocks(prepared.eligibleIds) {
+                val freshMetas = dao.getMessageMetasByIds(prepared.eligibleIds)
+                val stillEligible = validateAndFilter(freshMetas)
+                if (stillEligible.isEmpty()) {
+                    CommittedPurgeBatch(purgedCount = 0, attachmentPaths = emptyList())
+                } else {
+                    val finalIds = stillEligible.map { it.messageMetaId }
+                    val attachmentPaths = dao.getEncryptedAttachmentPathsForMessages(finalIds)
+                    dao.deleteMessageMetasAndFtsByIds(finalIds)
+                    if (cleanupVaultRules) {
+                        cleanupVaultedThreadRulesIfEmpty(
+                            threadIds = stillEligible.map { it.threadId },
+                            senderAddresses = stillEligible.map { it.address },
+                        )
+                    }
+                    CommittedPurgeBatch(
+                        purgedCount = finalIds.size,
+                        attachmentPaths = attachmentPaths,
+                    )
+                }
             }
-        }
-        return ids.size
+
+        // Unlink Tink StreamingAead ciphertext files outside per-message locks (zero TelephonyProvider I/O).
+        unlinkCiphertextAttachments(committed.attachmentPaths, swallowErrors = true)
+        return committed.purgedCount
+    }
+
+    private suspend fun runPurgeCleanupHooksOutsideLocks(passbookIds: List<String>) {
+        if (passbookIds.isEmpty()) return
+        val smsIds = extractSmsRowIds(passbookIds)
+        runCleanupHooksIndependently(
+            {
+                deletionCleanupCoordinator?.cleanupDeletedMessages(
+                    canonicalMessageIds = passbookIds,
+                    includePassbook = true,
+                    includeOffers = true,
+                )
+            },
+            { passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
+            { offerCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
+            { pinnedMessageCleanupHook.onMessagesHiddenOrPurged(passbookIds) },
+            {
+                if (smsIds.isNotEmpty()) {
+                    reminderCleanupHook.onMessagesHiddenOrPurged(smsIds)
+                }
+            },
+        )
     }
 
     private fun extractSmsRowIds(passbookIds: List<String>): List<Long> =
@@ -1407,7 +1670,7 @@ class VaultTrashStateMachine(
     ): String = MessageDeletionCleanupCoordinator.formatCanonicalMessageId(protocol, providerId)
 
     private suspend fun requireMeta(id: Long): MessageMetaEntity =
-        dao.getMessageMetaById(id)
+        dao.getMessageMetasByIds(listOf(id)).firstOrNull()
             ?: throw VaultTrashTransitionException("MessageMeta $id does not exist.")
 
     private fun buildInventoryFromProjections(
@@ -1501,6 +1764,8 @@ class VaultTrashStateMachine(
     }
 
     companion object {
+        private const val LOCK_BATCH_SIZE = 16
+
         fun computeSmsFingerprint(sms: SmsEnvelope): String {
             val digest = MessageDigest.getInstance("SHA-256")
             val payload = "SMS|${sms.address}|${sms.dateMillis}|${sms.smsType}|${sms.body}"
