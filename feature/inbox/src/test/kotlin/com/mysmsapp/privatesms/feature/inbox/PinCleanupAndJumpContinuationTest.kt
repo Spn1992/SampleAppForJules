@@ -76,7 +76,7 @@ class PinCleanupAndJumpContinuationTest {
                 ThreadSmsRecord(
                     providerId = 501L,
                     threadId = threadId,
-                    address = "VM-SCAMTX",
+                    address = "VM-SCAMTX-P",
                     body = "URGENT: Your KYC is blocked! Click http://bit.ly/fake-kyc-999 now to verify account.",
                     timestampEpochMs = 1_766_000_100_000L,
                     smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
@@ -87,7 +87,7 @@ class PinCleanupAndJumpContinuationTest {
                 ThreadSmsRecord(
                     providerId = 502L,
                     threadId = threadId,
-                    address = "VM-SCAMTX",
+                    address = "VM-SCAMTX-P",
                     body = "Regular update from sender",
                     timestampEpochMs = 1_766_000_200_000L,
                     smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
@@ -96,7 +96,7 @@ class PinCleanupAndJumpContinuationTest {
                 )
             val repo = PaginatedJumpFakeRepo(mutableListOf(spamRecord, normalRecord))
             val vm = createViewModel(repo)
-            vm.bindConversation(senderAddress = "VM-SCAMTX", threadId = threadId)
+            vm.bindConversation(senderAddress = "VM-SCAMTX-P", threadId = threadId)
             val spamItem =
                 vm.uiState.value.messages
                     .first { it.sms.messageId == "sms:501" }
