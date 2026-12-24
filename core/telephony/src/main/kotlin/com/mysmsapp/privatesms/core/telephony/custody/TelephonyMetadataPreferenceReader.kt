@@ -56,6 +56,11 @@ class TelephonyMetadataPreferenceReader private constructor(
         mmsAutoDownloadRoamingOverride = null,
     )
 
+    fun isSmsDeliveryReportsEnabled(): Boolean =
+        deliveryReportsOverride?.let { override ->
+            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
+        } ?: readBooleanBlocking(KEY_SMS_DELIVERY_REPORTS_ENABLED, DEFAULT_ENABLED)
+
     suspend fun isSmsDeliveryReportsEnabledSuspend(): Boolean =
         deliveryReportsOverride?.let { override ->
             runCatching { override() }.getOrDefault(DEFAULT_ENABLED)

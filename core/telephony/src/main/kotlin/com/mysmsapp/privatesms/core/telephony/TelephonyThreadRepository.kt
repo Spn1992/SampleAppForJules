@@ -17,6 +17,8 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDeliveryStatus
+import com.mysmsapp.privatesms.core.telephony.mms.codec.Wap209Headers
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -48,7 +50,8 @@ enum class OutboundDeliveryState {
 }
 
 /**
- * Carrier SMS delivery report confirmation state mapped from `Telephony.Sms.STATUS`.
+ * Carrier SMS/MMS delivery report confirmation state mapped from `Telephony.Sms.STATUS`
+ * or `Telephony.Mms.STATUS` + `Telephony.Mms.DELIVERY_REPORT`.
  */
 enum class SmsDeliveryReportStatus {
     NONE,
@@ -116,6 +119,8 @@ data class ThreadSmsRecord(
     val mmsSubject: String? = null,
     val participantAddresses: List<String> = emptyList(),
     val smsStatus: Int = Telephony.Sms.STATUS_NONE,
+    val mmsStatus: Int = 0,
+    val mmsDeliveryReport: Int = 0,
 ) {
     val stableMessageId: String
         get() = if (isMms) "mms:$providerId" else "sms:$providerId"
@@ -148,7 +153,8 @@ data class ThreadSmsRecord(
 
     val deliveryReportStatus: SmsDeliveryReportStatus
         get() {
-            if (isMms || !isOutbound) return SmsDeliveryReportStatus.NONE
+            if (!isOutbound) return SmsDeliveryReportStatus.NONE
+            if (isMms) return resolveMmsDeliveryReportStatus()
             return when (smsType) {
                 Telephony.Sms.MESSAGE_TYPE_FAILED -> SmsDeliveryReportStatus.FAILED
                 Telephony.Sms.MESSAGE_TYPE_OUTBOX,
@@ -164,6 +170,32 @@ data class ThreadSmsRecord(
                 else -> SmsDeliveryReportStatus.NONE
             }
         }
+
+    private fun resolveMmsDeliveryReportStatus(): SmsDeliveryReportStatus {
+        if (smsType == Telephony.Sms.MESSAGE_TYPE_FAILED) {
+            return SmsDeliveryReportStatus.FAILED
+        }
+        return when (mmsStatus) {
+            MmsDeliveryStatus.RETRIEVED.wireOctet,
+            MmsDeliveryStatus.FORWARDED.wireOctet,
+            -> SmsDeliveryReportStatus.DELIVERED
+            MmsDeliveryStatus.EXPIRED.wireOctet,
+            MmsDeliveryStatus.REJECTED.wireOctet,
+            MmsDeliveryStatus.UNRECOGNISED.wireOctet,
+            MmsDeliveryStatus.UNREACHABLE.wireOctet,
+            -> SmsDeliveryReportStatus.FAILED
+            MmsDeliveryStatus.DEFERRED.wireOctet,
+            MmsDeliveryStatus.INDETERMINATE.wireOctet,
+            -> SmsDeliveryReportStatus.PENDING
+            0 ->
+                if (mmsDeliveryReport == Wap209Headers.BOOL_YES) {
+                    SmsDeliveryReportStatus.PENDING
+                } else {
+                    SmsDeliveryReportStatus.NONE
+                }
+            else -> SmsDeliveryReportStatus.NONE
+        }
+    }
 
     fun toCursor(): ThreadMessageCursor =
         ThreadMessageCursor(
