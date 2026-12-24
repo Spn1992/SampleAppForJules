@@ -53,6 +53,9 @@ class EphemeralArchiveViewerStore private constructor(
     private val closed = AtomicBoolean(false)
     private val lifecycleLock = ReentrantReadWriteLock()
 
+    @Volatile
+    private var summariesDirty: Boolean = false
+
     val isClosed: Boolean
         get() = closed.get()
 
@@ -63,7 +66,7 @@ class EphemeralArchiveViewerStore private constructor(
 
     internal fun insertMessageBatch(rows: List<ArchiveMessageInsertRow>) {
         if (rows.isEmpty()) return
-        withOpenReadLock {
+        withOpenWriteLock {
             val db = helper.writableDatabase
             db.beginTransaction()
             try {
@@ -76,6 +79,7 @@ class EphemeralArchiveViewerStore private constructor(
                     ftsStmt?.close()
                 }
                 db.setTransactionSuccessful()
+                summariesDirty = true
             } finally {
                 db.endTransaction()
             }
@@ -100,6 +104,7 @@ class EphemeralArchiveViewerStore private constructor(
         if (row.simLabel != null) messageStmt.bindString(COL_SIM_LABEL, row.simLabel) else messageStmt.bindNull(COL_SIM_LABEL)
         messageStmt.bindString(COL_STORAGE_SCOPE, row.storageScope.dbValue)
         messageStmt.bindString(COL_ATTACHMENTS_JSON, encodeAttachments(row.attachments))
+        messageStmt.bindLong(COL_ATTACHMENT_COUNT, row.attachments.size.toLong())
         val rowId = messageStmt.executeInsert()
         if (ftsStmt != null && rowId > 0L) {
             ftsStmt.clearBindings()
@@ -113,7 +118,7 @@ class EphemeralArchiveViewerStore private constructor(
 
     internal fun markConversationsAsVault(conversationKeys: Set<String>) {
         if (conversationKeys.isEmpty()) return
-        withOpenReadLock {
+        withOpenWriteLock {
             val db = helper.writableDatabase
             db.beginTransaction()
             try {
@@ -128,6 +133,7 @@ class EphemeralArchiveViewerStore private constructor(
                     stmt.close()
                 }
                 db.setTransactionSuccessful()
+                summariesDirty = true
             } finally {
                 db.endTransaction()
             }
@@ -135,34 +141,34 @@ class EphemeralArchiveViewerStore private constructor(
     }
 
     fun getStats(includeProtected: Boolean): ArchiveViewerStats =
-        withOpenReadLock {
+        withFreshSummariesReadLock {
             val db = helper.readableDatabase
-            val scopeClause = scopeWhereClause(includeProtected)
-            val totalMessages = queryScalarInt(db, "SELECT COUNT(*) FROM viewer_messages WHERE $scopeClause")
-            val totalConversations =
-                queryScalarInt(db, "SELECT COUNT(DISTINCT conversation_key) FROM viewer_messages WHERE $scopeClause")
-            val protectedCount =
-                queryScalarInt(
-                    db,
-                    "SELECT COUNT(*) FROM viewer_messages WHERE storage_scope != '${ArchiveMessageScope.INBOX.dbValue}'",
-                )
-            ArchiveViewerStats(
-                totalConversations = totalConversations,
-                totalMessages = totalMessages,
-                protectedMessageCount = protectedCount,
-            )
+            db.query(SELECT_ARCHIVE_STATS_SQL).use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    ArchiveViewerStats(
+                        totalConversations = 0,
+                        totalMessages = 0,
+                        protectedMessageCount = 0,
+                    )
+                } else {
+                    ArchiveViewerStats(
+                        totalConversations = if (includeProtected) cursor.getInt(2) else cursor.getInt(0),
+                        totalMessages = if (includeProtected) cursor.getInt(3) else cursor.getInt(1),
+                        protectedMessageCount = cursor.getInt(4),
+                    )
+                }
+            }
         }
 
     fun buildUnlockedRestorePreview(basePreview: RestoreArchivePreview): RestoreArchivePreview =
-        withOpenReadLock {
+        withFreshSummariesReadLock {
             val db = helper.readableDatabase
             val messageAggregates = queryUnlockedMessageAggregates(db)
-            val attachmentCount = queryTotalAttachmentCount(db)
             val conversations = queryUnlockedConversationSummaries(db)
             basePreview.copy(
                 smsCount = messageAggregates.smsCount,
                 mmsCount = messageAggregates.mmsCount,
-                attachmentCount = attachmentCount,
+                attachmentCount = messageAggregates.attachmentCount,
                 vaultAndTrashCount = messageAggregates.protectedCount,
                 protectedVaultCount = messageAggregates.protectedCount,
                 includesProtectedVault = messageAggregates.protectedCount > 0,
@@ -176,17 +182,19 @@ class EphemeralArchiveViewerStore private constructor(
         val smsCount: Int,
         val mmsCount: Int,
         val protectedCount: Int,
+        val attachmentCount: Int,
         val earliestTimestampEpochMs: Long?,
         val latestTimestampEpochMs: Long?,
     )
 
     private fun queryUnlockedMessageAggregates(db: SupportSQLiteDatabase): UnlockedMessageAggregates =
-        db.query(UNLOCKED_PREVIEW_AGGREGATES_SQL).use { cursor ->
+        db.query(SELECT_UNLOCKED_PREVIEW_AGGREGATES_SQL).use { cursor ->
             if (!cursor.moveToFirst()) {
                 UnlockedMessageAggregates(
                     smsCount = 0,
                     mmsCount = 0,
                     protectedCount = 0,
+                    attachmentCount = 0,
                     earliestTimestampEpochMs = null,
                     latestTimestampEpochMs = null,
                 )
@@ -195,27 +203,18 @@ class EphemeralArchiveViewerStore private constructor(
                     smsCount = cursor.getInt(0),
                     mmsCount = cursor.getInt(1),
                     protectedCount = cursor.getInt(2),
-                    earliestTimestampEpochMs = if (cursor.isNull(3)) null else cursor.getLong(3),
-                    latestTimestampEpochMs = if (cursor.isNull(4)) null else cursor.getLong(4),
+                    attachmentCount = cursor.getInt(3),
+                    earliestTimestampEpochMs = if (cursor.isNull(4)) null else cursor.getLong(4),
+                    latestTimestampEpochMs = if (cursor.isNull(5)) null else cursor.getLong(5),
                 )
             }
         }
-
-    private fun queryTotalAttachmentCount(db: SupportSQLiteDatabase): Int {
-        var totalAttachments = 0
-        db.query(NON_EMPTY_ATTACHMENTS_SQL).use { cursor ->
-            while (cursor.moveToNext()) {
-                totalAttachments += decodeAttachments(cursor.getString(0)).size
-            }
-        }
-        return totalAttachments
-    }
 
     private fun queryUnlockedConversationSummaries(db: SupportSQLiteDatabase): List<RestoreConversationSummary> {
         val summaries = mutableListOf<RestoreConversationSummary>()
         db
             .query(
-                UNLOCKED_PREVIEW_CONVERSATIONS_SQL,
+                SELECT_UNLOCKED_PREVIEW_CONVERSATIONS_SQL,
                 arrayOf(RestoreConversationKeyNormalizer.MAX_CONVERSATION_SUMMARIES),
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -246,17 +245,21 @@ class EphemeralArchiveViewerStore private constructor(
         offset: Int = 0,
         limit: Int = DEFAULT_CONVERSATION_PAGE_SIZE,
     ): ArchiveViewerPage<ArchiveViewerConversation> =
-        withOpenReadLock {
+        withFreshSummariesReadLock {
             val safeOffset = offset.coerceAtLeast(0)
             val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
             val db = helper.readableDatabase
-            val scopeClause = scopeWhereClause(includeProtected)
-            val totalCount =
-                queryScalarInt(db, "SELECT COUNT(DISTINCT conversation_key) FROM viewer_messages WHERE $scopeClause")
+            val totalCountSql =
+                if (includeProtected) {
+                    SELECT_UNLOCKED_TOTAL_CONVERSATIONS_SQL
+                } else {
+                    SELECT_LOCKED_TOTAL_CONVERSATIONS_SQL
+                }
+            val totalCount = queryScalarInt(db, totalCountSql)
+            val scopeFlag = if (includeProtected) 1 else 0
 
-            val sql = buildConversationsPageSql(scopeClause)
             val items = mutableListOf<ArchiveViewerConversation>()
-            db.query(sql, arrayOf(safeLimit + 1, safeOffset)).use { cursor ->
+            db.query(SELECT_CONVERSATIONS_PAGE_SQL, arrayOf<Any>(scopeFlag, safeLimit + 1, safeOffset)).use { cursor ->
                 while (cursor.moveToNext()) {
                     items += readConversationRow(cursor)
                 }
@@ -270,44 +273,6 @@ class EphemeralArchiveViewerStore private constructor(
                 totalCount = totalCount,
             )
         }
-
-    private fun buildConversationsPageSql(scopeClause: String): String =
-        """
-        SELECT
-            m.conversation_key,
-            m.sender_label,
-            m.sender_address,
-            agg.msg_count,
-            agg.latest_ts,
-            m.body,
-            m.subject,
-            agg.has_vault,
-            agg.has_trash
-        FROM (
-            SELECT
-                conversation_key,
-                COUNT(*) AS msg_count,
-                MAX(timestamp_ms) AS latest_ts,
-                MAX(id) AS latest_id,
-                MAX(CASE WHEN storage_scope = 'VAULT' THEN 1 ELSE 0 END) AS has_vault,
-                MAX(CASE WHEN storage_scope = 'TRASH' THEN 1 ELSE 0 END) AS has_trash
-            FROM viewer_messages
-            WHERE $scopeClause
-            GROUP BY conversation_key
-            ORDER BY latest_ts DESC, conversation_key ASC
-            LIMIT ? OFFSET ?
-        ) agg
-        INNER JOIN viewer_messages m
-            ON m.id = (
-                SELECT id
-                FROM viewer_messages
-                WHERE conversation_key = agg.conversation_key
-                  AND $scopeClause
-                ORDER BY timestamp_ms DESC, id DESC
-                LIMIT 1
-            )
-        ORDER BY agg.latest_ts DESC, agg.conversation_key ASC
-        """.trimIndent()
 
     private fun readConversationRow(cursor: Cursor): ArchiveViewerConversation {
         val convKey = cursor.getString(0)
@@ -564,11 +529,89 @@ class EphemeralArchiveViewerStore private constructor(
         }
     }
 
+    internal fun explainQueryPlanForTesting(
+        sql: String,
+        bindArgs: Array<Any> = emptyArray(),
+    ): List<String> =
+        withFreshSummariesReadLock {
+            val db = helper.readableDatabase
+            val details = mutableListOf<String>()
+            db.query("EXPLAIN QUERY PLAN $sql", bindArgs).use { cursor ->
+                val detailColumn = cursor.getColumnIndex("detail").takeIf { it >= 0 } ?: (cursor.columnCount - 1)
+                while (cursor.moveToNext()) {
+                    details += cursor.getString(detailColumn)
+                }
+            }
+            details
+        }
+
+    private fun rebuildSummariesLocked(db: SupportSQLiteDatabase) {
+        db.beginTransaction()
+        try {
+            db.execSQL(DELETE_CONVERSATION_SUMMARIES_SQL)
+            db.execSQL(POPULATE_LOCKED_CONVERSATION_SUMMARIES_SQL)
+            db.execSQL(POPULATE_UNLOCKED_CONVERSATION_SUMMARIES_SQL)
+            db.execSQL(REPLACE_ARCHIVE_STATS_SQL)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     private inline fun <T> withOpenReadLock(block: () -> T): T {
         checkNotClosed()
         return lifecycleLock.readLock().withLock {
             checkNotClosed()
             block()
+        }
+    }
+
+    private inline fun <T> withOpenWriteLock(block: () -> T): T {
+        checkNotClosed()
+        return lifecycleLock.writeLock().withLock {
+            checkNotClosed()
+            block()
+        }
+    }
+
+    private inline fun <T> withFreshSummariesReadLock(block: () -> T): T {
+        checkNotClosed()
+        lifecycleLock.readLock().lock()
+        var fastPathCompleted = false
+        try {
+            checkNotClosed()
+            if (!summariesDirty) {
+                fastPathCompleted = true
+                return block()
+            }
+        } finally {
+            lifecycleLock.readLock().unlock()
+        }
+
+        if (fastPathCompleted) {
+            error("Unreachable")
+        }
+
+        lifecycleLock.writeLock().lock()
+        var readLockAcquired = false
+        try {
+            checkNotClosed()
+            if (summariesDirty) {
+                rebuildSummariesLocked(helper.writableDatabase)
+                summariesDirty = false
+            }
+            lifecycleLock.readLock().lock()
+            readLockAcquired = true
+        } finally {
+            lifecycleLock.writeLock().unlock()
+        }
+        return try {
+            checkNotClosed()
+            block()
+        } finally {
+            if (readLockAcquired) {
+                lifecycleLock.readLock().unlock()
+            }
         }
     }
 
@@ -596,6 +639,7 @@ class EphemeralArchiveViewerStore private constructor(
         private const val COL_SIM_LABEL = 10
         private const val COL_STORAGE_SCOPE = 11
         private const val COL_ATTACHMENTS_JSON = 12
+        private const val COL_ATTACHMENT_COUNT = 13
 
         private const val FTS_COL_ROWID = 1
         private const val FTS_COL_SENDER_LABEL = 2
@@ -623,7 +667,8 @@ class EphemeralArchiveViewerStore private constructor(
                 sim_slot INTEGER,
                 sim_label TEXT,
                 storage_scope TEXT NOT NULL,
-                attachments_json TEXT NOT NULL
+                attachments_json TEXT NOT NULL,
+                attachment_count INTEGER NOT NULL DEFAULT 0
             )
             """
 
@@ -637,6 +682,72 @@ class EphemeralArchiveViewerStore private constructor(
             """
             CREATE INDEX idx_viewer_messages_scope_conv_time
             ON viewer_messages (storage_scope, conversation_key, timestamp_ms DESC, id DESC)
+            """
+
+        private const val CREATE_CONVERSATION_SUMMARIES_TABLE_SQL =
+            """
+            CREATE TABLE viewer_conversation_summaries (
+                include_protected INTEGER NOT NULL,
+                conversation_key TEXT NOT NULL,
+                sender_label TEXT NOT NULL,
+                sender_label_lower TEXT NOT NULL,
+                sender_address TEXT NOT NULL,
+                message_count INTEGER NOT NULL,
+                earliest_ts INTEGER NOT NULL,
+                latest_ts INTEGER NOT NULL,
+                body TEXT NOT NULL,
+                subject TEXT,
+                has_vault INTEGER NOT NULL,
+                has_trash INTEGER NOT NULL,
+                has_protected INTEGER NOT NULL,
+                PRIMARY KEY (include_protected, conversation_key)
+            )
+            """
+
+        private const val CREATE_CONV_SUMMARIES_PAGE_INDEX_SQL =
+            """
+            CREATE INDEX idx_viewer_conv_summaries_page
+            ON viewer_conversation_summaries (include_protected, latest_ts DESC, conversation_key ASC)
+            """
+
+        private const val CREATE_CONV_SUMMARIES_PREVIEW_INDEX_SQL =
+            """
+            CREATE INDEX idx_viewer_conv_summaries_preview
+            ON viewer_conversation_summaries (include_protected, latest_ts DESC, sender_label_lower ASC, conversation_key ASC)
+            """
+
+        private const val CREATE_ARCHIVE_STATS_TABLE_SQL =
+            """
+            CREATE TABLE viewer_archive_stats (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                locked_total_conversations INTEGER NOT NULL,
+                locked_total_messages INTEGER NOT NULL,
+                unlocked_total_conversations INTEGER NOT NULL,
+                unlocked_total_messages INTEGER NOT NULL,
+                protected_message_count INTEGER NOT NULL,
+                unlocked_sms_count INTEGER NOT NULL,
+                unlocked_mms_count INTEGER NOT NULL,
+                unlocked_attachment_count INTEGER NOT NULL,
+                unlocked_earliest_ts INTEGER,
+                unlocked_latest_ts INTEGER
+            )
+            """
+
+        private const val INIT_ARCHIVE_STATS_ROW_SQL =
+            """
+            INSERT INTO viewer_archive_stats (
+                id,
+                locked_total_conversations,
+                locked_total_messages,
+                unlocked_total_conversations,
+                unlocked_total_messages,
+                protected_message_count,
+                unlocked_sms_count,
+                unlocked_mms_count,
+                unlocked_attachment_count,
+                unlocked_earliest_ts,
+                unlocked_latest_ts
+            ) VALUES (1, 0, 0, 0, 0, 0, 0, 0, 0, NULL, NULL)
             """
 
         private const val CREATE_FTS5_TABLE_SQL =
@@ -665,8 +776,9 @@ class EphemeralArchiveViewerStore private constructor(
                 sim_slot,
                 sim_label,
                 storage_scope,
-                attachments_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                attachments_json,
+                attachment_count
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
 
         private const val INSERT_FTS_SQL =
@@ -683,35 +795,91 @@ class EphemeralArchiveViewerStore private constructor(
               AND storage_scope = 'INBOX'
             """
 
-        private const val UNLOCKED_PREVIEW_AGGREGATES_SQL =
-            """
-            SELECT
-                COALESCE(SUM(CASE WHEN storage_scope = 'INBOX' AND protocol = 'SMS' THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN storage_scope = 'INBOX' AND protocol = 'MMS' THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN storage_scope != 'INBOX' THEN 1 ELSE 0 END), 0),
-                MIN(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END),
-                MAX(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END)
-            FROM viewer_messages
-            """
+        private const val DELETE_CONVERSATION_SUMMARIES_SQL =
+            "DELETE FROM viewer_conversation_summaries"
 
-        private const val NON_EMPTY_ATTACHMENTS_SQL =
+        private const val POPULATE_LOCKED_CONVERSATION_SUMMARIES_SQL =
             """
-            SELECT attachments_json
-            FROM viewer_messages
-            WHERE attachments_json != '[]'
-              AND attachments_json != ''
-            """
-
-        private const val UNLOCKED_PREVIEW_CONVERSATIONS_SQL =
-            """
+            INSERT INTO viewer_conversation_summaries (
+                include_protected,
+                conversation_key,
+                sender_label,
+                sender_label_lower,
+                sender_address,
+                message_count,
+                earliest_ts,
+                latest_ts,
+                body,
+                subject,
+                has_vault,
+                has_trash,
+                has_protected
+            )
             SELECT
+                0,
                 m.conversation_key,
                 m.sender_label,
+                LOWER(m.sender_label),
+                m.sender_address,
                 agg.msg_count,
                 agg.earliest_ts,
                 agg.latest_ts,
                 m.body,
                 m.subject,
+                0,
+                0,
+                0
+            FROM (
+                SELECT
+                    conversation_key,
+                    COUNT(*) AS msg_count,
+                    COALESCE(MIN(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END), MIN(timestamp_ms), 0) AS earliest_ts,
+                    COALESCE(MAX(timestamp_ms), 0) AS latest_ts
+                FROM viewer_messages
+                WHERE storage_scope = 'INBOX'
+                GROUP BY conversation_key
+            ) agg
+            INNER JOIN viewer_messages m
+                ON m.id = (
+                    SELECT id
+                    FROM viewer_messages
+                    WHERE conversation_key = agg.conversation_key
+                      AND storage_scope = 'INBOX'
+                    ORDER BY timestamp_ms DESC, id DESC
+                    LIMIT 1
+                )
+            """
+
+        private const val POPULATE_UNLOCKED_CONVERSATION_SUMMARIES_SQL =
+            """
+            INSERT INTO viewer_conversation_summaries (
+                include_protected,
+                conversation_key,
+                sender_label,
+                sender_label_lower,
+                sender_address,
+                message_count,
+                earliest_ts,
+                latest_ts,
+                body,
+                subject,
+                has_vault,
+                has_trash,
+                has_protected
+            )
+            SELECT
+                1,
+                m.conversation_key,
+                m.sender_label,
+                LOWER(m.sender_label),
+                m.sender_address,
+                agg.msg_count,
+                agg.earliest_ts,
+                agg.latest_ts,
+                m.body,
+                m.subject,
+                agg.has_vault,
+                agg.has_trash,
                 agg.has_protected
             FROM (
                 SELECT
@@ -719,11 +887,11 @@ class EphemeralArchiveViewerStore private constructor(
                     COUNT(*) AS msg_count,
                     COALESCE(MIN(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END), MIN(timestamp_ms), 0) AS earliest_ts,
                     COALESCE(MAX(timestamp_ms), 0) AS latest_ts,
+                    MAX(CASE WHEN storage_scope = 'VAULT' THEN 1 ELSE 0 END) AS has_vault,
+                    MAX(CASE WHEN storage_scope = 'TRASH' THEN 1 ELSE 0 END) AS has_trash,
                     MAX(CASE WHEN storage_scope != 'INBOX' THEN 1 ELSE 0 END) AS has_protected
                 FROM viewer_messages
                 GROUP BY conversation_key
-                ORDER BY latest_ts DESC, conversation_key ASC
-                LIMIT ?
             ) agg
             INNER JOIN viewer_messages m
                 ON m.id = (
@@ -733,7 +901,102 @@ class EphemeralArchiveViewerStore private constructor(
                     ORDER BY timestamp_ms DESC, id DESC
                     LIMIT 1
                 )
-            ORDER BY agg.latest_ts DESC, LOWER(m.sender_label) ASC, agg.conversation_key ASC
+            """
+
+        private const val REPLACE_ARCHIVE_STATS_SQL =
+            """
+            INSERT OR REPLACE INTO viewer_archive_stats (
+                id,
+                locked_total_conversations,
+                locked_total_messages,
+                unlocked_total_conversations,
+                unlocked_total_messages,
+                protected_message_count,
+                unlocked_sms_count,
+                unlocked_mms_count,
+                unlocked_attachment_count,
+                unlocked_earliest_ts,
+                unlocked_latest_ts
+            )
+            SELECT
+                1,
+                (SELECT COUNT(*) FROM viewer_conversation_summaries WHERE include_protected = 0),
+                COALESCE(SUM(CASE WHEN storage_scope = 'INBOX' THEN 1 ELSE 0 END), 0),
+                (SELECT COUNT(*) FROM viewer_conversation_summaries WHERE include_protected = 1),
+                COUNT(*),
+                COALESCE(SUM(CASE WHEN storage_scope != 'INBOX' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN storage_scope = 'INBOX' AND protocol = 'SMS' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN storage_scope = 'INBOX' AND protocol = 'MMS' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(attachment_count), 0),
+                MIN(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END),
+                MAX(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END)
+            FROM viewer_messages
+            """
+
+        internal const val SELECT_ARCHIVE_STATS_SQL =
+            """
+            SELECT
+                locked_total_conversations,
+                locked_total_messages,
+                unlocked_total_conversations,
+                unlocked_total_messages,
+                protected_message_count
+            FROM viewer_archive_stats
+            WHERE id = 1
+            """
+
+        internal const val SELECT_LOCKED_TOTAL_CONVERSATIONS_SQL =
+            "SELECT locked_total_conversations FROM viewer_archive_stats WHERE id = 1"
+
+        internal const val SELECT_UNLOCKED_TOTAL_CONVERSATIONS_SQL =
+            "SELECT unlocked_total_conversations FROM viewer_archive_stats WHERE id = 1"
+
+        internal const val SELECT_CONVERSATIONS_PAGE_SQL =
+            """
+            SELECT
+                conversation_key,
+                sender_label,
+                sender_address,
+                message_count,
+                latest_ts,
+                body,
+                subject,
+                has_vault,
+                has_trash
+            FROM viewer_conversation_summaries
+            WHERE include_protected = ?
+            ORDER BY latest_ts DESC, conversation_key ASC
+            LIMIT ? OFFSET ?
+            """
+
+        internal const val SELECT_UNLOCKED_PREVIEW_AGGREGATES_SQL =
+            """
+            SELECT
+                unlocked_sms_count,
+                unlocked_mms_count,
+                protected_message_count,
+                unlocked_attachment_count,
+                unlocked_earliest_ts,
+                unlocked_latest_ts
+            FROM viewer_archive_stats
+            WHERE id = 1
+            """
+
+        internal const val SELECT_UNLOCKED_PREVIEW_CONVERSATIONS_SQL =
+            """
+            SELECT
+                conversation_key,
+                sender_label,
+                message_count,
+                earliest_ts,
+                latest_ts,
+                body,
+                subject,
+                has_protected
+            FROM viewer_conversation_summaries
+            WHERE include_protected = 1
+            ORDER BY latest_ts DESC, sender_label_lower ASC, conversation_key ASC
+            LIMIT ?
             """
 
         private val SEARCH_WHITESPACE_REGEX = Regex("\\s+")
@@ -753,6 +1016,11 @@ class EphemeralArchiveViewerStore private constructor(
                         db.execSQL(CREATE_MESSAGES_TABLE_SQL)
                         db.execSQL(CREATE_CONV_TIME_INDEX_SQL)
                         db.execSQL(CREATE_SCOPE_CONV_TIME_INDEX_SQL)
+                        db.execSQL(CREATE_CONVERSATION_SUMMARIES_TABLE_SQL)
+                        db.execSQL(CREATE_CONV_SUMMARIES_PAGE_INDEX_SQL)
+                        db.execSQL(CREATE_CONV_SUMMARIES_PREVIEW_INDEX_SQL)
+                        db.execSQL(CREATE_ARCHIVE_STATS_TABLE_SQL)
+                        db.execSQL(INIT_ARCHIVE_STATS_ROW_SQL)
                         try {
                             db.execSQL(CREATE_FTS5_TABLE_SQL)
                             ftsFlag.set(true)
