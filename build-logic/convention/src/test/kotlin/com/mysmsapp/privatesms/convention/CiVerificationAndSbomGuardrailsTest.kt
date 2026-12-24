@@ -831,6 +831,54 @@ class CiVerificationAndSbomGuardrailsTest {
         )
     }
 
+    @Test
+    fun `ci prune-stale-caches runs after build-and-verify on failed default-branch runs unless cancelled`() {
+        val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
+        val pruneJobBlock = extractWorkflowJobBlock(ciWorkflow, "prune-stale-caches")
+
+        assertTrue(
+            pruneJobBlock.contains("    needs: [build-and-verify]"),
+            "ci.yml prune-stale-caches must declare needs: [build-and-verify]",
+        )
+
+        val jobIfLine =
+            extractTopLevelJobIfCondition(pruneJobBlock)
+                ?: error("ci.yml prune-stale-caches must declare a single-line top-level if: guard")
+        assertTrue(
+            jobIfLine.startsWith("\${{") && jobIfLine.endsWith("}}"),
+            "ci.yml prune-stale-caches if: must be wrapped in \${{ ... }} (got: $jobIfLine)",
+        )
+        assertTrue(
+            jobIfLine.contains("!cancelled()"),
+            "ci.yml prune-stale-caches if: must include !cancelled() so failed runs still prune caches (got: $jobIfLine)",
+        )
+        assertTrue(
+            jobIfLine.contains("github.event_name == 'push'") &&
+                jobIfLine.contains("github.event_name == 'schedule'") &&
+                jobIfLine.contains("github.event_name == 'workflow_dispatch'"),
+            "ci.yml prune-stale-caches if: must allow push, schedule, and workflow_dispatch events (got: $jobIfLine)",
+        )
+        assertTrue(
+            jobIfLine.contains("github.event.repository != null") &&
+                jobIfLine.contains("github.ref_name == github.event.repository.default_branch"),
+            "ci.yml prune-stale-caches if: must restrict execution to the repository default branch (got: $jobIfLine)",
+        )
+        assertFalse(
+            jobIfLine.contains("pull_request"),
+            "ci.yml prune-stale-caches if: must never run on pull_request events (got: $jobIfLine)",
+        )
+
+        val permissionsBlock =
+            pruneJobBlock
+                .substringAfter("    permissions:\n", missingDelimiterValue = "")
+                .substringBefore("    steps:")
+        assertTrue(
+            permissionsBlock.contains("      contents: read") &&
+                permissionsBlock.contains("      actions: write"),
+            "ci.yml prune-stale-caches must preserve minimal contents: read and actions: write permissions",
+        )
+    }
+
     private fun extractWorkflowJobNames(workflowYaml: String): List<String> =
         workflowYaml
             .substringAfter("\njobs:\n")
