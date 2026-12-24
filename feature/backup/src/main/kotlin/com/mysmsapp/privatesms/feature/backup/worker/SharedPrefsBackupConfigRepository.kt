@@ -64,17 +64,17 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun clearAll() {
+        val configuredTreeUri = getSafFolderConfig()?.treeUri
         synchronized(secretLock) {
-            val configuredTreeUri = getSafFolderConfig()?.treeUri
-            SafBackupFolderManager.releasePersistedTreeUriPermissions(
-                contentResolver = context.contentResolver,
-                configuredTreeUri = configuredTreeUri,
-            )
-            resolvedPrefs.edit(commit = true) { clear() }
-            credentialStore.clearAll()
-            DriveOAuthRedirectBridge.clearPendingRedirect(context)
-            BackupDataErasureCleanup.cancelScheduledBackupWork(context)
+            resolvedPrefs.edit { clear() }
         }
+        SafBackupFolderManager.releasePersistedTreeUriPermissions(
+            contentResolver = context.contentResolver,
+            configuredTreeUri = configuredTreeUri,
+        )
+        credentialStore.clearAll()
+        DriveOAuthRedirectBridge.clearPendingRedirect(context)
+        BackupDataErasureCleanup.cancelScheduledBackupWork(context)
     }
 
     override fun getSafFolderConfig(): SafFolderConfig? {

@@ -16,7 +16,9 @@ import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
+import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
@@ -32,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -42,6 +45,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -264,4 +270,76 @@ class WaveV14BackupErasureCleanupTest {
             val workInfos = workManager.getWorkInfosForUniqueWork(ScheduledBackupWorker.UNIQUE_PERIODIC_WORK_NAME).get()
             assertTrue(workInfos.isNotEmpty() && workInfos.all { it.state == WorkInfo.State.CANCELLED })
         }
+
+    @Test
+    fun repositoryClearAll_erasesAllStateWithoutBlockingConcurrentSecretLockReaders() {
+        val key = createAesKey()
+        val delegateStore =
+            KeystoreBackupCredentialStore(
+                noBackupDir = tempFolder.newFolder("creds_clear_all_concurrent"),
+                wrappingKeyProvider = { key },
+            )
+        val clearAllEntered = CountDownLatch(1)
+        val allowClearAllFinish = CountDownLatch(1)
+        val blockingStore = BlockingClearCredentialStore(delegateStore, clearAllEntered, allowClearAllFinish)
+        val repository =
+            SharedPrefsBackupConfigRepository(
+                context = context,
+                credentialStore = blockingStore,
+                registerErasureHook = false,
+            )
+
+        context.contentResolver.takePersistableUriPermission(safTreeUri, SafBackupFolderManager.PERSISTABLE_RW_FLAGS)
+        repository.updateSafFolderConfig(
+            SafFolderConfig(
+                treeUri = safTreeUri.toString(),
+                displayPath = "Backups",
+                providerType = SafProviderType.LOCAL_STORAGE,
+                hasPersistedReadWritePermission = true,
+            ),
+        )
+        repository.updateDriveAccessToken("ya29.secret_before_clear")
+        DriveOAuthRedirectBridge.deliverRedirect("com.mysmsapp.privatesms:/oauth2redirect?code=c&state=s", context)
+        BackupScheduler.applySchedule(
+            workManager = workManager,
+            config = BackupScheduleConfig(frequency = ScheduleFrequency.DAILY, hourOfDay = 2, minute = 0),
+        )
+
+        val clearThread = Thread { repository.clearAll() }.apply { start() }
+        assertTrue("clearAll() should reach credentialStore.clearAll()", clearAllEntered.await(5, TimeUnit.SECONDS))
+
+        val readerCompleted = AtomicBoolean(false)
+        val readerThread =
+            Thread {
+                repository.consumeCredentialRecoveryNotice()
+                readerCompleted.set(true)
+            }.apply { start() }
+        readerThread.join(2_000L)
+        assertTrue("Concurrent secretLock reader must not block during clearAll() cleanup", readerCompleted.get())
+        assertNull("Preferences must be cleared before credentialStore.clearAll() completes", repository.getSafFolderConfig())
+
+        allowClearAllFinish.countDown()
+        clearThread.join(5_000L)
+        assertFalse("clearAll() thread should finish promptly", clearThread.isAlive)
+
+        assertNull(repository.getSafFolderConfig())
+        assertNull(repository.getDriveAccessToken())
+        assertNull(delegateStore.getPassphraseChars())
+        assertFalse(DriveOAuthRedirectBridge.hasPendingRedirect(context))
+        assertFalse(SafBackupFolderManager.hasPersistedReadWritePermission(context.contentResolver, safTreeUri))
+        val workInfos = workManager.getWorkInfosForUniqueWork(ScheduledBackupWorker.UNIQUE_PERIODIC_WORK_NAME).get()
+        assertTrue(workInfos.isNotEmpty() && workInfos.all { it.state == WorkInfo.State.CANCELLED })
+    }
+}
+
+private class BlockingClearCredentialStore(
+    private val delegate: BackupCredentialStore,
+    private val clearAllEntered: CountDownLatch,
+    private val allowClearAllFinish: CountDownLatch,
+) : BackupCredentialStore by delegate {
+    override fun clearAll() {
+        clearAllEntered.countDown()
+        check(allowClearAllFinish.await(5, TimeUnit.SECONDS)) { "Timed out waiting to resume clearAll()" }
+        delegate.clearAll()
+    }
 }
