@@ -64,6 +64,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.text.ChoiceFormat
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 fun interface BackupScheduleApplier {
@@ -167,6 +168,8 @@ class BackupSettingsViewModel
         private var preBackupEstimateJob: Job? = null
         private var conversationPickerJob: Job? = null
         private var restoreArchiveMetadataJob: Job? = null
+        private var recoveryKeyLoadJob: Job? = null
+        private val recoveryKeyLoadGeneration = AtomicLong(0L)
 
         @Volatile
         private var activeArchiveViewerSession: ActiveArchiveViewerSession? = null
@@ -1907,6 +1910,7 @@ class BackupSettingsViewModel
         }
 
         fun onRevokeBackupAuthState(preservePendingPlaintextExport: Boolean = false) {
+            cancelRecoveryKeyLoad()
             if (!preservePendingPlaintextExport) {
                 activePlaintextPreviewCountJob?.cancel()
                 activePlaintextPrecheckJob?.cancel()
@@ -1925,12 +1929,54 @@ class BackupSettingsViewModel
         }
 
         fun onRecoveryKeyAuthenticated() {
-            val key = configRepository.getPrintableRecoveryKey()
-            _uiState.update { it.copy(printableRecoveryKey = key, showRecoveryKeyDialog = true) }
+            val requestGeneration = recoveryKeyLoadGeneration.incrementAndGet()
+            recoveryKeyLoadJob?.cancel()
+            recoveryKeyLoadJob =
+                viewModelScope.launch {
+                    try {
+                        val key =
+                            withContext(effectiveIoDispatcher) {
+                                configRepository.getPrintableRecoveryKey()
+                            }
+                        currentCoroutineContext().ensureActive()
+                        if (requestGeneration != recoveryKeyLoadGeneration.get()) return@launch
+                        _uiState.update { it.copy(printableRecoveryKey = key, showRecoveryKeyDialog = true) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (requestGeneration != recoveryKeyLoadGeneration.get()) return@launch
+                        _uiState.update {
+                            it.copy(
+                                showRecoveryKeyDialog = false,
+                                printableRecoveryKey = "",
+                                statusMessage =
+                                    sanitizeBackupErrorMessage(
+                                        e.message,
+                                        resources.resolveString(
+                                            R.string.backup_credentials_load_error,
+                                            "Local backup credentials could not be loaded",
+                                        ),
+                                    ),
+                                statusKind = BackupStatusKind.ERROR,
+                            )
+                        }
+                    } finally {
+                        if (requestGeneration == recoveryKeyLoadGeneration.get()) {
+                            recoveryKeyLoadJob = null
+                        }
+                    }
+                }
         }
 
         fun onDismissRecoveryKeyDialog() {
+            cancelRecoveryKeyLoad()
             _uiState.update { it.copy(showRecoveryKeyDialog = false, printableRecoveryKey = "") }
+        }
+
+        private fun cancelRecoveryKeyLoad() {
+            recoveryKeyLoadGeneration.incrementAndGet()
+            recoveryKeyLoadJob?.cancel()
+            recoveryKeyLoadJob = null
         }
 
         internal fun onRestoreArchiveDocumentSelected(
@@ -3229,6 +3275,7 @@ class BackupSettingsViewModel
         }
 
         override fun onCleared() {
+            cancelRecoveryKeyLoad()
             activePlaintextPreviewCountJob?.cancel()
             activePlaintextPrecheckJob?.cancel()
             authGate.revokeAll()

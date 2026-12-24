@@ -540,11 +540,18 @@ class BackupRestoreUnlockAndOAuthTest {
                     viewModel.uiState.value.printableRecoveryKey,
                 )
                 viewModel.onRecoveryKeyAuthenticated()
+                assertEquals(
+                    "Recovery key lookup must not block the calling thread synchronously",
+                    "",
+                    viewModel.uiState.value.printableRecoveryKey,
+                )
+                advanceUntilIdle()
                 assertTrue(
                     "Fresh printable recovery key should be generated after recovery",
                     viewModel.uiState.value.printableRecoveryKey
                         .isNotBlank(),
                 )
+                assertTrue(viewModel.uiState.value.showRecoveryKeyDialog)
             } finally {
                 Dispatchers.resetMain()
             }
