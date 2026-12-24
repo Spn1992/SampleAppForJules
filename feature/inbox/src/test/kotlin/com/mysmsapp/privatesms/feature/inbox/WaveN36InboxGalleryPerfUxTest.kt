@@ -54,9 +54,13 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +73,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -79,9 +84,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 import kotlin.system.measureTimeMillis
 
 @RunWith(RobolectricTestRunner::class)
@@ -621,6 +632,178 @@ class WaveN36InboxGalleryPerfUxTest {
     }
 
     // -------------------------------------------------------------------------
+    // Finding 4: Off-main-thread gallery extraction, order-aware sorting & OTP gating
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun openThreadGallery_cachedPathExtractsOffMainThread() {
+        val mainThreadName = Thread.currentThread().name
+        val harness = GatedBackgroundDispatcherHarness()
+        try {
+            val vm =
+                createTestViewModel(
+                    records = buildSyntheticMmsRecords(count = 8),
+                    mmsPartSizeResolver = { part -> part.partId * 512L },
+                    ioDispatcher = harness.dispatcher,
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 7L)
+            harness.gateEnabled = true
+            vm.openThreadGallery()
+
+            assertTrue(vm.uiState.value.isThreadGalleryOpen)
+            assertTrue(vm.uiState.value.isThreadGalleryLoading)
+            assertTrue(
+                vm.uiState.value.threadGalleryContent.media
+                    .isEmpty(),
+            )
+            assertTrue(harness.startedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("gallery-io-worker", harness.observedThreadName.get())
+            assertNotEquals(mainThreadName, harness.observedThreadName.get())
+
+            harness.releaseLatch.countDown()
+            waitUntilMain { !vm.uiState.value.isThreadGalleryLoading }
+            assertEquals(8, vm.uiState.value.threadGalleryContent.media.size)
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun openThreadGallery_uncachedPathExtractsOffMainThreadAndCancelsOnThreadSwitch() {
+        val harness = GatedBackgroundDispatcherHarness()
+        val resolverCalls = AtomicInteger(0)
+        try {
+            val vm =
+                createTestViewModel(
+                    records = buildSyntheticMmsRecords(count = 8),
+                    hasMoreOlder = true,
+                    mmsPartSizeResolver = { part ->
+                        resolverCalls.incrementAndGet()
+                        part.partId * 1_024L
+                    },
+                    ioDispatcher = harness.dispatcher,
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 7L)
+            harness.gateEnabled = true
+            vm.openThreadGallery()
+
+            assertTrue(vm.uiState.value.isThreadGalleryOpen)
+            assertTrue(vm.uiState.value.isThreadGalleryLoading)
+            assertTrue(harness.startedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("gallery-io-worker", harness.observedThreadName.get())
+
+            harness.gateEnabled = false
+            vm.bindConversation(senderAddress = "+919820199999", threadId = 99L)
+            harness.releaseLatch.countDown()
+            ShadowLooper.idleMainLooper()
+            assertFalse(vm.uiState.value.isThreadGalleryOpen)
+            assertFalse(vm.uiState.value.isThreadGalleryLoading)
+            assertEquals(0, resolverCalls.get())
+        } finally {
+            harness.close()
+        }
+    }
+
+    @Test
+    fun extractFromRecords_handlesAscendingDescendingUnsortedIdenticallyAndGatesOtpScans() {
+        val ascending = buildOrderingAndOtpFixtureRecords()
+        val descending = ascending.asReversed()
+        val unsorted = listOf(ascending[2], ascending[0], ascending[3], ascending[1])
+
+        val otpInvocations = AtomicInteger(0)
+        val otpExtractor = DeterministicOtpExtractor()
+        val fromAscending =
+            ThreadGalleryExtractor.extractFromRecordsWithOtpDetector(
+                records = ascending,
+                isOtpBody = { body ->
+                    otpInvocations.incrementAndGet()
+                    otpExtractor.extract(body) != null
+                },
+            )
+        assertEquals(2, otpInvocations.get())
+
+        val fromDescending = ThreadGalleryExtractor.extractFromRecords(descending, false, false)
+        val fromUnsorted = ThreadGalleryExtractor.extractFromRecords(unsorted, false, false)
+        assertEquals(fromDescending, fromAscending)
+        assertEquals(fromDescending, fromUnsorted)
+        assertEquals(3, fromAscending.links.size)
+        assertFalse(fromAscending.links[0].isOtpMessage)
+        assertEquals("https://docs.example.com/guide", fromAscending.links[0].rawUrl)
+        assertTrue(fromAscending.links[1].isOtpMessage)
+        assertTrue(fromAscending.links[2].isOtpMessage)
+
+        val urlOnly =
+            ConversationLinkDetector.detectUrlLinks(
+                "Contact test@example.com or +91 98201 44120 or visit https://example.org",
+            )
+        assertEquals(1, urlOnly.size)
+        assertEquals(DetectedLinkKind.URL, urlOnly.first().kind)
+        assertEquals("https://example.org", urlOnly.first().rawText)
+    }
+
+    @Test
+    fun sortMediaAndFileItems_returnsInputInstanceWhenAlreadyNewestFirstAndSortsUnsorted() {
+        val part1 = ThreadMmsPart(1L, Uri.parse("content://mms/part/1"), "image/jpeg", "1.jpg")
+        val part2 = ThreadMmsPart(2L, Uri.parse("content://mms/part/2"), "image/jpeg", "2.jpg")
+        val part3 = ThreadMmsPart(3L, Uri.parse("content://mms/part/3"), "application/pdf", "3.pdf")
+        val part4 = ThreadMmsPart(4L, Uri.parse("content://mms/part/4"), "application/pdf", "4.pdf")
+
+        val sortedMedia =
+            listOf(
+                ThreadGalleryMediaItem("mms:2", part2, 2_000L, isVideo = false, sizeBytes = 100L),
+                ThreadGalleryMediaItem("mms:1", part1, 1_000L, isVideo = false, sizeBytes = 500L),
+            )
+        assertSame(sortedMedia, ThreadGalleryStorageHelpers.sortMediaItems(sortedMedia, ThreadGallerySortOrder.NEWEST_FIRST))
+        assertEquals(
+            listOf(2_000L, 1_000L),
+            ThreadGalleryStorageHelpers
+                .sortMediaItems(sortedMedia.asReversed(), ThreadGallerySortOrder.NEWEST_FIRST)
+                .map { it.timestampEpochMs },
+        )
+
+        val sortedFiles =
+            listOf(
+                ThreadGalleryFileItem("mms:4", part4, 4_000L, "4.pdf", "PDF", sizeBytes = 100L),
+                ThreadGalleryFileItem("mms:3", part3, 3_000L, "3.pdf", "PDF", sizeBytes = 500L),
+            )
+        assertSame(sortedFiles, ThreadGalleryStorageHelpers.sortFileItems(sortedFiles, ThreadGallerySortOrder.NEWEST_FIRST))
+        assertEquals(
+            listOf(4_000L, 3_000L),
+            ThreadGalleryStorageHelpers
+                .sortFileItems(sortedFiles.asReversed(), ThreadGallerySortOrder.NEWEST_FIRST)
+                .map { it.timestampEpochMs },
+        )
+    }
+
+    @Test
+    fun extractFromRecords_500MessageBenchmark_skipsRedundantSortAndOtpScans() {
+        val records = build500MessageBenchmarkRecords()
+        ThreadGalleryExtractor.extractFromRecords(records, isSavedContact = false, hasPhishingBanner = false)
+
+        val (baselineLinkCount, baselineMs) = runBaseline500MessageExtraction(records)
+        var optimizedLinkCount = 0
+        val optimizedMs =
+            measureTimeMillis {
+                repeat(10) {
+                    optimizedLinkCount =
+                        ThreadGalleryExtractor
+                            .extractFromRecords(records, isSavedContact = false, hasPhishingBanner = false)
+                            .links.size
+                }
+            }
+
+        assertEquals(20, baselineLinkCount)
+        assertEquals(baselineLinkCount, optimizedLinkCount)
+        println(
+            "ThreadGalleryExtractor 500-message benchmark (10 runs): baseline=${baselineMs}ms, optimized=${optimizedMs}ms",
+        )
+        assertTrue(
+            "Optimized 500-message extraction ($optimizedMs ms) should be faster than baseline ($baselineMs ms)",
+            optimizedMs <= baselineMs,
+        )
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -660,6 +843,8 @@ class WaveN36InboxGalleryPerfUxTest {
         records: List<ThreadSmsRecord>,
         mmsPartSizeResolver: suspend (ThreadMmsPart) -> Long?,
         mmsPartDeleter: (suspend (Uri) -> Int)? = null,
+        hasMoreOlder: Boolean = false,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ): LiveConversationViewModel {
         val repo =
             object : TelephonyThreadRepository {
@@ -676,7 +861,7 @@ class WaveN36InboxGalleryPerfUxTest {
                     beforeTimestampEpochMs: Long?,
                     pageSize: Int,
                     beforeCursor: ThreadMessageCursor?,
-                ): ThreadMessagePage = ThreadMessagePage(records = records, hasMoreOlder = false)
+                ): ThreadMessagePage = ThreadMessagePage(records = records, hasMoreOlder = hasMoreOlder)
 
                 override suspend fun resolveThreadId(address: String): Long = 7L
 
@@ -705,7 +890,7 @@ class WaveN36InboxGalleryPerfUxTest {
 
                     override fun createAppInfoSettingsIntent(): android.content.Intent = android.content.Intent()
                 },
-            ioDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = ioDispatcher,
             draftSaveDebounceMs = 0L,
             mmsPartSizeResolver = mmsPartSizeResolver,
             mmsPartDeleter = mmsPartDeleter,
@@ -723,4 +908,124 @@ class WaveN36InboxGalleryPerfUxTest {
         bitmap.recycle()
         return out.toByteArray()
     }
+}
+
+private class GatedBackgroundDispatcherHarness {
+    private val workerExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "gallery-io-worker") }
+    private val workerDispatcher = workerExecutor.asCoroutineDispatcher()
+    val startedLatch = CountDownLatch(1)
+    val releaseLatch = CountDownLatch(1)
+    val observedThreadName = AtomicReference<String?>(null)
+
+    @Volatile
+    var gateEnabled: Boolean = false
+
+    val dispatcher: CoroutineDispatcher =
+        object : CoroutineDispatcher() {
+            override fun dispatch(
+                context: CoroutineContext,
+                block: Runnable,
+            ) {
+                if (!gateEnabled) {
+                    block.run()
+                    return
+                }
+                workerDispatcher.dispatch(context) {
+                    observedThreadName.set(Thread.currentThread().name)
+                    startedLatch.countDown()
+                    releaseLatch.await(5, TimeUnit.SECONDS)
+                    block.run()
+                }
+            }
+        }
+
+    fun close() {
+        releaseLatch.countDown()
+        workerDispatcher.close()
+        workerExecutor.shutdownNow()
+    }
+}
+
+private fun waitUntilMain(
+    timeoutMs: Long = 5_000L,
+    predicate: () -> Boolean,
+) {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (!predicate() && System.currentTimeMillis() < deadline) {
+        ShadowLooper.idleMainLooper()
+        Thread.sleep(10L)
+    }
+    ShadowLooper.idleMainLooper()
+    assertTrue("Timed out waiting for condition", predicate())
+}
+
+private fun buildOrderingAndOtpFixtureRecords(): List<ThreadSmsRecord> =
+    listOf(
+        smsRecord(1L, "Plain message with email test@example.com and phone +91 98201 44120", 1_700_000_001_000L),
+        smsRecord(
+            2L,
+            "Your OTP is 482910. Verify at https://bank.example.com/verify or https://help.example.com",
+            1_700_000_002_000L,
+        ),
+        smsRecord(3L, "Your OTP is 918273 for login (no link here)", 1_700_000_003_000L),
+        smsRecord(4L, "Check docs at https://docs.example.com/guide", 1_700_000_004_000L),
+    )
+
+private fun build500MessageBenchmarkRecords(): List<ThreadSmsRecord> =
+    (1..500).map { idx ->
+        val body =
+            if (idx % 25 == 0) {
+                "Your OTP is ${100000 + idx}. Visit https://example.com/item/$idx for details."
+            } else {
+                "Regular chat message #$idx with number 9820144120 and email user$idx@example.com"
+            }
+        smsRecord(idx.toLong(), body, 1_700_000_000_000L + idx * 1_000L)
+    }
+
+private fun smsRecord(
+    providerId: Long,
+    body: String,
+    timestampEpochMs: Long,
+): ThreadSmsRecord =
+    ThreadSmsRecord(
+        providerId = providerId,
+        threadId = 7L,
+        address = "+919820144120",
+        body = body,
+        timestampEpochMs = timestampEpochMs,
+        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+        subId = 1,
+        isRead = true,
+    )
+
+private fun runBaseline500MessageExtraction(records: List<ThreadSmsRecord>): Pair<Int, Long> {
+    val otpExtractor = DeterministicOtpExtractor()
+    var linkCount = 0
+    val elapsedMs =
+        measureTimeMillis {
+            repeat(10) {
+                val sorted =
+                    records.sortedWith(
+                        compareByDescending<ThreadSmsRecord> { it.timestampEpochMs }
+                            .thenByDescending { it.providerId },
+                    )
+                var count = 0
+                for (record in sorted) {
+                    val isOtp = otpExtractor.extract(record.body) != null
+                    for (span in ConversationLinkDetector.detectLinks(record.body)) {
+                        if (span.kind == DetectedLinkKind.URL) {
+                            ConversationLinkDetector.assessUrlSafety(
+                                url = span.normalizedTarget,
+                                isSavedContact = false,
+                                isOtpMessage = isOtp,
+                                hasPhishingBanner = false,
+                            )
+                            count++
+                        }
+                    }
+                }
+                linkCount = count
+            }
+        }
+    return linkCount to elapsedMs
 }

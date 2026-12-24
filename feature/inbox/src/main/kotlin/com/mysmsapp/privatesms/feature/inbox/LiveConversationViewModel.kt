@@ -5839,38 +5839,67 @@ class LiveConversationViewModel(
         }
     }
 
+    private data class ThreadGalleryExtractionFlags(
+        val isSavedContact: Boolean,
+        val hasPhishingBanner: Boolean,
+        val starredMessageIds: Set<String>,
+    )
+
     fun openThreadGallery() {
         ThreadGalleryImageCacheErasureHook.ensureRegistered()
         val expectedGeneration = bindGeneration.get()
         val targetThreadId = boundThreadId
         val targetSender = boundSenderAddress.orEmpty()
+        val snapshot = _uiState.value
+        val extractionFlags =
+            ThreadGalleryExtractionFlags(
+                isSavedContact =
+                    !snapshot.contactDisplayName.isNullOrBlank() || !snapshot.contactLookupKey.isNullOrBlank(),
+                hasPhishingBanner = snapshot.messages.any { it.decision.phishingBanner != null },
+                starredMessageIds = snapshot.starredMessageIds,
+            )
+        val cachedRecords = loadedThreadRecords.toList()
         galleryLoadJob?.cancel()
         gallerySizeEnrichmentJob?.cancel()
 
-        if (!hasMoreOlderMessages && loadedThreadRecords.isNotEmpty()) {
-            val seeded = extractAndSeedThreadGalleryContent(loadedThreadRecords)
-            val needsEnrichment = hasMissingGalleryPartSizes(seeded)
+        if (!hasMoreOlderMessages && cachedRecords.isNotEmpty()) {
             _uiState.update {
                 it.copy(
                     isThreadGalleryOpen = true,
-                    isThreadGalleryLoading = false,
-                    isThreadGalleryEnrichingSizes = needsEnrichment,
-                    threadGalleryContent = seeded,
+                    isThreadGalleryLoading = true,
+                    isThreadGalleryEnrichingSizes = false,
                 )
             }
-            if (needsEnrichment) {
-                launchGallerySizeEnrichment(expectedGeneration, seeded)
-            }
+            galleryLoadJob =
+                viewModelScope.launch {
+                    val seeded =
+                        withContext(ioDispatcher) {
+                            if (bindGeneration.get() != expectedGeneration) return@withContext null
+                            extractAndSeedThreadGalleryContent(
+                                allRecords = cachedRecords,
+                                flags = extractionFlags,
+                            )
+                        } ?: return@launch
+                    applySeededThreadGalleryContent(expectedGeneration, seeded)
+                }
             return
         }
 
-        loadUncachedThreadGallery(expectedGeneration, targetThreadId, targetSender)
+        loadUncachedThreadGallery(
+            expectedGeneration = expectedGeneration,
+            targetThreadId = targetThreadId,
+            targetSender = targetSender,
+            fallbackRecords = cachedRecords,
+            extractionFlags = extractionFlags,
+        )
     }
 
     private fun loadUncachedThreadGallery(
         expectedGeneration: Long,
         targetThreadId: Long,
         targetSender: String,
+        fallbackRecords: List<ThreadSmsRecord>,
+        extractionFlags: ThreadGalleryExtractionFlags,
     ) {
         _uiState.update {
             it.copy(
@@ -5881,49 +5910,62 @@ class LiveConversationViewModel(
         }
         galleryLoadJob =
             viewModelScope.launch {
-                val allRecords =
+                val seeded =
                     withContext(ioDispatcher) {
-                        runCatching {
-                            telephonyThreadRepository
-                                .loadMessagesPageForThread(
-                                    threadId = targetThreadId,
-                                    fallbackAddress = targetSender,
-                                    pageSize = THREAD_GALLERY_MAX_MESSAGES,
-                                ).records
-                        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(loadedThreadRecords)
-                    }
-                if (bindGeneration.get() != expectedGeneration) return@launch
-                val seeded = extractAndSeedThreadGalleryContent(allRecords)
-                val needsEnrichment = hasMissingGalleryPartSizes(seeded)
-                var shouldEnrich = false
-                _uiState.update { current ->
-                    if (!current.isThreadGalleryOpen) {
-                        current
-                    } else {
-                        shouldEnrich = needsEnrichment
-                        current.copy(
-                            isThreadGalleryLoading = false,
-                            isThreadGalleryEnrichingSizes = needsEnrichment,
-                            threadGalleryContent = seeded,
+                        val allRecords =
+                            runCatching {
+                                telephonyThreadRepository
+                                    .loadMessagesPageForThread(
+                                        threadId = targetThreadId,
+                                        fallbackAddress = targetSender,
+                                        pageSize = THREAD_GALLERY_MAX_MESSAGES,
+                                    ).records
+                            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(fallbackRecords)
+                        if (bindGeneration.get() != expectedGeneration) return@withContext null
+                        extractAndSeedThreadGalleryContent(
+                            allRecords = allRecords,
+                            flags = extractionFlags,
                         )
-                    }
-                }
-                if (shouldEnrich) {
-                    launchGallerySizeEnrichment(expectedGeneration, seeded)
-                }
+                    } ?: return@launch
+                applySeededThreadGalleryContent(expectedGeneration, seeded)
             }
     }
 
-    private fun extractAndSeedThreadGalleryContent(allRecords: List<ThreadSmsRecord>): ThreadGalleryContent {
-        val snapshot = _uiState.value
-        val isSavedContact = !snapshot.contactDisplayName.isNullOrBlank() || !snapshot.contactLookupKey.isNullOrBlank()
-        val hasPhishingBanner = snapshot.messages.any { it.decision.phishingBanner != null }
+    private fun applySeededThreadGalleryContent(
+        expectedGeneration: Long,
+        seeded: ThreadGalleryContent,
+    ) {
+        if (bindGeneration.get() != expectedGeneration) return
+        val needsEnrichment = hasMissingGalleryPartSizes(seeded)
+        var shouldEnrich = false
+        _uiState.update { current ->
+            if (!current.isThreadGalleryOpen) {
+                shouldEnrich = false
+                current
+            } else {
+                shouldEnrich = needsEnrichment
+                current.copy(
+                    isThreadGalleryLoading = false,
+                    isThreadGalleryEnrichingSizes = needsEnrichment,
+                    threadGalleryContent = seeded,
+                )
+            }
+        }
+        if (shouldEnrich) {
+            launchGallerySizeEnrichment(expectedGeneration, seeded)
+        }
+    }
+
+    private fun extractAndSeedThreadGalleryContent(
+        allRecords: List<ThreadSmsRecord>,
+        flags: ThreadGalleryExtractionFlags,
+    ): ThreadGalleryContent {
         val extracted =
             ThreadGalleryExtractor.extractFromRecords(
                 records = allRecords,
-                isSavedContact = isSavedContact,
-                hasPhishingBanner = hasPhishingBanner,
-                starredMessageIds = snapshot.starredMessageIds,
+                isSavedContact = flags.isSavedContact,
+                hasPhishingBanner = flags.hasPhishingBanner,
+                starredMessageIds = flags.starredMessageIds,
             )
         val seededMedia =
             extracted.media.map { item ->

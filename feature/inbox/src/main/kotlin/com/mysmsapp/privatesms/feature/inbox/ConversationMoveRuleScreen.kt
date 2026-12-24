@@ -1924,19 +1924,39 @@ fun ConversationMoveRuleScreen(
 
     val effectiveThreadGalleryOpen = state.isThreadGalleryOpen || showLocalThreadGallery
     if (effectiveThreadGalleryOpen) {
+        val localGalleryContent by
+            produceState<ThreadGalleryContent?>(
+                initialValue = null,
+                keys =
+                    arrayOf(
+                        state.isThreadGalleryOpen,
+                        state.messages,
+                        state.mmsMetaByMessageId,
+                        state.contactDisplayName,
+                        state.contactLookupKey,
+                        state.starredMessageIds,
+                    ),
+            ) {
+                value =
+                    if (state.isThreadGalleryOpen) {
+                        null
+                    } else {
+                        withContext(Dispatchers.Default) {
+                            ThreadGalleryExtractor.extractFromUiState(state)
+                        }
+                    }
+            }
         val galleryContent =
             if (state.isThreadGalleryOpen) {
                 state.threadGalleryContent
             } else {
-                remember(
-                    state.messages,
-                    state.mmsMetaByMessageId,
-                    state.contactDisplayName,
-                    state.contactLookupKey,
-                    state.starredMessageIds,
-                ) {
-                    ThreadGalleryExtractor.extractFromUiState(state)
-                }
+                localGalleryContent ?: ThreadGalleryContent()
+            }
+        val isGalleryLoading =
+            if (state.isThreadGalleryOpen) {
+                state.isThreadGalleryLoading
+            } else {
+                localGalleryContent == null
             }
         val hasTextCaptionByMessageId =
             remember(galleryContent.hasTextCaptionByMessageId, state.messages) {
@@ -1946,7 +1966,7 @@ fun ConversationMoveRuleScreen(
         ConversationThreadGalleryDialog(
             threadTitle = state.headerDisplayTitle,
             content = galleryContent,
-            isLoading = state.isThreadGalleryOpen && state.isThreadGalleryLoading,
+            isLoading = isGalleryLoading,
             isEnrichingSizes = state.isThreadGalleryOpen && state.isThreadGalleryEnrichingSizes,
             initialTab = localThreadGalleryInitialTab,
             onDismiss = handleCloseThreadGallery,
