@@ -76,8 +76,8 @@ class LauncherAliasManager internal constructor(
 
     fun selectPreset(target: LauncherIconPreset): LauncherIconPreset =
         synchronized(switchLock) {
-            preferencesStore.writeSelectedPreset(target)
             applySingleActiveAliasLocked(target)
+            preferencesStore.writeSelectedPreset(target)
             _selectedPreset.value = target
             target
         }

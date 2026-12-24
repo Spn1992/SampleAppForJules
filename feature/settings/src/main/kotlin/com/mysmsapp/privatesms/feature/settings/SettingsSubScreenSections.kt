@@ -266,6 +266,7 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     onOpenAppLockClick: (() -> Unit)?,
     onOpenVaultAndRecycleBinClick: (() -> Unit)?,
     onOpenSpamAndBlockedClick: (() -> Unit)?,
+    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
 ) {
     item(key = SettingsItemKeys.NP_NOTIFICATIONS) {
         SettingsNotificationsCard(
@@ -298,6 +299,30 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
         )
     }
+    notificationsPrivacyOptionalNoticeItems(
+        uiState = uiState,
+        onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+        onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+        onDismissRootWarning = onDismissRootWarning,
+    )
+    notificationsPrivacySecurityItems(
+        uiState = uiState,
+        onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
+        onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
+        onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
+        onOpenAppLockClick = onOpenAppLockClick,
+        onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
+        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+    )
+}
+
+private fun LazyListScope.notificationsPrivacyOptionalNoticeItems(
+    uiState: SettingsUiState,
+    onRequestContactsPermissionClick: () -> Unit,
+    onOpenContactsAppInfoClick: () -> Unit,
+    onDismissRootWarning: () -> Unit,
+) {
     if (!uiState.isContactsGranted) {
         item(key = SettingsItemKeys.NP_CONTACTS) {
             SettingsContactsCard(
@@ -315,15 +340,6 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             )
         }
     }
-    notificationsPrivacySecurityItems(
-        uiState = uiState,
-        onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
-        onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
-        onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
-        onOpenAppLockClick = onOpenAppLockClick,
-        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
-        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
-    )
 }
 
 @Suppress("LongParameterList")
@@ -333,6 +349,7 @@ private fun LazyListScope.notificationsPrivacySecurityItems(
     onToggleIncognitoKeyboard: (Boolean) -> Unit = {},
     onSelectOtpClipboardAutoClearSeconds: (Int) -> Unit,
     onOpenAppLockClick: (() -> Unit)?,
+    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
     onOpenVaultAndRecycleBinClick: (() -> Unit)?,
     onOpenSpamAndBlockedClick: (() -> Unit)?,
 ) {
@@ -354,6 +371,22 @@ private fun LazyListScope.notificationsPrivacySecurityItems(
             onToggle = onToggleIncognitoKeyboard,
         )
     }
+    notificationsPrivacyDirectActionItems(
+        recycleBinRetentionDays = uiState.retentionPreferences.recycleBin.days,
+        onOpenAppLockClick = onOpenAppLockClick,
+        onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
+        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+    )
+}
+
+private fun LazyListScope.notificationsPrivacyDirectActionItems(
+    recycleBinRetentionDays: Int,
+    onOpenAppLockClick: (() -> Unit)?,
+    onOpenAppIconDisguiseClick: (() -> Unit)?,
+    onOpenVaultAndRecycleBinClick: (() -> Unit)?,
+    onOpenSpamAndBlockedClick: (() -> Unit)?,
+) {
     if (onOpenAppLockClick != null) {
         item(key = SettingsItemKeys.NP_APP_LOCK) {
             SettingsNavigationActionCard(
@@ -365,6 +398,17 @@ private fun LazyListScope.notificationsPrivacySecurityItems(
             )
         }
     }
+    if (onOpenAppIconDisguiseClick != null) {
+        item(key = SettingsItemKeys.NP_APP_ICON_DISGUISE) {
+            SettingsNavigationActionCard(
+                title = stringResource(R.string.vault_icon_disguise_title),
+                subtitle = stringResource(R.string.vault_icon_disguise_subtitle),
+                ctaLabel = stringResource(R.string.settings_app_icon_disguise_cta),
+                buttonTestTag = SettingsTestTags.SETTINGS_OPEN_APP_ICON_DISGUISE_BUTTON,
+                onClick = onOpenAppIconDisguiseClick,
+            )
+        }
+    }
     if (onOpenVaultAndRecycleBinClick != null) {
         item(key = SettingsItemKeys.NP_VAULT_BIN) {
             SettingsNavigationActionCard(
@@ -372,7 +416,7 @@ private fun LazyListScope.notificationsPrivacySecurityItems(
                 subtitle =
                     stringResource(
                         R.string.settings_vault_bin_card_subtitle,
-                        uiState.retentionPreferences.recycleBin.days,
+                        recycleBinRetentionDays,
                     ),
                 ctaLabel = stringResource(R.string.settings_vault_bin_card_cta),
                 buttonTestTag = "settings_open_vault_recycle_bin_button",

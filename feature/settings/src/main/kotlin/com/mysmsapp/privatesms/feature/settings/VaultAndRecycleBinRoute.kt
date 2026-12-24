@@ -99,6 +99,7 @@ fun VaultAndRecycleBinStatefulRoute(
     onClearDiscreetVaultNotification: (() -> Unit)? = null,
     selectedLauncherIconPreset: LauncherIconPreset = LauncherIconPreset.DEFAULT,
     onSelectLauncherIconPreset: (LauncherIconPreset) -> Unit = {},
+    onSelectLauncherIconPresetResult: (suspend (LauncherIconPreset) -> LauncherIconSwitchResult)? = null,
     retentionPreferencesStore: RetentionPreferencesStore? = null,
 ) {
     val context = LocalContext.current
@@ -306,10 +307,16 @@ fun VaultAndRecycleBinStatefulRoute(
         onConfigureDecoyPin = authCoordinator::configureDecoyPin,
         onRemoveDecoyPin = authCoordinator::requestRemoveDecoyPin,
         selectedLauncherIconPreset = selectedLauncherIconPreset,
-        onSelectLauncherIconPreset = { preset ->
-            authSessionManager.onVaultUserInteraction()
-            onSelectLauncherIconPreset(preset)
-        },
+        onSelectLauncherIconPreset =
+            buildLauncherIconPresetSelectionCallback(
+                scope = scope,
+                resources = resources,
+                feedback = feedback,
+                retryLabel = strings.retryActionLabel,
+                onUserInteraction = authSessionManager::onVaultUserInteraction,
+                onSelectLauncherIconPreset = onSelectLauncherIconPreset,
+                onSelectLauncherIconPresetResult = onSelectLauncherIconPresetResult,
+            ),
         onLaunchSystemDefaultSmsPicker = onLaunchSystemDefaultSmsPicker,
         onRequestEncryptedSafBackup = onRequestEncryptedSafBackup,
         discreetPreferences = discreetPreferences,

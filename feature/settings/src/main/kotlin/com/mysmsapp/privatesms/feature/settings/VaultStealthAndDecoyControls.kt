@@ -188,14 +188,16 @@ internal fun VaultStealthAndDecoyControlsCard(
 }
 
 @Composable
-private fun AppIconDisguiseSelectorSection(
+internal fun AppIconDisguiseSelectorSection(
     selectedPreset: LauncherIconPreset,
     onRequestSelectPreset: (LauncherIconPreset) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     Column(
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .testTag(VaultStealthTestTags.ICON_DISGUISE_SECTION),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -248,6 +250,7 @@ private fun AppIconDisguiseSelectorSection(
                             .selectableRadioOption(
                                 selected = isSelected,
                                 onClick = { onRequestSelectPreset(preset) },
+                                enabled = enabled,
                                 contentDescription = optionContentDescription,
                             ).testTag(VaultStealthTestTags.iconDisguiseOption(preset)),
                 ) {
@@ -287,7 +290,7 @@ private fun AppIconDisguiseSelectorSection(
 }
 
 @Composable
-private fun AppIconDisguiseConfirmDialog(
+internal fun AppIconDisguiseConfirmDialog(
     targetPreset: LauncherIconPreset,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
@@ -325,7 +328,7 @@ private fun AppIconDisguiseConfirmDialog(
 }
 
 @Composable
-private fun launcherIconPresetLabel(preset: LauncherIconPreset): String =
+internal fun launcherIconPresetLabel(preset: LauncherIconPreset): String =
     when (preset) {
         LauncherIconPreset.DEFAULT -> stringResource(R.string.vault_icon_disguise_preset_default)
         LauncherIconPreset.CALCULATOR -> stringResource(R.string.vault_icon_disguise_preset_calculator)

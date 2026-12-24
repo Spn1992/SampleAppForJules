@@ -163,4 +163,113 @@ class LauncherIconDisguiseUiTest {
             .assertIsSelected()
             .assertContentDescriptionEquals("Notes app icon, selected")
     }
+
+    @Test
+    fun appIconDisguiseScreen_confirmsPresetSwitchAndDisplaysConfirmationSnackbar() {
+        var backClicks = 0
+        val attemptedPresets = mutableListOf<LauncherIconPreset>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                var currentPreset by remember { mutableStateOf(LauncherIconPreset.DEFAULT) }
+                AppIconDisguiseScreen(
+                    selectedPreset = currentPreset,
+                    onBackClick = { backClicks++ },
+                    onSelectPreset = { next ->
+                        attemptedPresets += next
+                        currentPreset = next
+                        LauncherIconSwitchResult.Success(next)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(AppIconDisguiseTestTags.SCREEN).assertIsDisplayed()
+        composeRule.onNodeWithTag(AppIconDisguiseTestTags.CURRENT_ICON_CARD).assertIsDisplayed()
+        composeRule.onNodeWithTag(AppIconDisguiseTestTags.BACK_BUTTON).assertHeightIsAtLeast(48.dp)
+
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.CALCULATOR))
+            .performClick()
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_CONFIRM_DIALOG)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_CONFIRM_BUTTON)
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(LauncherIconPreset.CALCULATOR), attemptedPresets)
+        composeRule
+            .onNodeWithText(
+                "App icon switched to Calculator. Your home screen may take a few seconds to refresh.",
+            ).assertIsDisplayed()
+        composeRule.onNodeWithTag(AppIconDisguiseTestTags.ERROR_BANNER).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(AppIconDisguiseTestTags.BACK_BUTTON).performClick()
+        assertEquals(1, backClicks)
+    }
+
+    @Test
+    fun appIconDisguiseScreen_failurePreservesSelectionAndRetryRecovers() {
+        var attempts = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                var currentPreset by remember { mutableStateOf(LauncherIconPreset.DEFAULT) }
+                AppIconDisguiseScreen(
+                    selectedPreset = currentPreset,
+                    onBackClick = {},
+                    onSelectPreset = { next ->
+                        attempts++
+                        if (attempts == 1) {
+                            LauncherIconSwitchResult.Failure(
+                                preset = next,
+                                cause = SecurityException("Simulated alias switch failure"),
+                            )
+                        } else {
+                            currentPreset = next
+                            LauncherIconSwitchResult.Success(next)
+                        }
+                    },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.WEATHER))
+            .performClick()
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.ICON_DISGUISE_CONFIRM_BUTTON)
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Previous selection must remain active and error banner with retry button must be shown
+        assertEquals(1, attempts)
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.DEFAULT))
+            .assertIsSelected()
+        composeRule.onNodeWithTag(AppIconDisguiseTestTags.ERROR_BANNER).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Couldn't switch app icon to Weather. Your previous icon is still active. Please try again.",
+            ).assertIsDisplayed()
+
+        // Tapping Retry invokes the switch again, clears the error banner, and shows confirmation snackbar
+        composeRule
+            .onNodeWithTag(AppIconDisguiseTestTags.ERROR_RETRY_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(2, attempts)
+        composeRule.onNodeWithTag(AppIconDisguiseTestTags.ERROR_BANNER).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(VaultStealthTestTags.iconDisguiseOption(LauncherIconPreset.WEATHER))
+            .assertIsSelected()
+        composeRule
+            .onNodeWithText(
+                "App icon switched to Weather. Your home screen may take a few seconds to refresh.",
+            ).assertIsDisplayed()
+    }
 }

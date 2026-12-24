@@ -10,6 +10,9 @@ import android.telephony.TelephonyManager
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.security.InMemoryLauncherAliasPreferencesStore
+import com.mysmsapp.privatesms.feature.settings.LauncherIconSwitchResult
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -312,6 +315,94 @@ class LauncherAliasManagerTest {
                 ).isNotEmpty(),
         )
     }
+
+    @Test
+    fun selectPreset_preservesPreviousStateWhenPackageManagerThrows() {
+        val store = InMemoryLauncherAliasPreferencesStore(initialPreset = LauncherIconPreset.DEFAULT)
+        val failingController =
+            object : LauncherComponentController {
+                override fun getComponentEnabledSetting(componentName: ComponentName): Int = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+
+                override fun setComponentEnabledSetting(
+                    componentName: ComponentName,
+                    newState: Int,
+                    flags: Int,
+                ): Unit = throw SecurityException("Simulated PackageManager failure")
+            }
+        val manager =
+            LauncherAliasManager(
+                packageName = "com.mysmsapp.privatesms",
+                preferencesStore = store,
+                componentController = failingController,
+            )
+
+        val failure = runCatching { manager.selectPreset(LauncherIconPreset.CALCULATOR) }.exceptionOrNull()
+
+        assertTrue(failure is SecurityException)
+        assertEquals(LauncherIconPreset.DEFAULT, manager.selectedPreset.value)
+        assertEquals(LauncherIconPreset.DEFAULT, store.readSelectedPreset())
+    }
+
+    @Test
+    fun switchLauncherIconPreset_returnsTypedSuccessAndFailureOffMainThread() =
+        runBlocking {
+            val store = InMemoryLauncherAliasPreferencesStore()
+            val controller = FakeLauncherComponentController()
+            val manager =
+                LauncherAliasManager(
+                    packageName = "com.mysmsapp.privatesms",
+                    preferencesStore = store,
+                    componentController = controller,
+                )
+
+            val successResult =
+                switchLauncherIconPreset(
+                    aliasManager = manager,
+                    target = LauncherIconPreset.CALCULATOR,
+                )
+            assertEquals(LauncherIconSwitchResult.Success(LauncherIconPreset.CALCULATOR), successResult)
+            assertEquals(LauncherIconPreset.CALCULATOR, manager.selectedPreset.value)
+
+            val failingController =
+                object : LauncherComponentController {
+                    override fun getComponentEnabledSetting(componentName: ComponentName): Int =
+                        if (componentName.className.endsWith(LauncherIconPreset.NOTES.aliasClassSuffix)) {
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        } else {
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                        }
+
+                    override fun setComponentEnabledSetting(
+                        componentName: ComponentName,
+                        newState: Int,
+                        flags: Int,
+                    ): Unit = throw IllegalStateException("Alias unavailable")
+                }
+            val failingManager =
+                LauncherAliasManager(
+                    packageName = "com.mysmsapp.privatesms",
+                    preferencesStore = InMemoryLauncherAliasPreferencesStore(initialPreset = LauncherIconPreset.NOTES),
+                    componentController = failingController,
+                )
+            failingManager.reconcileOnStartup()
+
+            val dispatcher = StandardTestDispatcher()
+            var failureResult: LauncherIconSwitchResult? = null
+            kotlinx.coroutines.test.runTest(dispatcher) {
+                failureResult =
+                    switchLauncherIconPreset(
+                        aliasManager = failingManager,
+                        target = LauncherIconPreset.WEATHER,
+                        ioDispatcher = dispatcher,
+                    )
+            }
+            assertTrue(failureResult is LauncherIconSwitchResult.Failure)
+            assertEquals(
+                LauncherIconPreset.WEATHER,
+                (failureResult as LauncherIconSwitchResult.Failure).preset,
+            )
+            assertEquals(LauncherIconPreset.NOTES, failingManager.selectedPreset.value)
+        }
 
     private fun locateManifestFile(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".")

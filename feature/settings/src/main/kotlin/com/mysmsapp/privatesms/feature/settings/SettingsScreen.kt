@@ -121,6 +121,7 @@ object SettingsTestTags {
     const val SETTINGS_RETRY_ROLE_BUTTON = "settings_retry_role_button"
     const val SETTINGS_OPEN_BACKUP_BUTTON = "settings_open_backup_button"
     const val SETTINGS_OPEN_APP_LOCK_BUTTON = "settings_open_app_lock_button"
+    const val SETTINGS_OPEN_APP_ICON_DISGUISE_BUTTON = "settings_open_app_icon_disguise_button"
     const val SETTINGS_SWIPE_GESTURES_CARD = "settings_swipe_gestures_card"
     const val SETTINGS_APPEARANCE_CARD = "settings_appearance_card"
     const val SETTINGS_DYNAMIC_COLOR_SWITCH = "settings_dynamic_color_switch"
@@ -345,6 +346,7 @@ fun SettingsRoute(
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenBackupClick: (() -> Unit)? = null,
     onOpenAppLockClick: (() -> Unit)? = null,
+    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onOpenSpamAndBlockedClick: (() -> Unit)? = null,
     onWholeAppFlagSecureChanged: ((Boolean) -> Unit)? = null,
@@ -656,6 +658,7 @@ fun SettingsRoute(
             hideVaultEntryPoints = hideVaultEntryPoints,
             onOpenBackupClick = onOpenBackupClick,
             onOpenAppLockClick = onOpenAppLockClick,
+            onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
             onSelectLeftSwipeAction = viewModel::onSelectLeftSwipeAction,
             onSelectRightSwipeAction = viewModel::onSelectRightSwipeAction,
             onSelectDefaultInboxTab = viewModel::onSelectDefaultInboxTab,
@@ -824,6 +827,7 @@ fun SettingsScreen(
     hideVaultEntryPoints: Boolean = false,
     onOpenBackupClick: (() -> Unit)? = null,
     onOpenAppLockClick: (() -> Unit)? = null,
+    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
     onSelectLeftSwipeAction: (InboxSwipeAction) -> Unit = {},
     onSelectRightSwipeAction: (InboxSwipeAction) -> Unit = {},
     onSelectDefaultInboxTab: (InboxFilterTab) -> Unit = {},
@@ -1056,6 +1060,7 @@ fun SettingsScreen(
         val callbackAvailability =
             SettingsCallbackAvailability(
                 hasAppLock = onOpenAppLockClick != null,
+                hasAppIconDisguise = onOpenAppIconDisguiseClick != null,
                 hasVaultAndBin = effectiveVaultAndBinClick != null,
                 hasSpamAndBlocked = onOpenSpamAndBlockedClick != null,
                 hasBackup = onOpenBackupClick != null,
@@ -1084,6 +1089,7 @@ fun SettingsScreen(
                 hasVaultAndBinCallback = callbackAvailability.hasVaultAndBin,
                 hasSpamAndBlockedCallback = callbackAvailability.hasSpamAndBlocked,
                 hasBackupCallback = callbackAvailability.hasBackup,
+                hasAppIconDisguiseCallback = callbackAvailability.hasAppIconDisguise,
             )
         val searchResults =
             if (isSearching && visibility.hasAnyMatch) {
@@ -1093,6 +1099,7 @@ fun SettingsScreen(
                     onOpenVaultAndRecycleBinClick = effectiveVaultAndBinClick,
                     onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
                     onOpenBackupClick = onOpenBackupClick,
+                    onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
                 )
             } else {
                 emptyList()
@@ -1378,6 +1385,7 @@ fun SettingsScreen(
                         onOpenAppLockClick = onOpenAppLockClick,
                         onOpenVaultAndRecycleBinClick = effectiveVaultAndBinClick,
                         onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+                        onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
                     )
                 }
 
