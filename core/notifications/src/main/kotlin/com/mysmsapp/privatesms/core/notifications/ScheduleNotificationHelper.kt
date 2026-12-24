@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -22,33 +23,56 @@ import javax.inject.Singleton
  * hydration, and scheduled SMS delivery outcomes.
  *
  * Enforces [NotificationChannelsContract] channel IDs (`reminders`, `bills`,
- * `scheduled_messages`, `failed_messages`) and `VISIBILITY_PRIVATE` lock-screen redaction
- * (`SECURITY.md:L68`).
+ * `scheduled_messages`, `failed_messages`), `VISIBILITY_PRIVATE` lock-screen redaction
+ * (`SECURITY.md:L68`), Whole-App Lock redaction, and [NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT]
+ * with fail-closed fallback.
  */
 @Singleton
 class ScheduleNotificationHelper private constructor(
     private val context: Context,
     private val vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
+    private val previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)?,
 ) {
     @Inject
     constructor(
         @ApplicationContext context: Context,
         vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
+        previewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>,
     ) : this(
         context = context,
         vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
+        previewPreferencesStoreProvider = { previewPreferencesStore.get() },
     )
 
     constructor(
         context: Context,
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
+        previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
     ) : this(
         context = context,
         vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
+        previewPreferencesStoreProvider = previewPreferencesStore?.let { store -> { store } },
     )
 
     private val isWholeAppLocked: Boolean
         get() = NotificationPrivacyLockSupport.isWholeAppLocked(vaultAuthSessionManagerProvider)
+
+    private suspend fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode {
+        val provider = previewPreferencesStoreProvider
+        val store =
+            if (provider == null) {
+                null
+            } else {
+                runCatching { provider.invoke() }.getOrElse { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+                }
+            }
+        return NotificationPreviewPrivacyModeResolver.resolveSuspend(
+            preferencesStore = store,
+            stores = null,
+        )
+    }
 
     fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
@@ -146,7 +170,7 @@ class ScheduleNotificationHelper private constructor(
      * a redacted `publicVersion` for lock-screen privacy.
      */
     @Suppress("LongMethod", "LongParameterList")
-    fun postHydratedReminderAlert(
+    suspend fun postHydratedReminderAlert(
         scheduleId: String,
         reminderType: ReminderType,
         title: String,
@@ -166,7 +190,9 @@ class ScheduleNotificationHelper private constructor(
                 scheduleUuid = scheduleId,
             )
 
-        val isLocked = isWholeAppLocked
+        val shouldRedact =
+            isWholeAppLocked ||
+                resolvePreviewPrivacyMode() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
         val redactedTitle =
             if (reminderType == ReminderType.BILL) {
                 context.getString(R.string.notification_redacted_bill_reminder_title)
@@ -188,8 +214,8 @@ class ScheduleNotificationHelper private constructor(
             NotificationCompat
                 .Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle(if (isLocked) redactedTitle else title)
-                .setContentText(if (isLocked) redactedBody else subtitle)
+                .setContentTitle(if (shouldRedact) redactedTitle else title)
+                .setContentText(if (shouldRedact) redactedBody else subtitle)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(redactedPublicVersion)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -201,7 +227,7 @@ class ScheduleNotificationHelper private constructor(
                             requestCode = notificationId,
                             destination = NotificationActionContract.DESTINATION_REMINDERS,
                         )?.let { setContentIntent(it) }
-                    if (!isLocked && effectiveReminderId.isNotBlank()) {
+                    if (!shouldRedact && effectiveReminderId.isNotBlank()) {
                         val effectiveSnoozeDurationMillis =
                             NotificationActionContract.resolveSnoozeDurationMillis(snoozeDurationMillis)
                         addAction(
@@ -244,7 +270,7 @@ class ScheduleNotificationHelper private constructor(
     }
 
     @Suppress("LongMethod")
-    fun postScheduledSmsOutcomeAlert(
+    suspend fun postScheduledSmsOutcomeAlert(
         scheduleUuid: String,
         succeeded: Boolean,
         summaryText: String,
@@ -265,7 +291,9 @@ class ScheduleNotificationHelper private constructor(
         if (!NotificationChannelSupport.canPostNotifications(context)) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
 
-        val isLocked = isWholeAppLocked
+        val shouldRedact =
+            isWholeAppLocked ||
+                resolvePreviewPrivacyMode() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
         val channelId = if (succeeded) CHANNEL_SCHEDULED_MESSAGES else CHANNEL_FAILED_MESSAGES
         val outcomeTitle =
             if (succeeded) {
@@ -288,7 +316,7 @@ class ScheduleNotificationHelper private constructor(
                 .Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentTitle(outcomeTitle)
-                .setContentText(if (isLocked) redactedBody else summaryText)
+                .setContentText(if (shouldRedact) redactedBody else summaryText)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicFallback)
                 .setAutoCancel(true)
@@ -299,7 +327,7 @@ class ScheduleNotificationHelper private constructor(
                             requestCode = notificationId,
                             destination = NotificationActionContract.DESTINATION_SCHEDULER,
                         )?.let { setContentIntent(it) }
-                    if (!isLocked && !succeeded && scheduleUuid.isNotBlank()) {
+                    if (!shouldRedact && !succeeded && scheduleUuid.isNotBlank()) {
                         addAction(
                             buildBroadcastAction(
                                 action = NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS,
