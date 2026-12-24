@@ -656,7 +656,6 @@ open class PassbookLedgerEngine(
             mergePersistedAccounts(
                 derivedAccounts = derivedAccounts,
                 persistedAccounts = persistedAffectedAccounts,
-                preferDerivedCycleSpend = true,
             )
         val derivedAccountIds = derivedAccounts.mapTo(HashSet()) { it.accountId }
         val deletedAccountIds =
@@ -761,6 +760,88 @@ open class PassbookLedgerEngine(
             persistedAccounts = accounts,
             persistedReminders = reminders,
         )
+    }
+
+    @Suppress("LongParameterList")
+    fun buildSummaryFromPersistedRows(
+        transactions: List<FinancialTransaction>,
+        accounts: List<FinancialAccountRef>,
+        reminders: List<SmartReminderItem>,
+        userOverrides: Map<String, UserTransactionOverride>,
+        referenceTimeEpochMillis: Long?,
+        monthLabelOverride: String?,
+        activeCycleTransactions: List<FinancialTransaction>?,
+        activeCycleReferenceTimeEpochMillis: Long? = null,
+    ): MonthlyPassbookSummary {
+        val baseSummary =
+            buildSummaryFromPersistedRows(
+                transactions = transactions,
+                accounts = accounts,
+                reminders = reminders,
+                userOverrides = userOverrides,
+                referenceTimeEpochMillis = referenceTimeEpochMillis,
+                monthLabelOverride = monthLabelOverride,
+            )
+        if (activeCycleTransactions == null) return baseSummary
+        val (_, maxOccurredAt) = inspectRowTimeOrderAndMax(transactions)
+        val effectiveReferenceTime = referenceTimeEpochMillis ?: maxOccurredAt
+        val targetReferenceTime =
+            if (effectiveReferenceTime > 0L) {
+                effectiveReferenceTime
+            } else {
+                System.currentTimeMillis()
+            }
+        val cycleReferenceTime = activeCycleReferenceTimeEpochMillis ?: targetReferenceTime
+        val overriddenActiveCycleRows = applyUserOverrides(activeCycleTransactions, userOverrides)
+        val updatedAccounts =
+            applyLiveCreditCardCycleSpend(
+                accounts = baseSummary.accounts,
+                activeCycleTransactions = overriddenActiveCycleRows,
+                referenceTimeEpochMillis = cycleReferenceTime,
+            )
+        return if (updatedAccounts == baseSummary.accounts) {
+            baseSummary
+        } else {
+            baseSummary.copy(accounts = updatedAccounts)
+        }
+    }
+
+    /**
+     * Computes live active-cycle `(cycleTotalSpendPaise, cycleUpiSpendPaise)` for a single credit card
+     * account from [rows] (already having [UserTransactionOverride] applied) using
+     * [CreditCardCycleCalculator.activeCycleWindow].
+     */
+    fun computeCreditCardCycleSpend(
+        rows: List<FinancialTransaction>,
+        accountId: String,
+        billingCycleDay: Int?,
+        referenceTimeEpochMillis: Long,
+    ): Pair<Long, Long> {
+        val normalizedCycleDay =
+            billingCycleDay?.takeIf {
+                it in FinancialAccountRef.MIN_BILLING_CYCLE_DAY..FinancialAccountRef.MAX_BILLING_CYCLE_DAY
+            }
+        val cycleWindow =
+            CreditCardCycleCalculator.activeCycleWindow(
+                referenceTimeEpochMillis = referenceTimeEpochMillis,
+                billingCycleDay = normalizedCycleDay,
+            )
+        var cycleTotalSpendPaise = 0L
+        var cycleUpiSpendPaise = 0L
+        for (row in rows) {
+            if (row.accountId != accountId) continue
+            if (row.direction != TransactionDirection.DEBIT || !row.isInr) continue
+            if (row.occurredAtEpochMillis !in cycleWindow.startInclusiveMillis until cycleWindow.endExclusiveMillis) {
+                continue
+            }
+            if (row.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND) {
+                cycleUpiSpendPaise += row.amountPaise
+                cycleTotalSpendPaise += row.amountPaise
+            } else if (row.accountKind.isCreditCard && row.state == FinancialTransactionState.POSTED_EXPENSE) {
+                cycleTotalSpendPaise += row.amountPaise
+            }
+        }
+        return cycleTotalSpendPaise to cycleUpiSpendPaise
     }
 
     /**
@@ -1008,12 +1089,7 @@ open class PassbookLedgerEngine(
             )
         val accounts =
             if (mergePersistedAccountsState) {
-                val accountsWithStateOverride =
-                    rows
-                        .asSequence()
-                        .filter { it.userOverridden }
-                        .mapTo(HashSet()) { it.accountId }
-                mergePersistedAccounts(derivedAccounts, persistedAccounts, accountsWithStateOverride)
+                mergePersistedAccounts(derivedAccounts, persistedAccounts)
             } else {
                 derivedAccounts
             }
@@ -1163,12 +1239,67 @@ open class PassbookLedgerEngine(
         return sortAccountRefs(refs)
     }
 
+    private fun applyLiveCreditCardCycleSpend(
+        accounts: List<FinancialAccountRef>,
+        activeCycleTransactions: List<FinancialTransaction>,
+        referenceTimeEpochMillis: Long,
+    ): List<FinancialAccountRef> {
+        if (accounts.none { it.accountKind.isCreditCard }) return accounts
+        val cycleWindowCache = HashMap<Int?, BillingCycleWindow>()
+        val billingCycleDayByAccountId = HashMap<String, Int?>()
+        for (account in accounts) {
+            if (account.accountKind.isCreditCard) {
+                billingCycleDayByAccountId[account.accountId] =
+                    account.billingCycleDay?.takeIf {
+                        it in FinancialAccountRef.MIN_BILLING_CYCLE_DAY..FinancialAccountRef.MAX_BILLING_CYCLE_DAY
+                    }
+            }
+        }
+        val totalSpendByAccountId = HashMap<String, Long>()
+        val upiSpendByAccountId = HashMap<String, Long>()
+        for (row in activeCycleTransactions) {
+            if (row.accountId !in billingCycleDayByAccountId) continue
+            if (row.direction != TransactionDirection.DEBIT || !row.isInr) continue
+            val billingCycleDay = billingCycleDayByAccountId[row.accountId]
+            val cycleWindow =
+                cycleWindowCache.getOrPut(billingCycleDay) {
+                    CreditCardCycleCalculator.activeCycleWindow(
+                        referenceTimeEpochMillis = referenceTimeEpochMillis,
+                        billingCycleDay = billingCycleDay,
+                    )
+                }
+            if (row.occurredAtEpochMillis !in cycleWindow.startInclusiveMillis until cycleWindow.endExclusiveMillis) {
+                continue
+            }
+            if (row.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND) {
+                upiSpendByAccountId[row.accountId] = (upiSpendByAccountId[row.accountId] ?: 0L) + row.amountPaise
+                totalSpendByAccountId[row.accountId] = (totalSpendByAccountId[row.accountId] ?: 0L) + row.amountPaise
+            } else if (row.accountKind.isCreditCard && row.state == FinancialTransactionState.POSTED_EXPENSE) {
+                totalSpendByAccountId[row.accountId] = (totalSpendByAccountId[row.accountId] ?: 0L) + row.amountPaise
+            }
+        }
+        return accounts.map { account ->
+            if (!account.accountKind.isCreditCard) {
+                account
+            } else {
+                val liveTotal = totalSpendByAccountId[account.accountId] ?: 0L
+                val liveUpi = upiSpendByAccountId[account.accountId] ?: 0L
+                if (account.cycleTotalSpendPaise == liveTotal && account.cycleUpiSpendPaise == liveUpi) {
+                    account
+                } else {
+                    account.copy(
+                        cycleTotalSpendPaise = liveTotal,
+                        cycleUpiSpendPaise = liveUpi,
+                    )
+                }
+            }
+        }
+    }
+
     @Suppress("CyclomaticComplexMethod")
     private fun mergePersistedAccounts(
         derivedAccounts: List<FinancialAccountRef>,
         persistedAccounts: List<FinancialAccountRef>?,
-        accountsWithStateOverride: Set<String> = emptySet(),
-        preferDerivedCycleSpend: Boolean = false,
     ): List<FinancialAccountRef> {
         if (persistedAccounts.isNullOrEmpty()) return derivedAccounts
         if (derivedAccounts.isEmpty()) return sortAccountRefs(persistedAccounts)
@@ -1183,19 +1314,6 @@ open class PassbookLedgerEngine(
                                 persisted.availableCreditLimitPaise != derived.availableCreditLimitPaise ||
                                     persisted.reportedBalancePaise != derived.reportedBalancePaise
                             )
-                    val useDerivedSpend = preferDerivedCycleSpend || derived.accountId in accountsWithStateOverride
-                    val resolvedCycleUpiSpendPaise =
-                        if (useDerivedSpend) {
-                            derived.cycleUpiSpendPaise
-                        } else {
-                            maxOf(derived.cycleUpiSpendPaise, persisted.cycleUpiSpendPaise)
-                        }
-                    val resolvedCycleTotalSpendPaise =
-                        if (useDerivedSpend) {
-                            derived.cycleTotalSpendPaise
-                        } else {
-                            maxOf(derived.cycleTotalSpendPaise, persisted.cycleTotalSpendPaise)
-                        }
                     derived.copy(
                         reportedBalancePaise =
                             if (usePersistedAnchor) {
@@ -1209,7 +1327,7 @@ open class PassbookLedgerEngine(
                             } else {
                                 derived.availableCreditLimitPaise ?: persisted.availableCreditLimitPaise
                             },
-                        cycleUpiSpendPaise = resolvedCycleUpiSpendPaise,
+                        cycleUpiSpendPaise = derived.cycleUpiSpendPaise,
                         lastSmsTimestampMillis =
                             if (usePersistedAnchor) {
                                 persisted.lastSmsTimestampMillis
@@ -1223,7 +1341,7 @@ open class PassbookLedgerEngine(
                                 derived.lastSmsId
                             },
                         totalCreditLimitPaise = persisted.totalCreditLimitPaise ?: derived.totalCreditLimitPaise,
-                        cycleTotalSpendPaise = resolvedCycleTotalSpendPaise,
+                        cycleTotalSpendPaise = derived.cycleTotalSpendPaise,
                         billingCycleDay = persisted.billingCycleDay ?: derived.billingCycleDay,
                     )
                 }.toMutableList()

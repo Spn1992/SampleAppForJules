@@ -2417,6 +2417,8 @@ class PassbookViewModel(
     private data class LedgerWindowRequest(
         val startInclusiveMillis: Long,
         val endExclusiveMillis: Long,
+        val creditCardCycleStartInclusiveMillis: Long,
+        val creditCardCycleEndExclusiveMillis: Long,
         val timeConfig: LedgerTimeConfig,
         val periodScope: PassbookPeriodScope,
         val metadata: LedgerMetadataSnapshot,
@@ -2518,9 +2520,16 @@ class PassbookViewModel(
                         availableYearMonths = metadata.availableYearMonths,
                         financialMonthStartDay = normalizedStartDay,
                     )
+                val (creditCardCycleStartInclusiveMillis, creditCardCycleEndExclusiveMillis) =
+                    resolveCreditCardCycleLookbackBounds(
+                        timeConfig = timeConfig,
+                        maxTimestampMillis = metadata.maxTimestampMillis,
+                    )
                 LedgerWindowRequest(
                     startInclusiveMillis = startInclusiveMillis,
                     endExclusiveMillis = endExclusiveMillis,
+                    creditCardCycleStartInclusiveMillis = creditCardCycleStartInclusiveMillis,
+                    creditCardCycleEndExclusiveMillis = creditCardCycleEndExclusiveMillis,
                     timeConfig = timeConfig,
                     periodScope = periodScope,
                     metadata = metadata,
@@ -2544,8 +2553,12 @@ class PassbookViewModel(
                         startInclusiveMillis = cadenceStartInclusiveMillis,
                         endExclusiveMillis = request.endExclusiveMillis,
                     ),
-                ) { windowTransactions, cadenceHistory ->
-                    windowTransactions to cadenceHistory
+                    repo.observeCreditCardCycleTransactionsInWindow(
+                        startInclusiveMillis = request.creditCardCycleStartInclusiveMillis,
+                        endExclusiveMillis = request.creditCardCycleEndExclusiveMillis,
+                    ),
+                ) { windowTransactions, cadenceHistory, activeCycleTransactions ->
+                    Triple(windowTransactions, cadenceHistory, activeCycleTransactions)
                 }
             combine(
                 windowAndCadenceFlow,
@@ -2553,7 +2566,7 @@ class PassbookViewModel(
                 repo.observeAccounts(),
                 repo.observeReminders(),
                 repo.observeUserOverrides(),
-            ) { (windowTransactions, cadenceHistory), activeMandates, accounts, reminders, overrides ->
+            ) { (windowTransactions, cadenceHistory, activeCycleTransactions), activeMandates, accounts, reminders, overrides ->
                 LedgerPipelineInput(
                     persisted =
                         PersistedLedgerSnapshot(
@@ -2562,6 +2575,7 @@ class PassbookViewModel(
                             reminders = reminders,
                             overrides = overrides,
                             recurringCadenceHistory = cadenceHistory,
+                            activeCycleTransactions = activeCycleTransactions,
                         ),
                     metadata = request.metadata,
                     timeConfig = request.timeConfig,
@@ -2570,6 +2584,28 @@ class PassbookViewModel(
                 )
             }
         }
+    }
+
+    private fun resolveActiveCycleReferenceTimeMillis(
+        timeConfig: LedgerTimeConfig,
+        maxTimestampMillis: Long?,
+    ): Long =
+        maxOf(
+            timeConfig.pinnedReferenceTimeMillis ?: 0L,
+            maxTimestampMillis ?: 0L,
+        ).takeIf { it > 0L } ?: initialEffectiveRefTime
+
+    private fun resolveCreditCardCycleLookbackBounds(
+        timeConfig: LedgerTimeConfig,
+        maxTimestampMillis: Long?,
+    ): Pair<Long, Long> {
+        val anchorTimeMillis = resolveActiveCycleReferenceTimeMillis(timeConfig, maxTimestampMillis)
+        val referenceYearMonth = SmsDateFormatter.yearMonthOf(anchorTimeMillis)
+        val startInclusiveMillis =
+            SmsDateFormatter.monthEpochBounds(referenceYearMonth.minusMonths(CREDIT_CARD_CYCLE_LOOKBACK_MONTHS)).first
+        val endExclusiveMillis =
+            SmsDateFormatter.monthEpochBounds(referenceYearMonth.plusMonths(1L)).second
+        return startInclusiveMillis to endExclusiveMillis
     }
 
     private fun resolveCadenceHistoryStartMillis(endExclusiveMillis: Long): Long {
@@ -2651,7 +2687,13 @@ class PassbookViewModel(
         persistedAvailableYearMonths: List<YearMonth> = emptyList(),
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     ): BaseLedgerState {
-        latestPersistedSnapshot = persisted
+        val activeCycleReferenceTimeMillis =
+            resolveActiveCycleReferenceTimeMillis(
+                timeConfig = timeConfig,
+                maxTimestampMillis = maxTimestampMillis,
+            )
+        latestPersistedSnapshot =
+            persisted.copy(activeCycleReferenceTimeMillis = activeCycleReferenceTimeMillis)
         val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
         val effectiveRefTime =
             timeConfig.pinnedReferenceTimeMillis
@@ -2669,22 +2711,12 @@ class PassbookViewModel(
                     null
                 }
         val effectiveAvailableYearMonths =
-            if (normalizedStartDay == SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY ||
-                persistedAvailableYearMonths.isEmpty()
-            ) {
-                persistedAvailableYearMonths
-            } else {
-                val minCycle =
-                    minTimestampMillis?.let { SmsDateFormatter.financialCycleYearMonthOf(it, normalizedStartDay) }
-                val maxCycle =
-                    maxTimestampMillis?.let { SmsDateFormatter.financialCycleYearMonthOf(it, normalizedStartDay) }
-                (persistedAvailableYearMonths + listOfNotNull(minCycle))
-                    .asSequence()
-                    .filter { ym -> maxCycle == null || !ym.isAfter(maxCycle) }
-                    .distinct()
-                    .sorted()
-                    .toList()
-            }
+            resolveEffectiveAvailableYearMonths(
+                normalizedStartDay = normalizedStartDay,
+                persistedAvailableYearMonths = persistedAvailableYearMonths,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
+            )
         val summary =
             engine.buildSummaryFromPersistedRows(
                 transactions = persisted.transactions,
@@ -2693,6 +2725,8 @@ class PassbookViewModel(
                 userOverrides = persisted.overrides,
                 referenceTimeEpochMillis = effectiveRefTime,
                 monthLabelOverride = effectiveMonthLabelOverride,
+                activeCycleTransactions = persisted.activeCycleTransactions,
+                activeCycleReferenceTimeEpochMillis = activeCycleReferenceTimeMillis,
             )
         return BaseLedgerState(
             generation = 0L,
@@ -2704,6 +2738,27 @@ class PassbookViewModel(
             persistedAvailableYearMonths = effectiveAvailableYearMonths,
             recurringCadenceHistory = persisted.recurringCadenceHistory,
         )
+    }
+
+    private fun resolveEffectiveAvailableYearMonths(
+        normalizedStartDay: Int,
+        persistedAvailableYearMonths: List<YearMonth>,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
+    ): List<YearMonth> {
+        if (normalizedStartDay == SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY ||
+            persistedAvailableYearMonths.isEmpty()
+        ) {
+            return persistedAvailableYearMonths
+        }
+        val minCycle = minTimestampMillis?.let { SmsDateFormatter.financialCycleYearMonthOf(it, normalizedStartDay) }
+        val maxCycle = maxTimestampMillis?.let { SmsDateFormatter.financialCycleYearMonthOf(it, normalizedStartDay) }
+        return (persistedAvailableYearMonths + listOfNotNull(minCycle))
+            .asSequence()
+            .filter { ym -> maxCycle == null || !ym.isAfter(maxCycle) }
+            .distinct()
+            .sorted()
+            .toList()
     }
 
     fun retryLoad() {
@@ -3474,9 +3529,22 @@ class PassbookViewModel(
             val updatedAccounts =
                 currentBase.summary.accounts.map { account ->
                     if (account.accountId == accountId) {
+                        val (liveTotalSpend, liveUpiSpend) =
+                            if (account.accountKind.isCreditCard) {
+                                engine.computeCreditCardCycleSpend(
+                                    rows = currentBase.summary.allTransactions,
+                                    accountId = account.accountId,
+                                    billingCycleDay = normalizedCycleDay,
+                                    referenceTimeEpochMillis = currentBase.referenceTimeMillis,
+                                )
+                            } else {
+                                account.cycleTotalSpendPaise to account.cycleUpiSpendPaise
+                            }
                         account.copy(
                             totalCreditLimitPaise = normalizedLimit,
                             billingCycleDay = normalizedCycleDay,
+                            cycleTotalSpendPaise = liveTotalSpend,
+                            cycleUpiSpendPaise = liveUpiSpend,
                         )
                     } else {
                         account
@@ -4316,6 +4384,9 @@ class PassbookViewModel(
                     accounts = nextBaseSummary.accounts,
                     reminders = nextBaseSummary.syncedReminders,
                     overrides = nextOverrides,
+                    recurringCadenceHistory = validSnapshot?.recurringCadenceHistory.orEmpty(),
+                    activeCycleTransactions = validSnapshot?.activeCycleTransactions,
+                    activeCycleReferenceTimeMillis = validSnapshot?.activeCycleReferenceTimeMillis,
                 )
         }
         publishBaseSummaryWithLocalAdjustments(
@@ -4373,6 +4444,7 @@ class PassbookViewModel(
         private const val MONTH_TREND_LOOKBACK_OFFSET: Long =
             (PassbookSpendTrendComparison.MAX_TREND_MONTHS - 1).toLong()
         internal const val RECURRING_CADENCE_LOOKBACK_MONTHS: Long = 25L
+        internal const val CREDIT_CARD_CYCLE_LOOKBACK_MONTHS: Long = 2L
         private const val EXPORT_ABORTED_LOCKED: Int = -1
     }
 }
@@ -4403,6 +4475,8 @@ private data class PersistedLedgerSnapshot(
     val reminders: List<SmartReminderItem>,
     val overrides: Map<String, UserTransactionOverride>,
     val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+    val activeCycleTransactions: List<FinancialTransaction>? = null,
+    val activeCycleReferenceTimeMillis: Long? = null,
 )
 
 private data class OverriddenSummaryResult(
@@ -4431,8 +4505,22 @@ private suspend fun persistOverrideDelta(
 
     val changedTransactions =
         nextSummary.allTransactions.filter { txn -> prevTxnsById[txn.id] != txn }
+    // Never overwrite persisted credit card cycle spend from an override computed over a UI window;
+    // cycle spend is derived live from persisted transactions and user overrides.
+    val accountsPreservingPersistedCycleSpend =
+        nextSummary.accounts.map { account ->
+            val prev = prevAccountsById[account.accountId]
+            if (prev != null && account.accountKind.isCreditCard) {
+                account.copy(
+                    cycleTotalSpendPaise = prev.cycleTotalSpendPaise,
+                    cycleUpiSpendPaise = prev.cycleUpiSpendPaise,
+                )
+            } else {
+                account
+            }
+        }
     val changedAccounts =
-        nextSummary.accounts.filter { account -> prevAccountsById[account.accountId] != account }
+        accountsPreservingPersistedCycleSpend.filter { account -> prevAccountsById[account.accountId] != account }
     val changedReminders =
         nextSummary.syncedReminders.filter { reminder -> prevRemindersById[reminder.reminderId] != reminder }
     val removedReminderIds =
@@ -4486,6 +4574,18 @@ private suspend fun computeOverriddenSummary(
         attachRestoredBankTransferCounterparts(repo, engine, ioDispatcher, sourceTransactions, nextOverrides)
     val sourceAccounts = snapshot?.accounts?.takeIf { it.isNotEmpty() } ?: current.summary.accounts
     val sourceReminders = snapshot?.reminders?.takeIf { it.isNotEmpty() } ?: current.summary.syncedReminders
+    val activeCycleTransactionsForSummary =
+        snapshot?.activeCycleTransactions?.let { existingCycleTxns ->
+            val overriddenTxn =
+                transactionsForSummary.firstOrNull {
+                    it.id == transactionId && it.accountKind.isCreditCard && it.isInr
+                }
+            if (overriddenTxn != null && existingCycleTxns.none { it.id == overriddenTxn.id }) {
+                existingCycleTxns + overriddenTxn
+            } else {
+                existingCycleTxns
+            }
+        }
     val summary =
         engine.buildSummaryFromPersistedRows(
             transactions = transactionsForSummary,
@@ -4494,6 +4594,8 @@ private suspend fun computeOverriddenSummary(
             userOverrides = nextOverrides,
             referenceTimeEpochMillis = now,
             monthLabelOverride = monthLabelOverride,
+            activeCycleTransactions = activeCycleTransactionsForSummary,
+            activeCycleReferenceTimeEpochMillis = snapshot?.activeCycleReferenceTimeMillis ?: now,
         )
     return OverriddenSummaryResult(
         summary = summary,
@@ -4503,6 +4605,9 @@ private suspend fun computeOverriddenSummary(
                 accounts = sourceAccounts,
                 reminders = sourceReminders,
                 overrides = current.userOverrides,
+                recurringCadenceHistory = snapshot?.recurringCadenceHistory.orEmpty(),
+                activeCycleTransactions = snapshot?.activeCycleTransactions,
+                activeCycleReferenceTimeMillis = snapshot?.activeCycleReferenceTimeMillis,
             ),
     )
 }

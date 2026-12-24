@@ -54,6 +54,17 @@ class OfflinePassbookRepository
                     endExclusiveMillis = endExclusiveMillis,
                 ).map { list -> list.map { it.toDomain() } }
 
+        fun observeCreditCardCycleTransactionsInWindow(
+            startInclusiveMillis: Long,
+            endExclusiveMillis: Long,
+        ): Flow<List<FinancialTransaction>> =
+            dao
+                .observeCreditCardCycleTransactionsInWindow(
+                    startInclusiveMillis = startInclusiveMillis,
+                    endExclusiveMillis = endExclusiveMillis,
+                ).map { list -> list.map { it.toDomain() } }
+                .distinctUntilChanged()
+
         fun observeRecurringCadenceHistoryInWindow(
             startInclusiveMillis: Long,
             endExclusiveMillis: Long,

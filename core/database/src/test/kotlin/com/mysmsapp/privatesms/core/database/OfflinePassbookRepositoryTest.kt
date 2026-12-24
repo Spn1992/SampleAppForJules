@@ -956,6 +956,184 @@ class OfflinePassbookRepositoryTest {
             assertEquals(15, sample.billingCycleDay)
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `observeCreditCardCycleTransactionsInWindow filters window, card kind, INR, and eligibility`() =
+        runTest {
+            val windowStart = 1_770_000_000_000L
+            val inWindow = windowStart + 86_400_000L
+            val beforeWindow = windowStart - 86_400_000L
+            val windowEnd = windowStart + 60L * 86_400_000L
+
+            fun sms(
+                id: String,
+                ts: Long,
+            ) = SmsMessageMetaEntity(
+                smsId = id,
+                senderAddress = "AX-HDFCBK-T",
+                previewBody = "msg $id",
+                timestampEpochMillis = ts,
+                simSlot = 0,
+                category = "TRANSACTIONS",
+                createdAt = ts,
+                updatedAt = ts,
+            )
+
+            fun txn(
+                id: String,
+                smsId: String,
+                accountId: String,
+                kind: AccountKind,
+                last4: String,
+                state: FinancialTransactionState,
+                direction: TransactionDirection,
+                occurredAt: Long,
+                currency: String = "INR",
+            ) = FinancialTransactionEntity(
+                id = id,
+                sourceSmsId = smsId,
+                pairedSourceSmsId = null,
+                accountId = accountId,
+                counterpartyAccountId = null,
+                institution = "HDFC",
+                accountKind = kind,
+                last4 = last4,
+                counterpartyLast4 = null,
+                state = state,
+                mandateStatus = MandateLifecycleStatus.NONE,
+                supersededByTransactionId = null,
+                matchedMandateId = null,
+                umnOrMandateRef = null,
+                rrn = null,
+                merchantRaw = "MERCHANT",
+                merchantNormalized = "merchant",
+                merchantDisplayName = "Merchant",
+                amountPaise = 100_000L,
+                maxMandateCapPaise = null,
+                scheduledDebitEpochMillis = null,
+                occurredAtEpochMillis = occurredAt,
+                paymentRail = PaymentRail.CARD,
+                direction = direction,
+                reportedBalanceAfterPaise = null,
+                availableLimitAfterPaise = null,
+                confidence = 0.95f,
+                userOverridden = false,
+                createdAt = occurredAt,
+                updatedAt = occurredAt,
+                currencyCode = currency,
+            )
+
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    sms("sms-cc-in", inWindow),
+                    sms("sms-rupay-in", inWindow + 1_000L),
+                    sms("sms-cc-old", beforeWindow),
+                    sms("sms-cc-usd", inWindow + 2_000L),
+                    sms("sms-bank-in", inWindow + 3_000L),
+                    sms("sms-cc-transfer", inWindow + 4_000L),
+                    sms("sms-cc-overridden", inWindow + 5_000L),
+                ),
+            )
+            database.passbookDao().upsertTransactions(
+                listOf(
+                    txn(
+                        "tx-cc-in",
+                        "sms-cc-in",
+                        "cc_4821",
+                        AccountKind.CREDIT_CARD,
+                        "4821",
+                        FinancialTransactionState.POSTED_EXPENSE,
+                        TransactionDirection.DEBIT,
+                        inWindow,
+                    ),
+                    txn(
+                        "tx-rupay-in",
+                        "sms-rupay-in",
+                        "rupay_9012",
+                        AccountKind.RUPAY_CREDIT_CARD,
+                        "9012",
+                        FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                        TransactionDirection.DEBIT,
+                        inWindow + 1_000L,
+                    ),
+                    txn(
+                        "tx-cc-old",
+                        "sms-cc-old",
+                        "cc_4821",
+                        AccountKind.CREDIT_CARD,
+                        "4821",
+                        FinancialTransactionState.POSTED_EXPENSE,
+                        TransactionDirection.DEBIT,
+                        beforeWindow,
+                    ),
+                    txn(
+                        "tx-cc-usd",
+                        "sms-cc-usd",
+                        "cc_4821",
+                        AccountKind.CREDIT_CARD,
+                        "4821",
+                        FinancialTransactionState.POSTED_EXPENSE,
+                        TransactionDirection.DEBIT,
+                        inWindow + 2_000L,
+                        currency = "USD",
+                    ),
+                    txn(
+                        "tx-bank-in",
+                        "sms-bank-in",
+                        "bank_1111",
+                        AccountKind.BANK_ACCOUNT,
+                        "1111",
+                        FinancialTransactionState.POSTED_EXPENSE,
+                        TransactionDirection.DEBIT,
+                        inWindow + 3_000L,
+                    ),
+                    txn(
+                        "tx-cc-transfer",
+                        "sms-cc-transfer",
+                        "cc_4821",
+                        AccountKind.CREDIT_CARD,
+                        "4821",
+                        FinancialTransactionState.INTERNAL_TRANSFER,
+                        TransactionDirection.NEUTRAL,
+                        inWindow + 4_000L,
+                    ),
+                    txn(
+                        "tx-cc-overridden",
+                        "sms-cc-overridden",
+                        "cc_4821",
+                        AccountKind.CREDIT_CARD,
+                        "4821",
+                        FinancialTransactionState.INTERNAL_TRANSFER,
+                        TransactionDirection.NEUTRAL,
+                        inWindow + 5_000L,
+                    ),
+                ),
+            )
+
+            val beforeOverride =
+                repository
+                    .observeCreditCardCycleTransactionsInWindow(windowStart, windowEnd)
+                    .first()
+                    .map { it.id }
+                    .toSet()
+            assertEquals(setOf("tx-cc-in", "tx-rupay-in"), beforeOverride)
+
+            repository.saveUserOverride(
+                transactionId = "tx-cc-overridden",
+                newState = FinancialTransactionState.POSTED_EXPENSE,
+                newMerchantName = null,
+                nowMillis = inWindow + 6_000L,
+            )
+
+            val afterOverride =
+                repository
+                    .observeCreditCardCycleTransactionsInWindow(windowStart, windowEnd)
+                    .first()
+                    .map { it.id }
+                    .toSet()
+            assertEquals(setOf("tx-cc-in", "tx-rupay-in", "tx-cc-overridden"), afterOverride)
+        }
+
     private class CountingPassbookDao(
         private val delegate: PassbookDao,
     ) : PassbookDao by delegate {
