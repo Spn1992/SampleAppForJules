@@ -1,10 +1,14 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -50,9 +54,11 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,8 +79,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -597,6 +605,12 @@ class WaveN108VaultRouteMutationGuardsTest {
         )
     }
 
+    @Test
+    fun discreetNotificationDismissal_runsOnInjectedIoDispatcherGuardsFailuresAndRethrowsCancellation() {
+        assertDiscreetDismissalRunsOnInjectedIoDispatcher(composeRule)
+        assertDiscreetToggleDismissesAsynchronouslyWithoutBlockingFeedback()
+    }
+
     @Suppress("LongParameterList")
     private fun setRouteContent(
         stateMachine: VaultTrashStateMachine,
@@ -933,5 +947,134 @@ private class FaultInjectingDiscreetStore : DiscreetVaultNotificationPreferences
             throw IOException("RAW_DATASTORE_ERROR")
         }
         state.value = state.value.copy(customLabel = label.orEmpty())
+    }
+}
+
+private class TrackingNotificationContext(
+    base: Context,
+) : ContextWrapper(base) {
+    val notificationServiceLookupCount = AtomicInteger(0)
+    val lastLookupThreadName = AtomicReference<String?>(null)
+    val lastLookupOnMainThread = AtomicBoolean(true)
+    val nextFailure = AtomicReference<Throwable?>(null)
+
+    override fun getSystemService(name: String): Any? {
+        if (name == NOTIFICATION_SERVICE) {
+            notificationServiceLookupCount.incrementAndGet()
+            lastLookupThreadName.set(Thread.currentThread().name)
+            lastLookupOnMainThread.set(Looper.myLooper() == Looper.getMainLooper())
+            nextFailure.getAndSet(null)?.let { throw it }
+        }
+        return super.getSystemService(name)
+    }
+}
+
+private fun assertDiscreetDismissalRunsOnInjectedIoDispatcher(composeRule: androidx.compose.ui.test.junit4.ComposeContentTestRule) {
+    val trackingContext = TrackingNotificationContext(ApplicationProvider.getApplicationContext())
+    val ioDispatcher =
+        Executors
+            .newSingleThreadExecutor { runnable -> Thread(runnable, "test-discreet-io") }
+            .asCoroutineDispatcher()
+    var capturedControls: DiscreetVaultNotificationControls? = null
+    try {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalContext provides trackingContext) {
+                capturedControls =
+                    rememberDiscreetVaultNotificationControls(
+                        discreetVaultNotificationStore = null,
+                        onClearDiscreetVaultNotification = null,
+                        destination = VaultSettingsDestination.PRIVATE_VAULT,
+                        vaultSessionMode = VaultSessionMode.UNLOCKED_REAL,
+                        ioDispatcher = ioDispatcher,
+                    )
+            }
+        }
+        composeRule.waitForIdle()
+        val controls = requireNotNull(capturedControls)
+
+        runBlocking { controls.clearNotificationAction() }
+        assertEquals(1, trackingContext.notificationServiceLookupCount.get())
+        assertFalse(trackingContext.lastLookupOnMainThread.get())
+        assertTrue(
+            trackingContext.lastLookupThreadName
+                .get()
+                .orEmpty()
+                .startsWith("test-discreet-io"),
+        )
+
+        trackingContext.nextFailure.set(IllegalStateException("NotificationManager binder failure"))
+        runBlocking { controls.clearNotificationAction() }
+        assertEquals(2, trackingContext.notificationServiceLookupCount.get())
+        assertFalse(trackingContext.lastLookupOnMainThread.get())
+
+        trackingContext.nextFailure.set(CancellationException("Composition left"))
+        try {
+            runBlocking { controls.clearNotificationAction() }
+            fail("Expected CancellationException to propagate")
+        } catch (_: CancellationException) {
+            // Expected structured concurrency cancellation propagation.
+        }
+    } finally {
+        ioDispatcher.close()
+    }
+}
+
+private fun assertDiscreetToggleDismissesAsynchronouslyWithoutBlockingFeedback() {
+    val feedbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val store = FaultInjectingDiscreetStore()
+    val dismissalStarted = CompletableDeferred<Unit>()
+    val allowDismissalFinish = CompletableDeferred<Unit>()
+    val dismissalCompleted = CompletableDeferred<Unit>()
+    try {
+        val feedback = VaultRouteFeedbackCoordinator(scope = feedbackScope)
+        toggleDiscreetVaultNotifications(
+            enabled = false,
+            store = store,
+            clearDiscreetNotificationAction = {
+                dismissalStarted.complete(Unit)
+                allowDismissalFinish.await()
+                dismissalCompleted.complete(Unit)
+            },
+            scope = feedbackScope,
+            feedback = feedback,
+            enabledStatusMsg = "Enabled",
+            disabledStatusMsg = "Disabled",
+            unavailableErrorMsg = "Unavailable",
+            saveErrorMsg = "Save failed",
+            retryLabel = "Retry",
+            isUnlocked = { true },
+        )
+        assertTrue(dismissalStarted.isCompleted)
+        assertFalse(dismissalCompleted.isCompleted)
+        assertEquals(
+            "Disabled",
+            feedback.snackbarHostState.currentSnackbarData
+                ?.visuals
+                ?.message,
+        )
+        allowDismissalFinish.complete(Unit)
+        runBlocking { dismissalCompleted.await() }
+
+        toggleDiscreetVaultNotifications(
+            enabled = false,
+            store = store,
+            clearDiscreetNotificationAction = { throw IllegalStateException("System service error") },
+            scope = feedbackScope,
+            feedback = feedback,
+            enabledStatusMsg = "Enabled",
+            disabledStatusMsg = "Disabled",
+            unavailableErrorMsg = "Unavailable",
+            saveErrorMsg = "Save failed",
+            retryLabel = "Retry",
+            isUnlocked = { true },
+        )
+        assertEquals(
+            "Disabled",
+            feedback.snackbarHostState.currentSnackbarData
+                ?.visuals
+                ?.message,
+        )
+    } finally {
+        feedbackScope.cancel()
     }
 }
