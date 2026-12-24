@@ -788,6 +788,77 @@ class CiVerificationAndSbomGuardrailsTest {
         )
     }
 
+    @Test
+    fun `ci workflow cancels closed pull request runs natively without allocating runners`() {
+        val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
+        val pullRequestTriggerBlock = ciWorkflow.substringAfter("pull_request:").substringBefore("\n  push:")
+        val typesMatch =
+            Regex("""(?m)^\s*types:\s*\[([^\]]+)]\s*$""")
+                .find(pullRequestTriggerBlock)
+                ?: error("ci.yml on.pull_request must declare explicit types list")
+        val declaredTypes =
+            typesMatch.groupValues[1]
+                .split(',')
+                .map { it.trim().trim('\'', '"') }
+                .filter { it.isNotEmpty() }
+                .toSet()
+
+        assertTrue(
+            declaredTypes.containsAll(setOf("opened", "synchronize", "reopened", "closed")),
+            "ci.yml on.pull_request.types must include opened, synchronize, reopened, and closed; got $declaredTypes",
+        )
+
+        val concurrencyBlock = ciWorkflow.substringAfter("concurrency:").substringBefore("permissions:")
+        assertTrue(
+            concurrencyBlock.contains("cancel-in-progress: \${{ github.event_name == 'pull_request' }}"),
+            "ci.yml concurrency.cancel-in-progress must stay scoped to pull_request events",
+        )
+
+        val jobNames = extractWorkflowJobNames(ciWorkflow)
+        assertTrue(jobNames.isNotEmpty(), "Expected at least one job in .github/workflows/ci.yml")
+        jobNames.forEach { jobName ->
+            val jobBlock = extractWorkflowJobBlock(ciWorkflow, jobName)
+            val jobIfLine =
+                extractTopLevelJobIfCondition(jobBlock)
+                    ?: error("ci.yml job '$jobName' must declare a top-level if: guard to skip pull_request closed events")
+            val skipsAllPullRequests =
+                jobIfLine.contains("github.event_name != 'pull_request'") ||
+                    (
+                        !jobIfLine.contains("pull_request") &&
+                            jobIfLine.contains("github.event_name == 'push'")
+                    )
+            val guardsClosedAction = jobIfLine.contains("github.event.action != 'closed'")
+            assertTrue(
+                skipsAllPullRequests || guardsClosedAction,
+                "ci.yml job '$jobName' must either skip all pull_request events or guard on " +
+                    "github.event.action != 'closed' (got: $jobIfLine)",
+            )
+        }
+
+        val buildAndVerifyBlock = extractWorkflowJobBlock(ciWorkflow, "build-and-verify")
+        assertTrue(
+            buildAndVerifyBlock.contains("if: \${{ !cancelled() && github.event.action != 'closed' }}"),
+            "ci.yml build-and-verify must guard with if: \${{ !cancelled() && github.event.action != 'closed' }}",
+        )
+    }
+
+    private fun extractWorkflowJobNames(workflowYaml: String): List<String> =
+        workflowYaml
+            .substringAfter("\njobs:\n")
+            .lines()
+            .mapNotNull { line ->
+                Regex("""^  ([A-Za-z0-9_-]+):\s*$""").matchEntire(line)?.groupValues?.get(1)
+            }
+
+    private fun extractTopLevelJobIfCondition(jobBlock: String): String? =
+        jobBlock
+            .lines()
+            .drop(1)
+            .takeWhile { !it.startsWith("    steps:") }
+            .firstOrNull { it.startsWith("    if:") }
+            ?.removePrefix("    if:")
+            ?.trim()
+
     private fun parseActiveModules(): List<String> =
         Regex(""""(:[a-z0-9:_-]+)"""")
             .findAll(File(repoRoot, "settings.gradle.kts").readText())
