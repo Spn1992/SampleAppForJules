@@ -15,14 +15,11 @@ import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,7 +30,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -113,14 +109,13 @@ class ComposePersistableGrantOffloadTest {
     }
 
     @Test
-    fun launchPersistableReadGrants_runsOnIoDispatcherAndSwallowsSecurityException() =
+    fun takePersistableReadGrants_runsOnIoDispatcherAndSwallowsSecurityException() =
         runBlocking {
             val executor =
                 Executors.newSingleThreadExecutor { runnable ->
                     Thread(runnable, "test-compose-grant-io")
                 }
             val dispatcher = executor.asCoroutineDispatcher()
-            val scope = CoroutineScope(SupervisorJob() + dispatcher)
             try {
                 val failingUri = Uri.parse("content://com.example.gallery/media/denied.jpg")
                 val validUri = Uri.parse("content://com.example.gallery/media/allowed.jpg")
@@ -138,20 +133,12 @@ class ComposePersistableGrantOffloadTest {
                     observedThreads.add(Thread.currentThread().name)
                 }
 
-                val offeredIntent =
-                    Intent().apply {
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                    }
-                val job =
-                    launchPersistableReadGrants(
-                        scope = scope,
-                        dispatcher = dispatcher,
+                withContext(dispatcher) {
+                    takePersistableReadGrants(
                         contentResolver = resolver,
-                        source = offeredIntent,
                         attachmentUris = listOf(failingUri.toString(), validUri.toString()),
                     )
-                assertNotNull(job)
-                job!!.join()
+                }
 
                 assertEquals(2, observedThreads.size)
                 assertTrue(
@@ -165,50 +152,34 @@ class ComposePersistableGrantOffloadTest {
                     resolver.takePersistableUriPermission(validUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             } finally {
-                scope.cancel()
                 executor.shutdownNow()
             }
         }
 
     @Test
-    fun launchPersistableReadGrants_skipsWhenPersistableFlagNotOffered() {
-        val executor =
-            Executors.newSingleThreadExecutor { runnable ->
-                Thread(runnable, "test-compose-grant-io-skip")
+    fun snapshotComposeIntentForValidation_skipsPersistableGrantsWhenPersistableFlagNotOffered() {
+        val attachmentUri = "content://com.example.gallery/media/temp2.jpg"
+        val nonPersistableIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+                putStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS, arrayListOf(attachmentUri))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                ComposeAttachmentHandoff.attachToken(this)
             }
-        val dispatcher = executor.asCoroutineDispatcher()
-        val scope = CoroutineScope(SupervisorJob() + dispatcher)
-        try {
-            val resolver = mockk<ContentResolver>(relaxed = true)
-            val observedThread = AtomicReference<String?>()
-            every { resolver.takePersistableUriPermission(any(), any()) } answers {
-                observedThread.set(Thread.currentThread().name)
-            }
+        val nonPersistableSnapshot = requireNotNull(snapshotComposeIntentForValidation(nonPersistableIntent))
+        assertEquals(listOf(attachmentUri), nonPersistableSnapshot.rawAttachmentUris)
+        assertFalse(nonPersistableSnapshot.shouldTakePersistableReadGrants)
 
-            val nonPersistableIntent =
-                Intent().apply {
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            val job =
-                launchPersistableReadGrants(
-                    scope = scope,
-                    dispatcher = dispatcher,
-                    contentResolver = resolver,
-                    source = nonPersistableIntent,
-                    attachmentUris = listOf("content://com.example.gallery/media/temp2.jpg"),
-                )
-            assertNull(job)
-            assertFalse(
-                shouldTakePersistableReadGrants(
-                    nonPersistableIntent,
-                    listOf("content://com.example.gallery/media/temp2.jpg"),
-                ),
-            )
-            assertNull(observedThread.get())
-        } finally {
-            scope.cancel()
-            executor.shutdownNow()
-        }
+        val persistableIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+                putStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS, arrayListOf(attachmentUri))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                ComposeAttachmentHandoff.attachToken(this)
+            }
+        val persistableSnapshot = requireNotNull(snapshotComposeIntentForValidation(persistableIntent))
+        assertEquals(listOf(attachmentUri), persistableSnapshot.rawAttachmentUris)
+        assertTrue(persistableSnapshot.shouldTakePersistableReadGrants)
     }
 
     @Test

@@ -174,7 +174,7 @@ class WaveO3InboxPerfOrgContrastTest {
 
             // Idle sorting card and unbuilt capability notice card are removed.
             composeRule.onNodeWithTag(InboxTestTags.SORTING_STATUS_CARD).assertDoesNotExist()
-            composeRule.onNodeWithTag(InboxTestTags.CAPABILITY_INFO_CARD).assertDoesNotExist()
+            composeRule.onNodeWithTag("inbox_capability_info_card").assertDoesNotExist()
 
             // Default tab = PERSONAL filters to Aarav (Personal) and hides HDFC (Transactions).
             composeRule.onNodeWithText("Aarav Sharma").assertIsDisplayed()
@@ -330,7 +330,7 @@ class WaveO3InboxPerfOrgContrastTest {
 
             composeRule.onNodeWithText("VM-HDFCBK-T").assertIsDisplayed()
             composeRule.onNodeWithTag(InboxTestTags.SORTING_STATUS_CARD).assertDoesNotExist()
-            composeRule.onNodeWithTag(InboxTestTags.CAPABILITY_INFO_CARD).assertDoesNotExist()
+            composeRule.onNodeWithTag("inbox_capability_info_card").assertDoesNotExist()
 
             saveActivityScreenshot(scenario, outputPath)
             assertTrue("Expected screenshot file at $outputPath", File(outputPath).exists())

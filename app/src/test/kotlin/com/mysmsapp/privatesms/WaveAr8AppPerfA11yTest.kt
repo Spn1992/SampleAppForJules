@@ -107,15 +107,15 @@ class WaveAr8AppPerfA11yTest {
 
         // Construction must not touch SharedPreferences synchronously on the calling thread.
         assertEquals(0, prefsLookups.get())
-        assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, store.currentExpiryMinutes())
+        assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, store.expiryMinutes.value)
 
         // A user write before hydration completes must win over the stale disk value (30).
         store.setExpiryMinutes(15)
         scheduler.advanceUntilIdle()
-        assertEquals(15, store.currentExpiryMinutes())
+        assertEquals(15, store.expiryMinutes.value)
 
         val reloaded = SharedPreferencesOtpExpiryPreferencesStore(baseContext, Dispatchers.Unconfined)
-        assertEquals(15, reloaded.currentExpiryMinutes())
+        assertEquals(15, reloaded.expiryMinutes.value)
     }
 
     @Test

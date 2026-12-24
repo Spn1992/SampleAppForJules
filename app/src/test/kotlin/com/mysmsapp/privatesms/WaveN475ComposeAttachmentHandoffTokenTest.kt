@@ -47,7 +47,7 @@ class WaveN475ComposeAttachmentHandoffTokenTest {
         val snapshotWithoutFlags = requireNotNull(snapshotComposeIntentForValidation(unsolicitedWithoutFlags))
         assertTrue(snapshotWithoutFlags.rawAttachmentUris.isEmpty())
         assertFalse(snapshotWithoutFlags.shouldTakePersistableReadGrants)
-        val draftWithoutFlags = requireNotNull(extractComposeDraftFromActivityIntent(unsolicitedWithoutFlags))
+        val draftWithoutFlags = validateComposeIntentSnapshot(snapshotWithoutFlags)
         assertEquals("+15550100", draftWithoutFlags.recipients)
         assertEquals("External body", draftWithoutFlags.body)
         assertTrue(draftWithoutFlags.attachmentUris.isEmpty())
@@ -87,7 +87,7 @@ class WaveN475ComposeAttachmentHandoffTokenTest {
         val snapshot = requireNotNull(snapshotComposeIntentForValidation(unsolicitedEncoded))
         assertTrue(snapshot.rawAttachmentUris.isEmpty())
         assertFalse(snapshot.shouldTakePersistableReadGrants)
-        val draft = requireNotNull(extractComposeDraftFromActivityIntent(unsolicitedEncoded))
+        val draft = validateComposeIntentSnapshot(snapshot)
         assertTrue(draft.attachmentUris.isEmpty())
     }
 
@@ -106,7 +106,7 @@ class WaveN475ComposeAttachmentHandoffTokenTest {
         val snapshot = requireNotNull(snapshotComposeIntentForValidation(unsolicitedStream))
         assertTrue(snapshot.rawAttachmentUris.isEmpty())
         assertFalse(snapshot.shouldTakePersistableReadGrants)
-        val draft = requireNotNull(extractComposeDraftFromActivityIntent(unsolicitedStream))
+        val draft = validateComposeIntentSnapshot(snapshot)
         assertTrue(draft.attachmentUris.isEmpty())
     }
 
@@ -121,7 +121,8 @@ class WaveN475ComposeAttachmentHandoffTokenTest {
         assertTrue(authorizedIntent.hasExtra(BubbleMainActivityHandoff.EXTRA_HANDOFF_TOKEN))
 
         // First consumption succeeds
-        val firstDraft = requireNotNull(extractComposeDraftFromActivityIntent(authorizedIntent))
+        val firstSnapshot = requireNotNull(snapshotComposeIntentForValidation(authorizedIntent))
+        val firstDraft = validateComposeIntentSnapshot(firstSnapshot)
         assertEquals(listOf("content://com.example.gallery/media/photo.jpg"), firstDraft.attachmentUris)
 
         // Second consumption (token reuse) fails closed
@@ -228,15 +229,17 @@ class WaveN475ComposeAttachmentHandoffTokenTest {
     fun textOnlyComposeLaunchers_continueToWorkWithoutAttachmentHandoffToken() {
         val widgetIntent = InboxUnreadWidgetRenderer.buildComposeIntent(context)
         assertFalse(widgetIntent.hasExtra(BubbleMainActivityHandoff.EXTRA_HANDOFF_TOKEN))
-        val widgetDraft = extractComposeDraftFromActivityIntent(widgetIntent)
-        assertNotNull(widgetDraft)
-        assertTrue(widgetDraft!!.attachmentUris.isEmpty())
+        val widgetSnapshot = snapshotComposeIntentForValidation(widgetIntent)
+        assertNotNull(widgetSnapshot)
+        val widgetDraft = validateComposeIntentSnapshot(widgetSnapshot!!)
+        assertTrue(widgetDraft.attachmentUris.isEmpty())
 
         val recipientIntent = BubbleMainActivityHandoff.createComposeToRecipientIntent(context, "+15550123")
         assertFalse(recipientIntent.hasExtra(BubbleMainActivityHandoff.EXTRA_HANDOFF_TOKEN))
-        val recipientDraft = extractComposeDraftFromActivityIntent(recipientIntent)
-        assertNotNull(recipientDraft)
-        assertEquals("+15550123", recipientDraft!!.recipients)
+        val recipientSnapshot = snapshotComposeIntentForValidation(recipientIntent)
+        assertNotNull(recipientSnapshot)
+        val recipientDraft = validateComposeIntentSnapshot(recipientSnapshot!!)
+        assertEquals("+15550123", recipientDraft.recipients)
         assertTrue(recipientDraft.attachmentUris.isEmpty())
     }
 }

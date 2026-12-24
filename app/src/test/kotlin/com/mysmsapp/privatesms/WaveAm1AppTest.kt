@@ -225,7 +225,7 @@ class WaveAm1AppTest {
     }
 
     @Test
-    fun `extractComposeDraftFromActivityIntent filters out internal and traversal URIs`() {
+    fun `validateComposeIntentSnapshot filters out internal and traversal URIs`() {
         val intent =
             Intent().apply {
                 putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
@@ -243,13 +243,14 @@ class WaveAm1AppTest {
                 ComposeAttachmentHandoff.attachToken(this)
             }
 
+        val snapshot = snapshotComposeIntentForValidation(intent)
+        assertNotNull(snapshot)
         val draft =
-            extractComposeDraftFromActivityIntent(
-                source = intent,
+            validateComposeIntentSnapshot(
+                snapshot = snapshot!!,
                 ownPackageName = "com.mysmsapp.privatesms",
             )
-        assertNotNull(draft)
-        assertEquals(listOf("content://com.example.gallery/media/safe.jpg"), draft!!.attachmentUris)
+        assertEquals(listOf("content://com.example.gallery/media/safe.jpg"), draft.attachmentUris)
     }
 
     @Test

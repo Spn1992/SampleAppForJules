@@ -177,14 +177,14 @@ class WaveCrossCuttingAppFixesTest {
 
         assertTrue(securityStore.isWholeAppFlagSecureEnabled())
         assertEquals(120, securityStore.otpClipboardAutoClearSeconds.value)
-        assertEquals(30, otpExpiryStore.currentExpiryMinutes())
+        assertEquals(30, otpExpiryStore.expiryMinutes.value)
         assertTrue(InboxAvatarBitmapCache.get("contact://1") != null)
 
         DatabaseDataErasureNotifier.notifyAllAppDataErased()
 
         assertFalse(securityStore.isWholeAppFlagSecureEnabled())
         assertEquals(0, securityStore.otpClipboardAutoClearSeconds.value)
-        assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, otpExpiryStore.currentExpiryMinutes())
+        assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, otpExpiryStore.expiryMinutes.value)
         assertNull(InboxAvatarBitmapCache.get("contact://1"))
 
         // Reload from SharedPreferences to verify persisted values were also wiped.
@@ -192,7 +192,7 @@ class WaveCrossCuttingAppFixesTest {
         val reloadedOtp = SharedPreferencesOtpExpiryPreferencesStore(context, Dispatchers.Unconfined)
         assertFalse(reloadedSecurity.isWholeAppFlagSecureEnabled())
         assertEquals(0, reloadedSecurity.otpClipboardAutoClearSeconds.value)
-        assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, reloadedOtp.currentExpiryMinutes())
+        assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, reloadedOtp.expiryMinutes.value)
     }
 
     @Test
@@ -343,7 +343,7 @@ class WaveCrossCuttingAppFixesTest {
 
         composeRule.onNodeWithTag("inbox_open_reminders_card").assertDoesNotExist()
         composeRule.onNodeWithTag("inbox_open_scheduler_card").assertDoesNotExist()
-        composeRule.onNodeWithTag(InboxTestTags.OPEN_BLOCKING_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag("inbox_open_blocking_card").assertDoesNotExist()
         composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_SCHEDULED).assertIsDisplayed()

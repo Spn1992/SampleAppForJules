@@ -707,7 +707,7 @@ class ComposeAndInboxAcceptanceTest {
                 }
                 composeRule.waitForIdle()
 
-                composeRule.onNodeWithTag(InboxTestTags.OFFLINE_SEARCH_INPUT).performTextInput("invoice")
+                composeRule.onNodeWithTag("offline_search_input").performTextInput("invoice")
                 composeRule.waitForIdle()
                 composeRule.waitUntil(timeoutMillis = 3_000L) {
                     composeRule.onAllNodesWithText("AD-ACME-T").fetchSemanticsNodes().isNotEmpty()

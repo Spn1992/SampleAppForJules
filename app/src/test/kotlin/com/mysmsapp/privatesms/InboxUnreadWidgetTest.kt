@@ -245,7 +245,9 @@ class InboxUnreadWidgetTest {
         val composeIntent = InboxUnreadWidgetRenderer.buildComposeIntent(context)
         assertEquals(ComponentName(context, MainActivity::class.java), composeIntent.component)
         assertTrue(composeIntent.getBooleanExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, false))
-        assertNotNull(extractComposeDraftFromActivityIntent(composeIntent))
+        val composeSnapshot = snapshotComposeIntentForValidation(composeIntent)
+        assertNotNull(composeSnapshot)
+        assertNotNull(validateComposeIntentSnapshot(composeSnapshot!!))
 
         val row =
             InboxWidgetRow(

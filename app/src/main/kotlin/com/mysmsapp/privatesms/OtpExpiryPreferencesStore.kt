@@ -30,8 +30,6 @@ internal fun normalizeOtpExpiryMinutes(minutes: Int): Int =
 interface OtpExpiryPreferencesStore {
     val expiryMinutes: StateFlow<Int>
 
-    fun currentExpiryMinutes(): Int = expiryMinutes.value
-
     fun setExpiryMinutes(minutes: Int)
 
     fun clearAll() = Unit

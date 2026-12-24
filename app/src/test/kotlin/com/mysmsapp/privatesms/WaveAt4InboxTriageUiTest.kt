@@ -232,7 +232,7 @@ class WaveAt4InboxTriageUiTest {
 
         // Archived badge renders on thread:503 and duplicate Archived chats entry is removed
         composeRule.onNodeWithTag(InboxTestTags.archivedBadge("thread:503"), useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag(InboxTestTags.ARCHIVED_CHATS_ENTRY).assertDoesNotExist()
+        composeRule.onNodeWithTag("inbox_archived_chats_entry").assertDoesNotExist()
 
         // One-tap Mark all as read button is visible and enabled
         composeRule.onNodeWithTag(InboxTestTags.MARK_ALL_READ_BUTTON).assertIsDisplayed().assertIsEnabled()

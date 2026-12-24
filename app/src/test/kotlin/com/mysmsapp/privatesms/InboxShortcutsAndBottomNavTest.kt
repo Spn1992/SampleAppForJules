@@ -111,7 +111,7 @@ class InboxShortcutsAndBottomNavTest {
         composeRule.onNodeWithTag(InboxTestTags.THREADS_LIST).assertIsDisplayed()
         composeRule.onNodeWithTag("inbox_open_reminders_card").assertDoesNotExist()
         composeRule.onNodeWithTag("inbox_open_scheduler_card").assertDoesNotExist()
-        composeRule.onNodeWithTag(InboxTestTags.OPEN_BLOCKING_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag("inbox_open_blocking_card").assertDoesNotExist()
 
         composeRule
             .onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON)
@@ -225,7 +225,7 @@ class InboxShortcutsAndBottomNavTest {
         // All Messages shows OTP strip and FAB, and hides duplicate Archived entry
         composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB).assertIsDisplayed()
-        composeRule.onNodeWithTag(InboxTestTags.ARCHIVED_CHATS_ENTRY).assertDoesNotExist()
+        composeRule.onNodeWithTag("inbox_archived_chats_entry").assertDoesNotExist()
 
         // Transactions tab also shows OTP strip
         composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.TRANSACTIONS)).performScrollTo().performClick()
