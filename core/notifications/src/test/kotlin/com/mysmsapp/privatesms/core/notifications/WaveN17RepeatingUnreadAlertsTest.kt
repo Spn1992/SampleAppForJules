@@ -149,11 +149,9 @@ class WaveN17RepeatingUnreadAlertsTest {
             assertEquals(2, globalConfig.maxRepeats)
 
             // Per-thread override disables repeat for thread 50
-            RepeatingUnreadAlertPreferencesResolver.setConversationRepeatIntervalOverride(
-                appMetadataDao = dao,
-                threadId = 50L,
-                sender = "+15551112222",
-                intervalMinutes = 0,
+            dao.upsertValue(
+                key = "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:50",
+                value = "0",
                 nowMillis = 2_000L,
             )
             val perThreadDisabled =
@@ -166,11 +164,9 @@ class WaveN17RepeatingUnreadAlertsTest {
 
             // Per-sender override enables 10 min even when global is off
             dao.upsertValue(NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES, "0", 3_000L)
-            RepeatingUnreadAlertPreferencesResolver.setConversationRepeatIntervalOverride(
-                appMetadataDao = dao,
-                threadId = null,
-                sender = "+15559990000",
-                intervalMinutes = 10,
+            dao.upsertValue(
+                key = "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}sender:+15559990000",
+                value = "10",
                 nowMillis = 3_000L,
             )
             val perSenderEnabled =

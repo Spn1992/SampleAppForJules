@@ -120,7 +120,7 @@ class NotificationActionSlotsSettingsTest {
                         onOpenChannelSettings = {},
                         notificationActionSlots = config,
                         onSelectNotificationActionSlot = { slotIndex, action ->
-                            config = config.withSlot(slotIndex, action)
+                            config = config.assignSlot(slotIndex, action).config
                         },
                         onSelectNotificationShadeMuteDuration = { duration ->
                             selectedDurationUpdate = duration
@@ -236,7 +236,7 @@ class NotificationActionSlotsSettingsTest {
                     SettingsNotificationActionSlotsSection(
                         config = config,
                         onSelectSlotAction = { slotIndex, action ->
-                            config = config.withSlot(slotIndex, action)
+                            config = config.assignSlot(slotIndex, action).config
                         },
                         onSelectShadeMuteDuration = {},
                         onResetToDefaults = {},
@@ -324,7 +324,7 @@ class NotificationActionSlotsSettingsTest {
     fun `Reset button is enabled when slots or mute duration differ from defaults`() {
         var resetClicked = false
         val customized =
-            NotificationActionSlotsConfig.DEFAULT.withSlot(2, NotificationActionSlotOption.MUTE)
+            NotificationActionSlotsConfig.DEFAULT.assignSlot(2, NotificationActionSlotOption.MUTE).config
 
         composeRule.setContent {
             MySmsTheme {

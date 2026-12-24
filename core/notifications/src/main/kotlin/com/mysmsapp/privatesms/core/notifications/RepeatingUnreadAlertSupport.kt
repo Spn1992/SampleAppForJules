@@ -58,29 +58,6 @@ object RepeatingUnreadAlertPreferencesResolver {
                 "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}$threadKey"
             }
 
-    suspend fun setConversationRepeatIntervalOverride(
-        appMetadataDao: AppMetadataDao,
-        threadId: Long?,
-        sender: String?,
-        intervalMinutes: Int?,
-        nowMillis: Long = System.currentTimeMillis(),
-    ) {
-        val canonicalKey =
-            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadId, sender = sender)
-                ?: return
-        val metadataKey = "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}$canonicalKey"
-        if (intervalMinutes == null) {
-            appMetadataDao.deleteByKey(metadataKey)
-        } else {
-            val normalized = RepeatingUnreadAlertConfig.normalizeIntervalMinutes(intervalMinutes)
-            appMetadataDao.upsertValue(
-                key = metadataKey,
-                value = normalized.toString(),
-                nowMillis = nowMillis,
-            )
-        }
-    }
-
     suspend fun resolveEffectiveConfigSuspend(
         appMetadataDao: AppMetadataDao?,
         threadId: Long?,
