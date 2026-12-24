@@ -4899,57 +4899,64 @@ private fun CategoryOverrideSelector(
         mutableStateOf(false)
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SectionHeader(
-            title = stringResource(R.string.passbook_detail_category_header),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (onStartCategorySplit != null) {
-            TextButton(
-                onClick = { onStartCategorySplit(autoCategoryKey) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("detail_split_categories_toggle_button"),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_detail_split_categories_button),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
-    }
+    SectionHeader(
+        title = stringResource(R.string.passbook_detail_category_header),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     PrivateSmsSingleSelectChipGroup(
         layout = SingleSelectChipLayout.FlowWrap,
         trailingAccessory = {
-            PrivateSmsFilterChip(
-                selected = showCreator,
-                onClick = {
-                    showCreator = !showCreator
-                    creatorError = null
-                },
-                label = {
-                    Text(
-                        text = stringResource(R.string.passbook_custom_category_add_chip),
-                        style = MaterialTheme.typography.labelMedium,
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PrivateSmsFilterChip(
+                    selected = showCreator,
+                    onClick = {
+                        showCreator = !showCreator
+                        creatorError = null
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.passbook_custom_category_add_chip),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                    role = Role.Button,
+                    shape = CircleShape,
+                    colors =
+                        FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            labelColor = MaterialTheme.colorScheme.primary,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                    modifier = Modifier.testTag("category_add_custom_chip"),
+                )
+                if (onStartCategorySplit != null) {
+                    PrivateSmsFilterChip(
+                        selected = false,
+                        onClick = { onStartCategorySplit(autoCategoryKey) },
+                        label = {
+                            Text(
+                                text = stringResource(R.string.passbook_detail_split_categories_button),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        role = Role.Button,
+                        shape = CircleShape,
+                        colors =
+                            FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                labelColor = MaterialTheme.colorScheme.primary,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        modifier = Modifier.testTag("detail_split_categories_toggle_button"),
                     )
-                },
-                role = Role.Button,
-                shape = CircleShape,
-                colors =
-                    FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        labelColor = MaterialTheme.colorScheme.primary,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                modifier = Modifier.testTag("category_add_custom_chip"),
-            )
+                }
+            }
         },
     ) {
         val isAutoSelected = currentCategoryKeyOverride == null

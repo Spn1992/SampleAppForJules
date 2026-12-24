@@ -129,7 +129,7 @@ private fun scaleSplitAmountsExactPaise(
     for (i in splits.indices) {
         val numerator = BigInteger.valueOf(splits[i].amountPaise).multiply(targetBig)
         val divAndRem = numerator.divideAndRemainder(rawTotal)
-        val floorShare = divAndRem[0].longValueExact()
+        val floorShare = divAndRem[0].toLong()
         result[i] = floorShare
         remainders[i] = divAndRem[1]
         allocatedSum += floorShare
