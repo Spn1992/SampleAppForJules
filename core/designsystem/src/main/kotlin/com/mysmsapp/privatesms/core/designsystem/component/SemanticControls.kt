@@ -70,25 +70,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
-import java.util.Locale
-
-/**
- * Formats a WCAG 2.2 SC 2.5.3 (Technique G208) accessible name placing [visibleLabel] at the start
- * followed by [supplementalContext] using [separatorFormat] (default `%1$s, %2$s`).
- *
- * Returns `null` when [visibleLabel] or [supplementalContext] is null or blank so callers can omit
- * a `contentDescription` override and let Compose expose the visible text directly (Technique G211).
- */
-fun formatAccessibleLabelWithContext(
-    visibleLabel: String,
-    supplementalContext: String?,
-    separatorFormat: String = "%1\$s, %2\$s",
-): String? {
-    val trimmedLabel = visibleLabel.trim()
-    val trimmedContext = supplementalContext?.trim().orEmpty()
-    if (trimmedLabel.isEmpty() || trimmedContext.isEmpty()) return null
-    return String.format(Locale.getDefault(), separatorFormat, trimmedLabel, trimmedContext)
-}
 
 /**
  * Composes a WCAG 2.2 SC 2.5.3 (Technique G208) `contentDescription` that starts with
