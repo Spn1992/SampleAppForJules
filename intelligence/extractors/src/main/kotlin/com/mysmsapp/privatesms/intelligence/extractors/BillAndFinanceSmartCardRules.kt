@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import java.time.LocalTime
 import java.util.Locale
 
 internal object BillAndFinanceSmartCardRules {
+    private val DEFAULT_BILL_TIME: LocalTime = LocalTime.of(9, 0)
+
     fun extract(ctx: ExtractionContext): ExtractedSmartCard? =
         extractCreditCardBill(ctx)
             ?: extractLoanEmi(ctx)
@@ -16,7 +19,13 @@ internal object BillAndFinanceSmartCardRules {
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
         val eventMillis =
-            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0, ctx.zoneId) ?: return null
+            SmartCardParsingSupport.parseEventEpochMillis(
+                body = ctx.body,
+                anchorMillis = ctx.anchorMillis,
+                defaultTime = DEFAULT_BILL_TIME,
+                zoneId = ctx.zoneId,
+                preferredCueRegex = SmartCardParsingSupport.DUE_DATE_CUE_REGEX,
+            ) ?: return null
         val provider =
             SmartCardParsingSupport.matchProvider(BANK_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Bank" }
@@ -43,7 +52,13 @@ internal object BillAndFinanceSmartCardRules {
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
         val eventMillis =
-            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0, ctx.zoneId) ?: return null
+            SmartCardParsingSupport.parseEventEpochMillis(
+                body = ctx.body,
+                anchorMillis = ctx.anchorMillis,
+                defaultTime = DEFAULT_BILL_TIME,
+                zoneId = ctx.zoneId,
+                preferredCueRegex = SmartCardParsingSupport.DUE_DATE_CUE_REGEX,
+            ) ?: return null
         val provider =
             SmartCardParsingSupport.matchProvider(BANK_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Bank" }
@@ -76,7 +91,13 @@ internal object BillAndFinanceSmartCardRules {
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
         val eventMillis =
-            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0, ctx.zoneId) ?: return null
+            SmartCardParsingSupport.parseEventEpochMillis(
+                body = ctx.body,
+                anchorMillis = ctx.anchorMillis,
+                defaultTime = DEFAULT_BILL_TIME,
+                zoneId = ctx.zoneId,
+                preferredCueRegex = SmartCardParsingSupport.DUE_DATE_CUE_REGEX,
+            ) ?: return null
         val provider =
             SmartCardParsingSupport.matchProvider(INSURANCE_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Insurance" }
@@ -112,7 +133,13 @@ internal object BillAndFinanceSmartCardRules {
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
         val eventMillis =
-            SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 9, 0, ctx.zoneId) ?: return null
+            SmartCardParsingSupport.parseEventEpochMillis(
+                body = ctx.body,
+                anchorMillis = ctx.anchorMillis,
+                defaultTime = DEFAULT_BILL_TIME,
+                zoneId = ctx.zoneId,
+                preferredCueRegex = SmartCardParsingSupport.DUE_DATE_CUE_REGEX,
+            ) ?: return null
         val (provider, billLabel) = detected ?: (ctx.entityCode.ifBlank { "Utility" } to "Utility Bill")
         val consumerRef =
             SmartCardParsingSupport.ACCOUNT_OR_POLICY_REF_REGEX
