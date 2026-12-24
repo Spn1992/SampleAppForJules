@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.telephony.SmsEncoding
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentMetrics
+import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
@@ -16,6 +17,13 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.util.Locale
 
@@ -65,6 +73,25 @@ fun mergePersistedPerSimSignatures(
         }
     }
     return merged
+}
+
+/**
+ * Records [subscriptionId] in [overriddenSubscriptionIds] and returns [current] updated with
+ * the trimmed [signature], removing the entry when the trimmed value is empty.
+ */
+fun applyPerSimSignatureOverride(
+    current: Map<Int, String>,
+    overriddenSubscriptionIds: MutableSet<Int>,
+    subscriptionId: Int,
+    signature: String,
+): Map<Int, String> {
+    overriddenSubscriptionIds += subscriptionId
+    val cleaned = signature.trim()
+    return if (cleaned.isEmpty()) {
+        current - subscriptionId
+    } else {
+        current + (subscriptionId to cleaned)
+    }
 }
 
 /**
@@ -179,6 +206,76 @@ fun calculateDraftMmsBudgetOrNull(
         attachmentPreparer = attachmentPreparer,
     )
 }
+
+/**
+ * Shared helper that clears the MMS budget when [readPendingAttachments] is empty, or
+ * recalculates it on [ioDispatcher] and applies the result only if the pending attachments
+ * snapshot still matches.
+ */
+@Suppress("LongParameterList")
+fun <T> recalculateDraftMmsBudget(
+    scope: CoroutineScope,
+    ioDispatcher: CoroutineDispatcher,
+    uiState: MutableStateFlow<T>,
+    readPendingAttachments: (T) -> List<DraftMmsAttachment>,
+    readTextBody: (T) -> String,
+    readSubscriptionId: (T) -> Int,
+    withMmsBudget: (T, MmsDraftBudgetState?) -> T,
+    carrierConfigResolver: MmsCarrierConfigResolver?,
+    attachmentUriLoader: MmsAttachmentUriLoader?,
+    attachmentPreparer: MmsAttachmentPreparer,
+): Job? {
+    val snapshot = uiState.value
+    val attachments = readPendingAttachments(snapshot)
+    if (attachments.isEmpty()) {
+        uiState.update { withMmsBudget(it, null) }
+        return null
+    }
+    val textBody = readTextBody(snapshot)
+    val subscriptionId = readSubscriptionId(snapshot)
+    return scope.launch {
+        val budget =
+            withContext(ioDispatcher) {
+                calculateDraftMmsBudgetOrNull(
+                    attachments = attachments,
+                    textBody = textBody,
+                    subscriptionId = subscriptionId,
+                    carrierConfigResolver = carrierConfigResolver,
+                    attachmentUriLoader = attachmentUriLoader,
+                    attachmentPreparer = attachmentPreparer,
+                )
+            }
+        uiState.update { current ->
+            if (readPendingAttachments(current) == attachments) {
+                withMmsBudget(current, budget?.withTextBody(readTextBody(current)))
+            } else {
+                current
+            }
+        }
+    }
+}
+
+/**
+ * Launches a coroutine on [scope] to refresh exact-alarm capability via [capabilityCoordinator]
+ * and updates [uiState] only when the capability value changed.
+ */
+fun <T> refreshExactAlarmCapabilityIntoState(
+    scope: CoroutineScope,
+    capabilityCoordinator: SystemCapabilitySnapshotCoordinator,
+    uiState: MutableStateFlow<T>,
+    readCanScheduleExactAlarms: (T) -> Boolean,
+    withCanScheduleExactAlarms: (T, Boolean) -> T,
+): Job =
+    scope.launch {
+        val refreshedCanExact = capabilityCoordinator.refreshExactAlarmCapability()
+        uiState.update { current ->
+            if (readCanScheduleExactAlarms(current) == refreshedCanExact) {
+                current
+            } else {
+                withCanScheduleExactAlarms(current, refreshedCanExact)
+            }
+        }
+    }
 
 /**
  * Result of strictly loading all pending MMS attachments before dispatch.

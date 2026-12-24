@@ -118,9 +118,11 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalcula
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledMmsAttachmentStagingException
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.feature.compose.SharedSchedulePresetValidator
-import com.mysmsapp.privatesms.feature.compose.calculateDraftMmsBudgetOrNull
+import com.mysmsapp.privatesms.feature.compose.applyPerSimSignatureOverride
 import com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures
 import com.mysmsapp.privatesms.feature.compose.normalizeMmsSubjectForSend
+import com.mysmsapp.privatesms.feature.compose.recalculateDraftMmsBudget
+import com.mysmsapp.privatesms.feature.compose.refreshExactAlarmCapabilityIntoState
 import com.mysmsapp.privatesms.feature.compose.sanitizeMmsSubjectInput
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -733,16 +735,16 @@ class LiveConversationViewModel(
         subscriptionId: Int,
         signature: String,
     ) {
-        overriddenPerSimSignatureIds += subscriptionId
-        val cleaned = signature.trim()
         _uiState.update { current ->
-            val updated =
-                if (cleaned.isEmpty()) {
-                    current.perSimSignatures - subscriptionId
-                } else {
-                    current.perSimSignatures + (subscriptionId to cleaned)
-                }
-            current.copy(perSimSignatures = updated)
+            current.copy(
+                perSimSignatures =
+                    applyPerSimSignatureOverride(
+                        current = current.perSimSignatures,
+                        overriddenSubscriptionIds = overriddenPerSimSignatureIds,
+                        subscriptionId = subscriptionId,
+                        signature = signature,
+                    ),
+            )
         }
     }
 
@@ -2852,16 +2854,15 @@ class LiveConversationViewModel(
                 scheduleConfirmationMessage = null,
             )
         }
-        viewModelScope.launch {
-            val refreshedCanExact = effectiveCapabilityCoordinator.refreshExactAlarmCapability()
-            _uiState.update { current ->
-                if (current.canScheduleExactAlarms == refreshedCanExact) {
-                    current
-                } else {
-                    current.copy(canScheduleExactAlarms = refreshedCanExact)
-                }
-            }
-        }
+        refreshExactAlarmCapabilityIntoState(
+            scope = viewModelScope,
+            capabilityCoordinator = effectiveCapabilityCoordinator,
+            uiState = _uiState,
+            readCanScheduleExactAlarms = { it.canScheduleExactAlarms },
+            withCanScheduleExactAlarms = { state, canScheduleExactAlarms ->
+                state.copy(canScheduleExactAlarms = canScheduleExactAlarms)
+            },
+        )
     }
 
     private val _selectedScheduleRecurrenceRule = MutableStateFlow<String?>(null)
@@ -3122,57 +3123,37 @@ class LiveConversationViewModel(
         scheduleUuid: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
-        val dispatcher = scheduledSmsRadioDispatcher
-        if (dispatcher == null) {
-            _uiState.update {
-                it.copy(
-                    mmsStatusMessage =
-                        resolveText(
-                            R.string.inbox_schedule_unavailable,
-                            "Message scheduling isn't available right now.",
-                        ),
-                )
-            }
-            return
-        }
-        viewModelScope.launch {
-            val outcome =
-                runCatching {
-                    withContext(ioDispatcher) {
-                        dispatcher.dispatchDueMessage(
-                            scheduleUuid = scheduleUuid,
-                            nowEpochMillis = nowEpochMillis,
-                        )
-                    }
-                }
-            outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            if (outcome.getOrNull() == true) {
-                _uiState.update {
-                    it.copy(
-                        actionFeedbackMessage =
-                            resolveText(
-                                R.string.inbox_inline_scheduled_sent_now,
-                                "Sending scheduled message now.",
-                            ),
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        mmsStatusMessage =
-                            resolveText(
-                                R.string.inbox_inline_scheduled_action_failed,
-                                "Couldn't update scheduled message. Please try again.",
-                            ),
-                    )
-                }
-            }
+        runScheduledMessageAction(
+            successMessageRes = R.string.inbox_inline_scheduled_sent_now,
+            successFallbackMessage = "Sending scheduled message now.",
+        ) { dispatcher ->
+            dispatcher.dispatchDueMessage(
+                scheduleUuid = scheduleUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
         }
     }
 
     fun onCancelScheduledMessage(
         scheduleUuid: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        runScheduledMessageAction(
+            successMessageRes = R.string.inbox_inline_scheduled_canceled,
+            successFallbackMessage = "Scheduled message canceled.",
+        ) { dispatcher ->
+            dispatcher.cancelScheduledMessage(
+                scheduleUuid = scheduleUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+            true
+        }
+    }
+
+    private fun runScheduledMessageAction(
+        @StringRes successMessageRes: Int,
+        successFallbackMessage: String,
+        action: suspend (ScheduledSmsRadioDispatcher) -> Boolean,
     ) {
         val dispatcher = scheduledSmsRadioDispatcher
         if (dispatcher == null) {
@@ -3191,20 +3172,17 @@ class LiveConversationViewModel(
             val outcome =
                 runCatching {
                     withContext(ioDispatcher) {
-                        dispatcher.cancelScheduledMessage(
-                            scheduleUuid = scheduleUuid,
-                            nowEpochMillis = nowEpochMillis,
-                        )
+                        action(dispatcher)
                     }
                 }
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            if (outcome.isSuccess) {
+            if (outcome.getOrNull() == true) {
                 _uiState.update {
                     it.copy(
                         actionFeedbackMessage =
                             resolveText(
-                                R.string.inbox_inline_scheduled_canceled,
-                                "Scheduled message canceled.",
+                                successMessageRes,
+                                successFallbackMessage,
                             ),
                     )
                 }
@@ -3530,34 +3508,18 @@ class LiveConversationViewModel(
     }
 
     private fun recalculateMmsBudget() {
-        val snapshot = _uiState.value
-        val attachments = snapshot.pendingAttachments
-        if (attachments.isEmpty()) {
-            _uiState.update { it.copy(mmsBudget = null) }
-            return
-        }
-        val draft = currentActiveDraft(snapshot)
-        val subId = snapshot.selectedSubscriptionId
-        viewModelScope.launch {
-            val budget =
-                withContext(ioDispatcher) {
-                    calculateDraftMmsBudgetOrNull(
-                        attachments = attachments,
-                        textBody = draft,
-                        subscriptionId = subId,
-                        carrierConfigResolver = mmsCarrierConfigResolver,
-                        attachmentUriLoader = mmsAttachmentUriLoader,
-                        attachmentPreparer = mmsAttachmentPreparer,
-                    )
-                }
-            _uiState.update { current ->
-                if (current.pendingAttachments == attachments) {
-                    current.copy(mmsBudget = budget?.withTextBody(currentActiveDraft(current)))
-                } else {
-                    current
-                }
-            }
-        }
+        recalculateDraftMmsBudget(
+            scope = viewModelScope,
+            ioDispatcher = ioDispatcher,
+            uiState = _uiState,
+            readPendingAttachments = { it.pendingAttachments },
+            readTextBody = ::currentActiveDraft,
+            readSubscriptionId = { it.selectedSubscriptionId },
+            withMmsBudget = { state, budget -> state.copy(mmsBudget = budget) },
+            carrierConfigResolver = mmsCarrierConfigResolver,
+            attachmentUriLoader = mmsAttachmentUriLoader,
+            attachmentPreparer = mmsAttachmentPreparer,
+        )
     }
 
     fun onRequestSimPermissionRationale() {
