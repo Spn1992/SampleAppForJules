@@ -8,10 +8,20 @@ import com.mysmsapp.privatesms.core.notifications.isFinanceLocked
 import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.Collections
 import java.util.IdentityHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+
+private val backgroundSessionNotificationCancelScope: CoroutineScope =
+    CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /**
  * Tracks currently started [Activity] instances across the application process so stopping a
@@ -100,46 +110,68 @@ internal fun handleActivityUserInteraction(
  * Coordinates background session locking in `onStop` using [AppForegroundActivityTracker]
  * (falling back to `!activity.isChangingConfigurations` when the tracker is unavailable in tests).
  */
+@Suppress("LongParameterList")
 internal fun handleActivityStopSessionLock(
     activity: Activity,
     foregroundActivityTracker: AppForegroundActivityTracker?,
     vaultAuthSessionManager: VaultAuthSessionManager?,
     financeAuthSessionManager: FinanceAuthSessionManager?,
-    smsNotificationDispatcher: SmsNotificationDispatcher?,
-) {
+    smsNotificationDispatcherProvider: () -> SmsNotificationDispatcher?,
+    notificationCancelDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Job? {
     val shouldLock =
         foregroundActivityTracker?.shouldLockOnActivityStop(activity)
             ?: !activity.isChangingConfigurations
-    if (shouldLock) {
+    return if (shouldLock) {
         lockAppSessionsOnBackground(
             vaultAuthSessionManager = vaultAuthSessionManager,
             financeAuthSessionManager = financeAuthSessionManager,
-            smsNotificationDispatcher = smsNotificationDispatcher,
+            smsNotificationDispatcherProvider = smsNotificationDispatcherProvider,
+            notificationCancelDispatcher = notificationCancelDispatcher,
         )
+    } else {
+        null
     }
 }
 
 /**
- * Locks [VaultAuthSessionManager] and [FinanceAuthSessionManager] and cancels active sensitive
- * notifications when Whole-App Lock or Finance Lock is active.
+ * Locks [VaultAuthSessionManager] and [FinanceAuthSessionManager] synchronously and offloads
+ * cancellation of active sensitive notifications onto a process-scoped background coroutine when
+ * Whole-App Lock or Finance Lock is active.
  */
 internal fun lockAppSessionsOnBackground(
     vaultAuthSessionManager: VaultAuthSessionManager?,
     financeAuthSessionManager: FinanceAuthSessionManager?,
-    smsNotificationDispatcher: SmsNotificationDispatcher?,
-) {
-    var cancelledAll = false
+    smsNotificationDispatcherProvider: () -> SmsNotificationDispatcher?,
+    notificationCancelDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Job? {
+    var shouldCancelAllNotifications = false
     vaultAuthSessionManager?.let { authManager ->
         authManager.lockSession()
         if (authManager.isWholeAppLocked()) {
-            smsNotificationDispatcher?.cancelAllActiveNotifications()
-            cancelledAll = true
+            shouldCancelAllNotifications = true
         }
     }
+    var shouldCancelBudgetAlertNotifications = false
     financeAuthSessionManager?.let { authManager ->
         authManager.lockSession()
-        if (!cancelledAll && authManager.isFinanceLocked()) {
-            smsNotificationDispatcher?.cancelActiveBudgetAlertNotifications()
+        if (!shouldCancelAllNotifications && authManager.isFinanceLocked()) {
+            shouldCancelBudgetAlertNotifications = true
+        }
+    }
+    if (!shouldCancelAllNotifications && !shouldCancelBudgetAlertNotifications) {
+        return null
+    }
+    return backgroundSessionNotificationCancelScope.launch(notificationCancelDispatcher) {
+        runCatching {
+            val dispatcher = smsNotificationDispatcherProvider()
+            if (shouldCancelAllNotifications) {
+                dispatcher?.cancelAllActiveNotifications()
+            } else if (shouldCancelBudgetAlertNotifications) {
+                dispatcher?.cancelActiveBudgetAlertNotifications()
+            }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
     }
 }
