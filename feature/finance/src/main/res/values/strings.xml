@@ -250,6 +250,13 @@
     <string name="passbook_accounts_card_cycle_only_summary">Cycle day %1$d</string>
     <string name="passbook_detail_unsaved_title">Unsaved changes</string>
     <string name="passbook_detail_unsaved_body">You have unsaved edits for this transaction. Save them before leaving or discard them?</string>
+    <string name="passbook_detail_unsaved_invalid_body">Some edits have errors and cannot be saved yet. Fix these fields or discard your changes:</string>
+    <string name="passbook_detail_unsaved_issue_split_min_legs">Category splits: Add at least two categories or clear the split.</string>
+    <string name="passbook_detail_unsaved_issue_split_invalid_amount">Category splits: Enter a positive amount for every split category.</string>
+    <string name="passbook_detail_unsaved_issue_split_total_mismatch">Category splits: Split amounts must match the spend total.</string>
+    <string name="passbook_detail_unsaved_issue_personal_share_invalid">Your share: Enter a valid positive amount.</string>
+    <string name="passbook_detail_unsaved_issue_personal_share_exceeds">Your share: Cannot exceed the transaction amount.</string>
+    <string name="passbook_detail_unsaved_issue_amount_override">Transaction amount: Enter a valid positive amount.</string>
     <string name="passbook_detail_unsaved_save">Save changes</string>
     <string name="passbook_detail_unsaved_discard">Discard</string>
     <string name="passbook_insights_recurring_title">Recurring Commitments</string>
