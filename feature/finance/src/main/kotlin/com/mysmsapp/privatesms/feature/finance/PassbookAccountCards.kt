@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,12 +38,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -127,6 +131,7 @@ object PassbookAccountCardsTestTags {
     const val CARD_SETTINGS_CLEAR_CONFIRM_BUTTON = "passbook_card_settings_clear_confirm_button"
     const val CARD_SETTINGS_CLEAR_DISMISS_BUTTON = "passbook_card_settings_clear_dismiss_button"
 
+    const val CASH_WALLET_SET_OPENING_BALANCE_CTA = "passbook_cash_wallet_set_opening_balance_cta"
     const val CASH_OPENING_BALANCE_BUTTON = "passbook_cash_opening_balance_button"
     const val CASH_OPENING_BALANCE_SUMMARY = "passbook_cash_opening_balance_summary"
     const val CASH_OPENING_BALANCE_INPUT = "passbook_cash_opening_balance_input"
@@ -153,6 +158,7 @@ internal fun AccountAndCardGrid(
     hiddenAccounts: List<FinancialAccountRef> = emptyList(),
     accountNicknames: Map<String, String> = emptyMap(),
     onOpenManageAccounts: (() -> Unit)? = null,
+    onOpenCashOpeningBalanceSetup: (() -> Unit)? = null,
     cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
     referenceTimeMillis: Long = System.currentTimeMillis(),
     onOpenBillReminder: (String) -> Unit = {},
@@ -245,6 +251,12 @@ internal fun AccountAndCardGrid(
                         isSelected = wallet.accountId == selectedAccountId,
                         hideBalances = hideBalances,
                         onClick = { onToggleAccountFilter(wallet.accountId) },
+                        onOpenCashOpeningBalanceSetup =
+                            if (wallet.accountId == MANUAL_CASH_ACCOUNT_ID) {
+                                onOpenCashOpeningBalanceSetup
+                            } else {
+                                null
+                            },
                     )
                 }
             }
@@ -950,6 +962,7 @@ private fun resolveWalletBalancePresentation(
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun WalletAccountStrip(
     wallet: FinancialAccountRef,
@@ -957,12 +970,15 @@ private fun WalletAccountStrip(
     isSelected: Boolean,
     hideBalances: Boolean,
     onClick: () -> Unit,
+    onOpenCashOpeningBalanceSetup: (() -> Unit)? = null,
 ) {
     val presentation = resolveWalletBalancePresentation(wallet = wallet, hideBalances = hideBalances)
     val dateDisclosure = presentation.dateDisclosure
     val balanceVisualLabel = presentation.balanceVisualLabel
     val balanceSpokenText = presentation.balanceSpokenText
     val balanceColor = presentation.balanceColor
+    val isUnconfiguredManualCash =
+        wallet.accountId == MANUAL_CASH_ACCOUNT_ID && wallet.reportedBalancePaise == null
     val filterActionHint =
         if (isSelected) {
             stringResource(R.string.passbook_account_selected_hint)
@@ -970,28 +986,55 @@ private fun WalletAccountStrip(
             stringResource(R.string.passbook_account_unselected_hint)
         }
     val cardDescription =
-        stringResource(
-            R.string.passbook_account_wallet_cd,
-            displayLabel,
-            balanceSpokenText,
-            dateDisclosure,
-            filterActionHint,
+        if (isUnconfiguredManualCash) {
+            stringResource(
+                R.string.passbook_account_cash_wallet_unset_cd,
+                displayLabel,
+                dateDisclosure,
+                filterActionHint,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_account_wallet_cd,
+                displayLabel,
+                balanceSpokenText,
+                dateDisclosure,
+                filterActionHint,
+            )
+        }
+    val surfaceColor =
+        if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        }
+    val surfaceBorder =
+        if (isSelected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        }
+
+    if (isUnconfiguredManualCash && onOpenCashOpeningBalanceSetup != null) {
+        SplitCashWalletAccountStrip(
+            accountId = wallet.accountId,
+            labelText = "$displayLabel · $dateDisclosure",
+            ctaText = balanceVisualLabel,
+            ctaColor = balanceColor,
+            isSelected = isSelected,
+            cardDescription = cardDescription,
+            surfaceColor = surfaceColor,
+            surfaceBorder = surfaceBorder,
+            onToggleFilter = onClick,
+            onOpenCashOpeningBalanceSetup = onOpenCashOpeningBalanceSetup,
         )
+        return
+    }
 
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color =
-            if (isSelected) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLowest
-            },
-        border =
-            if (isSelected) {
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            },
+        color = surfaceColor,
+        border = surfaceBorder,
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -1027,6 +1070,76 @@ private fun WalletAccountStrip(
     }
 }
 
+@Suppress("LongParameterList")
+@Composable
+private fun SplitCashWalletAccountStrip(
+    accountId: String,
+    labelText: String,
+    ctaText: String,
+    ctaColor: Color,
+    isSelected: Boolean,
+    cardDescription: String,
+    surfaceColor: Color,
+    surfaceBorder: BorderStroke,
+    onToggleFilter: () -> Unit,
+    onOpenCashOpeningBalanceSetup: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = surfaceColor,
+        border = surfaceBorder,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+    ) {
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier =
+                    Modifier
+                        .widthIn(min = 48.dp)
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onToggleFilter)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            selected = isSelected
+                            contentDescription = cardDescription
+                        }.testTag("account_card_$accountId")
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(
+                onClick = onOpenCashOpeningBalanceSetup,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookAccountCardsTestTags.CASH_WALLET_SET_OPENING_BALANCE_CTA),
+            ) {
+                Text(
+                    text = ctaText,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = ctaColor,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
@@ -1044,6 +1157,7 @@ internal fun PassbookManageAccountsSheet(
     referenceTimeMillis: Long = System.currentTimeMillis(),
     onSetCashWalletOpeningBalance: (Long, Long) -> Unit = { _, _ -> },
     onClearCashWalletOpeningBalance: () -> Unit = {},
+    initialEditCashOpeningBalance: Boolean = false,
 ) {
     val allEntries =
         remember(visibleAccounts, hiddenAccounts) {
@@ -1059,8 +1173,18 @@ internal fun PassbookManageAccountsSheet(
     var billingCycleDayDraft by remember { mutableStateOf("") }
     var totalLimitInvalid by remember { mutableStateOf(false) }
     var billingCycleDayInvalid by remember { mutableStateOf(false) }
-    var isEditingCashOpeningBalance by remember { mutableStateOf(false) }
+    var isEditingCashOpeningBalance by remember(initialEditCashOpeningBalance) {
+        mutableStateOf(initialEditCashOpeningBalance)
+    }
     var cashConfigEditSession by remember { mutableIntStateOf(0) }
+    val scrollState = rememberScrollState()
+    val cashEditorBringIntoViewRequester = remember { BringIntoViewRequester() }
+    LaunchedEffect(initialEditCashOpeningBalance) {
+        if (initialEditCashOpeningBalance) {
+            withFrameNanos {}
+            cashEditorBringIntoViewRequester.bringIntoView()
+        }
+    }
     val defaultCashEffectiveDateMillis =
         remember(cashWalletOpeningBalance, referenceTimeMillis) {
             cashWalletOpeningBalance?.effectiveDateEpochMillis
@@ -1144,7 +1268,7 @@ internal fun PassbookManageAccountsSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
@@ -1190,6 +1314,12 @@ internal fun PassbookManageAccountsSheet(
                     cashOpeningBalanceState = if (isManualCash && isEditingCashOpeningBalance) cashOpeningBalanceState else null,
                     cashEffectiveDateDraft = cashEffectiveDateDraft,
                     cashOpeningBalanceInvalid = isManualCash && isEditingCashOpeningBalance && cashOpeningBalanceInvalid,
+                    cashEditorModifier =
+                        if (isManualCash) {
+                            Modifier.bringIntoViewRequester(cashEditorBringIntoViewRequester)
+                        } else {
+                            Modifier
+                        },
                     onStartEdit = {
                         editingCardConfigAccountId = null
                         isEditingCashOpeningBalance = false
@@ -1273,6 +1403,7 @@ internal fun PassbookManageAccountsSheet(
                     onSave = saveCashOpeningBalance,
                     onClear = { showClearCashConfirm = true },
                     onCancel = cancelCashOpeningBalanceEdit,
+                    editorModifier = Modifier.bringIntoViewRequester(cashEditorBringIntoViewRequester),
                 )
             }
 
@@ -1409,6 +1540,7 @@ private fun ManageAccountRow(
     cashOpeningBalanceState: PassbookPrivacyAmountState?,
     cashEffectiveDateDraft: Long,
     cashOpeningBalanceInvalid: Boolean,
+    cashEditorModifier: Modifier = Modifier,
     onStartEdit: () -> Unit,
     onNicknameDraftChange: (String) -> Unit,
     onSaveNickname: () -> Unit,
@@ -1648,6 +1780,7 @@ private fun ManageAccountRow(
                 onSave = onSaveCashOpeningBalance,
                 onClear = onClearCashOpeningBalance,
                 onCancelEdit = onCancelCashOpeningBalanceEdit,
+                modifier = cashEditorModifier,
             )
         }
     }
@@ -1669,6 +1802,7 @@ private fun CashWalletSetupSection(
     onSave: () -> Unit,
     onClear: () -> Unit,
     onCancel: () -> Unit,
+    editorModifier: Modifier = Modifier,
 ) {
     val cashOpeningDisplay =
         cashWalletOpeningBalance?.openingBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
@@ -1747,6 +1881,7 @@ private fun CashWalletSetupSection(
                 onSave = onSave,
                 onClear = onClear,
                 onCancelEdit = onCancel,
+                modifier = editorModifier,
             )
         }
     }
@@ -1764,6 +1899,7 @@ private fun CashWalletOpeningBalanceEditorRow(
     onSave: () -> Unit,
     onClear: () -> Unit,
     onCancelEdit: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val formattedDate =
         formatEpochMillisForCashDateDisplay(
@@ -1772,7 +1908,7 @@ private fun CashWalletOpeningBalanceEditorRow(
         )
     val effectiveDateCd = stringResource(R.string.passbook_accounts_cash_effective_date_cd, formattedDate)
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         PassbookPrivacyAmountField(

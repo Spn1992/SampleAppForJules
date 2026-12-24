@@ -8,7 +8,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -46,6 +52,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -630,5 +637,336 @@ class PassbookCashWalletBalanceTest {
         composeRule.waitForIdle()
         assertEquals(1, clearedCount)
         assertNull(hiddenAccountId)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun walletAccountStrip_unconfiguredCashWithSetupCallback_splitsFilterAndCtaWithAccessibleSemantics() {
+        val unconfiguredCash =
+            FinancialAccountRef(
+                accountId = MANUAL_CASH_ACCOUNT_ID,
+                institution = MANUAL_CASH_INSTITUTION,
+                displayName = MANUAL_CASH_DISPLAY_NAME,
+                accountKind = AccountKind.WALLET,
+                last4 = MANUAL_CASH_LAST4,
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = utcEpoch(2026, 11, 20),
+                lastSmsId = "",
+            )
+        val accountsState = mutableStateOf(listOf(unconfiguredCash))
+        val selectedAccountState = mutableStateOf<String?>(null)
+        var setupClickCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                AccountAndCardGrid(
+                    accounts = accountsState.value,
+                    selectedAccountId = selectedAccountState.value,
+                    hideBalances = false,
+                    onToggleAccountFilter = { id ->
+                        selectedAccountState.value = if (selectedAccountState.value == id) null else id
+                    },
+                    onOpenCashOpeningBalanceSetup = { setupClickCount++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val filterNodeInteraction = composeRule.onNodeWithTag("account_card_$MANUAL_CASH_ACCOUNT_ID")
+        val ctaNodeInteraction = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_WALLET_SET_OPENING_BALANCE_CTA)
+
+        filterNodeInteraction.assertIsDisplayed()
+        filterNodeInteraction.assertIsNotSelected()
+        ctaNodeInteraction.assertIsDisplayed()
+
+        // Verify sibling non-nested structure and >= 48dp touch targets
+        val filterNode = filterNodeInteraction.fetchSemanticsNode()
+        val ctaNode = ctaNodeInteraction.fetchSemanticsNode()
+        assertFalse(
+            "CTA must not be nested inside the filter semantics node",
+            generateSequence(ctaNode.parent) { it.parent }.any { it.id == filterNode.id },
+        )
+        assertFalse(
+            "Filter region must not be nested inside the CTA semantics node",
+            generateSequence(filterNode.parent) { it.parent }.any { it.id == ctaNode.id },
+        )
+        val minTouchPx = with(composeRule.density) { 48.dp.toPx() }
+        assertTrue(
+            "Filter touch target height (${filterNode.boundsInRoot.height}px) must be >= 48dp ($minTouchPx px)",
+            filterNode.boundsInRoot.height >= minTouchPx - 1f,
+        )
+        assertTrue(
+            "CTA touch target height (${ctaNode.boundsInRoot.height}px) must be >= 48dp ($minTouchPx px)",
+            ctaNode.boundsInRoot.height >= minTouchPx - 1f,
+        )
+
+        // Verify TalkBack content descriptions
+        val filterCd =
+            filterNode.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue("Expected 'Opening balance not set' in CD: $filterCd", filterCd.contains("Opening balance not set"))
+        assertFalse("Must not announce 'Balance Set opening balance': $filterCd", filterCd.contains("Balance Set opening balance"))
+        assertEquals(Role.Button, ctaNode.config.getOrNull(SemanticsProperties.Role))
+
+        // Tapping CTA invokes setup callback without toggling filter
+        ctaNodeInteraction.performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, setupClickCount)
+        assertNull(selectedAccountState.value)
+
+        // Tapping filter region toggles account filter without invoking setup callback
+        filterNodeInteraction.performClick()
+        composeRule.waitForIdle()
+        assertEquals(MANUAL_CASH_ACCOUNT_ID, selectedAccountState.value)
+        assertEquals(1, setupClickCount)
+        filterNodeInteraction.assertIsSelected()
+
+        // Once opening balance is configured, strip returns to single filter-only layout
+        accountsState.value = listOf(unconfiguredCash.copy(reportedBalancePaise = 500_000L))
+        composeRule.waitForIdle()
+        ctaNodeInteraction.assertDoesNotExist()
+        composeRule.onNodeWithText("₹5,000", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun passbookScreen_cashWalletSetupCta_opensManageSheetInEditMode_resetsOnDismiss_andUpdatesStripOnSave() {
+        val bankAccounts =
+            (1..4).map { idx ->
+                FinancialAccountRef(
+                    accountId = "bank_$idx",
+                    institution = "Bank $idx",
+                    displayName = "Bank $idx ••100$idx",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "100$idx",
+                    reportedBalancePaise = 1_000_000L * idx,
+                    availableCreditLimitPaise = null,
+                    lastSmsTimestampMillis = utcEpoch(2026, 11, 20),
+                    lastSmsId = "sms-$idx",
+                )
+            }
+        val unconfiguredCash =
+            FinancialAccountRef(
+                accountId = MANUAL_CASH_ACCOUNT_ID,
+                institution = MANUAL_CASH_INSTITUTION,
+                displayName = MANUAL_CASH_DISPLAY_NAME,
+                accountKind = AccountKind.WALLET,
+                last4 = MANUAL_CASH_LAST4,
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = utcEpoch(2026, 11, 20),
+                lastSmsId = "",
+            )
+        val emptyState = PassbookUiState.empty()
+        val uiState =
+            mutableStateOf(
+                emptyState.copy(
+                    isLoading = false,
+                    referenceTimeMillis = utcEpoch(2026, 11, 20),
+                    summary =
+                        emptyState.summary.copy(
+                            monthLabel = "Nov 2026",
+                            accounts = bankAccounts + unconfiguredCash,
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            val currentState = uiState.value
+            MySmsTheme {
+                PassbookScreen(
+                    state = currentState,
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onToggleAccountFilter = { id ->
+                        uiState.value =
+                            currentState.copy(
+                                selectedAccountId = if (currentState.selectedAccountId == id) null else id,
+                            )
+                    },
+                    onSetCashWalletOpeningBalance = { paise, effectiveDate ->
+                        val updatedOpening = CashWalletOpeningBalance(paise, effectiveDate, effectiveDate)
+                        val updatedAccounts =
+                            currentState.summary.accounts.map { acc ->
+                                if (acc.accountId == MANUAL_CASH_ACCOUNT_ID) {
+                                    acc.copy(reportedBalancePaise = paise)
+                                } else {
+                                    acc
+                                }
+                            }
+                        uiState.value =
+                            currentState.copy(
+                                cashWalletOpeningBalance = updatedOpening,
+                                summary = currentState.summary.copy(accounts = updatedAccounts),
+                            )
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tapping Cash Wallet filter region toggles filter without opening Manage accounts sheet
+        composeRule
+            .onNodeWithTag("account_card_$MANUAL_CASH_ACCOUNT_ID")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(MANUAL_CASH_ACCOUNT_ID, uiState.value.selectedAccountId)
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).assertDoesNotExist()
+
+        // Tapping Set opening balance CTA opens sheet directly with CASH_OPENING_BALANCE_INPUT visible
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CASH_WALLET_SET_OPENING_BALANCE_CTA)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_INPUT).assertIsDisplayed()
+        assertEquals(MANUAL_CASH_ACCOUNT_ID, uiState.value.selectedAccountId)
+
+        // Dismissing resets the initial cash edit flag so MANAGE_ACCOUNTS_BUTTON opens collapsed
+        composeRule.onNodeWithTag("passbook_manage_accounts_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_INPUT).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("passbook_manage_accounts_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Re-open via strip CTA, save ₹5,000, and verify strip updates to formatted balance & single-target layout
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CASH_WALLET_SET_OPENING_BALANCE_CTA)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_INPUT).performTextInput("5000")
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SAVE_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_manage_accounts_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(500_000L, uiState.value.cashWalletOpeningBalance?.openingBalancePaise)
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_WALLET_SET_OPENING_BALANCE_CTA).assertDoesNotExist()
+        composeRule.onNodeWithText("₹5,000", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun passbookScreen_cashWalletSetupCta_respectsHideBalancesPrivacyMasking() {
+        val unconfiguredCash =
+            FinancialAccountRef(
+                accountId = MANUAL_CASH_ACCOUNT_ID,
+                institution = MANUAL_CASH_INSTITUTION,
+                displayName = MANUAL_CASH_DISPLAY_NAME,
+                accountKind = AccountKind.WALLET,
+                last4 = MANUAL_CASH_LAST4,
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = utcEpoch(2026, 11, 20),
+                lastSmsId = "",
+            )
+        val emptyState = PassbookUiState.empty()
+        val uiState =
+            mutableStateOf(
+                emptyState.copy(
+                    isLoading = false,
+                    hideBalances = true,
+                    referenceTimeMillis = utcEpoch(2026, 11, 20),
+                    summary =
+                        emptyState.summary.copy(
+                            monthLabel = "Nov 2026",
+                            accounts = listOf(unconfiguredCash),
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            val currentState = uiState.value
+            MySmsTheme {
+                PassbookScreen(
+                    state = currentState,
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onSetCashWalletOpeningBalance = { paise, effectiveDate ->
+                        val updatedOpening = CashWalletOpeningBalance(paise, effectiveDate, effectiveDate)
+                        uiState.value =
+                            currentState.copy(
+                                cashWalletOpeningBalance = updatedOpening,
+                                summary =
+                                    currentState.summary.copy(
+                                        accounts = listOf(unconfiguredCash.copy(reportedBalancePaise = paise)),
+                                    ),
+                            )
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Unconfigured strip under hideBalances=true still exposes CTA and announces Opening balance not set without bullets
+        val unsetCd =
+            composeRule
+                .onNodeWithTag("account_card_$MANUAL_CASH_ACCOUNT_ID")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue("Expected 'Opening balance not set' in CD: $unsetCd", unsetCd.contains("Opening balance not set"))
+        assertFalse("Must not contain bullets in unset CD: $unsetCd", unsetCd.contains('•'))
+
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_WALLET_SET_OPENING_BALANCE_CTA).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_INPUT).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_INPUT).performTextInput("5000")
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SAVE_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_manage_accounts_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // After saving under hideBalances=true, strip masks balance visually and speaks Amount hidden without bullets
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_WALLET_SET_OPENING_BALANCE_CTA).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("account_card_$MANUAL_CASH_ACCOUNT_ID")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("₹••••", substring = true)
+        assertTrue(composeRule.onAllNodesWithText("₹5,000", substring = true).fetchSemanticsNodes().isEmpty())
+        val maskedCd =
+            composeRule
+                .onNodeWithTag("account_card_$MANUAL_CASH_ACCOUNT_ID")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue("Expected 'Amount hidden' in masked CD: $maskedCd", maskedCd.contains("Amount hidden"))
+        assertFalse("Must not contain bullets in masked CD: $maskedCd", maskedCd.contains('•'))
     }
 }
