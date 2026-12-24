@@ -2243,7 +2243,7 @@ class ScheduledSmsRadioDispatcher(
     ): NextRecurringOccurrenceSpec? {
         val normalizedRule =
             ReminderRecurrenceCalculator.normalizeSupportedRule(completedMessage.recurrenceRule) ?: return null
-        val updatedCompletedCount = (completedMessage.recurrenceCompletedCount ?: 0) + 1
+        val updatedCompletedCount = (completedMessage.recurrenceCompletedCount ?: 0).coerceAtLeast(0) + 1
         dao.upsertMessage(
             completedMessage.copy(
                 state = ScheduledMessageState.SENT.name,
@@ -2703,6 +2703,10 @@ class ScheduledSmsRadioDispatcher(
         const val FAILURE_REASON_MMS_UNAVAILABLE = "MMS transport unavailable"
         const val FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE = "Staged attachment unavailable"
         const val FAILURE_REASON_RESTORED_PAST_DUE = "Scheduled time passed before backup restore"
+        const val FAILURE_REASON_RESTORED_LEGACY_RECURRENCE_UNVERIFIED =
+            "Recurring end limits were not recorded in this legacy backup"
+        const val FAILURE_REASON_RESTORED_RECURRENCE_EXHAUSTED =
+            "Recurring schedule already reached its end limit before backup restore"
         private const val RESUME_NON_RECURRING_LEAD_MILLIS = 60_000L
 
         fun deriveNextOccurrenceUuid(

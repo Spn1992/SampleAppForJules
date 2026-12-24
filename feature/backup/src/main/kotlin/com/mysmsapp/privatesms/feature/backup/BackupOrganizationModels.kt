@@ -393,6 +393,10 @@ data class PendingScheduledSmsBackupRecord(
     val groupRecipients: List<String> = emptyList(),
     val attachmentCount: Int = 0,
     val attachments: List<PendingScheduledMmsAttachmentBackupRecord> = emptyList(),
+    val recurrenceEndEpochMillis: Long? = null,
+    val recurrenceMaxOccurrences: Int? = null,
+    val recurrenceCompletedCount: Int? = null,
+    val recurrenceBoundsRecorded: Boolean = false,
 )
 
 data class RestoredOrganizationCounts(
