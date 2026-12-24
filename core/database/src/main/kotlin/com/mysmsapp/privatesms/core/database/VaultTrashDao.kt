@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 @Dao
@@ -190,9 +191,10 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     fun observeLatestNonVaultTrashLeadCandidates(): Flow<List<TrashLeadCandidateProjection>>
 
     fun observeLatestNonVaultTrashLead(): Flow<TrashLeadItemProjection?> =
-        observeLatestNonVaultTrashLeadCandidates().map { candidates ->
-            candidates.maxByOrNull { it.effectiveTrashTimestamp }?.toTrashLeadItem()
-        }
+        observeLatestNonVaultTrashLeadCandidates()
+            .map { candidates ->
+                candidates.maxByOrNull { it.effectiveTrashTimestamp }?.toTrashLeadItem()
+            }.distinctUntilChanged()
 
     @Query(
         """
@@ -218,9 +220,10 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     fun observeLatestTrashLeadCandidates(): Flow<List<TrashLeadCandidateProjection>>
 
     fun observeLatestTrashLead(): Flow<TrashLeadItemProjection?> =
-        observeLatestTrashLeadCandidates().map { candidates ->
-            candidates.maxByOrNull { it.effectiveTrashTimestamp }?.toTrashLeadItem()
-        }
+        observeLatestTrashLeadCandidates()
+            .map { candidates ->
+                candidates.maxByOrNull { it.effectiveTrashTimestamp }?.toTrashLeadItem()
+            }.distinctUntilChanged()
 
     @Query(
         """

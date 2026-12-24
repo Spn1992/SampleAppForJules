@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.database.RematerializationBatchItem
 import com.mysmsapp.privatesms.core.database.RollbackProviderBackedBatchItem
 import com.mysmsapp.privatesms.core.database.SmsHideSnapshotBatchItem
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
+import com.mysmsapp.privatesms.core.database.TrashLeadItemProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
@@ -160,6 +161,9 @@ class VaultTrashStateMachine(
     private val perMessageMutexes = HashMap<Long, RefCountedMutex>()
 
     internal fun activePerMessageLockCount(): Int = synchronized(perMessageMutexes) { perMessageMutexes.size }
+
+    @Volatile
+    internal var onInventoryProjectionBuild: (() -> Unit)? = null
 
     private suspend fun <T> withPerMessageLock(
         messageMetaId: Long,
@@ -646,8 +650,8 @@ class VaultTrashStateMachine(
     @JvmName("observeInventoryBySessionMode")
     fun observeInventory(vaultSessionModeFlow: Flow<VaultSessionMode>): Flow<VaultTrashInventory> =
         combine(
-            dao.observeAllHiddenMessageInventoryProjections(),
-            vaultSessionModeFlow,
+            dao.observeAllHiddenMessageInventoryProjections().distinctUntilChanged(),
+            vaultSessionModeFlow.distinctUntilChanged(),
         ) { hiddenProjections, sessionMode ->
             buildInventoryFromProjections(
                 hiddenProjections = hiddenProjections,
@@ -668,6 +672,34 @@ class VaultTrashStateMachine(
      */
     fun observeVaultTrashInventoryMetrics(): Flow<VaultTrashInventoryMetrics> =
         dao.observeVaultTrashInventoryMetrics().distinctUntilChanged().flowOnIoIfConfigured()
+
+    /**
+     * Deduplicated flow emitting the most recent trashed item lead off the main thread
+     * when [ioDispatcher] is configured.
+     */
+    fun observeLatestTrashLead(): Flow<TrashLeadItemProjection?> =
+        dao.observeLatestTrashLead().distinctUntilChanged().flowOnIoIfConfigured()
+
+    /**
+     * Deduplicated flow emitting the most recent non-vault trashed item lead off the main thread
+     * when [ioDispatcher] is configured.
+     */
+    fun observeLatestNonVaultTrashLead(): Flow<TrashLeadItemProjection?> =
+        dao.observeLatestNonVaultTrashLead().distinctUntilChanged().flowOnIoIfConfigured()
+
+    /**
+     * Deduplicated flow emitting messages matching [state] off the main thread
+     * when [ioDispatcher] is configured.
+     */
+    fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>> =
+        dao.observeMessagesByState(state).distinctUntilChanged().flowOnIoIfConfigured()
+
+    /**
+     * Deduplicated flow emitting non-vault trashed messages off the main thread
+     * when [ioDispatcher] is configured.
+     */
+    fun observeNonVaultTrashedMessages(): Flow<List<MessageMetaEntity>> =
+        dao.observeNonVaultTrashedMessages().distinctUntilChanged().flowOnIoIfConfigured()
 
     private fun <T> Flow<T>.flowOnIoIfConfigured(): Flow<T> = ioDispatcher?.let { dispatcher -> flowOn(dispatcher) } ?: this
 
@@ -2431,6 +2463,7 @@ class VaultTrashStateMachine(
         hiddenProjections: List<HiddenMessageInventoryProjection>,
         isBiometricLocked: Boolean,
     ): VaultTrashInventory {
+        onInventoryProjectionBuild?.invoke()
         val vaultMessages = ArrayList<HiddenMessageInventoryProjection>()
         val trashMessages = ArrayList<HiddenMessageInventoryProjection>()
         for (projection in hiddenProjections) {
