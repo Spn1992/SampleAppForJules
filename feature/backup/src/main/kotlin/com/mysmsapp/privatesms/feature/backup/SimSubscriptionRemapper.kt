@@ -295,6 +295,9 @@ class SimSubscriptionRemapper(
     companion object {
         val IDENTITY: SimSubscriptionRemapper = SimSubscriptionRemapper(emptyList(), emptyList())
 
+        private val CARRIER_WHITESPACE_REGEX = Regex("\\s+")
+        private val GENERIC_SIM_LABEL_REGEX = Regex("sim\\s*\\d+")
+
         private fun buildSimMapping(
             sourceBySubId: Map<Int, SimSubscriptionBackupRecord>,
             targetSims: List<SimSubscriptionBackupRecord>,
@@ -357,8 +360,8 @@ class SimSubscriptionRemapper(
         ): String? {
             val candidate = carrierName.trim().ifEmpty { displayName.trim() }
             if (candidate.isEmpty()) return null
-            val normalized = candidate.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
-            if (normalized.matches(Regex("sim\\s*\\d+"))) return null
+            val normalized = candidate.lowercase(Locale.ROOT).replace(CARRIER_WHITESPACE_REGEX, " ")
+            if (normalized.matches(GENERIC_SIM_LABEL_REGEX)) return null
             return normalized
         }
     }

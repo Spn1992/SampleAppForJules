@@ -301,6 +301,75 @@ class NotificationPreviewPrivacyModeTest {
             assertTrue(notif.actions.isNullOrEmpty())
         }
 
+    @Test
+    fun `maskOtpCodeInText fast path preserves ASCII boundary and fallback parity`() {
+        // Adjacent ASCII letters/digits: no bounded match -> falls back to plain substring replace.
+        assertEquals(
+            "Ref••••••X",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("Ref123456X", "123456"),
+        )
+        assertEquals(
+            "9••••••0",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("91234560", "123456"),
+        )
+
+        // Adjacent non-ASCII characters are NOT in ASCII [A-Za-z0-9], so they count as bounded.
+        assertEquals(
+            "कोड••••••है and ID123456",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("कोड123456है and ID123456", "123456"),
+        )
+        assertEquals(
+            "é••••••é and Ref123456",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("é123456é and Ref123456", "123456"),
+        )
+
+        // Repeated bounded occurrences are all masked.
+        assertEquals(
+            "OTP •••••• (repeat: ••••••).",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("OTP 739104 (repeat: 739104).", "739104"),
+        )
+
+        // Unbounded occurrence followed by a bounded occurrence masks only the bounded occurrence.
+        assertEquals(
+            "ID123456 and OTP ••••••",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("ID123456 and OTP 123456", "123456"),
+        )
+        // Overlapping unbounded prefix followed by a bounded occurrence still advances by 1 and masks the bounded match.
+        assertEquals(
+            "121212 and ••••••",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("121212 and 1212", "1212"),
+        )
+        // Bounded occurrence followed by an unbounded occurrence masks only the bounded occurrence.
+        assertEquals(
+            "OTP •••••• for Ref123456X",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("OTP 123456 for Ref123456X", "123456"),
+        )
+
+        // Exact string, punctuation boundaries, and regex metacharacters.
+        assertEquals(
+            "••••••",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("739104", "739104"),
+        )
+        assertEquals(
+            "Code:••••••!",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("Code:12.34!", "12.34"),
+        )
+
+        // Spaced and hyphenated codes fall back to the flexible separator pattern.
+        assertEquals(
+            "Your code is •••••• for login.",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("Your code is 739 104 for login.", "739104"),
+        )
+        assertEquals(
+            "Your code is •••••• for login.",
+            NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("Your code is 739-104 for login.", "739104"),
+        )
+
+        // Blank code or empty text is a no-op.
+        assertEquals("Keep 123456", NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("Keep 123456", "   "))
+        assertEquals("", NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("", "123456"))
+    }
+
     private fun prepareContext(): Context {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val app = context as Application
