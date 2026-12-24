@@ -213,6 +213,7 @@ import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PhishingBanner
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
@@ -491,6 +492,7 @@ data class ConversationMoveUiState(
     val threadId: Long = -1L,
     val chatThemeColor: ChatThemeColor = ChatThemeColor.DEFAULT,
     val threadAutoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
+    val recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
     val showIphoneReactionsAsEmoji: Boolean = true,
     val activeUnansweredNudge: UnansweredNudgeResult? = null,
     val customGroupName: String? = null,
@@ -2387,10 +2389,20 @@ fun ConversationMoveRuleScreen(
     }
 
     if (showAutoDeleteTimerSheet) {
+        val autoDeleteSheetOpenedAtMillis = remember { System.currentTimeMillis() }
         ConversationAutoDeleteTimerSheet(
             selectedWindow = effectiveAutoDeleteWindow,
             onSelectWindow = handleSelectAutoDeleteWindow,
             onDismiss = { showAutoDeleteTimerSheet = false },
+            recycleBinRetentionWindow = state.recycleBinRetentionWindow,
+            impactPreview =
+                AutoDeleteRetroactiveImpactPreview(
+                    messages = state.messages,
+                    starredMessageIds = state.starredMessageIds,
+                    pinnedMessageId = effectivePinnedMessage?.messageId,
+                    hasMoreOlderMessages = state.hasMoreOlderMessages,
+                    nowMillis = autoDeleteSheetOpenedAtMillis,
+                ),
         )
     }
 

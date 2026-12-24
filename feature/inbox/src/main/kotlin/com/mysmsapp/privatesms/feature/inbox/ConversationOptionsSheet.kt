@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,9 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
@@ -31,26 +34,39 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import java.util.Locale
 
@@ -447,15 +463,41 @@ private fun ConversationOptionsActionRow(
     }
 }
 
+internal data class AutoDeleteRetroactiveImpactPreview(
+    val messages: List<EvaluatedSmsMessage> = emptyList(),
+    val starredMessageIds: Set<String> = emptySet(),
+    val pinnedMessageId: String? = null,
+    val hasMoreOlderMessages: Boolean = false,
+    val nowMillis: Long = System.currentTimeMillis(),
+) {
+    fun countExpiringMessages(option: ThreadAutoDeleteWindow): Int {
+        if (!option.isEnabled) return 0
+        val cutoffMillis = nowMillis - option.retentionMillis
+        return messages.count { item ->
+            val messageId = item.sms.messageId
+            val timestamp = item.sms.timestampEpochMs
+            timestamp > 0L &&
+                timestamp < cutoffMillis &&
+                messageId !in starredMessageIds &&
+                messageId != pinnedMessageId
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationAutoDeleteTimerSheet(
     selectedWindow: ThreadAutoDeleteWindow,
     onSelectWindow: (ThreadAutoDeleteWindow) -> Unit,
     onDismiss: () -> Unit,
+    recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
+    impactPreview: AutoDeleteRetroactiveImpactPreview = AutoDeleteRetroactiveImpactPreview(),
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
+    var pendingWindow by remember(selectedWindow) { mutableStateOf<ThreadAutoDeleteWindow?>(null) }
+    val highlightedWindow = pendingWindow ?: selectedWindow
+
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = "conversation_auto_delete_sheet",
@@ -480,7 +522,11 @@ internal fun ConversationAutoDeleteTimerSheet(
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = stringResource(R.string.inbox_auto_delete_sheet_subtitle),
+                    text =
+                        stringResource(
+                            R.string.inbox_auto_delete_sheet_subtitle,
+                            recycleBinRetentionWindow.days,
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = extended.subtleText,
                 )
@@ -493,7 +539,7 @@ internal fun ConversationAutoDeleteTimerSheet(
             ) {
                 ThreadAutoDeleteWindow.entries.forEach { option ->
                     val optionLabel = formatThreadAutoDeleteWindowLabel(option)
-                    val isSelected = option == selectedWindow
+                    val isSelected = option == highlightedWindow
                     Row(
                         modifier =
                             Modifier
@@ -503,8 +549,14 @@ internal fun ConversationAutoDeleteTimerSheet(
                                     selected = isSelected,
                                     role = Role.RadioButton,
                                     onClick = {
-                                        onSelectWindow(option)
-                                        onDismiss()
+                                        val expiringCount = impactPreview.countExpiringMessages(option)
+                                        if (!option.isEnabled || option == selectedWindow || expiringCount == 0) {
+                                            pendingWindow = null
+                                            onSelectWindow(option)
+                                            onDismiss()
+                                        } else {
+                                            pendingWindow = option
+                                        }
                                     },
                                 ).padding(horizontal = 20.dp, vertical = 10.dp)
                                 .testTag("auto_delete_option_${option.name.lowercase(Locale.ROOT)}"),
@@ -521,6 +573,114 @@ internal fun ConversationAutoDeleteTimerSheet(
                             color = colors.onSurface,
                         )
                     }
+                }
+            }
+            pendingWindow?.let { pending ->
+                val pendingExpiringCount = impactPreview.countExpiringMessages(pending)
+                if (pendingExpiringCount > 0) {
+                    AutoDeleteRetroactiveWarningBanner(
+                        pendingWindow = pending,
+                        expiringCount = pendingExpiringCount,
+                        hasMoreOlderMessages = impactPreview.hasMoreOlderMessages,
+                        recycleBinDays = recycleBinRetentionWindow.days,
+                        onCancel = { pendingWindow = null },
+                        onConfirmApply = {
+                            pendingWindow = null
+                            onSelectWindow(pending)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoDeleteRetroactiveWarningBanner(
+    pendingWindow: ThreadAutoDeleteWindow,
+    expiringCount: Int,
+    hasMoreOlderMessages: Boolean,
+    recycleBinDays: Int,
+    onCancel: () -> Unit,
+    onConfirmApply: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val windowLabel = formatThreadAutoDeleteWindowLabel(pendingWindow)
+    val warningMessage =
+        if (hasMoreOlderMessages) {
+            pluralStringResource(
+                R.plurals.inbox_auto_delete_retroactive_warning_at_least,
+                expiringCount,
+                expiringCount,
+                windowLabel,
+                recycleBinDays,
+            )
+        } else {
+            pluralStringResource(
+                R.plurals.inbox_auto_delete_retroactive_warning_exact,
+                expiringCount,
+                expiringCount,
+                windowLabel,
+                recycleBinDays,
+            )
+        }
+
+    Surface(
+        color = colors.errorContainer,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, colors.error),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag("auto_delete_retroactive_warning")
+                .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = colors.error,
+                    modifier =
+                        Modifier
+                            .size(20.dp)
+                            .padding(top = 2.dp),
+                )
+                Text(
+                    text = warningMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onErrorContainer,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                TextButton(
+                    onClick = onCancel,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("auto_delete_cancel_pending_button"),
+                ) {
+                    Text(text = stringResource(R.string.inbox_auto_delete_cancel_cta))
+                }
+                Button(
+                    onClick = onConfirmApply,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("auto_delete_confirm_apply_button"),
+                ) {
+                    Text(text = stringResource(R.string.inbox_auto_delete_apply_cta))
                 }
             }
         }

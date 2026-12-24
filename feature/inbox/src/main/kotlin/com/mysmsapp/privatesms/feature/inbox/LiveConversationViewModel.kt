@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.ReminderDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
+import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -58,6 +59,7 @@ import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
@@ -528,6 +530,7 @@ class LiveConversationViewModel(
     init {
         loadSignatureSettings()
         observeSmsSendDelaySetting()
+        observeRecycleBinRetentionSetting()
         observeOutgoingSendModeSetting()
         customFolderDao?.let { dao ->
             viewModelScope.launch {
@@ -554,6 +557,21 @@ class LiveConversationViewModel(
                 .collect { delaySeconds ->
                     _uiState.update { current ->
                         current.copy(smsSendDelaySeconds = delaySeconds)
+                    }
+                }
+        }
+    }
+
+    private fun observeRecycleBinRetentionSetting() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            dao
+                .observeByKey(RetentionPreferencesStore.KEY_RETENTION_RECYCLE_BIN)
+                .map { entity -> RecycleBinRetentionWindow.fromStorageValue(entity?.metadataValue) }
+                .distinctUntilChanged()
+                .collect { window ->
+                    _uiState.update { current ->
+                        current.copy(recycleBinRetentionWindow = window)
                     }
                 }
         }

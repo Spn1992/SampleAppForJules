@@ -15,7 +15,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
+import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -225,6 +227,40 @@ class RecycleBinRetentionWindowUiTest {
             .onNodeWithText(
                 "Deleted messages stay in the Recycle Bin for 14 days so you can restore them before permanent removal.",
             ).assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsVaultCard_rendersTitleWithoutHardcodedThirtyDayLabel() {
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState =
+                        SettingsUiState(
+                            isSmsRoleHeld = true,
+                            isNotificationsGranted = true,
+                            isContactsGranted = true,
+                            installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+                            retentionPreferences =
+                                RetentionPreferences(
+                                    recycleBin = RecycleBinRetentionWindow.DAYS_7,
+                                ),
+                        ),
+                    onBackClick = {},
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                    onOpenVaultAndRecycleBinClick = {},
+                )
+            }
+        }
+
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.scrollToSettingsTag("settings_open_vault_recycle_bin_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Private Vault & Recycle Bin").assertIsDisplayed()
+        composeRule.onNodeWithText("Private Vault & 30-Day Recycle Bin").assertDoesNotExist()
+        composeRule.onNodeWithText("7-day Recycle Bin", substring = true).assertIsDisplayed()
     }
 
     private class NoOpTelephonyProviderGateway : TelephonyProviderGateway {
