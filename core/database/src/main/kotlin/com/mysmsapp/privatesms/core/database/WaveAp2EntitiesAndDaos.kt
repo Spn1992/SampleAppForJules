@@ -14,13 +14,18 @@ import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
 import kotlinx.coroutines.flow.Flow
 import java.util.concurrent.CopyOnWriteArraySet
 
+private const val PASSBOOK_CATEGORY_OVERRIDE_DELETE_CHUNK_SIZE: Int = 500
+
 /**
  * Encrypted Room entity persisting user-selected Passbook expense category overrides
  * inside SQLCipher (`passbook_category_overrides`), replacing legacy plaintext SharedPreferences.
  */
 @Entity(
     tableName = "passbook_category_overrides",
-    indices = [Index(value = ["updated_at_epoch_millis"])],
+    indices = [
+        Index(value = ["updated_at_epoch_millis"]),
+        Index(value = ["category_name"]),
+    ],
 )
 data class PassbookCategoryOverrideEntity(
     @PrimaryKey
@@ -50,6 +55,30 @@ interface PassbookCategoryOverrideDao {
 
     @Query("DELETE FROM passbook_category_overrides WHERE transaction_id = :transactionId")
     suspend fun deleteByTransactionId(transactionId: String)
+
+    @Query("DELETE FROM passbook_category_overrides WHERE transaction_id IN (:transactionIds)")
+    suspend fun deleteByTransactionIdsChunk(transactionIds: List<String>)
+
+    @Transaction
+    suspend fun deleteByTransactionIds(transactionIds: List<String>) {
+        if (transactionIds.isEmpty()) return
+        for (chunk in transactionIds.distinct().chunked(PASSBOOK_CATEGORY_OVERRIDE_DELETE_CHUNK_SIZE)) {
+            deleteByTransactionIdsChunk(chunk)
+        }
+    }
+
+    @Transaction
+    suspend fun applyChanges(
+        toUpsert: List<PassbookCategoryOverrideEntity>,
+        toDelete: List<String>,
+    ) {
+        if (toUpsert.isNotEmpty()) {
+            upsertAll(toUpsert)
+        }
+        if (toDelete.isNotEmpty()) {
+            deleteByTransactionIds(toDelete)
+        }
+    }
 
     @Query("DELETE FROM passbook_category_overrides WHERE category_name = :categoryName")
     suspend fun deleteByCategoryName(categoryName: String)

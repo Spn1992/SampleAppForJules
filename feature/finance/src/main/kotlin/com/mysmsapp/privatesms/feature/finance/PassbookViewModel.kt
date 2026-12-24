@@ -2756,6 +2756,7 @@ class PassbookViewModel(
         val existingManualById = localMetadataStore.manualCashExpenses.value.associateBy { it.id }
         val priorKeyOverrides = LinkedHashMap<String, PassbookCategoryKey?>(targetIds.size)
         val priorManualCategories = LinkedHashMap<String, PassbookExpenseCategory?>()
+        val manualCashUpdates = ArrayList<ManualCashExpense>()
         val storeUpdates = LinkedHashMap<String, PassbookCategoryKey?>(targetIds.size)
 
         targetIds.forEach { txnId ->
@@ -2766,7 +2767,11 @@ class PassbookViewModel(
                     categoryKey = categoryKey,
                     existingManualById = existingManualById,
                     priorManualCategories = priorManualCategories,
+                    manualCashUpdates = manualCashUpdates,
                 )
+        }
+        if (manualCashUpdates.isNotEmpty()) {
+            localMetadataStore.upsertManualCashExpenses(manualCashUpdates)
         }
         categoryOverrideStore.applyCategoryKeyOverrides(storeUpdates)
         val feedback =
@@ -2801,6 +2806,7 @@ class PassbookViewModel(
         categoryKey: PassbookCategoryKey?,
         existingManualById: Map<String, ManualCashExpense>,
         priorManualCategories: MutableMap<String, PassbookExpenseCategory?>,
+        manualCashUpdates: MutableList<ManualCashExpense>,
     ): PassbookCategoryKey? {
         if (!isManualCashTransactionId(txnId)) return categoryKey
         val existingManual = existingManualById[txnId]
@@ -2808,7 +2814,7 @@ class PassbookViewModel(
         val isCustomKey = categoryKey != null && categoryKey.isCustom
         val nextManualCategory = if (isCustomKey) null else categoryKey?.builtInOrNull
         if (existingManual != null) {
-            localMetadataStore.upsertManualCashExpense(existingManual.copy(category = nextManualCategory))
+            manualCashUpdates.add(existingManual.copy(category = nextManualCategory))
         }
         return if (isCustomKey) categoryKey else null
     }
@@ -2908,11 +2914,17 @@ class PassbookViewModel(
     private fun restoreManualCashCategoriesForUndo(priorManualCashCategories: Map<String, PassbookExpenseCategory?>) {
         if (priorManualCashCategories.isEmpty()) return
         val existingManualById = localMetadataStore.manualCashExpenses.value.associateBy { it.id }
-        priorManualCashCategories.forEach { (txnId, priorCategory) ->
-            val existingManual = existingManualById[txnId]
-            if (existingManual != null && existingManual.category != priorCategory) {
-                localMetadataStore.upsertManualCashExpense(existingManual.copy(category = priorCategory))
+        val updates =
+            priorManualCashCategories.mapNotNull { (txnId, priorCategory) ->
+                val existingManual = existingManualById[txnId]
+                if (existingManual != null && existingManual.category != priorCategory) {
+                    existingManual.copy(category = priorCategory)
+                } else {
+                    null
+                }
             }
+        if (updates.isNotEmpty()) {
+            localMetadataStore.upsertManualCashExpenses(updates)
         }
     }
 

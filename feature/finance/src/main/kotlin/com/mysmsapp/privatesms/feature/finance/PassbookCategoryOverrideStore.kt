@@ -194,12 +194,7 @@ class RoomPassbookCategoryOverrideStore(
             _keyOverrides.value = nextKeys
             _overrides.value = extractBuiltInOverrides(nextKeys)
             coordinator.enqueuePersistLocked {
-                if (toUpsert.isNotEmpty()) {
-                    dao.upsertAll(toUpsert)
-                }
-                toDelete.forEach { txnId ->
-                    dao.deleteByTransactionId(txnId)
-                }
+                dao.applyChanges(toUpsert = toUpsert, toDelete = toDelete)
             }
         }
     }

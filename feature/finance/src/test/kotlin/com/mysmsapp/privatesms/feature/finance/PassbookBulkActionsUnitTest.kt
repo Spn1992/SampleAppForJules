@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -9,6 +11,7 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -40,15 +43,24 @@ class PassbookBulkActionsUnitTest {
     }
 
     @Test
-    fun roomCategoryOverrideStore_batchWriteUsesUpsertAllAndSupportsHeterogeneousRollback() =
+    fun roomCategoryOverrideStore_batchWriteUsesApplyChangesAndZeroPerItemDeletes() =
         runBlocking {
             val delegateDao = database.passbookCategoryOverrideDao()
-            val upsertAllCalls = AtomicInteger(0)
+            val applyChangesCalls = AtomicInteger(0)
+            val deleteByTransactionIdCalls = AtomicInteger(0)
             val trackingDao =
                 object : PassbookCategoryOverrideDao by delegateDao {
-                    override suspend fun upsertAll(entities: List<PassbookCategoryOverrideEntity>) {
-                        upsertAllCalls.incrementAndGet()
-                        delegateDao.upsertAll(entities)
+                    override suspend fun applyChanges(
+                        toUpsert: List<PassbookCategoryOverrideEntity>,
+                        toDelete: List<String>,
+                    ) {
+                        applyChangesCalls.incrementAndGet()
+                        delegateDao.applyChanges(toUpsert, toDelete)
+                    }
+
+                    override suspend fun deleteByTransactionId(transactionId: String) {
+                        deleteByTransactionIdCalls.incrementAndGet()
+                        delegateDao.deleteByTransactionId(transactionId)
                     }
                 }
             val store =
@@ -69,30 +81,204 @@ class PassbookBulkActionsUnitTest {
                 mapOf(
                     "txn-1" to store.keyOverrides.value["txn-1"],
                     "txn-2" to store.keyOverrides.value["txn-2"],
+                    "txn-3" to store.keyOverrides.value["txn-3"],
                 )
 
-            upsertAllCalls.set(0)
-            store.setCategoryKeyOverrides(setOf("txn-1", "txn-2"), customTripKey)
+            applyChangesCalls.set(0)
+            deleteByTransactionIdCalls.set(0)
+            store.setCategoryKeyOverrides(setOf("txn-1", "txn-2", "txn-3"), customTripKey)
             store.awaitPendingWrites()
 
-            assertEquals(1, upsertAllCalls.get())
+            assertEquals(1, applyChangesCalls.get())
+            assertEquals(0, deleteByTransactionIdCalls.get())
             assertEquals(customTripKey, store.keyOverrides.value["txn-1"])
             assertEquals(customTripKey, store.keyOverrides.value["txn-2"])
-            assertEquals(2, delegateDao.getAllSnapshot().size)
+            assertEquals(customTripKey, store.keyOverrides.value["txn-3"])
+            assertEquals(3, delegateDao.getAllSnapshot().size)
 
-            // Batch set to built-in Travel, then rollback to heterogeneous prior (FOOD + null)
-            store.setCategoryKeyOverrides(setOf("txn-1", "txn-2"), travelKey)
+            // Batch set to built-in Travel, then rollback to heterogeneous prior (FOOD + null + null)
+            applyChangesCalls.set(0)
+            store.setCategoryKeyOverrides(setOf("txn-1", "txn-2", "txn-3"), travelKey)
             store.awaitPendingWrites()
+            assertEquals(1, applyChangesCalls.get())
             assertEquals(PassbookExpenseCategory.TRAVEL, store.overrides.value["txn-1"])
             assertEquals(PassbookExpenseCategory.TRAVEL, store.overrides.value["txn-2"])
 
+            applyChangesCalls.set(0)
+            deleteByTransactionIdCalls.set(0)
             store.applyCategoryKeyOverrides(priorSnapshot)
             store.awaitPendingWrites()
 
+            assertEquals(1, applyChangesCalls.get())
+            assertEquals(0, deleteByTransactionIdCalls.get())
             assertEquals(foodKey, store.keyOverrides.value["txn-1"])
             assertNull(store.keyOverrides.value["txn-2"])
+            assertNull(store.keyOverrides.value["txn-3"])
             val persisted = delegateDao.getAllSnapshot().associate { it.transactionId to it.categoryName }
             assertEquals(mapOf("txn-1" to foodKey.rawKey), persisted)
+        }
+
+    @Test
+    fun roomCategoryOverrideStore_bulkClearUsesSingleApplyChangesAndZeroPerItemDeletes() =
+        runBlocking {
+            val delegateDao = database.passbookCategoryOverrideDao()
+            val applyChangesCalls = AtomicInteger(0)
+            val deleteByTransactionIdCalls = AtomicInteger(0)
+            val trackingDao =
+                object : PassbookCategoryOverrideDao by delegateDao {
+                    override suspend fun applyChanges(
+                        toUpsert: List<PassbookCategoryOverrideEntity>,
+                        toDelete: List<String>,
+                    ) {
+                        applyChangesCalls.incrementAndGet()
+                        delegateDao.applyChanges(toUpsert, toDelete)
+                    }
+
+                    override suspend fun deleteByTransactionId(transactionId: String) {
+                        deleteByTransactionIdCalls.incrementAndGet()
+                        delegateDao.deleteByTransactionId(transactionId)
+                    }
+                }
+            val store =
+                RoomPassbookCategoryOverrideStore(
+                    context = context,
+                    dao = trackingDao,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            store.awaitPendingWrites()
+
+            val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+            store.setCategoryKeyOverrides(setOf("txn-1", "txn-2", "txn-3"), travelKey)
+            store.awaitPendingWrites()
+
+            applyChangesCalls.set(0)
+            deleteByTransactionIdCalls.set(0)
+            store.setCategoryKeyOverrides(setOf("txn-1", "txn-2", "txn-3"), null)
+            store.awaitPendingWrites()
+
+            assertEquals(1, applyChangesCalls.get())
+            assertEquals(0, deleteByTransactionIdCalls.get())
+            assertTrue(store.keyOverrides.value.isEmpty())
+            assertTrue(delegateDao.getAllSnapshot().isEmpty())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun bulkRecategorizeAndUndoManualCashExpenses_batchesSingleMetadataWriteAndSingleEmission() =
+        runBlocking {
+            val delegateMetadataDao = database.appMetadataDao()
+            val upsertAllCalls = AtomicInteger(0)
+            val trackingMetadataDao =
+                object : AppMetadataDao by delegateMetadataDao {
+                    override suspend fun upsertAll(entities: List<AppMetadataEntity>) {
+                        upsertAllCalls.incrementAndGet()
+                        delegateMetadataDao.upsertAll(entities)
+                    }
+                }
+            val categoryStore =
+                RoomPassbookCategoryOverrideStore(
+                    context = context,
+                    dao = database.passbookCategoryOverrideDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            val localStore =
+                RoomPassbookLocalMetadataStore(
+                    context = context,
+                    appMetadataDao = trackingMetadataDao,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            categoryStore.awaitPendingWrites()
+            localStore.awaitPendingWrites()
+
+            val cash1 =
+                ManualCashExpense(
+                    id = "${MANUAL_CASH_ID_PREFIX}bulk_1",
+                    merchantName = "Chai Point",
+                    amountPaise = 15_000L,
+                    category = PassbookExpenseCategory.FOOD_AND_DINING,
+                    occurredAtEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 20, 9, 0),
+                    note = "Morning tea",
+                    tags = listOf("daily"),
+                )
+            val cash2 =
+                ManualCashExpense(
+                    id = "${MANUAL_CASH_ID_PREFIX}bulk_2",
+                    merchantName = "Auto Rickshaw",
+                    amountPaise = 22_000L,
+                    category = PassbookExpenseCategory.SHOPPING,
+                    occurredAtEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 22, 18, 0),
+                )
+            val cash3 =
+                ManualCashExpense(
+                    id = "${MANUAL_CASH_ID_PREFIX}bulk_3",
+                    merchantName = "Book Stall",
+                    amountPaise = 35_000L,
+                    category = null,
+                    occurredAtEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 21, 14, 0),
+                )
+            localStore.upsertManualCashExpenses(listOf(cash1, cash2, cash3))
+            localStore.setAnnotation(
+                transactionId = cash1.id,
+                note = "Morning tea",
+                tags = listOf("daily"),
+                excludedFromSpend = false,
+                personalSharePaise = 7_500L,
+            )
+            localStore.awaitPendingWrites()
+
+            val vm =
+                createSeededViewModel(
+                    categoryOverrideStore = categoryStore,
+                    localMetadataStore = localStore,
+                )
+            val smsTxn =
+                vm.uiState.value.visibleActivityTransactions.first {
+                    !isManualCashTransactionId(it.id) && it.countsTowardMonthlySpend
+                }
+            val targetIds = setOf(cash1.id, cash2.id, cash3.id, smsTxn.id)
+
+            val emissions = ArrayList<List<ManualCashExpense>>()
+            val collectorJob =
+                launch(Dispatchers.Unconfined) {
+                    localStore.manualCashExpenses.collect { emissions.add(it) }
+                }
+            try {
+                // Initial StateFlow replay emits once; reset counters before bulk edit.
+                emissions.clear()
+                upsertAllCalls.set(0)
+
+                val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+                vm.bulkSetCategoryKeyOverride(targetIds, travelKey, categoryLabel = "Travel")
+                localStore.awaitPendingWrites()
+                categoryStore.awaitPendingWrites()
+
+                assertEquals(1, upsertAllCalls.get())
+                assertEquals(1, emissions.size)
+                assertEquals(listOf(cash2.id, cash3.id, cash1.id), localStore.manualCashExpenses.value.map { it.id })
+                assertTrue(localStore.manualCashExpenses.value.all { it.category == PassbookExpenseCategory.TRAVEL })
+                assertEquals(travelKey, categoryStore.keyOverrides.value[smsTxn.id])
+                assertEquals(7_500L, localStore.annotations.value[cash1.id]?.personalSharePaise)
+
+                val feedback = vm.uiState.value.pendingBulkActionFeedback!!
+                emissions.clear()
+                upsertAllCalls.set(0)
+
+                vm.undoBulkAction(feedback.undoAction)
+                localStore.awaitPendingWrites()
+                categoryStore.awaitPendingWrites()
+
+                assertEquals(1, upsertAllCalls.get())
+                assertEquals(1, emissions.size)
+                val restoredById = localStore.manualCashExpenses.value.associateBy { it.id }
+                assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, restoredById[cash1.id]?.category)
+                assertEquals(PassbookExpenseCategory.SHOPPING, restoredById[cash2.id]?.category)
+                assertNull(restoredById[cash3.id]?.category)
+                assertNull(categoryStore.keyOverrides.value[smsTxn.id])
+                assertEquals(listOf(cash2.id, cash3.id, cash1.id), localStore.manualCashExpenses.value.map { it.id })
+                assertEquals(7_500L, localStore.annotations.value[cash1.id]?.personalSharePaise)
+            } finally {
+                collectorJob.cancel()
+            }
         }
 
     @Test
