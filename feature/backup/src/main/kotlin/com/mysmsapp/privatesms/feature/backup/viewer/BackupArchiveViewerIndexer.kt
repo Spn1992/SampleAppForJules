@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummaryAccumulator
+import com.mysmsapp.privatesms.feature.backup.restore.RestorePreviewMessageTracker
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreSnippetFormatter
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -77,6 +78,7 @@ class BackupArchiveViewerIndexer(
         credential: CoreBackupUnlockCredential,
         storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF,
         stagingDirectory: File? = null,
+        includeProtectedVaultInPreview: Boolean = false,
     ): IndexedArchiveViewerResult {
         val rawFirstStream = openArchiveStream()
         val initialStream = PushbackInputStream(rawFirstStream, MAGIC_HEADER_LENGTH)
@@ -106,6 +108,7 @@ class BackupArchiveViewerIndexer(
                         credential = credential,
                         storageKind = storageKind,
                         stagingDirectory = stagingDirectory,
+                        includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                     )
 
                 PsmsbakArchiveCodec.hasLegacyMagic(magic) ->
@@ -133,7 +136,12 @@ class BackupArchiveViewerIndexer(
         val store = EphemeralArchiveViewerStore.open(context, cacheRoot, factoryProvider)
         var completed = false
         try {
-            val computedPreview = populateStoreFromNdjson(store, ndjsonInputStream)
+            val computedPreview =
+                populateStoreFromNdjson(
+                    store = store,
+                    inputStream = ndjsonInputStream,
+                    includeProtectedVaultInPreview = false,
+                )
             return IndexedArchiveViewerResult(
                 store = store,
                 preview = existingPreview ?: computedPreview,
@@ -174,6 +182,7 @@ class BackupArchiveViewerIndexer(
         credential: CoreBackupUnlockCredential,
         storageKind: BackupStorageKind,
         stagingDirectory: File?,
+        includeProtectedVaultInPreview: Boolean,
     ): IndexedArchiveViewerResult {
         val createdTempDir = stagingDirectory == null
         val effectiveStagingDir =
@@ -190,7 +199,7 @@ class BackupArchiveViewerIndexer(
                     credential = streamingCred,
                     stagingDirectory = effectiveStagingDir,
                 ) { decryptedStream, _ ->
-                    populateStoreFromNdjson(store, decryptedStream)
+                    populateStoreFromNdjson(store, decryptedStream, includeProtectedVaultInPreview)
                 }
             return IndexedArchiveViewerResult(
                 store = store,
@@ -240,8 +249,9 @@ class BackupArchiveViewerIndexer(
     private suspend fun populateStoreFromNdjson(
         store: EphemeralArchiveViewerStore,
         inputStream: InputStream,
+        includeProtectedVaultInPreview: Boolean = false,
     ): RestoreArchivePreview {
-        val state = NdjsonIndexingState()
+        val state = NdjsonIndexingState(includeProtectedVaultInPreview = includeProtectedVaultInPreview)
         BackupArchiveNdjsonCodec.forEachRecordSuspend(inputStream) { record ->
             currentCoroutineContext().ensureActive()
             processNdjsonRecord(record, state, store)
@@ -270,33 +280,26 @@ class BackupArchiveViewerIndexer(
             }
 
             is NdjsonArchiveRecord.Sms -> {
-                state.smsCount++
                 val row = mapSmsRecord(record.record, state.simLabelsBySlot)
-                recordAndAppendNdjsonRow(row, RestoreSnippetFormatter.smsSnippet(record.record), state, store)
+                state.recordPublicMessage(row, RestoreSnippetFormatter.smsSnippet(record.record), isMms = false, store = store)
             }
 
             is NdjsonArchiveRecord.Mms -> {
-                state.mmsCount++
                 val row = mapMmsRecord(record.record, state.simLabelsBySlot)
                 state.attachmentCount += row.attachments.size
-                recordAndAppendNdjsonRow(row, RestoreSnippetFormatter.mmsSnippet(record.record), state, store)
+                state.recordPublicMessage(row, RestoreSnippetFormatter.mmsSnippet(record.record), isMms = true, store = store)
             }
 
-            is NdjsonArchiveRecord.VaultTrashSms -> {
-                state.vaultAndTrashCount++
-                val row = mapVaultTrashSmsRecord(record.record, state.simLabelsBySlot)
-                recordAndAppendNdjsonRow(row, RestoreSnippetFormatter.vaultTrashSmsSnippet(record.record), state, store)
-            }
+            is NdjsonArchiveRecord.VaultTrashSms ->
+                recordNdjsonVaultTrashSms(record.record, state, store)
 
-            is NdjsonArchiveRecord.VaultTrashMms -> {
-                state.vaultAndTrashCount++
-                val row = mapVaultTrashMmsRecord(record.record, state.simLabelsBySlot)
-                state.attachmentCount += row.attachments.size
-                recordAndAppendNdjsonRow(row, RestoreSnippetFormatter.vaultTrashMmsSnippet(record.record), state, store)
-            }
+            is NdjsonArchiveRecord.VaultTrashMms ->
+                recordNdjsonVaultTrashMms(record.record, state, store)
 
             is NdjsonArchiveRecord.VaultedThread -> {
-                state.vaultedThreadKeys += RestoreConversationKeyNormalizer.vaultedThreadKey(record.record)
+                val key = RestoreConversationKeyNormalizer.vaultedThreadKey(record.record)
+                state.vaultedThreadKeys += key
+                state.messageTracker.recordVaultedThread(key)
             }
 
             is NdjsonArchiveRecord.Rule,
@@ -312,18 +315,41 @@ class BackupArchiveViewerIndexer(
         }
     }
 
-    private fun recordAndAppendNdjsonRow(
-        row: ArchiveMessageInsertRow,
-        rawSnippet: String,
+    private fun recordNdjsonVaultTrashSms(
+        record: VaultTrashSmsRecord,
         state: NdjsonIndexingState,
         store: EphemeralArchiveViewerStore,
     ) {
-        state.accumulator.recordMessage(
+        val row = mapVaultTrashSmsRecord(record, state.simLabelsBySlot)
+        state.messageTracker.recordVaultTrash(
             conversationKey = row.conversationKey,
             displayLabel = row.senderLabel,
             timestampEpochMs = row.timestampEpochMs,
-            rawSnippet = rawSnippet,
+            rawSnippet = RestoreSnippetFormatter.vaultTrashSmsSnippet(record),
+            storageState = record.storageState,
+            originBeforeTrash = record.originBeforeTrash,
         )
+        state.appendRow(row, store)
+    }
+
+    private fun recordNdjsonVaultTrashMms(
+        record: VaultTrashMmsRecord,
+        state: NdjsonIndexingState,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        val row = mapVaultTrashMmsRecord(record, state.simLabelsBySlot)
+        val isProtected =
+            state.messageTracker.recordVaultTrash(
+                conversationKey = row.conversationKey,
+                displayLabel = row.senderLabel,
+                timestampEpochMs = row.timestampEpochMs,
+                rawSnippet = RestoreSnippetFormatter.vaultTrashMmsSnippet(record),
+                storageState = record.storageState,
+                originBeforeTrash = record.originBeforeTrash,
+            )
+        if (!isProtected || state.includeProtectedVaultInPreview) {
+            state.attachmentCount += row.attachments.size
+        }
         state.appendRow(row, store)
     }
 
@@ -331,7 +357,7 @@ class BackupArchiveViewerIndexer(
         store: EphemeralArchiveViewerStore,
         payload: BackupPayload,
     ): RestoreArchivePreview {
-        val state = NdjsonIndexingState()
+        val state = NdjsonIndexingState(includeProtectedVaultInPreview = false)
         state.schemaVersion = payload.schemaVersion
         state.settingsCount = payload.settings.size
         state.rulesCount = payload.senderRules.size
@@ -340,9 +366,8 @@ class BackupArchiveViewerIndexer(
 
         for (sms in payload.messages) {
             currentCoroutineContext().ensureActive()
-            state.smsCount++
             val row = mapSmsRecord(sms, emptyMap())
-            state.accumulator.recordMessage(
+            state.messageTracker.recordSms(
                 conversationKey = row.conversationKey,
                 displayLabel = row.senderLabel,
                 timestampEpochMs = row.timestampEpochMs,
@@ -352,10 +377,9 @@ class BackupArchiveViewerIndexer(
         }
         for (mms in payload.mmsMessages) {
             currentCoroutineContext().ensureActive()
-            state.mmsCount++
             val row = mapMmsRecord(mms, emptyMap())
             state.attachmentCount += row.attachments.size
-            state.accumulator.recordMessage(
+            state.messageTracker.recordMms(
                 conversationKey = row.conversationKey,
                 displayLabel = row.senderLabel,
                 timestampEpochMs = row.timestampEpochMs,
@@ -580,21 +604,34 @@ class BackupArchiveViewerIndexer(
 
     private fun XmlPullParser.optionalPositiveIntAttr(name: String): Int? = getAttributeValue(null, name)?.toIntOrNull()?.takeIf { it > 0 }
 
-    private class NdjsonIndexingState {
+    private class NdjsonIndexingState(
+        val includeProtectedVaultInPreview: Boolean = false,
+    ) {
         var schemaVersion: Int = BackupPayload.CURRENT_SCHEMA_VERSION
-        var smsCount: Int = 0
-        var mmsCount: Int = 0
         var attachmentCount: Int = 0
         var rulesCount: Int = 0
         var remindersCount: Int = 0
         var financeCount: Int = 0
         var settingsCount: Int = 0
-        var vaultAndTrashCount: Int = 0
         var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
         var simLabelsBySlot: Map<Int, String> = emptyMap()
         val vaultedThreadKeys = LinkedHashSet<String>()
-        val accumulator = RestoreConversationSummaryAccumulator()
+        val messageTracker = RestorePreviewMessageTracker(includeProtectedVaultInPreview)
         val batch = ArrayList<ArchiveMessageInsertRow>(INDEX_BATCH_SIZE)
+
+        fun recordPublicMessage(
+            row: ArchiveMessageInsertRow,
+            rawSnippet: String,
+            isMms: Boolean,
+            store: EphemeralArchiveViewerStore,
+        ) {
+            if (isMms) {
+                messageTracker.recordMms(row.conversationKey, row.senderLabel, row.timestampEpochMs, rawSnippet)
+            } else {
+                messageTracker.recordSms(row.conversationKey, row.senderLabel, row.timestampEpochMs, rawSnippet)
+            }
+            appendRow(row, store)
+        }
 
         fun appendRow(
             row: ArchiveMessageInsertRow,
@@ -607,22 +644,26 @@ class BackupArchiveViewerIndexer(
             }
         }
 
-        fun buildPreview(): RestoreArchivePreview =
-            RestoreArchivePreview(
-                smsCount = smsCount,
-                mmsCount = mmsCount,
+        fun buildPreview(): RestoreArchivePreview {
+            val snapshot = messageTracker.buildSnapshot()
+            return RestoreArchivePreview(
+                smsCount = snapshot.smsCount,
+                mmsCount = snapshot.mmsCount,
                 attachmentCount = attachmentCount,
                 rulesCount = rulesCount,
                 remindersCount = remindersCount,
                 financeCount = financeCount,
                 settingsCount = settingsCount,
-                vaultAndTrashCount = vaultAndTrashCount,
+                vaultAndTrashCount = snapshot.vaultAndTrashCount,
+                protectedVaultCount = snapshot.protectedVaultCount,
+                includesProtectedVault = snapshot.includesProtectedVault,
                 schemaVersion = schemaVersion,
                 simSubscriptions = simSubscriptions,
-                conversations = accumulator.buildSummaries(),
-                earliestTimestampEpochMs = accumulator.earliestTimestampEpochMs,
-                latestTimestampEpochMs = accumulator.latestTimestampEpochMs,
+                conversations = snapshot.conversations,
+                earliestTimestampEpochMs = snapshot.earliestTimestampEpochMs,
+                latestTimestampEpochMs = snapshot.latestTimestampEpochMs,
             )
+        }
     }
 
     private class XmlIndexingState {

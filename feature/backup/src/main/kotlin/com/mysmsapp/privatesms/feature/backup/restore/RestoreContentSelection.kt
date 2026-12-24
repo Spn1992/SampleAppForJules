@@ -17,6 +17,7 @@ data class RestoreConversationSummary(
     val earliestTimestampEpochMs: Long,
     val latestTimestampEpochMs: Long,
     val latestSnippet: String = "",
+    val isProtected: Boolean = false,
 )
 
 /**
@@ -97,6 +98,8 @@ data class RestoreArchivePreview(
     val financeCount: Int = 0,
     val settingsCount: Int = 0,
     val vaultAndTrashCount: Int = 0,
+    val protectedVaultCount: Int = 0,
+    val includesProtectedVault: Boolean = false,
     val conflictingMessageCount: Int = 0,
     val schemaVersion: Int = 1,
     val simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList(),
@@ -107,6 +110,48 @@ data class RestoreArchivePreview(
 ) {
     val totalMessageCount: Int
         get() = smsCount + mmsCount + vaultAndTrashCount
+
+    fun visibleConversations(includeProtected: Boolean): List<RestoreConversationSummary> =
+        if (includeProtected) conversations else conversations.filterNot { it.isProtected }
+
+    fun visibleMessageCount(includeProtected: Boolean): Int {
+        if (includeProtected) return totalMessageCount
+        val protectedInConversations = conversations.filter { it.isProtected }.sumOf { it.messageCount }
+        val excludedCount =
+            if (includesProtectedVault) {
+                maxOf(protectedVaultCount, protectedInConversations)
+            } else {
+                protectedInConversations
+            }
+        return (totalMessageCount - excludedCount).coerceAtLeast(0)
+    }
+
+    fun withProtectedVaultGating(includeProtected: Boolean): RestoreArchivePreview {
+        if (includeProtected) return this
+        val filteredConversations = visibleConversations(includeProtected = false)
+        val hasProtectedSummaries = filteredConversations.size != conversations.size
+        if (!hasProtectedSummaries && !includesProtectedVault) return this
+        val targetTotal = visibleMessageCount(includeProtected = false)
+        val removedMessages = (totalMessageCount - targetTotal).coerceAtLeast(0)
+        val removedFromVault = minOf(vaultAndTrashCount, removedMessages)
+        val remainingAfterVault = removedMessages - removedFromVault
+        val removedFromSms = minOf(smsCount, remainingAfterVault)
+        val removedFromMms = minOf(mmsCount, remainingAfterVault - removedFromSms)
+        val effectiveEarliest =
+            filteredConversations.mapNotNull { it.earliestTimestampEpochMs.takeIf { ts -> ts > 0L } }.minOrNull()
+        val effectiveLatest =
+            filteredConversations.mapNotNull { it.latestTimestampEpochMs.takeIf { ts -> ts > 0L } }.maxOrNull()
+        return copy(
+            smsCount = smsCount - removedFromSms,
+            mmsCount = mmsCount - removedFromMms,
+            vaultAndTrashCount = vaultAndTrashCount - removedFromVault,
+            protectedVaultCount = maxOf(protectedVaultCount, removedMessages),
+            includesProtectedVault = false,
+            conversations = filteredConversations,
+            earliestTimestampEpochMs = if (hasProtectedSummaries) effectiveEarliest else earliestTimestampEpochMs,
+            latestTimestampEpochMs = if (hasProtectedSummaries) effectiveLatest else latestTimestampEpochMs,
+        )
+    }
 
     fun defaultSelection(): RestoreContentSelection =
         RestoreContentSelection(
@@ -122,12 +167,18 @@ data class RestoreArchivePreview(
      * Dynamically estimates the number of messages matching [selection] using the bounded Pass 1
      * conversation summaries without retaining individual message records in memory.
      */
-    fun estimatedSelectedMessageCount(selection: RestoreContentSelection): Int {
+    fun estimatedSelectedMessageCount(
+        selection: RestoreContentSelection,
+        includeProtected: Boolean = true,
+    ): Int {
         if (!selection.includeSms) return 0
-        if (!selection.hasMessageFilter || conversations.isEmpty()) return totalMessageCount
+        val effectiveConversations = visibleConversations(includeProtected)
+        if (!selection.hasMessageFilter || effectiveConversations.isEmpty()) {
+            return visibleMessageCount(includeProtected)
+        }
         val startBound = selection.dateRangeStartEpochMs
         val endBound = selection.dateRangeEndEpochMs
-        return conversations.sumOf { conversation ->
+        return effectiveConversations.sumOf { conversation ->
             val matchesConversation = selection.matchesConversation(conversation.conversationKey)
             val overlapsStart = startBound == null || conversation.latestTimestampEpochMs >= startBound
             val overlapsEnd = endBound == null || conversation.earliestTimestampEpochMs <= endBound

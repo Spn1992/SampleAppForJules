@@ -37,6 +37,7 @@ internal data class StreamingRestoreRequest(
     val blobTreeUri: String? = null,
     val requirePreview: Boolean = false,
     val contentSelection: RestoreContentSelection = RestoreContentSelection(),
+    val includeProtectedVaultInPreview: Boolean = false,
     val displayName: String? = null,
 )
 
@@ -304,6 +305,7 @@ internal suspend fun executeStreamingRestore(
                     storageKind = storageKind,
                     requirePreview = request.requirePreview,
                     contentSelection = request.contentSelection,
+                    includeProtectedVaultInPreview = request.includeProtectedVaultInPreview,
                 )
             }
         keepCredentialForConflict = onApplyOutcome(resolvedSource, outcome)
