@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.activity.compose.BackHandler
@@ -26,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +52,10 @@ import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -164,14 +169,22 @@ fun AllMessagesScreen(
     var clearedSmsIds by remember(messages) { mutableStateOf<Set<String>>(emptySet()) }
     var persistenceNotice by remember(messages) { mutableStateOf<String?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
-    var selectedSmsIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectedSmsIdsState = remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectionState = rememberSelectionStateHolder(selectedSmsIdsState)
+    val onToggleSmsSelection =
+        remember(selectedSmsIdsState) {
+            { smsId: String, selected: Boolean ->
+                val current = selectedSmsIdsState.value
+                selectedSmsIdsState.value = if (selected) current + smsId else current - smsId
+            }
+        }
     var showEmptySpamDialog by remember { mutableStateOf(false) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
     val deleteUnavailableText = stringResource(R.string.inbox_all_messages_delete_unavailable)
 
     BackHandler(enabled = isSelectionMode) {
         isSelectionMode = false
-        selectedSmsIds = emptySet()
+        selectedSmsIdsState.value = emptySet()
     }
 
     val visibleMessages =
@@ -201,7 +214,7 @@ fun AllMessagesScreen(
                 val targetSpam = spamMessages
                 if (onEmptySpam != null) {
                     clearedSmsIds = clearedSmsIds + targetSpam.map { it.smsId }
-                    selectedSmsIds = selectedSmsIds - targetSpam.mapTo(HashSet()) { it.smsId }
+                    selectedSmsIdsState.value = selectedSmsIdsState.value - targetSpam.mapTo(HashSet()) { it.smsId }
                     persistenceNotice = null
                     onEmptySpam(targetSpam)
                 } else {
@@ -212,15 +225,16 @@ fun AllMessagesScreen(
         )
     }
 
-    if (showBulkDeleteDialog && selectedSmsIds.isNotEmpty()) {
-        val selectedRecords = visibleMessages.filter { it.smsId in selectedSmsIds }
+    if (showBulkDeleteDialog && selectedSmsIdsState.value.isNotEmpty()) {
+        val currentSelectedIds = selectedSmsIdsState.value
+        val selectedRecords = visibleMessages.filter { it.smsId in currentSelectedIds }
         AllMessagesBulkDeleteDialog(
             selectedCount = selectedRecords.size,
             onConfirm = {
                 showBulkDeleteDialog = false
                 if (onBulkDeleteMessages != null) {
                     clearedSmsIds = clearedSmsIds + selectedRecords.map { it.smsId }
-                    selectedSmsIds = emptySet()
+                    selectedSmsIdsState.value = emptySet()
                     isSelectionMode = false
                     persistenceNotice = null
                     onBulkDeleteMessages(selectedRecords)
@@ -284,14 +298,14 @@ fun AllMessagesScreen(
         }
 
         if (spamMessages.isNotEmpty()) {
-            SpamCleanupBanner(
+            AllMessagesSpamCleanupBannerSlot(
                 spamCount = spamMessages.size,
                 isSelectionMode = isSelectionMode,
-                selectedCount = selectedSmsIds.size,
+                selectedSmsIdsState = selectedSmsIdsState,
                 onToggleSelectionMode = {
                     if (isSelectionMode) {
                         isSelectionMode = false
-                        selectedSmsIds = emptySet()
+                        selectedSmsIdsState.value = emptySet()
                     } else {
                         isSelectionMode = true
                     }
@@ -385,39 +399,22 @@ fun AllMessagesScreen(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ordered, key = { it.smsId }) { sms ->
-                    val isSelected = sms.smsId in selectedSmsIds
-                    val simSlot =
-                        if (availableSims.size > 1) {
-                            messageSubIdBySmsId[sms.smsId]?.let { simBySubscriptionId[it] }
-                        } else {
-                            null
-                        }
-                    val simColors =
-                        simSlot?.let {
-                            simColorsBySubscriptionId[it.subscriptionId]
-                                ?: InboxSimColorResolver.resolveColorsForSim(
-                                    sim = it,
-                                    subscriptionTints = subscriptionTints,
-                                    isDarkTheme = isDarkTheme,
-                                    surfaceColor = surfaceColor,
-                                )
-                        }
-                    AllMessagesListCard(
+                    AllMessagesRowSelectionSlot(
                         sms = sms,
-                        resolvedName =
-                            resolvedDisplayNamesByAddress[sms.senderAddress]
-                                ?.trim()
-                                ?.takeIf { it.isNotEmpty() },
+                        availableSims = availableSims,
+                        messageSubIdBySmsId = messageSubIdBySmsId,
+                        simBySubscriptionId = simBySubscriptionId,
+                        simColorsBySubscriptionId = simColorsBySubscriptionId,
+                        subscriptionTints = subscriptionTints,
+                        isDarkTheme = isDarkTheme,
+                        surfaceColor = surfaceColor,
+                        resolvedDisplayNamesByAddress = resolvedDisplayNamesByAddress,
                         isHighlighted = sms.smsId == highlightedSmsId,
                         isSelectionMode = isSelectionMode,
-                        isSelected = isSelected,
-                        simLabel = simSlot?.chipLabel,
-                        simBadgeColors = simColors,
+                        selectionState = selectionState,
                         previewMaxLines = previewDensity.maxLines,
-                        onToggleSelection = { selected ->
-                            selectedSmsIds = if (selected) selectedSmsIds + sms.smsId else selectedSmsIds - sms.smsId
-                        },
-                        onClick = { onMessageClick(sms) },
+                        onToggleSmsSelection = onToggleSmsSelection,
+                        onMessageClick = onMessageClick,
                     )
                 }
             }
@@ -691,5 +688,92 @@ private fun AllMessagesBulkDeleteDialog(
         isDestructive = true,
         onConfirm = onConfirm,
         onDismiss = onDismiss,
+    )
+}
+
+internal var onAllMessagesCardComposedForTest: ((String) -> Unit)? = null
+
+@Composable
+private fun AllMessagesSpamCleanupBannerSlot(
+    spamCount: Int,
+    isSelectionMode: Boolean,
+    selectedSmsIdsState: State<Set<String>>,
+    onToggleSelectionMode: () -> Unit,
+    onBulkDeleteSelected: () -> Unit,
+    onRequestEmptySpam: () -> Unit,
+) {
+    SpamCleanupBanner(
+        spamCount = spamCount,
+        isSelectionMode = isSelectionMode,
+        selectedCount = selectedSmsIdsState.value.size,
+        onToggleSelectionMode = onToggleSelectionMode,
+        onBulkDeleteSelected = onBulkDeleteSelected,
+        onRequestEmptySpam = onRequestEmptySpam,
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun AllMessagesRowSelectionSlot(
+    sms: PassbookSmsRecord,
+    availableSims: List<ActiveSimSlot>,
+    messageSubIdBySmsId: Map<String, Int>,
+    simBySubscriptionId: Map<Int, ActiveSimSlot>,
+    simColorsBySubscriptionId: Map<Int, SimChipColors>,
+    subscriptionTints: Map<Int, Int>,
+    isDarkTheme: Boolean,
+    surfaceColor: Color,
+    resolvedDisplayNamesByAddress: Map<String, String>,
+    isHighlighted: Boolean,
+    isSelectionMode: Boolean,
+    selectionState: SelectionStateHolder<String>,
+    previewMaxLines: Int,
+    onToggleSmsSelection: (String, Boolean) -> Unit,
+    onMessageClick: (PassbookSmsRecord) -> Unit,
+) {
+    val isSelected = selectionState.isSelected(sms.smsId)
+    val simSlot =
+        remember(sms.smsId, availableSims.size, messageSubIdBySmsId, simBySubscriptionId) {
+            if (availableSims.size > 1) {
+                messageSubIdBySmsId[sms.smsId]?.let { simBySubscriptionId[it] }
+            } else {
+                null
+            }
+        }
+    val simColors =
+        remember(simSlot, simColorsBySubscriptionId, subscriptionTints, isDarkTheme, surfaceColor) {
+            simSlot?.let {
+                simColorsBySubscriptionId[it.subscriptionId]
+                    ?: InboxSimColorResolver.resolveColorsForSim(
+                        sim = it,
+                        subscriptionTints = subscriptionTints,
+                        isDarkTheme = isDarkTheme,
+                        surfaceColor = surfaceColor,
+                    )
+            }
+        }
+    val resolvedName =
+        remember(sms.senderAddress, resolvedDisplayNamesByAddress) {
+            resolvedDisplayNamesByAddress[sms.senderAddress]
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }
+    val onToggleSelection =
+        remember(sms.smsId, onToggleSmsSelection) {
+            { selected: Boolean -> onToggleSmsSelection(sms.smsId, selected) }
+        }
+    val onClick = remember(sms, onMessageClick) { { onMessageClick(sms) } }
+    onAllMessagesCardComposedForTest?.invoke(sms.smsId)
+    AllMessagesListCard(
+        sms = sms,
+        resolvedName = resolvedName,
+        isHighlighted = isHighlighted,
+        isSelectionMode = isSelectionMode,
+        isSelected = isSelected,
+        simLabel = simSlot?.chipLabel,
+        simBadgeColors = simColors,
+        previewMaxLines = previewMaxLines,
+        onToggleSelection = onToggleSelection,
+        onClick = onClick,
     )
 }

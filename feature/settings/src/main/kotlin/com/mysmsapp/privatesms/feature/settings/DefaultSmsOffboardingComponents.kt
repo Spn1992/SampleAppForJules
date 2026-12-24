@@ -24,6 +24,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,7 +42,9 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.ToggleableChecklistRow
+import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -285,6 +291,8 @@ internal fun OffboardingVaultAuthGateCard(
     }
 }
 
+internal var onOffboardingHiddenThreadRowComposedForTest: ((Int) -> Unit)? = null
+
 @Composable
 internal fun OffboardingHiddenThreadsSection(
     inventory: VaultTrashInventory?,
@@ -296,7 +304,36 @@ internal fun OffboardingHiddenThreadsSection(
     onToggleRow: (index: Int, isLockedVaultRow: Boolean, checked: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val updatedIndicesState = rememberUpdatedState(selectedIndices)
+    val selectedIndicesSetState =
+        remember(updatedIndicesState) {
+            derivedStateOf { updatedIndicesState.value.toSet() }
+        }
+    OffboardingHiddenThreadsSection(
+        inventory = inventory,
+        vaultAuthRequired = vaultAuthRequired,
+        isVaultUnlocked = isVaultUnlocked,
+        selectedIndicesState = selectedIndicesSetState,
+        onSelectAll = onSelectAll,
+        onClearSelection = onClearSelection,
+        onToggleRow = onToggleRow,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun OffboardingHiddenThreadsSection(
+    inventory: VaultTrashInventory?,
+    vaultAuthRequired: Boolean,
+    isVaultUnlocked: Boolean,
+    selectedIndicesState: State<Set<Int>>,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onToggleRow: (index: Int, isLockedVaultRow: Boolean, checked: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val extended = LocalPrivateSmsExtendedColors.current
+    val selectionState = rememberSelectionStateHolder(selectedIndicesState)
     if (inventory == null) {
         AccessibleStatePlaceholder(
             kind = AccessibleStatePlaceholderKind.Loading,
@@ -369,16 +406,39 @@ internal fun OffboardingHiddenThreadsSection(
                 val thread = inventory.hiddenThreads[idx]
                 val isLockedVaultRow =
                     OffboardingSelectionRules.requiresVaultAuth(thread) && !isVaultUnlocked && vaultAuthRequired
-                val checked = !isLockedVaultRow && idx in selectedIndices
-                OffboardingHiddenThreadRow(
+                OffboardingHiddenThreadRowSelectionSlot(
+                    idx = idx,
                     thread = thread,
                     isLockedVaultRow = isLockedVaultRow,
-                    checked = checked,
-                    onToggle = { onToggleRow(idx, isLockedVaultRow, checked) },
+                    selectionState = selectionState,
+                    onToggleRow = onToggleRow,
                 )
             }
         }
     }
+}
+
+@Composable
+private fun OffboardingHiddenThreadRowSelectionSlot(
+    idx: Int,
+    thread: HiddenThreadSummary,
+    isLockedVaultRow: Boolean,
+    selectionState: SelectionStateHolder<Int>,
+    onToggleRow: (index: Int, isLockedVaultRow: Boolean, checked: Boolean) -> Unit,
+) {
+    val isIndexSelected = selectionState.isSelected(idx)
+    val checked = !isLockedVaultRow && isIndexSelected
+    val onToggle =
+        remember(idx, isLockedVaultRow, checked, onToggleRow) {
+            { onToggleRow(idx, isLockedVaultRow, checked) }
+        }
+    onOffboardingHiddenThreadRowComposedForTest?.invoke(idx)
+    OffboardingHiddenThreadRow(
+        thread = thread,
+        isLockedVaultRow = isLockedVaultRow,
+        checked = checked,
+        onToggle = onToggle,
+    )
 }
 
 @Composable

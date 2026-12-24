@@ -47,8 +47,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
+import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Locale
 
@@ -146,7 +148,20 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
     truncateItemText: Boolean = false,
     itemVerticalPadding: Dp = 4.dp,
 ) {
-    var draftSelected by remember(selectedKeys) { mutableStateOf(selectedKeys) }
+    val draftSelectedState = remember(selectedKeys) { mutableStateOf(selectedKeys) }
+    val selectionState = rememberSelectionStateHolder(draftSelectedState)
+    val onToggleKey =
+        remember(draftSelectedState) {
+            { key: K, checked: Boolean ->
+                val current = draftSelectedState.value
+                draftSelectedState.value =
+                    if (checked) {
+                        current + key
+                    } else {
+                        current - key
+                    }
+            }
+        }
     val normalizedQuery = searchQuery.trim().lowercase(Locale.ROOT)
     val filteredItems =
         remember(items, normalizedQuery) {
@@ -242,22 +257,15 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
                     ) {
                         items(filteredItems, key = itemKey) { item ->
                             val key = itemKey(item)
-                            val isSelected = key in draftSelected
-                            ConversationSelectionPickerItemRow(
+                            ConversationSelectionPickerItemSelectionSlot(
+                                key = key,
                                 title = itemTitle(item),
                                 detail = itemDetail(item),
-                                isSelected = isSelected,
+                                selectionState = selectionState,
                                 itemTestTag = "${tags.itemTagPrefix}$key",
                                 truncateItemText = truncateItemText,
                                 verticalPadding = itemVerticalPadding,
-                                onToggle = { checked ->
-                                    draftSelected =
-                                        if (checked) {
-                                            draftSelected + key
-                                        } else {
-                                            draftSelected - key
-                                        }
-                                },
+                                onToggleKey = onToggleKey,
                             )
                         }
                     }
@@ -278,7 +286,7 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
                 },
                 trailingContent = {
                     PrivateSmsPrimaryButton(
-                        onClick = { onApplySelection(draftSelected) },
+                        onClick = { onApplySelection(draftSelectedState.value) },
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
@@ -290,6 +298,34 @@ internal fun <K : Any, T> ConversationSelectionPickerSheet(
             )
         }
     }
+}
+
+internal var onConversationPickerItemComposedForTest: ((Any) -> Unit)? = null
+
+@Suppress("LongParameterList")
+@Composable
+private fun <K : Any> ConversationSelectionPickerItemSelectionSlot(
+    key: K,
+    title: String,
+    detail: String,
+    selectionState: SelectionStateHolder<K>,
+    itemTestTag: String,
+    truncateItemText: Boolean,
+    verticalPadding: Dp,
+    onToggleKey: (K, Boolean) -> Unit,
+) {
+    val isSelected = selectionState.isSelected(key)
+    val onToggle = remember(key, onToggleKey) { { checked: Boolean -> onToggleKey(key, checked) } }
+    onConversationPickerItemComposedForTest?.invoke(key)
+    ConversationSelectionPickerItemRow(
+        title = title,
+        detail = detail,
+        isSelected = isSelected,
+        itemTestTag = itemTestTag,
+        truncateItemText = truncateItemText,
+        verticalPadding = verticalPadding,
+        onToggle = onToggle,
+    )
 }
 
 @Composable

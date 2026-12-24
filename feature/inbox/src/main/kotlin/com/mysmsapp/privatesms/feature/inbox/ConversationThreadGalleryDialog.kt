@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.content.Context
@@ -47,6 +49,8 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -80,8 +84,10 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
+import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
@@ -482,7 +488,7 @@ internal fun ConversationThreadGalleryDialog(
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var sortOrder by remember { mutableStateOf(ThreadGallerySortOrder.NEWEST_FIRST) }
     var isSelectionMode by remember { mutableStateOf(false) }
-    var selectedPartUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectedPartUrisState = remember { mutableStateOf<Set<String>>(emptySet()) }
     var isBulkOperationRunning by remember { mutableStateOf(false) }
     var bulkStatusMessage by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
@@ -514,10 +520,13 @@ internal fun ConversationThreadGalleryDialog(
                 content.files.forEach { put(it.part.partUri.toString(), it.part to (it.sizeBytes ?: 0L)) }
             }
         }
-    val activeSelectedUris =
-        remember(selectedPartUris, partByUri) {
-            selectedPartUris.filterTo(LinkedHashSet()) { it in partByUri }
+    val activeSelectedUrisState: State<Set<String>> =
+        remember(partByUri, selectedPartUrisState) {
+            derivedStateOf {
+                selectedPartUrisState.value.filterTo(LinkedHashSet()) { it in partByUri }
+            }
         }
+    val activeSelectedUris = activeSelectedUrisState.value
     val selectedParts =
         remember(activeSelectedUris, partByUri) {
             activeSelectedUris.mapNotNull { partByUri[it]?.first }
@@ -538,19 +547,44 @@ internal fun ConversationThreadGalleryDialog(
     val allVisibleSelected =
         activeTabSelectableUris.isNotEmpty() && activeTabSelectableUris.all { it in activeSelectedUris }
 
-    val toggleSelection: (String) -> Unit = { uriKey ->
-        isSelectionMode = true
-        selectedPartUris =
-            if (uriKey in activeSelectedUris) {
-                activeSelectedUris - uriKey
-            } else {
-                activeSelectedUris + uriKey
+    val toggleSelection: (String) -> Unit =
+        remember(activeSelectedUrisState, selectedPartUrisState) {
+            { uriKey: String ->
+                isSelectionMode = true
+                val current = activeSelectedUrisState.value
+                selectedPartUrisState.value =
+                    if (uriKey in current) {
+                        current - uriKey
+                    } else {
+                        current + uriKey
+                    }
             }
-    }
-    val exitSelection: () -> Unit = {
-        isSelectionMode = false
-        selectedPartUris = emptySet()
-    }
+        }
+    val exitSelection: () -> Unit =
+        remember(selectedPartUrisState) {
+            {
+                isSelectionMode = false
+                selectedPartUrisState.value = emptySet()
+            }
+        }
+    val onMediaClick: (ThreadGalleryMediaItem) -> Unit =
+        remember(imageParts, onOpenMediaFile, onOpenPhoto) {
+            { item: ThreadGalleryMediaItem ->
+                if (item.isVideo) {
+                    onOpenMediaFile(item.part)
+                } else {
+                    val idx =
+                        imageParts
+                            .indexOfFirst { it.partUri == item.part.partUri }
+                            .coerceAtLeast(0)
+                    onOpenPhoto(imageParts, idx)
+                }
+            }
+        }
+    val onFileClick: (ThreadGalleryFileItem) -> Unit =
+        remember(onOpenMediaFile) {
+            { item: ThreadGalleryFileItem -> onOpenMediaFile(item.part) }
+        }
 
     MySmsModalDialog(
         onDismissRequest = {
@@ -579,7 +613,7 @@ internal fun ConversationThreadGalleryDialog(
                     allVisibleSelected = allVisibleSelected,
                     onExitSelection = exitSelection,
                     onToggleSelectAll = {
-                        selectedPartUris =
+                        selectedPartUrisState.value =
                             if (allVisibleSelected) {
                                 activeSelectedUris - activeTabSelectableUris
                             } else {
@@ -787,19 +821,9 @@ internal fun ConversationThreadGalleryDialog(
                             ThreadGalleryMediaTab(
                                 items = sortedMedia,
                                 isSelectionMode = isSelectionMode,
-                                selectedPartUris = activeSelectedUris,
+                                selectedPartUrisState = activeSelectedUrisState,
                                 onToggleSelect = toggleSelection,
-                                onMediaClick = { item ->
-                                    if (item.isVideo) {
-                                        onOpenMediaFile(item.part)
-                                    } else {
-                                        val idx =
-                                            imageParts
-                                                .indexOfFirst { it.partUri == item.part.partUri }
-                                                .coerceAtLeast(0)
-                                        onOpenPhoto(imageParts, idx)
-                                    }
-                                },
+                                onMediaClick = onMediaClick,
                                 onShowInChat = onShowInChat,
                             )
 
@@ -814,9 +838,9 @@ internal fun ConversationThreadGalleryDialog(
                             ThreadGalleryFilesTab(
                                 items = sortedFiles,
                                 isSelectionMode = isSelectionMode,
-                                selectedPartUris = activeSelectedUris,
+                                selectedPartUrisState = activeSelectedUrisState,
                                 onToggleSelect = toggleSelection,
-                                onFileClick = { onOpenMediaFile(it.part) },
+                                onFileClick = onFileClick,
                                 onShowInChat = onShowInChat,
                             )
 
@@ -935,7 +959,7 @@ internal fun ConversationThreadGalleryDialog(
                                 if (remaining.isEmpty()) {
                                     exitSelection()
                                 } else {
-                                    selectedPartUris = remaining
+                                    selectedPartUrisState.value = remaining
                                 }
                             }
                         }
@@ -946,11 +970,14 @@ internal fun ConversationThreadGalleryDialog(
     }
 }
 
+internal var onThreadGalleryMediaTileComposedForTest: ((String) -> Unit)? = null
+internal var onThreadGalleryFileCardComposedForTest: ((String) -> Unit)? = null
+
 @Composable
 private fun ThreadGalleryMediaTab(
     items: List<ThreadGalleryMediaItem>,
     isSelectionMode: Boolean,
-    selectedPartUris: Set<String>,
+    selectedPartUrisState: State<Set<String>>,
     onToggleSelect: (String) -> Unit,
     onMediaClick: (ThreadGalleryMediaItem) -> Unit,
     onShowInChat: (String) -> Unit,
@@ -963,6 +990,7 @@ private fun ThreadGalleryMediaTab(
         )
         return
     }
+    val selectionState = rememberSelectionStateHolder(selectedPartUrisState)
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         contentPadding = PaddingValues(12.dp),
@@ -977,25 +1005,53 @@ private fun ThreadGalleryMediaTab(
             items = items,
             key = { _, item -> ThreadGalleryItemKeys.mediaKey(item) },
         ) { index, item ->
-            val uriKey = item.part.partUri.toString()
-            val isSelected = uriKey in selectedPartUris
-            ThreadGalleryMediaTile(
+            ThreadGalleryMediaTileSelectionSlot(
                 item = item,
                 index = index,
                 isSelectionMode = isSelectionMode,
-                isSelected = isSelected,
-                onClick = {
-                    if (isSelectionMode) {
-                        onToggleSelect(uriKey)
-                    } else {
-                        onMediaClick(item)
-                    }
-                },
-                onLongClick = { onToggleSelect(uriKey) },
-                onShowInChat = { onShowInChat(item.messageId) },
+                selectionState = selectionState,
+                onToggleSelect = onToggleSelect,
+                onMediaClick = onMediaClick,
+                onShowInChat = onShowInChat,
             )
         }
     }
+}
+
+@Composable
+private fun ThreadGalleryMediaTileSelectionSlot(
+    item: ThreadGalleryMediaItem,
+    index: Int,
+    isSelectionMode: Boolean,
+    selectionState: SelectionStateHolder<String>,
+    onToggleSelect: (String) -> Unit,
+    onMediaClick: (ThreadGalleryMediaItem) -> Unit,
+    onShowInChat: (String) -> Unit,
+) {
+    val uriKey = item.part.partUri.toString()
+    val isSelected = selectionState.isSelected(uriKey)
+    val onClick =
+        remember(item, uriKey, isSelectionMode, onToggleSelect, onMediaClick) {
+            {
+                if (isSelectionMode) {
+                    onToggleSelect(uriKey)
+                } else {
+                    onMediaClick(item)
+                }
+            }
+        }
+    val onLongClick = remember(uriKey, onToggleSelect) { { onToggleSelect(uriKey) } }
+    val onShowItemInChat = remember(item.messageId, onShowInChat) { { onShowInChat(item.messageId) } }
+    onThreadGalleryMediaTileComposedForTest?.invoke(uriKey)
+    ThreadGalleryMediaTile(
+        item = item,
+        index = index,
+        isSelectionMode = isSelectionMode,
+        isSelected = isSelected,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onShowInChat = onShowItemInChat,
+    )
 }
 
 @Composable
@@ -1317,7 +1373,7 @@ private fun ThreadGalleryLinksTab(
 private fun ThreadGalleryFilesTab(
     items: List<ThreadGalleryFileItem>,
     isSelectionMode: Boolean,
-    selectedPartUris: Set<String>,
+    selectedPartUrisState: State<Set<String>>,
     onToggleSelect: (String) -> Unit,
     onFileClick: (ThreadGalleryFileItem) -> Unit,
     onShowInChat: (String) -> Unit,
@@ -1330,6 +1386,7 @@ private fun ThreadGalleryFilesTab(
         )
         return
     }
+    val selectionState = rememberSelectionStateHolder(selectedPartUrisState)
     val selectedStateLabel = stringResource(R.string.inbox_gallery_item_selected_state)
     val notSelectedStateLabel = stringResource(R.string.inbox_gallery_item_not_selected_state)
     LazyColumn(
@@ -1344,20 +1401,51 @@ private fun ThreadGalleryFilesTab(
             items = items,
             key = { _, item -> ThreadGalleryItemKeys.fileKey(item) },
         ) { index, item ->
-            val uriKey = item.part.partUri.toString()
-            ThreadGalleryFileItemCard(
+            ThreadGalleryFileItemSelectionSlot(
                 item = item,
                 index = index,
                 isSelectionMode = isSelectionMode,
-                isSelected = uriKey in selectedPartUris,
+                selectionState = selectionState,
                 selectedStateLabel = selectedStateLabel,
                 notSelectedStateLabel = notSelectedStateLabel,
-                onToggleSelect = { onToggleSelect(uriKey) },
-                onFileClick = { onFileClick(item) },
-                onShowInChat = { onShowInChat(item.messageId) },
+                onToggleSelect = onToggleSelect,
+                onFileClick = onFileClick,
+                onShowInChat = onShowInChat,
             )
         }
     }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ThreadGalleryFileItemSelectionSlot(
+    item: ThreadGalleryFileItem,
+    index: Int,
+    isSelectionMode: Boolean,
+    selectionState: SelectionStateHolder<String>,
+    selectedStateLabel: String,
+    notSelectedStateLabel: String,
+    onToggleSelect: (String) -> Unit,
+    onFileClick: (ThreadGalleryFileItem) -> Unit,
+    onShowInChat: (String) -> Unit,
+) {
+    val uriKey = item.part.partUri.toString()
+    val isSelected = selectionState.isSelected(uriKey)
+    val onToggle = remember(uriKey, onToggleSelect) { { onToggleSelect(uriKey) } }
+    val onOpenFile = remember(item, onFileClick) { { onFileClick(item) } }
+    val onShowItemInChat = remember(item.messageId, onShowInChat) { { onShowInChat(item.messageId) } }
+    onThreadGalleryFileCardComposedForTest?.invoke(uriKey)
+    ThreadGalleryFileItemCard(
+        item = item,
+        index = index,
+        isSelectionMode = isSelectionMode,
+        isSelected = isSelected,
+        selectedStateLabel = selectedStateLabel,
+        notSelectedStateLabel = notSelectedStateLabel,
+        onToggleSelect = onToggle,
+        onFileClick = onOpenFile,
+        onShowInChat = onShowItemInChat,
+    )
 }
 
 @Composable

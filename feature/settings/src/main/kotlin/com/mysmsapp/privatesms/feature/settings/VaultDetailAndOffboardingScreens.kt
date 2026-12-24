@@ -36,10 +36,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +66,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButt
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
+import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
+import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -119,23 +124,66 @@ fun DefaultSmsOffboardingScreen(
     val vaultAuthRequired =
         readyInventory != null && OffboardingSelectionRules.requiresVaultAuth(vaultSessionMode)
 
-    var selectedIndices by rememberSaveable(readyInventory?.hiddenThreads?.size ?: -1, effectiveVaultUnlocked) {
-        mutableStateOf(
-            OffboardingSelectionRules.selectableHiddenThreadIndices(
-                inventory = readyInventory,
-                isVaultUnlocked = effectiveVaultUnlocked,
-            ),
-        )
-    }
+    val selectedIndicesState =
+        rememberSaveable(readyInventory?.hiddenThreads?.size ?: -1, effectiveVaultUnlocked) {
+            mutableStateOf(
+                OffboardingSelectionRules.selectableHiddenThreadIndices(
+                    inventory = readyInventory,
+                    isVaultUnlocked = effectiveVaultUnlocked,
+                ),
+            )
+        }
+    val selectedIndicesSetState =
+        remember(selectedIndicesState) {
+            derivedStateOf { selectedIndicesState.value.toSet() }
+        }
     var blockedRestoreNotice by rememberSaveable(effectiveVaultUnlocked) { mutableStateOf<String?>(null) }
 
-    val selectedKeys =
-        OffboardingSelectionRules.resolveSelectedHiddenThreadKeys(
-            inventory = readyInventory,
-            selectedIndices = selectedIndices,
-            isVaultUnlocked = effectiveVaultUnlocked,
-        )
+    val selectedKeysState =
+        remember(readyInventory, effectiveVaultUnlocked, selectedIndicesState) {
+            derivedStateOf {
+                OffboardingSelectionRules.resolveSelectedHiddenThreadKeys(
+                    inventory = readyInventory,
+                    selectedIndices = selectedIndicesState.value,
+                    isVaultUnlocked = effectiveVaultUnlocked,
+                )
+            }
+        }
     val blockedNoticeText = stringResource(R.string.offboarding_vault_restore_blocked)
+    val latestOnRequestBiometricUnlock by rememberUpdatedState(onRequestBiometricUnlock)
+    val onSelectAllHiddenThreads =
+        remember(readyInventory, vaultAuthRequired, effectiveVaultUnlocked, blockedNoticeText, selectedIndicesState) {
+            {
+                if (OffboardingSelectionRules.hasLockedVaultRows(readyInventory, vaultAuthRequired)) {
+                    blockedRestoreNotice = blockedNoticeText
+                }
+                selectedIndicesState.value =
+                    OffboardingSelectionRules.selectableHiddenThreadIndices(
+                        inventory = readyInventory,
+                        isVaultUnlocked = effectiveVaultUnlocked,
+                    )
+            }
+        }
+    val onClearHiddenThreadsSelection =
+        remember(selectedIndicesState) {
+            { selectedIndicesState.value = emptyList() }
+        }
+    val onToggleHiddenThreadRow =
+        remember(blockedNoticeText, selectedIndicesState) {
+            { idx: Int, isLockedVaultRow: Boolean, checked: Boolean ->
+                if (isLockedVaultRow) {
+                    blockedRestoreNotice = blockedNoticeText
+                    latestOnRequestBiometricUnlock()
+                } else {
+                    selectedIndicesState.value =
+                        OffboardingSelectionRules.toggleIndexSelection(
+                            selectedIndicesState.value,
+                            idx,
+                            checked,
+                        )
+                }
+            }
+        }
     val pinSheetMode =
         OffboardingSelectionRules.resolvePinSheetMode(
             vaultAuthRequired = vaultAuthRequired,
@@ -212,43 +260,20 @@ fun DefaultSmsOffboardingScreen(
                         inventory = readyInventory,
                         vaultAuthRequired = vaultAuthRequired,
                         isVaultUnlocked = effectiveVaultUnlocked,
-                        selectedIndices = selectedIndices,
-                        onSelectAll = {
-                            if (OffboardingSelectionRules.hasLockedVaultRows(readyInventory, vaultAuthRequired)) {
-                                blockedRestoreNotice = blockedNoticeText
-                            }
-                            selectedIndices =
-                                OffboardingSelectionRules.selectableHiddenThreadIndices(
-                                    inventory = readyInventory,
-                                    isVaultUnlocked = effectiveVaultUnlocked,
-                                )
-                        },
-                        onClearSelection = { selectedIndices = emptyList() },
-                        onToggleRow = { idx, isLockedVaultRow, checked ->
-                            if (isLockedVaultRow) {
-                                blockedRestoreNotice = blockedNoticeText
-                                onRequestBiometricUnlock()
-                            } else {
-                                selectedIndices =
-                                    OffboardingSelectionRules.toggleIndexSelection(
-                                        selectedIndices,
-                                        idx,
-                                        checked,
-                                    )
-                            }
-                        },
+                        selectedIndicesState = selectedIndicesSetState,
+                        onSelectAll = onSelectAllHiddenThreads,
+                        onClearSelection = onClearHiddenThreadsSelection,
+                        onToggleRow = onToggleHiddenThreadRow,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
             }
 
-            OffboardingFooterActions(
-                selectedCount = selectedKeys.size,
+            OffboardingFooterActionsSlot(
+                selectedKeysState = selectedKeysState,
                 isLoading = effectiveLoading,
                 onSaveEncryptedBackupClick = onSaveEncryptedBackupClick,
-                onConfirmRestoreAndSwitch = {
-                    onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
-                },
+                onRestoreSelectedAndLaunchSystemPicker = onRestoreSelectedAndLaunchSystemPicker,
             )
         }
     }
@@ -344,10 +369,41 @@ fun PrivateVaultManagementScreen(
         onSearchQueryChange?.invoke(updated)
     }
     var isSelectionMode by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectedIdsState = remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectionState = rememberSelectionStateHolder(selectedIdsState)
     var readerTargetItem by remember { mutableStateOf<MessageMetaRecord?>(null) }
     var readerContent by remember { mutableStateOf<VaultArchivedMessageContent?>(null) }
     var isReaderLoading by remember { mutableStateOf(false) }
+
+    val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
+    val onToggleVaultItemSelection =
+        remember(selectedIdsState) {
+            { messageMetaId: Long ->
+                latestOnUserInteraction()
+                val current = selectedIdsState.value
+                selectedIdsState.value =
+                    if (messageMetaId in current) {
+                        current - messageMetaId
+                    } else {
+                        current + messageMetaId
+                    }
+            }
+        }
+    val onOpenVaultReader =
+        remember {
+            { item: MessageMetaRecord ->
+                latestOnUserInteraction()
+                readerTargetItem = item
+            }
+        }
+    val onLongClickVaultItem =
+        remember(selectedIdsState) {
+            { messageMetaId: Long ->
+                latestOnUserInteraction()
+                isSelectionMode = true
+                selectedIdsState.value = selectedIdsState.value + messageMetaId
+            }
+        }
 
     LaunchedEffect(isUnlocked) {
         if (!isUnlocked) {
@@ -357,7 +413,7 @@ fun PrivateVaultManagementScreen(
                 onSearchQueryChange?.invoke("")
             }
             isSelectionMode = false
-            selectedIds = emptySet()
+            selectedIdsState.value = emptySet()
             readerTargetItem = null
             readerContent = null
             isReaderLoading = false
@@ -366,7 +422,7 @@ fun PrivateVaultManagementScreen(
 
     LaunchedEffect(vaultMessages) {
         val validIds = vaultMessages.map { it.messageMetaId }.toSet()
-        selectedIds = selectedIds.intersect(validIds)
+        selectedIdsState.value = selectedIdsState.value.intersect(validIds)
         if (readerTargetItem != null && readerTargetItem?.messageMetaId !in validIds) {
             readerTargetItem = null
             readerContent = null
@@ -437,7 +493,7 @@ fun PrivateVaultManagementScreen(
     BackHandler(enabled = isSelectionMode) {
         onUserInteraction()
         isSelectionMode = false
-        selectedIds = emptySet()
+        selectedIdsState.value = emptySet()
     }
 
     Scaffold(
@@ -592,31 +648,31 @@ fun PrivateVaultManagementScreen(
                 if (isSelectionMode) {
                     item(key = "private_vault_selection_bar") {
                         PrivateVaultSelectionBar(
-                            selectedCount = selectedIds.size,
+                            selectedCount = selectedIdsState.value.size,
                             onSelectAll = {
                                 onUserInteraction()
-                                selectedIds = filteredMessages.map { it.messageMetaId }.toSet()
+                                selectedIdsState.value = filteredMessages.map { it.messageMetaId }.toSet()
                             },
                             onClearSelection = {
                                 onUserInteraction()
-                                selectedIds = emptySet()
+                                selectedIdsState.value = emptySet()
                                 isSelectionMode = false
                             },
                             onUnvaultSelected = {
-                                val ids = selectedIds.toList()
+                                val ids = selectedIdsState.value.toList()
                                 if (ids.isNotEmpty()) {
                                     onUserInteraction()
                                     onUnvaultMessagesToInbox(ids)
-                                    selectedIds = emptySet()
+                                    selectedIdsState.value = emptySet()
                                     isSelectionMode = false
                                 }
                             },
                             onMoveSelectedToTrash = {
-                                val ids = selectedIds.toList()
+                                val ids = selectedIdsState.value.toList()
                                 if (ids.isNotEmpty()) {
                                     onUserInteraction()
                                     onMoveVaultMessagesToTrash(ids)
-                                    selectedIds = emptySet()
+                                    selectedIdsState.value = emptySet()
                                     isSelectionMode = false
                                 }
                             },
@@ -663,106 +719,16 @@ fun PrivateVaultManagementScreen(
                     }
                 }
                 items(filteredMessages, key = { it.messageMetaId }) { item ->
-                    val isSelected = item.messageMetaId in selectedIds
-                    val toggleItemSelection = {
-                        onUserInteraction()
-                        selectedIds =
-                            if (isSelected) {
-                                selectedIds - item.messageMetaId
-                            } else {
-                                selectedIds + item.messageMetaId
-                            }
-                    }
-                    SelectableActionCard(
-                        isSelected = isSelected,
+                    PrivateVaultMessageRowSelectionSlot(
+                        item = item,
                         isSelectionMode = isSelectionMode,
-                        onToggleSelect = toggleItemSelection,
-                        onPrimaryClick = {
-                            onUserInteraction()
-                            readerTargetItem = item
-                        },
-                        onLongClick = {
-                            onUserInteraction()
-                            isSelectionMode = true
-                            selectedIds = selectedIds + item.messageMetaId
-                        },
-                        primaryClickLabel = stringResource(R.string.vault_item_open_action, item.displayTitle),
-                        selectionClickLabel =
-                            stringResource(
-                                if (isSelected) {
-                                    R.string.vault_item_deselect_action
-                                } else {
-                                    R.string.vault_item_select_action
-                                },
-                                item.displayTitle,
-                            ),
-                        showCheckbox = isSelectionMode,
-                        checkboxModifier = Modifier.testTag("vault_select_checkbox_${item.messageMetaId}"),
-                        containerColor =
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                            } else {
-                                extended.surfaceLowest
-                            },
-                        border =
-                            if (isSelected) {
-                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                            } else {
-                                BorderStroke(1.dp, extended.cardBorder)
-                            },
-                        contentPadding = PaddingValues(16.dp),
-                        sectionSpacing = 8.dp,
-                        contentVerticalSpacing = 8.dp,
-                        contentModifier = Modifier.testTag("vault_item_${item.messageMetaId}"),
-                        actions =
-                            if (!isSelectionMode) {
-                                {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { onUnvaultMessageToInbox(item.messageMetaId) },
-                                            modifier =
-                                                Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("unvault_btn_${item.messageMetaId}"),
-                                        ) {
-                                            Text(text = stringResource(R.string.vault_detail_unvault_cta))
-                                        }
-                                        TextButton(
-                                            onClick = { onMoveVaultMessageToTrash(item.messageMetaId) },
-                                            modifier =
-                                                Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("trash_vault_btn_${item.messageMetaId}"),
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.vault_detail_trash_cta),
-                                                color = MaterialTheme.colorScheme.secondary,
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                    ) {
-                        Text(
-                            text = item.displayTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                        )
-                        Text(
-                            text =
-                                stringResource(
-                                    R.string.vault_item_subtitle_format,
-                                    item.protocol.name,
-                                    item.previewSummary,
-                                ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                        selectionState = selectionState,
+                        onToggleSelect = onToggleVaultItemSelection,
+                        onOpenReader = onOpenVaultReader,
+                        onLongClick = onLongClickVaultItem,
+                        onUnvaultMessageToInbox = onUnvaultMessageToInbox,
+                        onMoveVaultMessageToTrash = onMoveVaultMessageToTrash,
+                    )
                 }
                 if (isRealUnlocked && !isSelectionMode) {
                     item(key = "vault_stealth_and_decoy_controls") {
@@ -1031,10 +997,53 @@ fun RecycleBinReviewScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(RecycleBinFilter.ALL) }
     var isSelectionMode by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectedIdsState = remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectionState = rememberSelectionStateHolder(selectedIdsState)
     var pendingDeleteForeverIds by remember { mutableStateOf<List<Long>?>(null) }
     var showRestoreAllConfirm by remember { mutableStateOf(false) }
     var pendingCleartextRestoreIds by remember { mutableStateOf<List<Long>?>(null) }
+
+    val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
+    val latestOnRestoreToInbox by rememberUpdatedState(onRestoreToInbox)
+    val onToggleRecycleBinItemSelection =
+        remember(selectedIdsState) {
+            { messageMetaId: Long ->
+                latestOnUserInteraction()
+                val current = selectedIdsState.value
+                selectedIdsState.value =
+                    if (messageMetaId in current) {
+                        current - messageMetaId
+                    } else {
+                        current + messageMetaId
+                    }
+            }
+        }
+    val onLongClickRecycleBinItem =
+        remember(selectedIdsState) {
+            { messageMetaId: Long ->
+                latestOnUserInteraction()
+                isSelectionMode = true
+                selectedIdsState.value = selectedIdsState.value + messageMetaId
+            }
+        }
+    val onRestoreRecycleBinItemToInbox =
+        remember(isVaultUnlocked) {
+            { item: MessageMetaRecord ->
+                if (item.originBeforeTrash == MessageStorageState.VAULT_OWNED && isVaultUnlocked) {
+                    latestOnUserInteraction()
+                    pendingCleartextRestoreIds = listOf(item.messageMetaId)
+                } else {
+                    latestOnRestoreToInbox(item.messageMetaId)
+                }
+            }
+        }
+    val onRequestDeleteRecycleBinItemForever =
+        remember {
+            { messageMetaId: Long ->
+                latestOnUserInteraction()
+                pendingDeleteForeverIds = listOf(messageMetaId)
+            }
+        }
 
     LaunchedEffect(isVaultUnlocked) {
         if (!isVaultUnlocked) {
@@ -1045,8 +1054,8 @@ fun RecycleBinReviewScreen(
                     .filter { it.originBeforeTrash != MessageStorageState.VAULT_OWNED }
                     .map { it.messageMetaId }
                     .toSet()
-            selectedIds = selectedIds.intersect(nonVaultIds)
-            if (selectedIds.isEmpty()) {
+            selectedIdsState.value = selectedIdsState.value.intersect(nonVaultIds)
+            if (selectedIdsState.value.isEmpty()) {
                 isSelectionMode = false
             }
             pendingCleartextRestoreIds = null
@@ -1057,7 +1066,7 @@ fun RecycleBinReviewScreen(
 
     LaunchedEffect(visibleMessages) {
         val visibleIdSet = visibleMessages.map { it.messageMetaId }.toSet()
-        selectedIds = selectedIds.intersect(visibleIdSet)
+        selectedIdsState.value = selectedIdsState.value.intersect(visibleIdSet)
     }
 
     val filteredMessages =
@@ -1086,7 +1095,7 @@ fun RecycleBinReviewScreen(
     BackHandler(enabled = isSelectionMode) {
         onUserInteraction()
         isSelectionMode = false
-        selectedIds = emptySet()
+        selectedIdsState.value = emptySet()
     }
 
     Scaffold(
@@ -1227,18 +1236,18 @@ fun RecycleBinReviewScreen(
                         if (isSelectionMode) {
                             item(key = "recycle_bin_selection_bar") {
                                 RecycleBinSelectionBar(
-                                    selectedCount = selectedIds.size,
+                                    selectedCount = selectedIdsState.value.size,
                                     onSelectAllVisible = {
                                         onUserInteraction()
-                                        selectedIds = filteredMessages.map { it.messageMetaId }.toSet()
+                                        selectedIdsState.value = filteredMessages.map { it.messageMetaId }.toSet()
                                     },
                                     onClearSelection = {
                                         onUserInteraction()
-                                        selectedIds = emptySet()
+                                        selectedIdsState.value = emptySet()
                                         isSelectionMode = false
                                     },
                                     onRestoreSelectedToInbox = {
-                                        val ids = selectedIds.toList()
+                                        val ids = selectedIdsState.value.toList()
                                         if (ids.isNotEmpty()) {
                                             onUserInteraction()
                                             val hasVaultOrigin =
@@ -1249,22 +1258,22 @@ fun RecycleBinReviewScreen(
                                                 pendingCleartextRestoreIds = ids
                                             } else {
                                                 onRestoreMessagesToInbox(ids, false)
-                                                selectedIds = emptySet()
+                                                selectedIdsState.value = emptySet()
                                                 isSelectionMode = false
                                             }
                                         }
                                     },
                                     onRestoreSelectedToVault = {
-                                        val ids = selectedIds.toList()
+                                        val ids = selectedIdsState.value.toList()
                                         if (ids.isNotEmpty()) {
                                             onUserInteraction()
                                             onRestoreMessagesToVault(ids)
-                                            selectedIds = emptySet()
+                                            selectedIdsState.value = emptySet()
                                             isSelectionMode = false
                                         }
                                     },
                                     onDeleteSelectedForever = {
-                                        val ids = selectedIds.toList()
+                                        val ids = selectedIdsState.value.toList()
                                         if (ids.isNotEmpty()) {
                                             onUserInteraction()
                                             pendingDeleteForeverIds = ids
@@ -1339,154 +1348,17 @@ fun RecycleBinReviewScreen(
                             }
                         }
                         items(filteredMessages, key = { it.messageMetaId }) { item ->
-                            val isSelected = item.messageMetaId in selectedIds
-                            val toggleItemSelection = {
-                                onUserInteraction()
-                                selectedIds =
-                                    if (isSelected) {
-                                        selectedIds - item.messageMetaId
-                                    } else {
-                                        selectedIds + item.messageMetaId
-                                    }
-                            }
-                            SelectableActionCard(
-                                isSelected = isSelected,
+                            RecycleBinMessageRowSelectionSlot(
+                                item = item,
                                 isSelectionMode = isSelectionMode,
-                                onToggleSelect = toggleItemSelection,
-                                onPrimaryClick = null,
-                                onLongClick = {
-                                    onUserInteraction()
-                                    isSelectionMode = true
-                                    selectedIds = selectedIds + item.messageMetaId
-                                },
-                                selectionClickLabel =
-                                    stringResource(
-                                        if (isSelected) {
-                                            R.string.trash_item_deselect_action
-                                        } else {
-                                            R.string.trash_item_select_action
-                                        },
-                                        item.displayTitle,
-                                    ),
-                                showCheckbox = isSelectionMode,
-                                checkboxModifier = Modifier.testTag("trash_select_checkbox_${item.messageMetaId}"),
-                                containerColor =
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-                                    } else {
-                                        extended.surfaceLowest
-                                    },
-                                border =
-                                    if (isSelected) {
-                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                    } else {
-                                        BorderStroke(1.dp, extended.cardBorder)
-                                    },
-                                contentPadding = PaddingValues(16.dp),
-                                sectionSpacing = 10.dp,
-                                contentVerticalSpacing = 10.dp,
-                                contentModifier = Modifier.testTag("trash_item_${item.messageMetaId}"),
-                                actions =
-                                    if (!isSelectionMode) {
-                                        {
-                                            FlowRow(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        if (item.originBeforeTrash == MessageStorageState.VAULT_OWNED &&
-                                                            isVaultUnlocked
-                                                        ) {
-                                                            onUserInteraction()
-                                                            pendingCleartextRestoreIds = listOf(item.messageMetaId)
-                                                        } else {
-                                                            onRestoreToInbox(item.messageMetaId)
-                                                        }
-                                                    },
-                                                    shape = CircleShape,
-                                                    border = BorderStroke(1.dp, extended.controlBorder),
-                                                    modifier =
-                                                        Modifier
-                                                            .heightIn(min = 48.dp)
-                                                            .testTag("restore_inbox_btn_${item.messageMetaId}"),
-                                                ) {
-                                                    Text(
-                                                        text = stringResource(R.string.bin_detail_restore_inbox_cta),
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                    )
-                                                }
-                                                TextButton(
-                                                    onClick = { onRestoreToVault(item.messageMetaId) },
-                                                    shape = CircleShape,
-                                                    modifier =
-                                                        Modifier
-                                                            .heightIn(min = 48.dp)
-                                                            .testTag("restore_vault_btn_${item.messageMetaId}"),
-                                                ) {
-                                                    Text(
-                                                        text = stringResource(R.string.bin_detail_restore_vault_cta),
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        color = MaterialTheme.colorScheme.secondary,
-                                                    )
-                                                }
-                                                TextButton(
-                                                    onClick = {
-                                                        onUserInteraction()
-                                                        pendingDeleteForeverIds = listOf(item.messageMetaId)
-                                                    },
-                                                    shape = CircleShape,
-                                                    modifier =
-                                                        Modifier
-                                                            .heightIn(min = 48.dp)
-                                                            .testTag("delete_forever_btn_${item.messageMetaId}"),
-                                                ) {
-                                                    Text(
-                                                        text = stringResource(R.string.recycle_bin_delete_forever_cta),
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        color = MaterialTheme.colorScheme.error,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    },
-                            ) {
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = item.displayTitle,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    val remainingDays = item.remainingDaysUntilPurge(nowMillis)
-                                    Text(
-                                        text =
-                                            pluralStringResource(
-                                                R.plurals.bin_detail_days_left,
-                                                remainingDays,
-                                                remainingDays,
-                                            ),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                    )
-                                }
-                                Text(
-                                    text =
-                                        stringResource(
-                                            R.string.vault_item_subtitle_format,
-                                            item.protocol.name,
-                                            item.previewSummary,
-                                        ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                                nowMillis = nowMillis,
+                                selectionState = selectionState,
+                                onToggleSelect = onToggleRecycleBinItemSelection,
+                                onLongClick = onLongClickRecycleBinItem,
+                                onRestoreItemToInbox = onRestoreRecycleBinItemToInbox,
+                                onRestoreToVault = onRestoreToVault,
+                                onRequestDeleteForever = onRequestDeleteRecycleBinItemForever,
+                            )
                         }
                     }
                 }
@@ -1501,8 +1373,8 @@ fun RecycleBinReviewScreen(
                 pendingDeleteForeverIds = null
                 onUserInteraction()
                 onDeleteMessagesForever(targetIds)
-                selectedIds = selectedIds - targetIds.toSet()
-                if (selectedIds.isEmpty()) {
+                selectedIdsState.value = selectedIdsState.value - targetIds.toSet()
+                if (selectedIdsState.value.isEmpty()) {
                     isSelectionMode = false
                 }
             },
@@ -1534,12 +1406,278 @@ fun RecycleBinReviewScreen(
                 pendingCleartextRestoreIds = null
                 onUserInteraction()
                 onRestoreMessagesToInbox(targetIds, true)
-                selectedIds = selectedIds - targetIds.toSet()
-                if (selectedIds.isEmpty()) {
+                selectedIdsState.value = selectedIdsState.value - targetIds.toSet()
+                if (selectedIdsState.value.isEmpty()) {
                     isSelectionMode = false
                 }
             },
             onDismiss = { pendingCleartextRestoreIds = null },
+        )
+    }
+}
+
+internal var onPrivateVaultRowComposedForTest: ((Long) -> Unit)? = null
+internal var onRecycleBinRowComposedForTest: ((Long) -> Unit)? = null
+
+@Composable
+private fun OffboardingFooterActionsSlot(
+    selectedKeysState: State<Set<HiddenThreadSelectionKey>>,
+    isLoading: Boolean,
+    onSaveEncryptedBackupClick: () -> Unit,
+    onRestoreSelectedAndLaunchSystemPicker: (Set<HiddenThreadSelectionKey>) -> Unit,
+) {
+    val selectedKeys = selectedKeysState.value
+    OffboardingFooterActions(
+        selectedCount = selectedKeys.size,
+        isLoading = isLoading,
+        onSaveEncryptedBackupClick = onSaveEncryptedBackupClick,
+        onConfirmRestoreAndSwitch = {
+            onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
+        },
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PrivateVaultMessageRowSelectionSlot(
+    item: MessageMetaRecord,
+    isSelectionMode: Boolean,
+    selectionState: SelectionStateHolder<Long>,
+    onToggleSelect: (Long) -> Unit,
+    onOpenReader: (MessageMetaRecord) -> Unit,
+    onLongClick: (Long) -> Unit,
+    onUnvaultMessageToInbox: (Long) -> Unit,
+    onMoveVaultMessageToTrash: (Long) -> Unit,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val isSelected = selectionState.isSelected(item.messageMetaId)
+    val onToggle = remember(item.messageMetaId, onToggleSelect) { { onToggleSelect(item.messageMetaId) } }
+    val onPrimaryClick = remember(item, onOpenReader) { { onOpenReader(item) } }
+    val onLongPress = remember(item.messageMetaId, onLongClick) { { onLongClick(item.messageMetaId) } }
+    onPrivateVaultRowComposedForTest?.invoke(item.messageMetaId)
+    SelectableActionCard(
+        isSelected = isSelected,
+        isSelectionMode = isSelectionMode,
+        onToggleSelect = onToggle,
+        onPrimaryClick = onPrimaryClick,
+        onLongClick = onLongPress,
+        primaryClickLabel = stringResource(R.string.vault_item_open_action, item.displayTitle),
+        selectionClickLabel =
+            stringResource(
+                if (isSelected) {
+                    R.string.vault_item_deselect_action
+                } else {
+                    R.string.vault_item_select_action
+                },
+                item.displayTitle,
+            ),
+        showCheckbox = isSelectionMode,
+        checkboxModifier = Modifier.testTag("vault_select_checkbox_${item.messageMetaId}"),
+        containerColor =
+            if (isSelected) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            } else {
+                extended.surfaceLowest
+            },
+        border =
+            if (isSelected) {
+                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                BorderStroke(1.dp, extended.cardBorder)
+            },
+        contentPadding = PaddingValues(16.dp),
+        sectionSpacing = 8.dp,
+        contentVerticalSpacing = 8.dp,
+        contentModifier = Modifier.testTag("vault_item_${item.messageMetaId}"),
+        actions =
+            if (!isSelectionMode) {
+                {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onUnvaultMessageToInbox(item.messageMetaId) },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("unvault_btn_${item.messageMetaId}"),
+                        ) {
+                            Text(text = stringResource(R.string.vault_detail_unvault_cta))
+                        }
+                        TextButton(
+                            onClick = { onMoveVaultMessageToTrash(item.messageMetaId) },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("trash_vault_btn_${item.messageMetaId}"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.vault_detail_trash_cta),
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+    ) {
+        Text(
+            text = item.displayTitle,
+            style = MaterialTheme.typography.headlineSmall,
+        )
+        Text(
+            text =
+                stringResource(
+                    R.string.vault_item_subtitle_format,
+                    item.protocol.name,
+                    item.previewSummary,
+                ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun RecycleBinMessageRowSelectionSlot(
+    item: MessageMetaRecord,
+    isSelectionMode: Boolean,
+    nowMillis: Long,
+    selectionState: SelectionStateHolder<Long>,
+    onToggleSelect: (Long) -> Unit,
+    onLongClick: (Long) -> Unit,
+    onRestoreItemToInbox: (MessageMetaRecord) -> Unit,
+    onRestoreToVault: (Long) -> Unit,
+    onRequestDeleteForever: (Long) -> Unit,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val isSelected = selectionState.isSelected(item.messageMetaId)
+    val onToggle = remember(item.messageMetaId, onToggleSelect) { { onToggleSelect(item.messageMetaId) } }
+    val onLongPress = remember(item.messageMetaId, onLongClick) { { onLongClick(item.messageMetaId) } }
+    onRecycleBinRowComposedForTest?.invoke(item.messageMetaId)
+    SelectableActionCard(
+        isSelected = isSelected,
+        isSelectionMode = isSelectionMode,
+        onToggleSelect = onToggle,
+        onPrimaryClick = null,
+        onLongClick = onLongPress,
+        selectionClickLabel =
+            stringResource(
+                if (isSelected) {
+                    R.string.trash_item_deselect_action
+                } else {
+                    R.string.trash_item_select_action
+                },
+                item.displayTitle,
+            ),
+        showCheckbox = isSelectionMode,
+        checkboxModifier = Modifier.testTag("trash_select_checkbox_${item.messageMetaId}"),
+        containerColor =
+            if (isSelected) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            } else {
+                extended.surfaceLowest
+            },
+        border =
+            if (isSelected) {
+                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                BorderStroke(1.dp, extended.cardBorder)
+            },
+        contentPadding = PaddingValues(16.dp),
+        sectionSpacing = 10.dp,
+        contentVerticalSpacing = 10.dp,
+        contentModifier = Modifier.testTag("trash_item_${item.messageMetaId}"),
+        actions =
+            if (!isSelectionMode) {
+                {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onRestoreItemToInbox(item) },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, extended.controlBorder),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("restore_inbox_btn_${item.messageMetaId}"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.bin_detail_restore_inbox_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onRestoreToVault(item.messageMetaId) },
+                            shape = CircleShape,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("restore_vault_btn_${item.messageMetaId}"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.bin_detail_restore_vault_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        TextButton(
+                            onClick = { onRequestDeleteForever(item.messageMetaId) },
+                            shape = CircleShape,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("delete_forever_btn_${item.messageMetaId}"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.recycle_bin_delete_forever_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = item.displayTitle,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            val remainingDays = item.remainingDaysUntilPurge(nowMillis)
+            Text(
+                text =
+                    pluralStringResource(
+                        R.plurals.bin_detail_days_left,
+                        remainingDays,
+                        remainingDays,
+                    ),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        }
+        Text(
+            text =
+                stringResource(
+                    R.string.vault_item_subtitle_format,
+                    item.protocol.name,
+                    item.previewSummary,
+                ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
