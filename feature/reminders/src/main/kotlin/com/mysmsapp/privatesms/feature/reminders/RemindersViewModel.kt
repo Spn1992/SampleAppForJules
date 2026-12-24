@@ -672,13 +672,8 @@ class RemindersViewModel(
                     .filter { bundle -> mapCompletedReminderCard(bundle).matchesSearchQuery(query) }
                     .map { bundle -> bundle.reminder.reminderId }
             }
-        for (reminderId in matchingIds) {
-            coordinator.dismissReminder(reminderId)
-            withContext(dispatcherProvider.io) {
-                reminderDao.deleteSchedulesForReminder(reminderId)
-            }
-        }
-        return matchingIds.size
+        if (matchingIds.isEmpty()) return 0
+        return coordinator.dismissCompletedRemindersByIds(matchingIds)
     }
 
     fun onSnoozeReminder(

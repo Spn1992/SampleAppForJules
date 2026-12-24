@@ -1409,6 +1409,46 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
+     * Marks the specified [ReminderStatus.COMPLETED] reminders as [ReminderStatus.DISMISSED] in one
+     * batch, deletes their schedule rows in Room, cancels any remaining OS alarms / Direct Boot
+     * entries, and runs a single [reconcileAll] pass. Source SMS messages in `TelephonyProvider`
+     * are never modified.
+     */
+    suspend fun dismissCompletedRemindersByIds(
+        reminderIds: List<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        val distinctIds = reminderIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        val targetIds = distinctIds.toSet()
+        val dismissedCount =
+            withContext(ioDispatcher) {
+                check(userUnlockedChecker.isUserUnlocked()) {
+                    "Cannot dismiss completed reminders before user unlock."
+                }
+                val reminderDao = reminderDaoProvider.get()
+                val matchingBundles =
+                    reminderDao
+                        .getCompletedRemindersWithSchedules()
+                        .filter { bundle -> bundle.reminder.reminderId in targetIds }
+                val directBootKeysToRemove = mutableListOf<Pair<DirectBootItemType, String>>()
+                for (bundle in matchingBundles) {
+                    cancelReminderScheduleAlarms(bundle.reminder.reminderType, bundle.schedules)
+                    collectDirectBootRemovalKeys(bundle.reminder.reminderType, bundle.schedules, directBootKeysToRemove)
+                }
+                if (directBootKeysToRemove.isNotEmpty()) {
+                    directBootIndexStore.removeEntries(directBootKeysToRemove, nowEpochMillis)
+                }
+                reminderDao.dismissCompletedRemindersByIds(
+                    reminderIds = distinctIds,
+                    updatedAtEpochMillis = nowEpochMillis,
+                )
+            }
+        reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+        return dismissedCount
+    }
+
+    /**
      * Snoozes an active reminder by [snoozeDurationMillis] and re-arms its Direct Boot trigger
      * without resetting unrelated past or future schedules on multi-trigger reminders.
      */
