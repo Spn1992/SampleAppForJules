@@ -227,21 +227,22 @@ class CoreNotificationsLoopFindingsRegressionTest {
         }
 
     @Test
-    fun `Finding 1 - ScheduleNotificationHelper cancelReminderNotifications cancels posted schedule notifications`() {
-        val helper = ScheduleNotificationHelper(context)
-        val scheduleId = UUID.randomUUID().toString()
-        val reminderId = UUID.randomUUID().toString()
-        helper.postHydratedReminderAlert(
-            scheduleId = scheduleId,
-            reminderType = ReminderType.BILL,
-            title = "Electricity bill",
-            subtitle = "Due tomorrow",
-            reminderId = reminderId,
-        )
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        assertTrue(Shadows.shadowOf(manager).allNotifications.isNotEmpty())
+    fun `Finding 1 - ScheduleNotificationHelper cancelReminderNotifications cancels posted schedule notifications`() =
+        runTest {
+            val helper = ScheduleNotificationHelper(context)
+            val scheduleId = UUID.randomUUID().toString()
+            val reminderId = UUID.randomUUID().toString()
+            helper.postHydratedReminderAlert(
+                scheduleId = scheduleId,
+                reminderType = ReminderType.BILL,
+                title = "Electricity bill",
+                subtitle = "Due tomorrow",
+                reminderId = reminderId,
+            )
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            assertTrue(Shadows.shadowOf(manager).allNotifications.isNotEmpty())
 
-        helper.cancelReminderNotifications(listOf(scheduleId))
-        assertTrue(Shadows.shadowOf(manager).allNotifications.isEmpty())
-    }
+            helper.cancelReminderNotifications(listOf(scheduleId))
+            assertTrue(Shadows.shadowOf(manager).allNotifications.isEmpty())
+        }
 }
