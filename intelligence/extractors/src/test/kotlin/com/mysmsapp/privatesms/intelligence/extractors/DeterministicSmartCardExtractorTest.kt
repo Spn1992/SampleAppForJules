@@ -757,3 +757,201 @@ class PaidBillReceiptSmartCardExtractorTest {
         }
     }
 }
+
+class ExpressDisambiguationSmartCardExtractorTest {
+    private val extractor = DeterministicSmartCardExtractor()
+    private val istZone = ZoneId.of("Asia/Kolkata")
+    private val anchorMillis: Long =
+        LocalDate
+            .of(2026, 12, 10)
+            .atTime(10, 0)
+            .atZone(istZone)
+            .toInstant()
+            .toEpochMilli()
+
+    @Test
+    fun `extracts American Express credit card bill and suppresses paid Amex receipts`() {
+        val amexBill =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:amex-bill",
+                    sender = "AX-AMEXIN-S",
+                    body =
+                        "American Express Credit Card XX4821 statement generated. " +
+                            "Total due INR 24,500.00 due by 22-Dec-2026.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(amexBill)
+        assertEquals(SmartCardCategory.CREDIT_CARD_BILL, amexBill!!.category)
+        assertEquals(ReminderType.BILL, amexBill.reminderType)
+        assertEquals(ExtractionConfidence.HIGH, amexBill.confidence)
+        assertEquals("Amex", amexBill.providerName)
+        assertEquals(2_450_000L, amexBill.amountPaise)
+        assertEquals("Card XX4821", amexBill.referenceCode)
+
+        val paidAmexReceipt =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:amex-paid",
+                    sender = "AX-AMEXIN-S",
+                    body =
+                        "Thank you for your American Express Credit Card XX4821 " +
+                            "bill payment of Rs 24,500 received on 20-Dec-2026.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNull(paidAmexReceipt)
+    }
+
+    @Test
+    fun `extracts Air India Express flights without misclassifying as train`() {
+        val flight =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:aix-flight",
+                    sender = "VM-AIRIXP-S",
+                    body =
+                        "Your Air India Express flight IX-456 BLR to DXB on 18 Dec 2026 " +
+                            "at 07:15 AM is confirmed. PNR AB12CD.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(flight)
+        assertEquals(SmartCardCategory.FLIGHT, flight!!.category)
+        assertEquals(ReminderType.TRAVEL, flight.reminderType)
+        assertEquals(ExtractionConfidence.HIGH, flight.confidence)
+        assertEquals("Air India Express", flight.providerName)
+        assertTrue(flight.title.contains("IX-456"))
+        assertTrue(flight.title.contains("BLR to DXB"))
+        assertTrue(flight.referenceCode!!.contains("PNR AB12CD"))
+    }
+
+    @Test
+    fun `extracts courier express deliveries without misclassifying as train`() {
+        val blueDart =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:bluedart-express",
+                    sender = "VM-BLUDRT-S",
+                    body =
+                        "Blue Dart Express: Your package is out for delivery on 15-Dec-2026. " +
+                            "Tracking AWB99887766.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(blueDart)
+        assertEquals(SmartCardCategory.PACKAGE_DELIVERY, blueDart!!.category)
+        assertEquals(ReminderType.DELIVERY, blueDart.reminderType)
+        assertEquals(ExtractionConfidence.HIGH, blueDart.confidence)
+        assertEquals("Blue Dart", blueDart.providerName)
+        assertEquals("Track AWB99887766", blueDart.referenceCode)
+
+        val dtdc =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:dtdc-express",
+                    sender = "AX-DTDCSH-S",
+                    body = "DTDC Express shipment arriving on 16-Dec-2026. Tracking AWB11223344.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(dtdc)
+        assertEquals(SmartCardCategory.PACKAGE_DELIVERY, dtdc!!.category)
+        assertEquals("DTDC", dtdc.providerName)
+    }
+
+    @Test
+    fun `preserves non-IRCTC Express trains when corroborating rail signals are present`() {
+        val withPnrAndCoach =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:karnataka-pnr-coach",
+                    sender = "AX-RAILWY-S",
+                    body =
+                        "Karnataka Express PNR 8421904412 from Bengaluru to New Delhi " +
+                            "on 16-Dec-2026 19:20 Coach B2 Berth 14 Confirmed.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(withPnrAndCoach)
+        assertEquals(SmartCardCategory.TRAIN, withPnrAndCoach!!.category)
+        assertEquals(ReminderType.TRAVEL, withPnrAndCoach.reminderType)
+        assertEquals(ExtractionConfidence.HIGH, withPnrAndCoach.confidence)
+        assertTrue(withPnrAndCoach.title.contains("Karnataka Express"))
+        assertTrue(withPnrAndCoach.referenceCode!!.contains("PNR 8421904412"))
+        assertTrue(withPnrAndCoach.referenceCode!!.contains("Coach B2 Seat 14"))
+
+        val withTrainNumber =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:karnataka-train-no",
+                    sender = "AX-RAILWY-S",
+                    body =
+                        "Karnataka Express Train 12627 from Bengaluru to New Delhi " +
+                            "on 16-Dec-2026 19:20 Confirmed.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(withTrainNumber)
+        assertEquals(SmartCardCategory.TRAIN, withTrainNumber!!.category)
+        assertTrue(withTrainNumber.title.contains("Karnataka Express 12627"))
+
+        val withDojOnly =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:karnataka-doj",
+                    sender = "AX-RAILWY-S",
+                    body = "Karnataka Express DOJ 16-Dec-2026 19:20 from Bengaluru to New Delhi.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(withDojOnly)
+        assertEquals(SmartCardCategory.TRAIN, withDojOnly!!.category)
+        assertEquals(ExtractionConfidence.MEDIUM, withDojOnly.confidence)
+        assertTrue(withDojOnly.title.contains("Karnataka Express"))
+    }
+
+    @Test
+    fun `does not capture non-rail express brand names as train titles`() {
+        val irctcPaidWithAmex =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:irctc-amex-title",
+                    sender = "AD-IRCTCi-T",
+                    body =
+                        "IRCTC: Ticket booked via American Express for Train No 12627 " +
+                            "DOJ 16-Dec-2026 19:20 PNR 8421904412 Coach B2.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(irctcPaidWithAmex)
+        assertEquals(SmartCardCategory.TRAIN, irctcPaidWithAmex!!.category)
+        assertEquals("Train 12627", irctcPaidWithAmex.title)
+
+        val amexBeforeTrainName =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:amex-before-karnataka",
+                    sender = "AX-RAILWY-S",
+                    body =
+                        "Paid via American Express. Karnataka Express " +
+                            "PNR 8421904412 Coach B2 on 16-Dec-2026.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertNotNull(amexBeforeTrainName)
+        assertEquals(SmartCardCategory.TRAIN, amexBeforeTrainName!!.category)
+        assertEquals("Karnataka Express", amexBeforeTrainName.title)
+    }
+}
