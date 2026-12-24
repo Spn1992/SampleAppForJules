@@ -68,6 +68,7 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.DefaultSystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
@@ -75,6 +76,7 @@ import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWaterma
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
+import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
@@ -226,6 +228,7 @@ class LiveConversationViewModel(
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
     private val pinnedMessageDao: PinnedMessageDao? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
+    private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -260,6 +263,7 @@ class LiveConversationViewModel(
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
         pinnedMessageDao: PinnedMessageDao,
         vaultTrashDao: VaultTrashDao,
+        systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -293,7 +297,17 @@ class LiveConversationViewModel(
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
         pinnedMessageDao = pinnedMessageDao,
         vaultTrashDao = vaultTrashDao,
+        systemCapabilityCoordinator = systemCapabilityCoordinator,
     )
+
+    private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
+        systemCapabilityCoordinator
+            ?: DefaultSystemCapabilitySnapshotCoordinator(
+                activeSimProvider = activeSimProvider,
+                smsRoleController = smsRoleController,
+                exactAlarmCapability = exactAlarmCapability,
+                ioDispatcher = ioDispatcher,
+            )
 
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null
@@ -2722,7 +2736,14 @@ class LiveConversationViewModel(
                 !snapshot.isSendingReply &&
                 (activeDraft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || hasSubject)
         if (!canSchedule) return
-        val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
+        val currentSnapshot = effectiveCapabilityCoordinator.snapshot.value
+        val canExact =
+            if (currentSnapshot.hasLoaded) {
+                currentSnapshot.canScheduleExactAlarms
+            } else {
+                directBootScheduleCoordinator?.canScheduleExactAlarms?.value
+                    ?: currentSnapshot.canScheduleExactAlarms
+            }
         val defaultCustom =
             snapshot.customScheduledEpochMillis
                 ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
@@ -2737,6 +2758,16 @@ class LiveConversationViewModel(
                 scheduleValidationError = null,
                 scheduleConfirmationMessage = null,
             )
+        }
+        viewModelScope.launch {
+            val refreshedCanExact = effectiveCapabilityCoordinator.refreshExactAlarmCapability()
+            _uiState.update { current ->
+                if (current.canScheduleExactAlarms == refreshedCanExact) {
+                    current
+                } else {
+                    current.copy(canScheduleExactAlarms = refreshedCanExact)
+                }
+            }
         }
     }
 
