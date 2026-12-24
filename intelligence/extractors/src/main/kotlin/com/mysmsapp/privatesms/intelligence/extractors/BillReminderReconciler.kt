@@ -26,6 +26,8 @@ data class OpenBillReminderCandidate(
     val billSmsTimestampEpochMillis: Long,
     val userModifiedAtEpochMillis: Long? = null,
     val isVaultOrTrashOwned: Boolean = false,
+    val lastReconciledPaymentEpochMillis: Long? = null,
+    val lastReconciledTransactionId: String? = null,
 )
 
 enum class BillReconciliationMatchReason {
@@ -123,6 +125,7 @@ class BillReminderReconciler(
         for (preparedBill in bucket) {
             val bill = preparedBill.bill
             if (bill.reminderId in matchedReminderIds) continue
+            if (isRejectedByReconciledWatermark(bill, payment)) continue
             val reason = evaluateMatchReason(preparedBill, payment.occurredAtEpochMillis, paymentKeys) ?: continue
             if (matchedBill != null) {
                 // Skip ambiguous multi-bill ties with early exit.
@@ -191,6 +194,21 @@ class BillReminderReconciler(
     ): Boolean {
         val modifiedAt = bill.userModifiedAtEpochMillis ?: return false
         return modifiedAt > paymentEpochMillis
+    }
+
+    private fun isRejectedByReconciledWatermark(
+        bill: OpenBillReminderCandidate,
+        payment: FinancialTransaction,
+    ): Boolean {
+        val watermarkTransactionId = bill.lastReconciledTransactionId
+        if (!watermarkTransactionId.isNullOrBlank() && payment.id == watermarkTransactionId) {
+            return true
+        }
+        val watermarkEpochMillis = bill.lastReconciledPaymentEpochMillis
+        if (watermarkEpochMillis != null && payment.occurredAtEpochMillis <= watermarkEpochMillis) {
+            return true
+        }
+        return false
     }
 
     private class PreparedBill(

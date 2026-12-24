@@ -65,6 +65,10 @@ data class ReminderEntity(
     val userModifiedAtEpochMillis: Long? = null,
     @ColumnInfo(name = "matched_transaction_id")
     val matchedTransactionId: String? = null,
+    @ColumnInfo(name = "last_reconciled_payment_epoch_millis")
+    val lastReconciledPaymentEpochMillis: Long? = null,
+    @ColumnInfo(name = "last_reconciled_transaction_id")
+    val lastReconciledTransactionId: String? = null,
 )
 
 @Entity(
