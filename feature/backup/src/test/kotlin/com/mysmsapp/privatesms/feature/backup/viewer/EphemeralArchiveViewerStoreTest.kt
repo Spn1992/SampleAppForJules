@@ -1,0 +1,280 @@
+package com.mysmsapp.privatesms.feature.backup.viewer
+
+import android.content.Context
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class EphemeralArchiveViewerStoreTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var context: Context
+    private val testFactoryProvider = ArchiveViewerOpenHelperFactoryProvider { FrameworkSQLiteOpenHelperFactory() }
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+    }
+
+    @Test
+    fun insertAndQueryConversationsAndChronologicalFullMessages_paginatesAndDoesNotTruncateBodies() {
+        val cacheRoot = tempFolder.newFolder("viewer_cache")
+        val longBody =
+            "This is a very long archived message body exceeding eighty characters so we can prove " +
+                "the archive viewer never truncates message content in the chronological thread reader: " +
+                "invoice #INV-2026-9942 approved for $1,250.00 on SIM 1."
+        assertTrue(longBody.length > 160)
+
+        EphemeralArchiveViewerStore.open(context, cacheRoot, testFactoryProvider).use { store ->
+            store.insertMessageBatch(sampleConversationRows(longBody))
+
+            val page1 = store.getConversationsPage(includeProtected = false, offset = 0, limit = 1)
+            assertEquals(2, page1.totalCount)
+            assertTrue(page1.hasMore)
+            assertEquals("+15559876543", page1.items[0].conversationKey)
+            assertEquals("Bob Jones", page1.items[0].displayLabel)
+
+            val page2 = store.getConversationsPage(includeProtected = false, offset = 1, limit = 1)
+            assertFalse(page2.hasMore)
+            assertEquals("+15551234567", page2.items[0].conversationKey)
+            assertEquals(2, page2.items[0].messageCount)
+
+            val msgPage1 = store.getMessagesPage("+15551234567", includeProtected = false, offset = 0, limit = 1)
+            assertEquals(2, msgPage1.totalCount)
+            assertTrue(msgPage1.hasMore)
+            assertEquals("First message", msgPage1.items[0].body)
+
+            val msgPage2 = store.getMessagesPage("+15551234567", includeProtected = false, offset = 1, limit = 1)
+            assertFalse(msgPage2.hasMore)
+            assertEquals(longBody, msgPage2.items[0].body)
+            assertEquals("Receipt", msgPage2.items[0].subject)
+            assertEquals(1, msgPage2.items[0].simSlot)
+            assertEquals("SIM 1 · Work", msgPage2.items[0].simLabel)
+            assertEquals(1, msgPage2.items[0].attachments.size)
+            assertEquals("image/jpeg", msgPage2.items[0].attachments[0].contentType)
+            assertEquals("receipt.jpg", msgPage2.items[0].attachments[0].fileName)
+            assertEquals(42_000L, msgPage2.items[0].attachments[0].byteSize)
+        }
+    }
+
+    private fun sampleConversationRows(longBody: String): List<ArchiveMessageInsertRow> =
+        listOf(
+            ArchiveMessageInsertRow(
+                conversationKey = "+15551234567",
+                senderLabel = "Alice Smith",
+                senderAddress = "+15551234567",
+                timestampEpochMs = 1_000L,
+                isIncoming = true,
+                protocol = ArchiveMessageProtocol.SMS,
+                body = "First message",
+                simSlot = 1,
+                simLabel = "SIM 1 · Work",
+            ),
+            ArchiveMessageInsertRow(
+                conversationKey = "+15551234567",
+                senderLabel = "Alice Smith",
+                senderAddress = "+15551234567",
+                timestampEpochMs = 2_000L,
+                isIncoming = false,
+                protocol = ArchiveMessageProtocol.MMS,
+                body = longBody,
+                subject = "Receipt",
+                simSlot = 1,
+                simLabel = "SIM 1 · Work",
+                attachments =
+                    listOf(
+                        ArchiveAttachmentMetadata(
+                            contentType = "image/jpeg",
+                            fileName = "receipt.jpg",
+                            byteSize = 42_000L,
+                        ),
+                    ),
+            ),
+            ArchiveMessageInsertRow(
+                conversationKey = "+15559876543",
+                senderLabel = "Bob Jones",
+                senderAddress = "+15559876543",
+                timestampEpochMs = 3_000L,
+                isIncoming = true,
+                protocol = ArchiveMessageProtocol.SMS,
+                body = "Latest conversation",
+            ),
+        )
+
+    @Test
+    fun searchMessages_matchesSenderNameNumberAndBodyWithHighlightsAndHandlesPunctuation() {
+        val cacheRoot = tempFolder.newFolder("viewer_search_cache")
+        EphemeralArchiveViewerStore.open(context, cacheRoot, testFactoryProvider).use { store ->
+            store.insertMessageBatch(
+                listOf(
+                    ArchiveMessageInsertRow(
+                        conversationKey = "+15550001111",
+                        senderLabel = "Dr. Elena Vance",
+                        senderAddress = "+15550001111",
+                        timestampEpochMs = 1_000L,
+                        isIncoming = true,
+                        protocol = ArchiveMessageProtocol.SMS,
+                        body = "Your dental appointment is confirmed for Tuesday.",
+                    ),
+                    ArchiveMessageInsertRow(
+                        conversationKey = "+15552223333",
+                        senderLabel = "Acme Bank",
+                        senderAddress = "+15552223333",
+                        timestampEpochMs = 2_000L,
+                        isIncoming = true,
+                        protocol = ArchiveMessageProtocol.SMS,
+                        body = "Wire transfer code: 884219",
+                    ),
+                ),
+            )
+
+            // Body match
+            val bodyHits = store.searchMessages("dental", includeProtected = false)
+            assertEquals(1, bodyHits.totalCount)
+            assertEquals("+15550001111", bodyHits.items[0].conversationKey)
+            assertTrue(bodyHits.items[0].bodyMatchRanges.isNotEmpty())
+
+            // Sender name match
+            val senderHits = store.searchMessages("Elena", includeProtected = false)
+            assertEquals(1, senderHits.totalCount)
+            assertEquals("Dr. Elena Vance", senderHits.items[0].senderLabel)
+            assertTrue(senderHits.items[0].senderMatchRanges.isNotEmpty())
+
+            // Sender number match with punctuation
+            val phoneHits = store.searchMessages("5552223333", includeProtected = false)
+            assertEquals(1, phoneHits.totalCount)
+            assertEquals("+15552223333", phoneHits.items[0].conversationKey)
+
+            // Query containing FTS special characters must not crash
+            val punctuationHits = store.searchMessages("\"wire\" (code:) *", includeProtected = false)
+            assertEquals(1, punctuationHits.totalCount)
+        }
+    }
+
+    @Test
+    fun vaultAndTrashMessages_areHiddenWhenLockedAndRevealedWhenUnlocked() {
+        val cacheRoot = tempFolder.newFolder("viewer_vault_cache")
+        EphemeralArchiveViewerStore.open(context, cacheRoot, testFactoryProvider).use { store ->
+            store.insertMessageBatch(
+                listOf(
+                    ArchiveMessageInsertRow(
+                        conversationKey = "+15551110000",
+                        senderLabel = "Regular Contact",
+                        senderAddress = "+15551110000",
+                        timestampEpochMs = 1_000L,
+                        isIncoming = true,
+                        protocol = ArchiveMessageProtocol.SMS,
+                        body = "Public hello",
+                        storageScope = ArchiveMessageScope.INBOX,
+                    ),
+                    ArchiveMessageInsertRow(
+                        conversationKey = "+15559990000",
+                        senderLabel = "Secret Vault Contact",
+                        senderAddress = "+15559990000",
+                        timestampEpochMs = 2_000L,
+                        isIncoming = true,
+                        protocol = ArchiveMessageProtocol.SMS,
+                        body = "Confidential vault passcode",
+                        storageScope = ArchiveMessageScope.VAULT,
+                    ),
+                    ArchiveMessageInsertRow(
+                        conversationKey = "+15558880000",
+                        senderLabel = "Deleted Thread",
+                        senderAddress = "+15558880000",
+                        timestampEpochMs = 3_000L,
+                        isIncoming = true,
+                        protocol = ArchiveMessageProtocol.SMS,
+                        body = "Trashed confidential note",
+                        storageScope = ArchiveMessageScope.TRASH,
+                    ),
+                ),
+            )
+
+            // Locked: only INBOX visible, protected count reported accurately, search excludes protected
+            val lockedStats = store.getStats(includeProtected = false)
+            assertEquals(1, lockedStats.totalConversations)
+            assertEquals(1, lockedStats.totalMessages)
+            assertEquals(2, lockedStats.protectedMessageCount)
+
+            val lockedConversations = store.getConversationsPage(includeProtected = false)
+            assertEquals(1, lockedConversations.items.size)
+            assertEquals("+15551110000", lockedConversations.items[0].conversationKey)
+
+            val lockedSearch = store.searchMessages("confidential", includeProtected = false)
+            assertEquals(0, lockedSearch.totalCount)
+
+            val lockedVaultThread = store.getMessagesPage("+15559990000", includeProtected = false)
+            assertEquals(0, lockedVaultThread.totalCount)
+
+            // Unlocked: all 3 visible and searchable
+            val unlockedStats = store.getStats(includeProtected = true)
+            assertEquals(3, unlockedStats.totalConversations)
+            assertEquals(3, unlockedStats.totalMessages)
+
+            val unlockedSearch = store.searchMessages("confidential", includeProtected = true)
+            assertEquals(2, unlockedSearch.totalCount)
+        }
+    }
+
+    @Test
+    fun close_deletesDatabaseWalShmJournalAndZeroizesKey() {
+        val cacheRoot = tempFolder.newFolder("viewer_cleanup_cache")
+        val store = EphemeralArchiveViewerStore.open(context, cacheRoot, testFactoryProvider)
+        val dbFile = store.dbFile
+        store.insertMessageBatch(
+            listOf(
+                ArchiveMessageInsertRow(
+                    conversationKey = "+15551234567",
+                    senderLabel = "Alice",
+                    senderAddress = "+15551234567",
+                    timestampEpochMs = 1_000L,
+                    isIncoming = true,
+                    protocol = ArchiveMessageProtocol.SMS,
+                    body = "Ephemeral secret",
+                ),
+            ),
+        )
+        assertTrue(dbFile.exists())
+        // Simulate WAL/SHM/journal sidecars as well
+        val walFile = File("${dbFile.path}-wal").apply { writeText("wal") }
+        val shmFile = File("${dbFile.path}-shm").apply { writeText("shm") }
+        val journalFile = File("${dbFile.path}-journal").apply { writeText("journal") }
+
+        store.close()
+
+        assertFalse("Main DB file must be deleted on close", dbFile.exists())
+        assertFalse("WAL file must be deleted on close", walFile.exists())
+        assertFalse("SHM file must be deleted on close", shmFile.exists())
+        assertFalse("Journal file must be deleted on close", journalFile.exists())
+        assertTrue("In-memory key must be zeroized on close", store.isKeyZeroizedForTesting())
+    }
+
+    @Test
+    fun cacheCleaner_sweepsStaleViewerDirectoryAndStrayFiles() {
+        val cacheRoot = tempFolder.newFolder("sweep_cache")
+        val viewerDir = File(cacheRoot, "archive_viewer").apply { mkdirs() }
+        val staleDb = File(viewerDir, "backup-viewer-stale.db").apply { writeText("stale") }
+        val staleRootFile = File(cacheRoot, "backup-viewer-stray.db-wal").apply { writeText("wal") }
+        val unrelatedFile = File(cacheRoot, "keep-me.txt").apply { writeText("keep") }
+
+        BackupArchiveViewerCacheCleaner.sweepStaleViewerCaches(cacheRoot)
+
+        assertFalse(staleDb.exists())
+        assertFalse(viewerDir.exists())
+        assertFalse(staleRootFile.exists())
+        assertTrue(unrelatedFile.exists())
+    }
+}

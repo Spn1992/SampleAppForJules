@@ -66,6 +66,7 @@ dependencies {
     api(project(":core:security"))
     implementation(project(":core:database"))
     implementation(project(":core:logging"))
+    implementation(libs.sqlcipher.android)
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -85,5 +86,6 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.sqlite.framework)
     testImplementation(libs.okhttp.mockwebserver)
 }
