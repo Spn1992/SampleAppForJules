@@ -902,6 +902,7 @@ class BackupRestoreManager(
         storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF,
         requirePreview: Boolean = false,
         contentSelection: RestoreContentSelection = RestoreContentSelection(),
+        includeProtectedVaultInPreview: Boolean = false,
     ): RestoreOutcome =
         withContext(dispatcherProvider.io) {
             if (!store.canWriteSmsToDevice()) {
@@ -940,6 +941,7 @@ class BackupRestoreManager(
                                 storageKind = storageKind,
                                 requirePreview = requirePreview,
                                 contentSelection = contentSelection,
+                                includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                             ),
                         )
                     PsmsbakArchiveCodec.hasLegacyMagic(magic) -> {
@@ -974,6 +976,7 @@ class BackupRestoreManager(
         val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF,
         val requirePreview: Boolean = false,
         val contentSelection: RestoreContentSelection = RestoreContentSelection(),
+        val includeProtectedVaultInPreview: Boolean = false,
     )
 
     /**
@@ -1079,7 +1082,7 @@ class BackupRestoreManager(
             stagingDirectory = stagingDirectory,
             expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
         ) { pass1Stream, _ ->
-            val counter = StreamingPass1Counter()
+            val counter = StreamingPass1Counter(includeProtectedVaultInPreview = request.includeProtectedVaultInPreview)
             BackupArchiveNdjsonCodec.forEachRecordSuspend(pass1Stream) { record ->
                 counter.record(record, checkConflictsInPass1, session)
             }
@@ -1949,19 +1952,18 @@ private fun NdjsonArchiveRecord.isPassbookRecord(): Boolean =
         this is NdjsonArchiveRecord.PassbookRefundLink ||
         this is NdjsonArchiveRecord.PassbookRecurringCommitment
 
-private class StreamingPass1Counter {
+private class StreamingPass1Counter(
+    includeProtectedVaultInPreview: Boolean = false,
+) {
     private var schemaVersion: Int = BackupPayload.CURRENT_SCHEMA_VERSION
-    private var totalSmsInArchive: Int = 0
     private var conflictingCount: Int = 0
-    private var totalMmsInArchive: Int = 0
     private var totalRulesInArchive: Int = 0
     private var totalRemindersInArchive: Int = 0
     private var totalFinanceInArchive: Int = 0
     private var totalSettingsInArchive: Int = 0
-    private var totalVaultAndTrashInArchive: Int = 0
     private val blobTable = LinkedHashMap<String, SidecarBlobReference>()
     private var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
-    private val conversationAccumulator = RestoreConversationSummaryAccumulator()
+    private val messageTracker = RestorePreviewMessageTracker(includeProtectedVaultInPreview)
 
     private fun recordHeader(record: NdjsonArchiveRecord.Header) {
         schemaVersion = record.schemaVersion
@@ -1988,6 +1990,8 @@ private class StreamingPass1Counter {
             }
             is NdjsonArchiveRecord.VaultTrashSms -> recordVaultTrashSms(record.record)
             is NdjsonArchiveRecord.VaultTrashMms -> recordVaultTrashMms(record.record)
+            is NdjsonArchiveRecord.VaultedThread ->
+                messageTracker.recordVaultedThread(RestoreConversationKeyNormalizer.vaultedThreadKey(record.record))
             is NdjsonArchiveRecord.Rule,
             is NdjsonArchiveRecord.BlockRule,
             is NdjsonArchiveRecord.KeywordSortingRule,
@@ -2016,8 +2020,7 @@ private class StreamingPass1Counter {
         checkConflicts: Boolean,
         session: SmsRestoreSession,
     ) {
-        totalSmsInArchive++
-        conversationAccumulator.recordMessage(
+        messageTracker.recordSms(
             conversationKey = RestoreConversationKeyNormalizer.smsKey(sms.address),
             displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(sms.address),
             timestampEpochMs = sms.timestampEpochMs,
@@ -2029,8 +2032,7 @@ private class StreamingPass1Counter {
     }
 
     private fun recordMms(mms: MmsMessageRecord) {
-        totalMmsInArchive++
-        conversationAccumulator.recordMessage(
+        messageTracker.recordMms(
             conversationKey = RestoreConversationKeyNormalizer.mmsKey(mms),
             displayLabel = RestoreConversationKeyNormalizer.mmsDisplayLabel(mms),
             timestampEpochMs = mms.timestampEpochMs,
@@ -2039,18 +2041,18 @@ private class StreamingPass1Counter {
     }
 
     private fun recordVaultTrashSms(record: VaultTrashSmsRecord) {
-        totalVaultAndTrashInArchive++
-        conversationAccumulator.recordMessage(
+        messageTracker.recordVaultTrash(
             conversationKey = RestoreConversationKeyNormalizer.vaultTrashSmsKey(record),
             displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address, record.displayTitle),
             timestampEpochMs = record.timestampMillis,
             rawSnippet = RestoreSnippetFormatter.vaultTrashSmsSnippet(record),
+            storageState = record.storageState,
+            originBeforeTrash = record.originBeforeTrash,
         )
     }
 
     private fun recordVaultTrashMms(record: VaultTrashMmsRecord) {
-        totalVaultAndTrashInArchive++
-        conversationAccumulator.recordMessage(
+        messageTracker.recordVaultTrash(
             conversationKey = RestoreConversationKeyNormalizer.vaultTrashMmsKey(record),
             displayLabel =
                 RestoreConversationKeyNormalizer.mmsDisplayLabel(
@@ -2061,27 +2063,34 @@ private class StreamingPass1Counter {
                 ),
             timestampEpochMs = record.timestampMillis,
             rawSnippet = RestoreSnippetFormatter.vaultTrashMmsSnippet(record),
+            storageState = record.storageState,
+            originBeforeTrash = record.originBeforeTrash,
         )
     }
 
-    fun toScanResult(): StreamingScanResult =
-        StreamingScanResult(
+    fun toScanResult(): StreamingScanResult {
+        val snapshot = messageTracker.buildSnapshot()
+        return StreamingScanResult(
             schemaVersion = schemaVersion,
-            totalSmsInArchive = totalSmsInArchive,
+            totalSmsInArchive = snapshot.rawSmsCount,
+            previewSmsCount = snapshot.smsCount,
             conflictingCount = conflictingCount,
             blobTable = blobTable,
-            totalMmsInArchive = totalMmsInArchive,
+            totalMmsInArchive = snapshot.mmsCount,
             totalAttachmentsInArchive = blobTable.size,
             totalRulesInArchive = totalRulesInArchive,
             totalRemindersInArchive = totalRemindersInArchive,
             totalFinanceInArchive = totalFinanceInArchive,
             totalSettingsInArchive = totalSettingsInArchive,
-            totalVaultAndTrashInArchive = totalVaultAndTrashInArchive,
+            totalVaultAndTrashInArchive = snapshot.vaultAndTrashCount,
+            protectedVaultCount = snapshot.protectedVaultCount,
+            includesProtectedVaultInPreview = snapshot.includesProtectedVault,
             simSubscriptions = simSubscriptions,
-            conversations = conversationAccumulator.buildSummaries(),
-            earliestTimestampEpochMs = conversationAccumulator.earliestTimestampEpochMs,
-            latestTimestampEpochMs = conversationAccumulator.latestTimestampEpochMs,
+            conversations = snapshot.conversations,
+            earliestTimestampEpochMs = snapshot.earliestTimestampEpochMs,
+            latestTimestampEpochMs = snapshot.latestTimestampEpochMs,
         )
+    }
 }
 
 internal data class StreamingScanResult(
@@ -2089,6 +2098,7 @@ internal data class StreamingScanResult(
     val totalSmsInArchive: Int,
     val conflictingCount: Int,
     val blobTable: Map<String, SidecarBlobReference>,
+    val previewSmsCount: Int = totalSmsInArchive,
     val totalMmsInArchive: Int = 0,
     val totalAttachmentsInArchive: Int = 0,
     val totalRulesInArchive: Int = 0,
@@ -2096,6 +2106,8 @@ internal data class StreamingScanResult(
     val totalFinanceInArchive: Int = 0,
     val totalSettingsInArchive: Int = 0,
     val totalVaultAndTrashInArchive: Int = 0,
+    val protectedVaultCount: Int = 0,
+    val includesProtectedVaultInPreview: Boolean = false,
     val simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList(),
     val conversations: List<RestoreConversationSummary> = emptyList(),
     val earliestTimestampEpochMs: Long? = null,
@@ -2103,7 +2115,7 @@ internal data class StreamingScanResult(
 ) {
     fun toPreview(simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport()): RestoreArchivePreview =
         RestoreArchivePreview(
-            smsCount = totalSmsInArchive,
+            smsCount = previewSmsCount,
             mmsCount = totalMmsInArchive,
             attachmentCount = totalAttachmentsInArchive,
             rulesCount = totalRulesInArchive,
@@ -2111,6 +2123,8 @@ internal data class StreamingScanResult(
             financeCount = totalFinanceInArchive,
             settingsCount = totalSettingsInArchive,
             vaultAndTrashCount = totalVaultAndTrashInArchive,
+            protectedVaultCount = protectedVaultCount,
+            includesProtectedVault = includesProtectedVaultInPreview,
             conflictingMessageCount = conflictingCount,
             schemaVersion = schemaVersion,
             simSubscriptions = simSubscriptions,

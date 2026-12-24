@@ -74,19 +74,26 @@ internal const val ARCHIVE_VIEWER_SEARCH_PAGE_SIZE = 30
 internal fun buildSingleConversationRestorePreview(
     template: PendingRestorePreview,
     conversationKey: String,
+    includeProtectedVault: Boolean = false,
 ): PendingRestorePreview {
-    val preview = template.preview
+    val gatedPreview = template.preview.withProtectedVaultGating(includeProtected = includeProtectedVault)
+    val allowedConversationKeys =
+        if (includeProtectedVault || gatedPreview.conversations.any { it.conversationKey == conversationKey }) {
+            setOf(conversationKey)
+        } else {
+            emptySet()
+        }
     val selection =
         RestoreContentSelection(
-            includeSms = true,
-            includeMmsAttachments = preview.attachmentCount > 0,
+            includeSms = gatedPreview.totalMessageCount > 0,
+            includeMmsAttachments = gatedPreview.attachmentCount > 0 && gatedPreview.totalMessageCount > 0,
             includeRules = false,
             includeReminders = false,
             includeFinance = false,
             includeSettings = false,
-            selectedConversationKeys = setOf(conversationKey),
+            selectedConversationKeys = allowedConversationKeys,
         )
-    return template.copy(selection = selection)
+    return template.copy(preview = gatedPreview, selection = selection)
 }
 
 internal fun buildArchiveViewerOverviewState(
@@ -159,6 +166,7 @@ internal suspend fun indexArchiveForViewerFromUnlock(
     configRepository: BackupConfigRepository? = null,
     clockEpochMs: () -> Long = { System.currentTimeMillis() },
     resources: Resources? = null,
+    includeProtectedVaultInPreview: Boolean = false,
 ): ActiveArchiveViewerSession {
     val resolvedSource =
         pendingUnlock.toArchiveSource()
@@ -181,14 +189,16 @@ internal suspend fun indexArchiveForViewerFromUnlock(
             configRepository = configRepository,
             clockEpochMs = clockEpochMs,
             resources = resources,
+            includeProtectedVaultInPreview = includeProtectedVaultInPreview,
         )
+    val handoffPreview = indexed.preview.withProtectedVaultGating(includeProtected = includeProtectedVaultInPreview)
     val handoffTemplate =
         PendingRestorePreview(
             archiveSource = resolvedSource,
             displayName = pendingUnlock.displayName,
             verifiedPayloadSha256 = indexed.verifiedPayloadSha256,
-            preview = indexed.preview,
-            selection = indexed.preview.defaultSelection(),
+            preview = handoffPreview,
+            selection = handoffPreview.defaultSelection(),
             credential = credential,
             restoreSession = null,
             blobTreeUri = resolvedBlobTreeUri,
@@ -214,6 +224,7 @@ internal suspend fun indexArchiveForViewerFromPreview(
     configRepository: BackupConfigRepository? = null,
     clockEpochMs: () -> Long = { System.currentTimeMillis() },
     resources: Resources? = null,
+    includeProtectedVaultInPreview: Boolean = false,
 ): ActiveArchiveViewerSession {
     val indexer = BackupArchiveViewerIndexer(factoryProvider = environment.factoryProvider)
     val indexed =
@@ -233,6 +244,7 @@ internal suspend fun indexArchiveForViewerFromPreview(
                     indexer = indexer,
                     pendingPreview = pendingPreview,
                     ioDispatcher = ioDispatcher,
+                    includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                 )
 
             else -> {
@@ -257,6 +269,7 @@ internal suspend fun indexArchiveForViewerFromPreview(
                     configRepository = configRepository,
                     clockEpochMs = clockEpochMs,
                     resources = resources,
+                    includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                 ).first
             }
         }
@@ -295,6 +308,7 @@ private suspend fun indexPreparedSessionForViewer(
     indexer: BackupArchiveViewerIndexer,
     pendingPreview: PendingRestorePreview,
     ioDispatcher: CoroutineDispatcher,
+    includeProtectedVaultInPreview: Boolean,
 ): IndexedArchiveViewerResult =
     withContext(ioDispatcher) {
         val activeSession = checkNotNull(pendingPreview.restoreSession)
@@ -303,7 +317,10 @@ private suspend fun indexPreparedSessionForViewer(
                 context = environment.context,
                 cacheRoot = environment.cacheRoot,
                 ndjsonInputStream = ndjsonStream,
-                existingPreview = pendingPreview.preview,
+                existingPreview =
+                    pendingPreview.preview.withProtectedVaultGating(
+                        includeProtected = includeProtectedVaultInPreview,
+                    ),
                 verifiedPayloadSha256 = pendingPreview.verifiedPayloadSha256,
             )
         }
@@ -325,6 +342,7 @@ private suspend fun indexPsmsbakArchiveForViewer(
     configRepository: BackupConfigRepository?,
     clockEpochMs: () -> Long,
     resources: Resources?,
+    includeProtectedVaultInPreview: Boolean,
 ): Pair<IndexedArchiveViewerResult, String?> {
     val driveAccessToken =
         (archiveSource as? RestoreArchiveSource.DriveFile)?.let {
@@ -371,6 +389,7 @@ private suspend fun indexPsmsbakArchiveForViewer(
                 credential = credential,
                 storageKind = storageKind,
                 stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
+                includeProtectedVaultInPreview = includeProtectedVaultInPreview,
             )
         }
     return indexed to resolvedBlobTreeUri

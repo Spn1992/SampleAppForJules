@@ -44,10 +44,12 @@ internal fun RestorePreviewMessageFiltersSection(
     onOpenConversationPicker: () -> Unit,
     onOpenDateRangePicker: () -> Unit,
     onClearFilters: () -> Unit,
+    isVaultUnlocked: Boolean = false,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val locale = LocalLocale.current.platformLocale
-    val estimatedCount = preview.estimatedSelectedMessageCount(selection)
+    val effectivePreview = preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
+    val estimatedCount = effectivePreview.estimatedSelectedMessageCount(selection, includeProtected = isVaultUnlocked)
 
     HorizontalDivider(
         modifier = Modifier.padding(vertical = 4.dp),
@@ -86,9 +88,10 @@ internal fun RestorePreviewMessageFiltersSection(
             }
         }
 
-        if (preview.conversations.isNotEmpty()) {
-            val totalConversations = preview.conversations.size
-            val selectedConversations = selection.selectedConversationKeys.size
+        if (effectivePreview.conversations.isNotEmpty()) {
+            val totalConversations = effectivePreview.conversations.size
+            val visibleKeys = effectivePreview.conversations.map { it.conversationKey }.toSet()
+            val selectedConversations = selection.selectedConversationKeys.count { it in visibleKeys }
             val conversationSummary =
                 if (selectedConversations == 0) {
                     stringResource(R.string.backup_restore_preview_conversations_all, totalConversations)
@@ -109,7 +112,7 @@ internal fun RestorePreviewMessageFiltersSection(
             )
         }
 
-        if (preview.earliestTimestampEpochMs != null && preview.latestTimestampEpochMs != null) {
+        if (effectivePreview.earliestTimestampEpochMs != null && effectivePreview.latestTimestampEpochMs != null) {
             val openBound = stringResource(R.string.backup_scope_custom_date_open_bound)
             val currentRangeSummary =
                 if (!selection.hasDateRangeFilter) {
@@ -128,8 +131,8 @@ internal fun RestorePreviewMessageFiltersSection(
             val archiveBoundsSummary =
                 stringResource(
                     R.string.backup_restore_preview_date_range_archive_bounds,
-                    ExportDateRangeFilter.formatUtcDate(preview.earliestTimestampEpochMs, locale),
-                    ExportDateRangeFilter.formatUtcDate(preview.latestTimestampEpochMs, locale),
+                    ExportDateRangeFilter.formatUtcDate(effectivePreview.earliestTimestampEpochMs, locale),
+                    ExportDateRangeFilter.formatUtcDate(effectivePreview.latestTimestampEpochMs, locale),
                 )
             ConversationFilterSummaryRow(
                 title = stringResource(R.string.backup_restore_preview_date_range_title),
@@ -147,13 +150,13 @@ internal fun RestorePreviewMessageFiltersSection(
                     stringResource(
                         R.string.backup_restore_preview_filtered_count_up_to,
                         estimatedCount,
-                        preview.totalMessageCount,
+                        effectivePreview.totalMessageCount,
                     )
                 } else {
                     stringResource(
                         R.string.backup_restore_preview_filtered_count,
                         estimatedCount,
-                        preview.totalMessageCount,
+                        effectivePreview.totalMessageCount,
                     )
                 }
             Text(
@@ -179,23 +182,26 @@ internal fun RestorePreviewFilterOverlays(
     onDismissConversationPicker: () -> Unit,
     onDismissDateRangeDialog: () -> Unit,
     onSelectionChange: (RestoreContentSelection) -> Unit,
+    isVaultUnlocked: Boolean = false,
 ) {
+    val effectivePreview = preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
     if (showConversationPicker) {
         RestoreConversationPickerSheet(
-            conversations = preview.conversations,
+            conversations = effectivePreview.conversations,
             selectedConversationKeys = selection.selectedConversationKeys,
             onApplySelection = { selectedKeys ->
                 onDismissConversationPicker()
                 onSelectionChange(selection.copy(selectedConversationKeys = selectedKeys))
             },
             onDismiss = onDismissConversationPicker,
+            isVaultUnlocked = isVaultUnlocked,
         )
     }
 
     if (showDateRangeDialog) {
         BackupCustomDateRangeDialog(
-            initialStartEpochMs = selection.dateRangeStartEpochMs ?: preview.earliestTimestampEpochMs,
-            initialEndEpochMs = selection.dateRangeEndEpochMs ?: preview.latestTimestampEpochMs,
+            initialStartEpochMs = selection.dateRangeStartEpochMs ?: effectivePreview.earliestTimestampEpochMs,
+            initialEndEpochMs = selection.dateRangeEndEpochMs ?: effectivePreview.latestTimestampEpochMs,
             onDismiss = onDismissDateRangeDialog,
             onApply = { startMs, endMs ->
                 onDismissDateRangeDialog()
@@ -225,10 +231,15 @@ internal fun RestoreConversationPickerSheet(
     selectedConversationKeys: Set<String>,
     onApplySelection: (Set<String>) -> Unit,
     onDismiss: () -> Unit,
+    isVaultUnlocked: Boolean = false,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    val visibleConversations =
+        remember(conversations, isVaultUnlocked) {
+            if (isVaultUnlocked) conversations else conversations.filterNot { it.isProtected }
+        }
     ConversationSelectionPickerSheet(
-        items = conversations,
+        items = visibleConversations,
         selectedKeys = selectedConversationKeys,
         itemKey = { it.conversationKey },
         matchesQuery = { item, query ->

@@ -1686,6 +1686,8 @@ fun BackupSettingsScreen(
             onViewBackup = onViewPendingRestorePreview,
             onDismiss = onCancelRestorePreview,
             onRequestPhoneStatePermission = onRequestRestorePhonePermission,
+            isVaultUnlocked = canExportRealVault,
+            showProtectedVaultNotice = showVaultPlaintextExportOption,
         )
     }
     if (state.showDeleteAllDriveDialog && state.isDriveSupportedInFlavor) {

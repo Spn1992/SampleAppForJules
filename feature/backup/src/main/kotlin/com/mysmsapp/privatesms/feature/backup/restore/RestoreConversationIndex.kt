@@ -254,7 +254,7 @@ internal class RestoreConversationSummaryAccumulator(
         }
     }
 
-    fun buildSummaries(): List<RestoreConversationSummary> =
+    fun buildSummaries(protectedKeys: Set<String> = emptySet()): List<RestoreConversationSummary> =
         conversationsByKey.values
             .map { stats ->
                 RestoreConversationSummary(
@@ -264,9 +264,31 @@ internal class RestoreConversationSummaryAccumulator(
                     earliestTimestampEpochMs = stats.earliestTimestampEpochMs,
                     latestTimestampEpochMs = stats.latestTimestampEpochMs,
                     latestSnippet = stats.latestSnippet,
+                    isProtected = stats.conversationKey in protectedKeys,
                 )
             }.sortedWith(
                 compareByDescending<RestoreConversationSummary> { it.latestTimestampEpochMs }
                     .thenBy { it.displayLabel.lowercase() },
             )
+
+    fun buildSummariesExcluding(excludedKeys: Set<String>): List<RestoreConversationSummary> {
+        if (excludedKeys.isEmpty()) return buildSummaries()
+        return conversationsByKey.values
+            .asSequence()
+            .filter { it.conversationKey !in excludedKeys }
+            .map { stats ->
+                RestoreConversationSummary(
+                    conversationKey = stats.conversationKey,
+                    displayLabel = stats.displayLabel,
+                    messageCount = stats.messageCount,
+                    earliestTimestampEpochMs = stats.earliestTimestampEpochMs,
+                    latestTimestampEpochMs = stats.latestTimestampEpochMs,
+                    latestSnippet = stats.latestSnippet,
+                    isProtected = false,
+                )
+            }.sortedWith(
+                compareByDescending<RestoreConversationSummary> { it.latestTimestampEpochMs }
+                    .thenBy { it.displayLabel.lowercase() },
+            ).toList()
+    }
 }

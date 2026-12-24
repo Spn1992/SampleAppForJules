@@ -745,6 +745,23 @@ class BackupSettingsViewModel
                 conversationPickerJob?.cancel()
                 _uiState.update { it.copy(availableConversations = emptyList()) }
             }
+            if (!canAccessRealVault()) {
+                _uiState.update { state ->
+                    val current = state.pendingRestorePreview ?: return@update state
+                    val protectedKeys =
+                        current.preview.conversations
+                            .asSequence()
+                            .filter { it.isProtected }
+                            .map { it.conversationKey }
+                            .toSet()
+                    if (protectedKeys.isEmpty()) return@update state
+                    val sanitizedSelection =
+                        current.selection.copy(
+                            selectedConversationKeys = current.selection.selectedConversationKeys - protectedKeys,
+                        )
+                    state.copy(pendingRestorePreview = current.copy(selection = sanitizedSelection))
+                }
+            }
         }
 
         @Suppress("TooGenericExceptionCaught")
@@ -2036,6 +2053,7 @@ class BackupSettingsViewModel
                         clearUnlockPrompt = true,
                         blobTreeUri = pendingUnlock.blobTreeUri,
                         requirePreview = options.requireRestorePreview,
+                        includeProtectedVaultInPreview = canAccessRealVault(),
                         displayName = pendingUnlock.displayName,
                     ),
                 onFailure = { error ->
@@ -2365,6 +2383,7 @@ class BackupSettingsViewModel
                                 configRepository = configRepository,
                                 clockEpochMs = clockEpochMs,
                                 resources = resources,
+                                includeProtectedVaultInPreview = canAccessRealVault(),
                             )
                         activateArchiveViewerSession(session)
                     } catch (e: CancellationException) {
@@ -2422,6 +2441,7 @@ class BackupSettingsViewModel
                         configRepository = configRepository,
                         clockEpochMs = clockEpochMs,
                         resources = resources,
+                        includeProtectedVaultInPreview = canAccessRealVault(),
                     )
                 keepCredential = true
                 activateArchiveViewerSession(session)
@@ -2786,7 +2806,12 @@ class BackupSettingsViewModel
         fun onArchiveViewerRestoreConversation(conversationKey: String) {
             val session = activeArchiveViewerSession ?: return
             val template = session.handoffPreviewTemplate ?: return
-            val handoffPreview = buildSingleConversationRestorePreview(template, conversationKey)
+            val handoffPreview =
+                buildSingleConversationRestorePreview(
+                    template = template,
+                    conversationKey = conversationKey,
+                    includeProtectedVault = canAccessRealVault(),
+                )
             closeActiveArchiveViewerSession(preserveHandoff = true)
             _uiState.update {
                 it.copy(

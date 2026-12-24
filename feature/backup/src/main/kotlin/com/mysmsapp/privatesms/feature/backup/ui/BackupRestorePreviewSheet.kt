@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,8 +65,10 @@ internal fun RestorePreviewBottomSheet(
     onDismiss: () -> Unit,
     onRequestPhoneStatePermission: (() -> Unit)? = null,
     onViewBackup: (() -> Unit)? = null,
+    isVaultUnlocked: Boolean = false,
+    showProtectedVaultNotice: Boolean = true,
 ) {
-    val preview = pending.preview
+    val preview = pending.preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
     val selection = pending.selection
     var showConversationPicker by remember { mutableStateOf(false) }
     var showDateRangeDialog by remember { mutableStateOf(false) }
@@ -107,35 +110,19 @@ internal fun RestorePreviewBottomSheet(
                 onSelectionChange = onSelectionChange,
             )
 
-            if (selection.includeSms &&
-                (preview.conversations.isNotEmpty() || preview.earliestTimestampEpochMs != null)
-            ) {
-                RestorePreviewMessageFiltersSection(
-                    preview = preview,
-                    selection = selection,
-                    enabled = !isRestoring,
-                    onOpenConversationPicker = { showConversationPicker = true },
-                    onOpenDateRangePicker = { showDateRangeDialog = true },
-                    onClearFilters = { onSelectionChange(selection.clearMessageFilters()) },
-                )
-            }
-
-            if (preview.simRemappingReport.isRelevant && (selection.includeSms || selection.includeSettings)) {
-                RestorePreviewSimRemappingCard(
-                    report = preview.simRemappingReport,
-                    enabled = !isRestoring,
-                    onRequestPhoneStatePermission = onRequestPhoneStatePermission,
-                )
-            }
-
-            if (preview.conflictingMessageCount > 0 && selection.includeSms) {
-                RestorePreviewConflictsSection(
-                    conflictingMessageCount = preview.conflictingMessageCount,
-                    overwriteExistingConflicts = pending.overwriteExistingConflicts,
-                    enabled = !isRestoring,
-                    onConflictPolicyChange = onConflictPolicyChange,
-                )
-            }
+            RestorePreviewOptionalSections(
+                preview = preview,
+                selection = selection,
+                overwriteExistingConflicts = pending.overwriteExistingConflicts,
+                isRestoring = isRestoring,
+                isVaultUnlocked = isVaultUnlocked,
+                showProtectedVaultNotice = showProtectedVaultNotice,
+                onOpenConversationPicker = { showConversationPicker = true },
+                onOpenDateRangePicker = { showDateRangeDialog = true },
+                onClearFilters = { onSelectionChange(selection.clearMessageFilters()) },
+                onConflictPolicyChange = onConflictPolicyChange,
+                onRequestPhoneStatePermission = onRequestPhoneStatePermission,
+            )
 
             if (!selection.hasAnySelection) {
                 Text(
@@ -182,7 +169,95 @@ internal fun RestorePreviewBottomSheet(
         onDismissConversationPicker = { showConversationPicker = false },
         onDismissDateRangeDialog = { showDateRangeDialog = false },
         onSelectionChange = onSelectionChange,
+        isVaultUnlocked = isVaultUnlocked,
     )
+}
+
+@Composable
+private fun RestorePreviewOptionalSections(
+    preview: RestoreArchivePreview,
+    selection: RestoreContentSelection,
+    overwriteExistingConflicts: Boolean,
+    isRestoring: Boolean,
+    isVaultUnlocked: Boolean,
+    showProtectedVaultNotice: Boolean,
+    onOpenConversationPicker: () -> Unit,
+    onOpenDateRangePicker: () -> Unit,
+    onClearFilters: () -> Unit,
+    onConflictPolicyChange: (Boolean) -> Unit,
+    onRequestPhoneStatePermission: (() -> Unit)?,
+) {
+    if (!isVaultUnlocked && showProtectedVaultNotice && preview.protectedVaultCount > 0) {
+        RestorePreviewProtectedVaultNotice(protectedVaultCount = preview.protectedVaultCount)
+    }
+
+    val hasFilterableMessages =
+        preview.conversations.isNotEmpty() || preview.earliestTimestampEpochMs != null
+    if (selection.includeSms && preview.totalMessageCount > 0 && hasFilterableMessages) {
+        RestorePreviewMessageFiltersSection(
+            preview = preview,
+            selection = selection,
+            enabled = !isRestoring,
+            onOpenConversationPicker = onOpenConversationPicker,
+            onOpenDateRangePicker = onOpenDateRangePicker,
+            onClearFilters = onClearFilters,
+            isVaultUnlocked = isVaultUnlocked,
+        )
+    }
+
+    if (preview.simRemappingReport.isRelevant && (selection.includeSms || selection.includeSettings)) {
+        RestorePreviewSimRemappingCard(
+            report = preview.simRemappingReport,
+            enabled = !isRestoring,
+            onRequestPhoneStatePermission = onRequestPhoneStatePermission,
+        )
+    }
+
+    if (preview.conflictingMessageCount > 0 && selection.includeSms) {
+        RestorePreviewConflictsSection(
+            conflictingMessageCount = preview.conflictingMessageCount,
+            overwriteExistingConflicts = overwriteExistingConflicts,
+            enabled = !isRestoring,
+            onConflictPolicyChange = onConflictPolicyChange,
+        )
+    }
+}
+
+@Composable
+private fun RestorePreviewProtectedVaultNotice(protectedVaultCount: Int) {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("restore_preview_protected_vault_notice"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text =
+                    pluralStringResource(
+                        R.plurals.backup_restore_preview_protected_vault_hidden_notice,
+                        protectedVaultCount,
+                        protectedVaultCount,
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+    }
 }
 
 @Composable

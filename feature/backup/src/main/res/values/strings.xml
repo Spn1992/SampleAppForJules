@@ -243,6 +243,10 @@
         <item quantity="one">%1$d conflicting message found on this device</item>
         <item quantity="other">%1$d conflicting messages found on this device</item>
     </plurals>
+    <plurals name="backup_restore_preview_protected_vault_hidden_notice">
+        <item quantity="one">%1$d Private Vault item is hidden from preview while Vault is locked.</item>
+        <item quantity="other">%1$d Private Vault items are hidden from preview while Vault is locked.</item>
+    </plurals>
     <plurals name="backup_restore_status_missing_attachments">
         <item quantity="one">Warning: %1$d media attachment missing (make sure the attachments folder is copied alongside the backup file)</item>
         <item quantity="other">Warning: %1$d media attachments missing (make sure the attachments folder is copied alongside the backup file)</item>

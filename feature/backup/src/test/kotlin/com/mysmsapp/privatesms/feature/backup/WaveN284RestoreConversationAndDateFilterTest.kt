@@ -315,6 +315,7 @@ class WaveN284RestoreConversationAndDateFilterTest {
                     blobSource = createTrackingBlobSource(built.blobs, openedBlobs),
                     stagingDirectory = tempFolder.newFolder("staging-scan"),
                     requirePreview = true,
+                    includeProtectedVaultInPreview = true,
                 )
 
             assertTrue(outcome is RestoreOutcome.PreviewReady)
