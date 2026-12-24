@@ -1002,6 +1002,73 @@ interface ScheduledMessageLedgerDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")
     suspend fun getAllWithParts(): List<ScheduledMessageWithParts>
 
+    @Query(
+        """
+        SELECT schedule_uuid
+        FROM scheduled_messages
+        WHERE state IN (:nonSentStates)
+          AND conversation_id IN (:threadIds)
+        """,
+    )
+    suspend fun getNonSentScheduleUuidsByThreadIdsChunk(
+        nonSentStates: List<String>,
+        threadIds: List<Long>,
+    ): List<String>
+
+    @Query(
+        """
+        SELECT sm.schedule_uuid
+        FROM scheduled_message_recipients smr
+        INNER JOIN scheduled_messages sm
+          ON sm.schedule_uuid = smr.schedule_uuid
+        WHERE smr.normalized_address_key IN (:normalizedAddresses)
+          AND sm.state != 'SENT'
+        """,
+    )
+    suspend fun getNonSentScheduleUuidsByNormalizedAddressesChunk(normalizedAddresses: List<String>): List<String>
+
+    suspend fun getNonSentScheduleUuidsForVaultedTargets(
+        threadIds: Collection<Long>,
+        normalizedAddresses: Collection<String>,
+        nonSentStates: List<String> =
+            ScheduledMessageState.entries
+                .filter { it != ScheduledMessageState.SENT }
+                .map { it.name },
+    ): List<String> {
+        val validThreadIds =
+            threadIds
+                .asSequence()
+                .filter { it > 0L }
+                .distinct()
+                .toList()
+        val validAddresses =
+            normalizedAddresses
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
+        val distinctNonSentStates = nonSentStates.distinct()
+        if (validThreadIds.isEmpty() && validAddresses.isEmpty()) return emptyList()
+
+        val matchedUuids = LinkedHashSet<String>()
+        if (validThreadIds.isNotEmpty() && distinctNonSentStates.isNotEmpty()) {
+            for (chunk in validThreadIds.chunked(SQLITE_BIND_CHUNK_SIZE)) {
+                matchedUuids +=
+                    getNonSentScheduleUuidsByThreadIdsChunk(
+                        nonSentStates = distinctNonSentStates,
+                        threadIds = chunk,
+                    )
+            }
+        }
+        if (validAddresses.isNotEmpty()) {
+            for (chunk in validAddresses.chunked(SQLITE_BIND_CHUNK_SIZE)) {
+                matchedUuids += getNonSentScheduleUuidsByNormalizedAddressesChunk(chunk)
+            }
+        }
+        return matchedUuids.toList()
+    }
+
     @Transaction
     @Query("SELECT * FROM scheduled_messages WHERE state = 'SENDING' ORDER BY scheduled_for_epoch_millis ASC")
     suspend fun getInFlightSendingMessagesWithParts(): List<ScheduledMessageWithParts>
@@ -1290,6 +1357,10 @@ interface ScheduledMessageLedgerDao : VaultedThreadLookupDao {
                 ),
             parts = listOf(canonicalPart),
         )
+    }
+
+    companion object {
+        internal const val SQLITE_BIND_CHUNK_SIZE = 500
     }
 }
 

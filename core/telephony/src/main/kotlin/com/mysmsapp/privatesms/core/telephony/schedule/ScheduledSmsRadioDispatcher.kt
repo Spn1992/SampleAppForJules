@@ -1742,28 +1742,29 @@ class ScheduledSmsRadioDispatcher(
                     .toSet()
             if (vaultedThreadIds.isEmpty() && vaultedAddresses.isEmpty()) return@withContext 0
             val dao = ledgerDaoProvider.get()
-            val targets =
-                dao.getAllWithParts().filter { bundle ->
-                    bundle.message.state != ScheduledMessageState.SENT.name &&
-                        ScheduledMessageVaultMatcher.matchesVaultedTargets(
-                            message = bundle.message,
-                            vaultedThreadIds = vaultedThreadIds,
-                            vaultedNormalizedAddresses = vaultedAddresses,
-                        )
-                }
-            for (bundle in targets) {
+            val nonSentStates =
+                ScheduledMessageState.entries
+                    .filter { it != ScheduledMessageState.SENT }
+                    .map { it.name }
+            val targetScheduleUuids =
+                dao.getNonSentScheduleUuidsForVaultedTargets(
+                    threadIds = vaultedThreadIds,
+                    normalizedAddresses = vaultedAddresses,
+                    nonSentStates = nonSentStates,
+                )
+            for (scheduleUuid in targetScheduleUuids) {
                 cancelScheduledMessage(
-                    scheduleUuid = bundle.message.scheduleUuid,
+                    scheduleUuid = scheduleUuid,
                     nowEpochMillis = nowEpochMillis,
                 )
                 notificationHelper.postScheduledSmsOutcomeAlert(
-                    scheduleUuid = bundle.message.scheduleUuid,
+                    scheduleUuid = scheduleUuid,
                     succeeded = false,
                     summaryText = "",
                     isVaultedConversation = true,
                 )
             }
-            targets.size
+            targetScheduleUuids.size
         }
 
     /**

@@ -388,6 +388,181 @@ class ScheduledMessageVaultIsolationDaoTest {
         assertFalse(ScheduledMessageVaultMatcher.isVaulted(publicControl, vaultedRules))
     }
 
+    @Test
+    fun vaultCleanupIndexedUuidQueries_useCompositeIndexesWithoutFullTableScans() {
+        val sqliteDb = db.openHelper.readableDatabase
+
+        val threadIdQuery =
+            """
+            SELECT schedule_uuid
+            FROM scheduled_messages
+            WHERE state IN ('SCHEDULED', 'PAUSED', 'SENDING', 'FAILED', 'NEEDS_ATTENTION')
+              AND conversation_id IN (42, 43)
+            """.trimIndent()
+        val threadPlanLines = mutableListOf<String>()
+        sqliteDb.query("EXPLAIN QUERY PLAN $threadIdQuery").use { cursor ->
+            while (cursor.moveToNext()) {
+                threadPlanLines += cursor.getString(cursor.getColumnIndexOrThrow("detail"))
+            }
+        }
+        val threadPlan = threadPlanLines.joinToString("\n")
+        assertTrue(
+            "Thread ID lookup must use idx_sched_state_conv_time:\n$threadPlan",
+            threadPlan.contains("idx_sched_state_conv_time", ignoreCase = true),
+        )
+        assertFalse(
+            "Thread ID lookup must not full-scan scheduled_messages:\n$threadPlan",
+            threadPlan.contains("SCAN scheduled_messages", ignoreCase = true),
+        )
+
+        val addressQuery =
+            """
+            SELECT sm.schedule_uuid
+            FROM scheduled_message_recipients smr
+            INNER JOIN scheduled_messages sm
+              ON sm.schedule_uuid = smr.schedule_uuid
+            WHERE smr.normalized_address_key IN ('+15550100123', '+15550100456')
+              AND sm.state != 'SENT'
+            """.trimIndent()
+        val addressPlanLines = mutableListOf<String>()
+        sqliteDb.query("EXPLAIN QUERY PLAN $addressQuery").use { cursor ->
+            while (cursor.moveToNext()) {
+                addressPlanLines += cursor.getString(cursor.getColumnIndexOrThrow("detail"))
+            }
+        }
+        val addressPlan = addressPlanLines.joinToString("\n")
+        assertTrue(
+            "Recipient address lookup must use idx_sched_recip_addr_uuid:\n$addressPlan",
+            addressPlan.contains("idx_sched_recip_addr_uuid", ignoreCase = true),
+        )
+        assertFalse(
+            "Recipient address lookup must not full-scan scheduled_message_recipients:\n$addressPlan",
+            addressPlan.contains("SCAN scheduled_message_recipients", ignoreCase = true) ||
+                addressPlan.contains("SCAN smr", ignoreCase = true),
+        )
+        assertFalse(
+            "Recipient address lookup must not full-scan scheduled_messages:\n$addressPlan",
+            addressPlan.contains("SCAN scheduled_messages", ignoreCase = true) ||
+                addressPlan.contains("SCAN sm", ignoreCase = true),
+        )
+    }
+
+    @Test
+    fun getNonSentScheduleUuidsForVaultedTargets_handlesEmptyInputsDeduplicationSentExclusionAndChunking() =
+        runTest {
+            val now = 1_765_000_000_000L
+
+            // Empty and invalid inputs must return empty without running empty IN clauses
+            assertTrue(
+                ledgerDao
+                    .getNonSentScheduleUuidsForVaultedTargets(
+                        threadIds = emptyList(),
+                        normalizedAddresses = emptyList(),
+                    ).isEmpty(),
+            )
+            assertTrue(
+                ledgerDao
+                    .getNonSentScheduleUuidsForVaultedTargets(
+                        threadIds = listOf(0L, -1L),
+                        normalizedAddresses = listOf("", "   "),
+                    ).isEmpty(),
+            )
+
+            // Seed all non-sent states and SENT rows
+            val nonSentStates = ScheduledMessageState.entries.filter { it != ScheduledMessageState.SENT }
+            val expectedStateUuids =
+                nonSentStates.mapIndexed { index, state ->
+                    val uuid = "vaulted-state-${state.name.lowercase()}"
+                    seedMessage(
+                        scheduleUuid = uuid,
+                        conversationId = 42L,
+                        recipientAddress = "+15550100123",
+                        state = state,
+                        now = now + index * 1_000L,
+                    )
+                    uuid
+                }
+
+            // SENT messages matching vaulted thread & address must be excluded
+            seedMessage(
+                scheduleUuid = "vaulted-sent-thread42",
+                conversationId = 42L,
+                recipientAddress = "+15550100123",
+                state = ScheduledMessageState.SENT,
+                now = now + 10_000L,
+            )
+            seedMessage(
+                scheduleUuid = "vaulted-sent-address-only",
+                conversationId = 0L,
+                recipientAddress = "+15550100123",
+                state = ScheduledMessageState.SENT,
+                now = now + 11_000L,
+            )
+
+            // Group MMS matching two vaulted addresses in the same call must be deduplicated
+            seedMessage(
+                scheduleUuid = "vaulted-group-mms-dual-addr",
+                conversationId = 77L,
+                recipientAddress = "+15550199999",
+                groupRecipientsJson =
+                    ScheduledMessageRecipientsCodec.encode(
+                        listOf("+15550199999", "+1 (555) 010-0123", "+1 (555) 010-0456"),
+                    ),
+                isMms = true,
+                state = ScheduledMessageState.SCHEDULED,
+                now = now + 12_000L,
+            )
+
+            // Public control must be excluded
+            seedMessage(
+                scheduleUuid = "public-control-scheduled",
+                conversationId = 99L,
+                recipientAddress = "+15550199999",
+                state = ScheduledMessageState.SCHEDULED,
+                now = now + 13_000L,
+            )
+
+            // Match by both threadId and normalizedAddress -> deduplicated, SENT excluded
+            val matched =
+                ledgerDao.getNonSentScheduleUuidsForVaultedTargets(
+                    threadIds = listOf(42L),
+                    normalizedAddresses = listOf("+15550100123", "+15550100456"),
+                )
+            val expectedAll = expectedStateUuids + "vaulted-group-mms-dual-addr"
+            assertEquals("Duplicate UUIDs must be deduplicated", expectedAll.size, matched.size)
+            assertEquals(expectedAll.toSet(), matched.toSet())
+
+            // Chunking > SQLITE_BIND_CHUNK_SIZE (500) for both threadIds and normalizedAddresses
+            val highThreadId = 20_000L
+            val highAddress = "+15550991234"
+            seedMessage(
+                scheduleUuid = "chunked-thread-match",
+                conversationId = highThreadId,
+                recipientAddress = "+15550188888",
+                state = ScheduledMessageState.PAUSED,
+                now = now + 14_000L,
+            )
+            seedMessage(
+                scheduleUuid = "chunked-address-match",
+                conversationId = 0L,
+                recipientAddress = highAddress,
+                state = ScheduledMessageState.NEEDS_ATTENTION,
+                now = now + 15_000L,
+            )
+
+            val largeThreadIds = (1_000L..2_100L).toList() + highThreadId
+            val largeAddresses = (1..1_100).map { "+1555080${it.toString().padStart(4, '0')}" } + highAddress
+            val chunkedMatched =
+                ledgerDao.getNonSentScheduleUuidsForVaultedTargets(
+                    threadIds = largeThreadIds,
+                    normalizedAddresses = largeAddresses,
+                )
+            assertEquals(
+                setOf("chunked-thread-match", "chunked-address-match"),
+                chunkedMatched.toSet(),
+            )
+        }
+
     private suspend fun seedMessage(
         scheduleUuid: String,
         conversationId: Long,
