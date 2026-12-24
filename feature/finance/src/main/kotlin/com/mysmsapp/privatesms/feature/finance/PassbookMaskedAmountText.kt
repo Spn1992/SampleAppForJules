@@ -143,6 +143,7 @@ internal fun PassbookMaskedText(
     fontWeight: FontWeight? = null,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    softWrap: Boolean = true,
 ) {
     Text(
         text = visualText,
@@ -151,6 +152,7 @@ internal fun PassbookMaskedText(
         fontWeight = fontWeight,
         maxLines = maxLines,
         overflow = overflow,
+        softWrap = softWrap,
         modifier =
             modifier.then(
                 if (isMasked) {

@@ -9,7 +9,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -183,5 +185,36 @@ class MySmsThemeTokensAndShapesTest {
         assertEquals(MySmsShapes.large.topEnd, topOnlyLarge.topEnd)
         assertEquals(ZeroCornerSize, topOnlyLarge.bottomStart)
         assertEquals(ZeroCornerSize, topOnlyLarge.bottomEnd)
+    }
+
+    @Test
+    fun `withTabularNumbers enables tnum while preserving receiver typography metrics`() {
+        var labelSmallStyle: androidx.compose.ui.text.TextStyle? = null
+        var labelMediumStyle: androidx.compose.ui.text.TextStyle? = null
+        var titleSmallStyle: androidx.compose.ui.text.TextStyle? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                labelSmallStyle = MaterialTheme.typography.labelSmall.withTabularNumbers()
+                labelMediumStyle = MaterialTheme.typography.labelMedium.withTabularNumbers()
+                titleSmallStyle = MaterialTheme.typography.titleSmall.withTabularNumbers()
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("tnum", labelSmallStyle?.fontFeatureSettings)
+        assertEquals(11.sp, labelSmallStyle?.fontSize)
+        assertEquals(14.sp, labelSmallStyle?.lineHeight)
+        assertEquals(FontWeight.Medium, labelSmallStyle?.fontWeight)
+
+        assertEquals("tnum", labelMediumStyle?.fontFeatureSettings)
+        assertEquals(12.sp, labelMediumStyle?.fontSize)
+        assertEquals(16.sp, labelMediumStyle?.lineHeight)
+        assertEquals(FontWeight.Medium, labelMediumStyle?.fontWeight)
+
+        assertEquals("tnum", titleSmallStyle?.fontFeatureSettings)
+        assertEquals(14.sp, titleSmallStyle?.fontSize)
+        assertEquals(20.sp, titleSmallStyle?.lineHeight)
+        assertEquals(FontWeight.SemiBold, titleSmallStyle?.fontWeight)
     }
 }
