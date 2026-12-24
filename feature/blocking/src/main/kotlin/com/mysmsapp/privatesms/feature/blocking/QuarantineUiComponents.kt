@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.blocking
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -84,79 +85,84 @@ internal fun QuarantineSearchAndFilterBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup()
+                    .testTag("blocking_quarantine_reason_filter_row"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (showSelectAction) {
-                TextButton(
-                    onClick = onToggleSelectionMode,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("blocking_quarantine_select_btn"),
-                ) {
-                    Text(
-                        text =
-                            stringResource(
-                                if (isSelectionMode) {
-                                    R.string.blocking_cancel
-                                } else {
-                                    R.string.blocking_quarantine_select_cta
-                                },
-                            ),
-                    )
-                }
+            for (filter in QuarantineReasonFilter.entries) {
+                val labelRes =
+                    when (filter) {
+                        QuarantineReasonFilter.ALL -> R.string.blocking_quarantine_filter_all
+                        QuarantineReasonFilter.SPAM -> R.string.blocking_quarantine_filter_spam
+                        QuarantineReasonFilter.UNKNOWN_SENDER -> R.string.blocking_quarantine_filter_unknown_sender
+                        QuarantineReasonFilter.BLOCKED_RULE -> R.string.blocking_quarantine_filter_blocked_rule
+                    }
+                PrivateSmsFilterChip(
+                    selected = filter == selectedReasonFilter,
+                    onClick = { onSelectReasonFilter(filter) },
+                    label = { Text(stringResource(labelRes)) },
+                    modifier = Modifier.testTag("blocking_quarantine_filter_${filter.name.lowercase()}"),
+                )
             }
-            Row(
+        }
+
+        if (showSelectAction || showEmptyQuarantineAction) {
+            FlowRow(
                 modifier =
                     Modifier
-                        .selectableGroup()
-                        .testTag("blocking_quarantine_reason_filter_row"),
+                        .fillMaxWidth()
+                        .testTag("blocking_quarantine_action_row"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                for (filter in QuarantineReasonFilter.entries) {
-                    val labelRes =
-                        when (filter) {
-                            QuarantineReasonFilter.ALL -> R.string.blocking_quarantine_filter_all
-                            QuarantineReasonFilter.SPAM -> R.string.blocking_quarantine_filter_spam
-                            QuarantineReasonFilter.UNKNOWN_SENDER -> R.string.blocking_quarantine_filter_unknown_sender
-                            QuarantineReasonFilter.BLOCKED_RULE -> R.string.blocking_quarantine_filter_blocked_rule
-                        }
-                    PrivateSmsFilterChip(
-                        selected = filter == selectedReasonFilter,
-                        onClick = { onSelectReasonFilter(filter) },
-                        label = { Text(stringResource(labelRes)) },
-                        modifier = Modifier.testTag("blocking_quarantine_filter_${filter.name.lowercase()}"),
-                    )
+                if (showSelectAction) {
+                    TextButton(
+                        onClick = onToggleSelectionMode,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("blocking_quarantine_select_btn"),
+                    ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    if (isSelectionMode) {
+                                        R.string.blocking_cancel
+                                    } else {
+                                        R.string.blocking_quarantine_select_cta
+                                    },
+                                ),
+                        )
+                    }
                 }
-            }
-            if (showEmptyQuarantineAction) {
-                TextButton(
-                    onClick = onEmptyQuarantineClick,
-                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("blocking_empty_quarantine_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteSweep,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text =
-                            stringResource(
-                                if (isFilteredScope) {
-                                    R.string.blocking_quarantine_empty_filtered_cta
-                                } else {
-                                    R.string.blocking_quarantine_empty_cta
-                                },
-                            ),
-                    )
+                if (showEmptyQuarantineAction) {
+                    TextButton(
+                        onClick = onEmptyQuarantineClick,
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("blocking_empty_quarantine_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteSweep,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text =
+                                stringResource(
+                                    if (isFilteredScope) {
+                                        R.string.blocking_quarantine_empty_filtered_cta
+                                    } else {
+                                        R.string.blocking_quarantine_empty_cta
+                                    },
+                                ),
+                        )
+                    }
                 }
             }
         }

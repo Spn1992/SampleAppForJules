@@ -6,10 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -158,7 +156,8 @@ internal fun BlockRulesFilteredEmptyContent(
         modifier =
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 96.dp),
     ) {
         BlockRulesHeaderSection(
             state = state,
@@ -197,15 +196,14 @@ internal fun BlockRulesFilteredEmptyContent(
                     Text(stringResource(R.string.blocking_add_rule_cta))
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            TrustedSendersAllowlistCard(
-                trustedSenders = state.trustedSenders,
-                inputValue = state.trustedSenderInput,
-                inputError = resolvedTrustedSenderError,
-                onInputChanged = onTrustedSenderInputChanged,
-                onAddClick = onAddTrustedSender,
-                onRemoveClick = onRemoveTrustedSender,
-            )
         }
+        TrustedSendersAllowlistCard(
+            trustedSenders = state.trustedSenders,
+            inputValue = state.trustedSenderInput,
+            inputError = resolvedTrustedSenderError,
+            onInputChanged = onTrustedSenderInputChanged,
+            onAddClick = onAddTrustedSender,
+            onRemoveClick = onRemoveTrustedSender,
+        )
     }
 }
