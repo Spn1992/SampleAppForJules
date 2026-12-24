@@ -1,6 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
-import com.android.build.api.dsl.CommonExtension
+import com.android.build.api.variant.AndroidComponentsExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import com.android.build.api.variant.Variant
 import com.mysmsapp.privatesms.convention.VerifyAccessibleActionSnackbarTask
 import com.mysmsapp.privatesms.convention.VerifyBytecodeNetworkIsolationTask
 import com.mysmsapp.privatesms.convention.VerifyDetektBaselineTask
@@ -224,118 +225,100 @@ class IsolationVerificationConventionPlugin : Plugin<Project> {
         verifyResolvedDependencies: TaskProvider<Task>,
         verifyBytecodeIsolation: TaskProvider<Task>,
     ) {
-        sub.afterEvaluate {
-            val androidExtension = sub.extensions.findByName("android") as? CommonExtension<*, *, *, *, *, *>
-            val hasDistributionFlavors = androidExtension?.flavorDimensions?.contains("distribution") == true
-
-            val androidConfigurations =
-                if (hasDistributionFlavors) {
-                    listOf(
-                        "offlineDebugCompileClasspath",
-                        "offlineDebugRuntimeClasspath",
-                        "offlineReleaseCompileClasspath",
-                        "offlineReleaseRuntimeClasspath",
-                        "standardDebugCompileClasspath",
-                        "standardDebugRuntimeClasspath",
-                        "standardReleaseCompileClasspath",
-                        "standardReleaseRuntimeClasspath",
-                    )
-                } else {
-                    listOf(
-                        "debugCompileClasspath",
-                        "debugRuntimeClasspath",
-                        "releaseCompileClasspath",
-                        "releaseRuntimeClasspath",
-                    )
-                }
-
-            val depTask =
-                sub.tasks.register<VerifyModuleDependencyGraphTask>("verifyModuleResolvedDependencies") {
-                    group = "verification"
-                    description = "Checks incoming.resolutionResult across compile and runtime classpaths for ${sub.path}."
-                    modulePath.set(sub.path)
-                    for (cfgName in androidConfigurations) {
-                        serializedGraphEdges.addAll(
-                            VerifyModuleDependencyGraphTask.collectSerializedEdgesProvider(
-                                sub.providers.provider { sub.configurations.getByName(cfgName) },
-                            ),
-                        )
-                    }
-                    reportFile.set(sub.layout.buildDirectory.file("reports/isolation/resolved-dependencies.txt"))
-                }
-
-            verifyResolvedDependencies.configure {
-                dependsOn(depTask)
+        val depTask =
+            sub.tasks.register<VerifyModuleDependencyGraphTask>("verifyModuleResolvedDependencies") {
+                group = "verification"
+                description = "Checks incoming.resolutionResult across compile and runtime classpaths for ${sub.path}."
+                modulePath.set(sub.path)
+                reportFile.set(sub.layout.buildDirectory.file("reports/isolation/resolved-dependencies.txt"))
             }
 
-            val variantsToScan =
-                when {
-                    !hasDistributionFlavors -> listOf("debug", "release")
-                    sub.path == ":feature:backup" -> listOf("offlineDebug", "offlineRelease")
-                    else -> listOf("offlineDebug", "offlineRelease", "standardDebug", "standardRelease")
-                }
+        verifyResolvedDependencies.configure {
+            dependsOn(depTask)
+        }
 
-            val moduleBytecodeTasks =
-                variantsToScan.map { variantName ->
-                    val variantCap = variantName.replaceFirstChar { it.uppercaseChar() }
-
-                    sub.tasks.register<VerifyBytecodeNetworkIsolationTask>("verify${variantCap}BytecodeIsolation") {
-                        group = "verification"
-                        description =
-                            "Scans compiled $variantName .class files in ${sub.path} " +
-                            "with ASM ClassReader for banned network APIs."
-                        modulePath.set(sub.path)
-                        this.variantName.set(variantName)
-
-                        classDirectories.from(
-                            sub.providers
-                                .provider {
-                                    sub.tasks.named<KotlinCompile>("compile${variantCap}Kotlin")
-                                }.flatMap { taskProvider -> taskProvider.flatMap { it.destinationDirectory } },
-                            sub.providers
-                                .provider {
-                                    sub.tasks.named<JavaCompile>("compile${variantCap}JavaWithJavac")
-                                }.flatMap { taskProvider -> taskProvider.flatMap { it.destinationDirectory } },
-                        )
-
-                        val candidateSourceDirs =
-                            if (hasDistributionFlavors) {
-                                val isOffline = variantName.startsWith("offline")
-                                val isDebug = variantName.endsWith("Debug")
-                                val flavorDir = if (isOffline) "offline" else "standard"
-                                val buildTypeDir = if (isDebug) "debug" else "release"
-                                listOf(
-                                    "src/main",
-                                    "src/$flavorDir",
-                                    "src/$buildTypeDir",
-                                    "src/$variantName",
-                                )
-                            } else {
-                                listOf(
-                                    "src/main",
-                                    "src/$variantName",
-                                )
-                            }.map { sub.layout.projectDirectory.dir(it) }
-                        sourceDirectories.from(candidateSourceDirs)
-
-                        reportFile.set(sub.layout.buildDirectory.file("reports/isolation/bytecode-$variantName.txt"))
-                    }
-                }
-
-            val moduleBytecodeLifecycle =
-                sub.tasks.register("verifyModuleBytecodeIsolation") {
-                    group = "verification"
-                    description = "Runs ASM bytecode network isolation checks across applicable variants of ${sub.path}."
-                    dependsOn(moduleBytecodeTasks)
-                }
-
-            verifyBytecodeIsolation.configure {
-                dependsOn(moduleBytecodeLifecycle)
+        val moduleBytecodeLifecycle =
+            sub.tasks.register("verifyModuleBytecodeIsolation") {
+                group = "verification"
+                description = "Runs ASM bytecode network isolation checks across applicable variants of ${sub.path}."
             }
 
-            sub.tasks.matching { it.name == "check" }.configureEach {
-                dependsOn(depTask, moduleBytecodeLifecycle)
+        verifyBytecodeIsolation.configure {
+            dependsOn(moduleBytecodeLifecycle)
+        }
+
+        sub.tasks.matching { it.name == "check" }.configureEach {
+            dependsOn(depTask, moduleBytecodeLifecycle)
+        }
+
+        val androidComponents =
+            sub.extensions.findByType(AndroidComponentsExtension::class.java)
+                ?: return
+
+        androidComponents.onVariants { variant ->
+            depTask.configure {
+                serializedGraphEdges.addAll(
+                    VerifyModuleDependencyGraphTask.collectSerializedEdgesProvider(
+                        sub.providers.provider { variant.compileConfiguration },
+                    ),
+                )
+                serializedGraphEdges.addAll(
+                    VerifyModuleDependencyGraphTask.collectSerializedEdgesProvider(
+                        sub.providers.provider { variant.runtimeConfiguration },
+                    ),
+                )
             }
+
+            val shouldScanBytecode =
+                sub.path != ":feature:backup" ||
+                    variant.productFlavors.any { (_, flavor) -> flavor == "offline" }
+
+            if (shouldScanBytecode) {
+                val bytecodeTask = registerVariantBytecodeIsolationTask(sub, variant)
+                moduleBytecodeLifecycle.configure {
+                    dependsOn(bytecodeTask)
+                }
+            }
+        }
+    }
+
+    private fun registerVariantBytecodeIsolationTask(
+        sub: Project,
+        variant: Variant,
+    ): TaskProvider<VerifyBytecodeNetworkIsolationTask> {
+        val variantName = variant.name
+        val variantCap = variantName.replaceFirstChar { it.uppercaseChar() }
+        val candidateSourceDirs =
+            buildSet {
+                add("src/main")
+                variant.productFlavors.forEach { (_, flavor) ->
+                    add("src/$flavor")
+                }
+                variant.flavorName?.takeIf { it.isNotEmpty() }?.let { add("src/$it") }
+                variant.buildType?.takeIf { it.isNotEmpty() }?.let { add("src/$it") }
+                add("src/$variantName")
+            }.map { sub.layout.projectDirectory.dir(it) }
+
+        return sub.tasks.register<VerifyBytecodeNetworkIsolationTask>("verify${variantCap}BytecodeIsolation") {
+            group = "verification"
+            description =
+                "Scans compiled $variantName .class files in ${sub.path} " +
+                "with ASM ClassReader for banned network APIs."
+            modulePath.set(sub.path)
+            this.variantName.set(variantName)
+
+            classDirectories.from(
+                sub.providers
+                    .provider {
+                        sub.tasks.named<KotlinCompile>("compile${variantCap}Kotlin")
+                    }.flatMap { taskProvider -> taskProvider.flatMap { it.destinationDirectory } },
+                sub.providers
+                    .provider {
+                        sub.tasks.named<JavaCompile>("compile${variantCap}JavaWithJavac")
+                    }.flatMap { taskProvider -> taskProvider.flatMap { it.destinationDirectory } },
+            )
+            sourceDirectories.from(candidateSourceDirs)
+            reportFile.set(sub.layout.buildDirectory.file("reports/isolation/bytecode-$variantName.txt"))
         }
     }
 

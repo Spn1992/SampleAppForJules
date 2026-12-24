@@ -6,7 +6,6 @@ import com.google.devtools.ksp.gradle.KSP_KOTLIN_BASE_VERSION
 import com.google.devtools.ksp.gradle.KSP_VERSION
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
-import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.attributes.Attribute
 import org.gradle.api.attributes.AttributeCompatibilityRule
 import org.gradle.api.attributes.AttributeDisambiguationRule
@@ -19,7 +18,6 @@ import org.gradle.api.attributes.Usage
 import org.gradle.api.attributes.java.TargetJvmEnvironment
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Optional
-import org.gradle.api.tasks.testing.Test
 import org.gradle.process.ExecOperations
 import org.w3c.dom.Element
 import java.io.ByteArrayOutputStream
@@ -105,15 +103,6 @@ dependencies.attributesSchema {
     attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE) {
         compatibilityRules.add(AndroidJvmEnvironmentCompatibilityRule::class.java)
         disambiguationRules.add(AndroidJvmEnvironmentDisambiguationRule::class.java)
-    }
-}
-
-subprojects {
-    tasks.withType<Test>().configureEach {
-        systemProperty(
-            "robolectric.dependency.repo.url",
-            "https://maven-central.storage-download.googleapis.com/maven2",
-        )
     }
 }
 
@@ -1428,59 +1417,6 @@ val installGitHooks =
         repoRootDirectory.set(layout.projectDirectory)
     }
 
-abstract class ResolveVerificationDependenciesTask : DefaultTask() {
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val resolvedArtifacts: ConfigurableFileCollection
-
-    @get:Input
-    abstract val resolvedConfigurationNames: ListProperty<String>
-
-    @get:Input
-    abstract val projectPathLabel: Property<String>
-
-    @TaskAction
-    fun resolve() {
-        val artifactCount = resolvedArtifacts.files.size
-        val configCount = resolvedConfigurationNames.get().size
-        logger.lifecycle(
-            "Resolved $artifactCount external dependency artifact file(s) across $configCount configuration(s) in ${projectPathLabel.get()}.",
-        )
-    }
-}
-
-allprojects {
-    tasks.register<ResolveVerificationDependenciesTask>("resolveVerificationDependencies") {
-        group = "verification"
-        description =
-            "Resolves all resolvable external dependency configurations for dependency verification metadata capture and strict checks."
-        projectPathLabel.set(project.path)
-
-        val resolvableConfigs =
-            configurations
-                .filter { cfg ->
-                    cfg.isCanBeResolved &&
-                        !cfg.name.endsWith("DependenciesMetadata") &&
-                        !cfg.name.startsWith("hiltCompileOnly")
-                }.sortedBy { it.name }
-
-        resolvedConfigurationNames.set(resolvableConfigs.map { it.name })
-        resolvableConfigs.forEach { cfg ->
-            resolvedArtifacts.from(
-                cfg.incoming
-                    .artifactView {
-                        componentFilter { it is ModuleComponentIdentifier }
-                    }.files,
-            )
-        }
-    }
-}
-
-tasks.named("resolveVerificationDependencies") {
-    dependsOn(subprojects.map { "${it.path}:resolveVerificationDependencies" })
-    dependsOn(gradle.includedBuild("build-logic").task(":convention:resolveVerificationDependencies"))
-}
-
 tasks.named("check") {
     dependsOn(
         verifyNative16KbAlignment,
@@ -1497,15 +1433,4 @@ tasks.named("check") {
         ":app:licensee",
         generateReleaseCycloneDxSbom,
     )
-}
-
-subprojects {
-    tasks.withType<Test>().configureEach {
-        if (systemProperties["robolectric.dependency.repo.url"] == null) {
-            systemProperty(
-                "robolectric.dependency.repo.url",
-                "https://maven-central.storage-download.googleapis.com/maven2",
-            )
-        }
-    }
 }
