@@ -233,6 +233,32 @@ class MessageNotificationPrivacyFilter private constructor(
         return isVaultOwnedMeta || isThreadOrSenderVaulted(threadId = threadId, senderAddress = senderAddress)
     }
 
+    /**
+     * Evaluates whether a failed outbound SMS or MMS notification is permitted for [threadId],
+     * [recipientAddress], and [providerMessageUri]. Suppresses notifications when the thread or
+     * any recipient token in [recipientAddress] (including comma-/semicolon-separated group MMS
+     * summaries) is vaulted, when [providerMessageUri] has an active suppression tombstone, or
+     * when [providerMessageUri] resolves to `VAULT_OWNED` or `TRASH_OWNED`.
+     */
+    suspend fun shouldPostFailedMessageNotification(
+        threadId: Long? = null,
+        recipientAddress: String? = null,
+        providerMessageUri: String? = null,
+    ): Boolean {
+        val vaulted =
+            dao.isThreadOrNormalizedAddressesVaulted(
+                threadId = threadId,
+                normalizedAddressKeys = buildMultiRecipientVaultedAddressCandidateKeys(recipientAddress),
+            )
+        val suppressedByUri =
+            !providerMessageUri.isNullOrBlank() &&
+                (
+                    dao.findTombstoneByUri(providerMessageUri) != null ||
+                        resolveMessageMetaStorageState(providerMessageUri) in FAILED_SUPPRESSED_STORAGE_STATES
+                )
+        return !vaulted && !suppressedByUri
+    }
+
     private suspend fun resolveMessageMetaStorageState(providerMessageUri: String): MessageStorageState? {
         val parsedId =
             runCatching { ContentUris.parseId(providerMessageUri.toUri()) }
@@ -256,6 +282,18 @@ class MessageNotificationPrivacyFilter private constructor(
             threadId = threadId,
             normalizedAddressKeys = buildVaultedAddressCandidateKeys(senderAddress),
         )
+
+    private fun buildMultiRecipientVaultedAddressCandidateKeys(recipientAddress: String?): List<String> {
+        if (recipientAddress.isNullOrBlank()) return emptyList()
+        val keys = LinkedHashSet<String>()
+        keys.addAll(buildVaultedAddressCandidateKeys(recipientAddress))
+        for (token in recipientAddress.split(',', ';')) {
+            if (token.isNotBlank()) {
+                keys.addAll(buildVaultedAddressCandidateKeys(token))
+            }
+        }
+        return keys.toList()
+    }
 
     private fun buildVaultedAddressCandidateKeys(senderAddress: String?): List<String> {
         val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
@@ -345,5 +383,13 @@ class MessageNotificationPrivacyFilter private constructor(
             keys.add(normalizedSender)
         }
         return keys.toList()
+    }
+
+    companion object {
+        private val FAILED_SUPPRESSED_STORAGE_STATES =
+            setOf(
+                MessageStorageState.VAULT_OWNED,
+                MessageStorageState.TRASH_OWNED,
+            )
     }
 }

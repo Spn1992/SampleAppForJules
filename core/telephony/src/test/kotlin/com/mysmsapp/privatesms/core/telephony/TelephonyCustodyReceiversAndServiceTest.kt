@@ -525,7 +525,7 @@ class TelephonyCustodyReceiversAndServiceTest {
             val store = CompletedTestOnboardingStore()
             val roleController = FakeSmsRoleController(roleHeld = true)
             val guard = TelephonyAccessGuard(store, roleController)
-            val notifications = AndroidSmsNotificationDispatcher(context)
+            val notifications = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
             val sorter =
                 DefaultBackgroundInboxSorter(
                     onboardingStateStore = store,
@@ -575,7 +575,7 @@ class TelephonyCustodyReceiversAndServiceTest {
             val store = CompletedTestOnboardingStore()
             val roleController = FakeSmsRoleController(roleHeld = true)
             val guard = TelephonyAccessGuard(store, roleController)
-            val notifications = AndroidSmsNotificationDispatcher(context)
+            val notifications = AndroidSmsNotificationDispatcher(context, defaultPrivacyFilter)
             val sorter =
                 DefaultBackgroundInboxSorter(
                     onboardingStateStore = store,
