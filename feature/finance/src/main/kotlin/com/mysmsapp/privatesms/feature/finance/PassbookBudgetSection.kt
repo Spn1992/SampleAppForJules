@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,12 +67,17 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 object PassbookBudgetTestTags {
     const val BUDGET_ACTION_BUTTON = "passbook_budget_action_button"
     const val OVERALL_BUDGET_PROGRESS = "passbook_overall_budget_progress"
+    const val HERO_BUDGET_SCOPE_NOTE = "passbook_hero_budget_scope_note"
     const val MONTHLY_BUDGET_SUMMARY_CARD = "passbook_monthly_budget_summary_card"
+    const val MONTHLY_BUDGET_SCOPE_NOTE = "passbook_monthly_budget_scope_note"
     const val MONTHLY_BUDGET_EMPTY_PROMPT = "passbook_monthly_budget_empty_prompt"
     const val NON_MONTHLY_BUDGET_SCOPE_NOTICE = "passbook_non_monthly_budget_scope_notice"
     const val SWITCH_TO_MONTH_BUTTON = "passbook_switch_to_month_button"
     const val CATEGORY_BUDGETS_CARD = "passbook_category_budgets_card"
+    const val CATEGORY_BUDGETS_SCOPE_NOTE = "passbook_category_budgets_scope_note"
     const val BUDGET_EDITOR_DIALOG = "passbook_budget_editor_dialog"
+    const val BUDGET_EDITOR_SCOPE_NOTICE = "passbook_budget_editor_scope_notice"
+    const val BUDGET_EDITOR_CLEAR_FILTER_BUTTON = "passbook_budget_editor_clear_filter_button"
     const val BUDGET_AMOUNT_INPUT = "passbook_budget_amount_input"
     const val BUDGET_AMOUNT_ERROR = "passbook_budget_amount_error"
     const val BUDGET_AMOUNT_REVEAL_BUTTON = "passbook_budget_amount_reveal_button"
@@ -88,6 +94,8 @@ object PassbookBudgetTestTags {
     const val BUDGET_CLEAR_DISMISS_BUTTON = "passbook_budget_clear_dismiss_button"
 
     fun alertBanner(scopeKey: String): String = "passbook_budget_alert_$scopeKey"
+
+    fun alertScopeNote(scopeKey: String): String = "passbook_budget_alert_scope_note_$scopeKey"
 
     fun alertDismiss(scopeKey: String): String = "passbook_budget_alert_dismiss_$scopeKey"
 
@@ -110,7 +118,9 @@ internal fun PassbookBudgetHeroStrip(
     hideBalances: Boolean,
     onOpenBudgetEditor: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedAccountDisplayName: String? = null,
 ) {
+    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -124,7 +134,14 @@ internal fun PassbookBudgetHeroStrip(
                 verticalSpacing = 4.dp,
                 percentTextStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 statusTextStyle = MaterialTheme.typography.bodySmall,
+                selectedAccountDisplayName = activeAccountLabel,
             )
+            if (activeAccountLabel != null) {
+                PassbookBudgetScopeNote(
+                    text = stringResource(R.string.passbook_budget_account_scope_note, activeAccountLabel),
+                    modifier = Modifier.testTag(PassbookBudgetTestTags.HERO_BUDGET_SCOPE_NOTE),
+                )
+            }
         }
 
         Row(
@@ -150,7 +167,7 @@ internal fun PassbookBudgetHeroStrip(
     }
 }
 
-@Suppress("LongMethod")
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun PassbookMonthlyBudgetSummaryCard(
     isMonthlyBudgetScope: Boolean,
@@ -161,7 +178,9 @@ internal fun PassbookMonthlyBudgetSummaryCard(
     onOpenBudgetEditor: () -> Unit,
     onSwitchToMonth: () -> Unit,
     modifier: Modifier = Modifier,
+    selectedAccountDisplayName: String? = null,
 ) {
+    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -208,6 +227,13 @@ internal fun PassbookMonthlyBudgetSummaryCard(
                     }
                 }
 
+                if (activeAccountLabel != null) {
+                    PassbookBudgetScopeNote(
+                        text = stringResource(R.string.passbook_budget_account_scope_note, activeAccountLabel),
+                        modifier = Modifier.testTag(PassbookBudgetTestTags.MONTHLY_BUDGET_SCOPE_NOTE),
+                    )
+                }
+
                 if (overallProgress != null) {
                     OverallBudgetProgressContent(
                         overallProgress = overallProgress,
@@ -217,6 +243,7 @@ internal fun PassbookMonthlyBudgetSummaryCard(
                         verticalSpacing = 6.dp,
                         percentTextStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         statusTextStyle = MaterialTheme.typography.bodyMedium,
+                        selectedAccountDisplayName = activeAccountLabel,
                     )
                 } else {
                     Text(
@@ -270,6 +297,7 @@ internal fun PassbookMonthlyBudgetSummaryCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun OverallBudgetProgressContent(
     overallProgress: PassbookBudgetProgress,
@@ -279,6 +307,7 @@ private fun OverallBudgetProgressContent(
     verticalSpacing: Dp,
     percentTextStyle: TextStyle,
     statusTextStyle: TextStyle,
+    selectedAccountDisplayName: String? = null,
 ) {
     val spentDisplay = passbookMaskedAmountDisplay(overallProgress.spentPaise, hideBalances)
     val limitDisplay = passbookMaskedAmountDisplay(overallProgress.limitPaise, hideBalances)
@@ -311,13 +340,24 @@ private fun OverallBudgetProgressContent(
             else -> null
         }
     val progressCd =
-        stringResource(
-            R.string.passbook_budget_progress_cd,
-            scopeTitle,
-            overallProgress.utilizationPercent,
-            spentDisplay.spokenText,
-            limitDisplay.spokenText,
-        )
+        if (selectedAccountDisplayName != null) {
+            stringResource(
+                R.string.passbook_budget_progress_filtered_cd,
+                scopeTitle,
+                overallProgress.utilizationPercent,
+                spentDisplay.spokenText,
+                limitDisplay.spokenText,
+                selectedAccountDisplayName,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_budget_progress_cd,
+                scopeTitle,
+                overallProgress.utilizationPercent,
+                spentDisplay.spokenText,
+                limitDisplay.spokenText,
+            )
+        }
     Column(
         modifier =
             Modifier
@@ -375,30 +415,27 @@ private fun OverallBudgetProgressContent(
     }
 }
 
+private data class BudgetAlertBannerCopy(
+    val scopeLabel: String,
+    val title: String,
+    val visualBody: String,
+    val spokenBody: String,
+    val scopeNoteText: String?,
+    val bannerCd: String?,
+    val dismissCd: String,
+)
+
 @Composable
-internal fun PassbookBudgetAlertBannerItem(
+private fun resolveBudgetAlertBannerCopy(
     alert: PassbookBudgetAlertBanner,
     hideBalances: Boolean,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+    activeAccountLabel: String?,
+): BudgetAlertBannerCopy {
     val scopeLabel =
         alert.category?.let { stringResource(it.labelResId) }
             ?: alert.categoryLabel
             ?: stringResource(R.string.passbook_budget_overall_label)
     val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
-    val containerColor =
-        if (isExceeded) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.tertiaryContainer
-        }
-    val contentColor =
-        if (isExceeded) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onTertiaryContainer
-        }
     val spentDisplay = passbookMaskedAmountDisplay(alert.spentPaise, hideBalances)
     val limitDisplay = passbookMaskedAmountDisplay(alert.limitPaise, hideBalances)
     val overspentDisplay =
@@ -435,6 +472,60 @@ internal fun PassbookBudgetAlertBannerItem(
         } else {
             stringResource(R.string.passbook_budget_alert_warning_body, spentDisplay.spokenText, limitDisplay.spokenText)
         }
+    val scopeNoteText =
+        activeAccountLabel?.let { accountLabel ->
+            stringResource(R.string.passbook_budget_account_scope_note, accountLabel)
+        }
+    val bannerCd =
+        scopeNoteText?.let { note ->
+            stringResource(R.string.passbook_budget_alert_filtered_cd, title, spokenBody, note)
+        }
+    val dismissCd =
+        if (activeAccountLabel != null) {
+            stringResource(R.string.passbook_budget_alert_dismiss_filtered_cd, scopeLabel, activeAccountLabel)
+        } else {
+            stringResource(R.string.passbook_budget_alert_dismiss_cd, scopeLabel)
+        }
+    return BudgetAlertBannerCopy(
+        scopeLabel = scopeLabel,
+        title = title,
+        visualBody = visualBody,
+        spokenBody = spokenBody,
+        scopeNoteText = scopeNoteText,
+        bannerCd = bannerCd,
+        dismissCd = dismissCd,
+    )
+}
+
+@Suppress("LongMethod")
+@Composable
+internal fun PassbookBudgetAlertBannerItem(
+    alert: PassbookBudgetAlertBanner,
+    hideBalances: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    selectedAccountDisplayName: String? = null,
+) {
+    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+    val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
+    val containerColor =
+        if (isExceeded) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.tertiaryContainer
+        }
+    val contentColor =
+        if (isExceeded) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onTertiaryContainer
+        }
+    val copy =
+        resolveBudgetAlertBannerCopy(
+            alert = alert,
+            hideBalances = hideBalances,
+            activeAccountLabel = activeAccountLabel,
+        )
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -442,8 +533,12 @@ internal fun PassbookBudgetAlertBannerItem(
         modifier =
             modifier
                 .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite }
-                .testTag(PassbookBudgetTestTags.alertBanner(alert.scopeKey)),
+                .semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    if (copy.bannerCd != null) {
+                        contentDescription = copy.bannerCd
+                    }
+                }.testTag(PassbookBudgetTestTags.alertBanner(alert.scopeKey)),
     ) {
         Row(
             modifier =
@@ -464,17 +559,25 @@ internal fun PassbookBudgetAlertBannerItem(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = title,
+                    text = copy.title,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = contentColor,
                 )
                 PassbookMaskedText(
-                    visualText = visualBody,
-                    spokenText = spokenBody,
+                    visualText = copy.visualBody,
+                    spokenText = copy.spokenBody,
                     isMasked = hideBalances,
                     style = MaterialTheme.typography.bodySmall,
                     color = contentColor,
                 )
+                if (copy.scopeNoteText != null) {
+                    Text(
+                        text = copy.scopeNoteText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor,
+                        modifier = Modifier.testTag(PassbookBudgetTestTags.alertScopeNote(alert.scopeKey)),
+                    )
+                }
             }
             IconButton(
                 onClick = onDismiss,
@@ -485,7 +588,7 @@ internal fun PassbookBudgetAlertBannerItem(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
-                    contentDescription = stringResource(R.string.passbook_budget_alert_dismiss_cd, scopeLabel),
+                    contentDescription = copy.dismissCd,
                     tint = contentColor,
                     modifier = Modifier.size(18.dp),
                 )
@@ -494,6 +597,7 @@ internal fun PassbookBudgetAlertBannerItem(
     }
 }
 
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun PassbookCategoryBudgetsCard(
     categoryProgresses: List<PassbookBudgetProgress>,
@@ -501,7 +605,9 @@ internal fun PassbookCategoryBudgetsCard(
     onEditCategoryBudget: (PassbookExpenseCategory) -> Unit,
     modifier: Modifier = Modifier,
     onEditCategoryBudgetKey: ((PassbookCategoryKey) -> Unit)? = null,
+    selectedAccountDisplayName: String? = null,
 ) {
+    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -520,6 +626,12 @@ internal fun PassbookCategoryBudgetsCard(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            if (activeAccountLabel != null) {
+                PassbookBudgetScopeNote(
+                    text = stringResource(R.string.passbook_budget_category_account_scope_note, activeAccountLabel),
+                    modifier = Modifier.testTag(PassbookBudgetTestTags.CATEGORY_BUDGETS_SCOPE_NOTE),
+                )
+            }
             categoryProgresses.forEach { progress ->
                 val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: return@forEach
                 val builtIn = progress.category
@@ -554,13 +666,24 @@ internal fun PassbookCategoryBudgetsCard(
                         PassbookBudgetTestTags.categoryRowByKey(categoryKey)
                     }
                 val rowCd =
-                    stringResource(
-                        R.string.passbook_budget_progress_cd,
-                        categoryLabel,
-                        progress.utilizationPercent,
-                        spentDisplay.spokenText,
-                        limitDisplay.spokenText,
-                    )
+                    if (activeAccountLabel != null) {
+                        stringResource(
+                            R.string.passbook_budget_progress_filtered_cd,
+                            categoryLabel,
+                            progress.utilizationPercent,
+                            spentDisplay.spokenText,
+                            limitDisplay.spokenText,
+                            activeAccountLabel,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.passbook_budget_progress_cd,
+                            categoryLabel,
+                            progress.utilizationPercent,
+                            spentDisplay.spokenText,
+                            limitDisplay.spokenText,
+                        )
+                    }
                 Column(
                     modifier =
                         Modifier
@@ -645,7 +768,10 @@ internal fun PassbookBudgetEditorDialog(
     budgetAlertNotificationsEnabled: Boolean = true,
     onSetBudgetAlertNotificationsEnabled: ((Boolean) -> Unit)? = null,
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
+    selectedAccountDisplayName: String? = null,
+    onClearAccountFilter: (() -> Unit)? = null,
 ) {
+    val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     var selectedCategoryKey by remember(initialCategoryKey) { mutableStateOf(initialCategoryKey) }
     val selectedScopeKey =
         selectedCategoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
@@ -734,6 +860,12 @@ internal fun PassbookBudgetEditorDialog(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
+            if (activeAccountLabel != null) {
+                PassbookBudgetEditorScopeNotice(
+                    accountLabel = activeAccountLabel,
+                    onClearAccountFilter = onClearAccountFilter,
+                )
+            }
             PassbookCategoryRadioSelector(
                 sectionTitle = stringResource(R.string.passbook_budget_dialog_scope_label),
                 nullOptionLabel = stringResource(R.string.passbook_budget_dialog_scope_overall),
@@ -912,6 +1044,81 @@ internal fun PassbookBudgetEditorDialog(
                 onDismiss()
             },
         )
+    }
+}
+
+@Composable
+private fun PassbookBudgetScopeNote(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PassbookBudgetEditorScopeNotice(
+    accountLabel: String,
+    onClearAccountFilter: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.BUDGET_EDITOR_SCOPE_NOTICE),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier =
+                        Modifier
+                            .padding(top = 2.dp)
+                            .size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.passbook_budget_editor_global_scope_notice, accountLabel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (onClearAccountFilter != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = onClearAccountFilter,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookBudgetTestTags.BUDGET_EDITOR_CLEAR_FILTER_BUTTON),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_budget_editor_show_all_accounts_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
