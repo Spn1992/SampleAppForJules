@@ -267,7 +267,9 @@ class BackupDefaultSmsRoleRecoveryTest {
                     )
                 advanceUntilIdle()
 
-                assertFalse(viewModel.onRequestXmlImport())
+                viewModel.onRequestXmlImport()
+                advanceUntilIdle()
+                assertFalse(viewModel.uiState.value.pendingXmlImportPickerLaunch)
                 assertEquals(BackupStatusKind.ERROR, viewModel.uiState.value.statusKind)
                 assertEquals(BackupRetryOperation.RequestDefaultSmsRole, viewModel.uiState.value.failedOperation)
                 assertEquals(
@@ -288,7 +290,9 @@ class BackupDefaultSmsRoleRecoveryTest {
                 assertNull(viewModel.uiState.value.statusMessage)
                 assertEquals(BackupStatusKind.INFO, viewModel.uiState.value.statusKind)
                 assertNull(viewModel.uiState.value.failedOperation)
-                assertTrue(viewModel.onRequestXmlImport())
+                viewModel.onRequestXmlImport()
+                advanceUntilIdle()
+                assertTrue(viewModel.uiState.value.pendingXmlImportPickerLaunch)
             } finally {
                 Dispatchers.resetMain()
             }
@@ -360,7 +364,9 @@ class BackupDefaultSmsRoleRecoveryTest {
                 }
                 composeRule.waitForIdle()
 
-                assertFalse(viewModel.onRequestXmlImport())
+                viewModel.onRequestXmlImport()
+                advanceUntilIdle()
+                assertFalse(viewModel.uiState.value.pendingXmlImportPickerLaunch)
                 composeRule.waitForIdle()
 
                 val expectedMessage = app.getString(R.string.backup_xml_import_role_required, "Private SMS")

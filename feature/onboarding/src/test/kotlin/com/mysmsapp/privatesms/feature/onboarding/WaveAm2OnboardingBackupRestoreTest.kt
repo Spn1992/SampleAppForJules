@@ -98,6 +98,7 @@ class WaveAm2OnboardingBackupRestoreTest {
                     smsRoleController = FakeRoleController(roleHeld = true, notifGranted = true),
                     onboardingStateStore = store,
                     backgroundInboxSorter = sorter,
+                    ioDispatcher = testDispatcher,
                 )
 
             vm.onSkipNotificationsClicked()
@@ -150,6 +151,7 @@ class WaveAm2OnboardingBackupRestoreTest {
                     smsRoleController = FakeRoleController(roleHeld = true, notifGranted = true),
                     onboardingStateStore = store,
                     backgroundInboxSorter = sorter,
+                    ioDispatcher = testDispatcher,
                 )
 
             vm.onSkipNotificationsClicked()

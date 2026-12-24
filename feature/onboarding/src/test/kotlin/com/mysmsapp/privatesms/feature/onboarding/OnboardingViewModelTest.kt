@@ -378,6 +378,7 @@ class OnboardingViewModelTest {
                 smsRoleController = roleController,
                 onboardingStateStore = store,
                 backgroundInboxSorter = sorter,
+                ioDispatcher = testDispatcher,
             )
         return Harness(vm, roleController, sorter)
     }

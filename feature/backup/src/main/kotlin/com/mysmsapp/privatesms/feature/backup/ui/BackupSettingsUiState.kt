@@ -181,6 +181,7 @@ data class BackupSettingsUiState(
     val isDeletingDriveBackups: Boolean = false,
     val showDeleteAllDriveDialog: Boolean = false,
     val isImportingXml: Boolean = false,
+    val pendingXmlImportPickerLaunch: Boolean = false,
     val xmlImportProgressLabel: String? = null,
     val isExportingPlaintext: Boolean = false,
     val plaintextExportProgressLabel: String? = null,

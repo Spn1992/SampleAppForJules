@@ -136,6 +136,7 @@ class WaveEOnboardingContactsTest {
                     onboardingStateStore = store,
                     backgroundInboxSorter = sorter,
                     contactsResolver = contacts,
+                    ioDispatcher = testDispatcher,
                 )
 
             assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
@@ -192,6 +193,7 @@ class WaveEOnboardingContactsTest {
                     onboardingStateStore = store,
                     backgroundInboxSorter = FakeInboxSorter(),
                     contactsResolver = contacts,
+                    ioDispatcher = testDispatcher,
                 )
 
             vm.onSkipNotificationsClicked()
@@ -224,6 +226,7 @@ class WaveEOnboardingContactsTest {
                     onboardingStateStore = store,
                     backgroundInboxSorter = FakeInboxSorter(),
                     contactsResolver = contacts,
+                    ioDispatcher = testDispatcher,
                 )
 
             vm.onSkipNotificationsClicked()
@@ -252,6 +255,7 @@ class WaveEOnboardingContactsTest {
                     onboardingStateStore = store,
                     backgroundInboxSorter = FakeInboxSorter(),
                     contactsResolver = contacts,
+                    ioDispatcher = testDispatcher,
                 )
 
             vm.onSkipNotificationsClicked()
@@ -281,6 +285,7 @@ class WaveEOnboardingContactsTest {
                     onboardingStateStore = store,
                     backgroundInboxSorter = FakeInboxSorter(),
                     contactsResolver = contacts,
+                    ioDispatcher = testDispatcher,
                 )
 
             vm.onSkipNotificationsClicked()
@@ -306,6 +311,7 @@ class WaveEOnboardingContactsTest {
                     onboardingStateStore = store,
                     backgroundInboxSorter = sorter,
                     contactsResolver = contacts,
+                    ioDispatcher = testDispatcher,
                 )
 
             vm.onSkipNotificationsClicked()
