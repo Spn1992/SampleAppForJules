@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,9 +68,11 @@ class SearchPreferencesAndSavedSearchStore private constructor(
 
     fun observeSearchHistoryEnabled(): Flow<Boolean> {
         val dao = appMetadataDao ?: return inMemoryHistoryEnabled
-        return dao.observeByKey(KEY_SEARCH_HISTORY_ENABLED).map { entity ->
-            parseHistoryEnabled(entity?.metadataValue)
-        }
+        return dao
+            .observeByKey(KEY_SEARCH_HISTORY_ENABLED)
+            .map { entity -> entity?.metadataValue }
+            .distinctUntilChanged()
+            .map { raw -> parseHistoryEnabled(raw) }
     }
 
     suspend fun isSearchHistoryEnabled(): Boolean {
@@ -95,9 +98,11 @@ class SearchPreferencesAndSavedSearchStore private constructor(
 
     fun observeSavedSearches(): Flow<List<SavedSearchPreset>> {
         val dao = appMetadataDao ?: return inMemorySavedSearches
-        return dao.observeByKey(KEY_SAVED_SEARCHES).map { entity ->
-            decodeSavedSearches(entity?.metadataValue)
-        }
+        return dao
+            .observeByKey(KEY_SAVED_SEARCHES)
+            .map { entity -> entity?.metadataValue }
+            .distinctUntilChanged()
+            .map { raw -> decodeSavedSearches(raw) }
     }
 
     suspend fun getSavedSearches(): List<SavedSearchPreset> {

@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
@@ -15,6 +16,9 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -22,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -373,6 +378,272 @@ class OfflineSearchRoomInvalidationTest {
             assertEquals(listOf(msgId), results.records.map { it.messageMetaId })
         }
 
+    @Test
+    fun unrelatedAppMetadataWrites_triggerZeroSilentRefreshesWhenDraftsOnlyDisabled() =
+        runTest {
+            assertFalse(
+                "app_metadata must not be unconditionally watched in SEARCH_INVALIDATION_TABLES",
+                "app_metadata" in MessageSearchRepository.SEARCH_INVALIDATION_TABLES,
+            )
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val baseTime = 1_766_500_000_000L
+                val msg1Id = seedMessage(providerId = 10L, body = "Invoice alpha payment", timestampMillis = baseTime + 1_000L)
+                val msg2Id = seedMessage(providerId = 11L, body = "Invoice beta payment", timestampMillis = baseTime + 2_000L)
+                val harness = createCountingSearchHarness(dispatcher)
+
+                harness.vm.onQueryChange("Invoice")
+                advanceUntilIdle()
+                assertEquals(listOf(msg2Id, msg1Id), harness.resultIds())
+                assertEquals(1, harness.simLookupCount)
+                assertEquals(1, harness.boundedQueryCount)
+
+                harness.vm.setSearchHistoryEnabled(false)
+                harness.vm.saveCurrentSearch("Invoices preset")
+                db.appMetadataDao().upsert(
+                    AppMetadataEntity("unrelated_pref_key", "value-1", baseTime + 3_000L, baseTime + 3_000L),
+                )
+                db.appMetadataDao().upsert(
+                    AppMetadataEntity("reply_draft:thread:10", "Pending reply", baseTime + 4_000L, baseTime + 4_000L),
+                )
+                advanceTimeBy(100L)
+                advanceUntilIdle()
+                assertEquals(1, harness.simLookupCount)
+                assertEquals(1, harness.boundedQueryCount)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun unrelatedAppMetadataWrites_triggerZeroSilentRefreshesWhenDraftsOnlyEnabled_whileDraftChangesRefresh() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val baseTime = 1_766_550_000_000L
+                val msg1Id = seedMessage(providerId = 10L, body = "Invoice alpha payment", timestampMillis = baseTime + 1_000L)
+                val msg2Id = seedMessage(providerId = 11L, body = "Invoice beta payment", timestampMillis = baseTime + 2_000L)
+                db.appMetadataDao().upsert(
+                    AppMetadataEntity("reply_draft:thread:10", "Pending reply", baseTime + 3_000L, baseTime + 3_000L),
+                )
+                val harness = createCountingSearchHarness(dispatcher)
+
+                harness.vm.toggleDraftsOnly()
+                advanceUntilIdle()
+                assertEquals(listOf(msg1Id), harness.resultIds())
+                assertEquals(1, harness.simLookupCount)
+                assertEquals(1, harness.boundedQueryCount)
+
+                // Unrelated app_metadata writes and in-place non-blank draft edits trigger zero silent refreshes.
+                harness.vm.setSearchHistoryEnabled(false)
+                harness.vm.saveCurrentSearch("Drafts preset")
+                db.appMetadataDao().upsert(
+                    AppMetadataEntity("unrelated_pref_key", "value-2", baseTime + 5_000L, baseTime + 5_000L),
+                )
+                db.appMetadataDao().upsert(
+                    AppMetadataEntity("reply_draft:thread:10", "Updated pending reply", baseTime + 6_000L, baseTime + 6_000L),
+                )
+                advanceTimeBy(100L)
+                advanceUntilIdle()
+                assertEquals(1, harness.simLookupCount)
+                assertEquals(1, harness.boundedQueryCount)
+
+                // Adding a new non-blank draft refreshes active drafts search.
+                db.appMetadataDao().upsert(
+                    AppMetadataEntity("reply_draft:thread:11", "Second thread draft", baseTime + 7_000L, baseTime + 7_000L),
+                )
+                advanceTimeBy(100L)
+                advanceUntilIdle()
+                assertEquals(listOf(msg2Id, msg1Id), harness.resultIds())
+                assertEquals(2, harness.simLookupCount)
+                assertEquals(2, harness.boundedQueryCount)
+
+                // Clearing a draft to blank and deleting the remaining draft both refresh active drafts search.
+                db.appMetadataDao().upsert(
+                    AppMetadataEntity("reply_draft:thread:11", "   ", baseTime + 8_000L, baseTime + 8_000L),
+                )
+                advanceTimeBy(100L)
+                advanceUntilIdle()
+                assertEquals(listOf(msg1Id), harness.resultIds())
+
+                db.appMetadataDao().deleteByKey("reply_draft:thread:10")
+                advanceTimeBy(100L)
+                advanceUntilIdle()
+                assertTrue(harness.resultIds().isEmpty())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    private class CountingSearchHarness(
+        val vm: OfflineSearchViewModel,
+        private val simCounter: () -> Int,
+        private val queryCounter: () -> Int,
+    ) {
+        val simLookupCount: Int
+            get() = simCounter()
+
+        val boundedQueryCount: Int
+            get() = queryCounter()
+
+        fun resultIds(): List<Long> =
+            vm.uiState.value.results
+                .map { it.messageMetaId }
+    }
+
+    private fun createCountingSearchHarness(dispatcher: kotlinx.coroutines.CoroutineDispatcher): CountingSearchHarness {
+        var simLookupCount = 0
+        var boundedQueryCount = 0
+        val countingSimProvider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = false
+
+                override fun getActiveSims(): List<ActiveSimSlot> {
+                    simLookupCount++
+                    return emptyList()
+                }
+
+                override fun getDefaultSmsSubscriptionId(): Int = -1
+            }
+        val countingBoundedDao =
+            createCountingBoundedQueryDao(db.boundedMessageQueryDao()) {
+                boundedQueryCount++
+            }
+        val repo =
+            MessageSearchRepository(
+                dao = db.vaultTrashDao(),
+                boundedQueryDao = countingBoundedDao,
+                activeSimProvider = countingSimProvider,
+                appMetadataDao = db.appMetadataDao(),
+                database = db,
+            )
+        val store = SearchPreferencesAndSavedSearchStore(db.appMetadataDao())
+        val vm =
+            OfflineSearchViewModel(
+                repository = repo,
+                activeSimProvider = EmptyActiveSimProvider,
+                ioDispatcher = dispatcher,
+                debounceMillis = 0L,
+                savedSearchStore = store,
+                invalidationDebounceMillis = 50L,
+            )
+        return CountingSearchHarness(
+            vm = vm,
+            simCounter = { simLookupCount },
+            queryCounter = { boundedQueryCount },
+        )
+    }
+
+    @Test
+    fun observeSearchInvalidations_fallsBackToAppMetadataTableWhenIncludeDraftsTrueAndDaoNull() =
+        runTest {
+            val baseTime = 1_766_600_000_000L
+            val repoWithoutMetadataDao =
+                MessageSearchRepository(
+                    dao = db.vaultTrashDao(),
+                    boundedQueryDao = db.boundedMessageQueryDao(),
+                    activeSimProvider = EmptyActiveSimProvider,
+                    appMetadataDao = null,
+                    database = db,
+                )
+
+            val eagerDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val nonDraftEvents = mutableListOf<Unit>()
+            val nonDraftJob =
+                backgroundScope.launch(eagerDispatcher) {
+                    repoWithoutMetadataDao.observeSearchInvalidations(includeDrafts = false).collect { nonDraftEvents += it }
+                }
+
+            db.appMetadataDao().upsert(
+                AppMetadataEntity("reply_draft:thread:50", "Draft text", baseTime, baseTime),
+            )
+            advanceUntilIdle()
+            assertTrue(nonDraftEvents.isEmpty())
+            nonDraftJob.cancel()
+
+            val draftEvents = mutableListOf<Unit>()
+            val draftJob =
+                backgroundScope.launch(eagerDispatcher) {
+                    repoWithoutMetadataDao.observeSearchInvalidations(includeDrafts = true).collect { draftEvents += it }
+                }
+
+            db.appMetadataDao().upsert(
+                AppMetadataEntity("reply_draft:thread:51", "Another draft", baseTime + 1_000L, baseTime + 1_000L),
+            )
+            advanceUntilIdle()
+            assertEquals(1, draftEvents.size)
+            draftJob.cancel()
+        }
+
+    @Test
+    fun preferenceStoreObservers_deduplicateUnchangedMetadataValuesAndUnrelatedWrites() =
+        runTest {
+            val baseTime = 1_766_700_000_000L
+            val eagerDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val store = SearchPreferencesAndSavedSearchStore(db.appMetadataDao())
+            val historyEmissions = mutableListOf<Boolean>()
+            val savedSearchEmissions = mutableListOf<List<SavedSearchPreset>>()
+
+            val historyJob =
+                backgroundScope.launch(eagerDispatcher) {
+                    store.observeSearchHistoryEnabled().collect { historyEmissions += it }
+                }
+            val savedJob =
+                backgroundScope.launch(eagerDispatcher) {
+                    store.observeSavedSearches().collect { savedSearchEmissions += it }
+                }
+            advanceUntilIdle()
+            assertEquals(listOf(true), historyEmissions)
+            assertEquals(listOf(emptyList<SavedSearchPreset>()), savedSearchEmissions)
+
+            // Unrelated app_metadata writes must not cause re-emission.
+            db.appMetadataDao().upsert(
+                AppMetadataEntity("unrelated_key", "abc", baseTime, baseTime),
+            )
+            advanceUntilIdle()
+            assertEquals(1, historyEmissions.size)
+            assertEquals(1, savedSearchEmissions.size)
+
+            // Persist initial values -> each observer emits once.
+            store.setSearchHistoryEnabled(false, nowMillis = baseTime + 1_000L)
+            store.saveSearch(
+                name = "Bills",
+                query = "invoice",
+                filters = SearchFilterCriteria(),
+                nowMillis = baseTime + 2_000L,
+            )
+            advanceUntilIdle()
+            assertEquals(listOf(true, false), historyEmissions)
+            assertEquals(2, savedSearchEmissions.size)
+            assertEquals(listOf("Bills"), savedSearchEmissions.last().map { it.name })
+
+            // Upserting the same metadataValue with a newer timestamp must NOT re-emit or re-decode.
+            val currentSavedRaw = db.appMetadataDao().getByKey(SearchPreferencesAndSavedSearchStore.KEY_SAVED_SEARCHES)!!.metadataValue
+            db.appMetadataDao().upsertValue(
+                key = SearchPreferencesAndSavedSearchStore.KEY_SEARCH_HISTORY_ENABLED,
+                value = "false",
+                nowMillis = baseTime + 3_000L,
+            )
+            db.appMetadataDao().upsertValue(
+                key = SearchPreferencesAndSavedSearchStore.KEY_SAVED_SEARCHES,
+                value = currentSavedRaw,
+                nowMillis = baseTime + 4_000L,
+            )
+            advanceUntilIdle()
+            assertEquals(2, historyEmissions.size)
+            assertEquals(2, savedSearchEmissions.size)
+
+            // Changing metadataValue emits the updated value immediately.
+            store.setSearchHistoryEnabled(true, nowMillis = baseTime + 5_000L)
+            advanceUntilIdle()
+            assertEquals(listOf(true, false, true), historyEmissions)
+
+            historyJob.cancel()
+            savedJob.cancel()
+        }
+
     private suspend fun seedMessage(
         providerId: Long,
         body: String,
@@ -442,4 +713,19 @@ class OfflineSearchRoomInvalidationTest {
             }
             emptyList<Any>()
         } as VaultTrashDao
+
+    private fun createCountingBoundedQueryDao(
+        delegate: BoundedMessageQueryDao,
+        onQuery: () -> Unit,
+    ): BoundedMessageQueryDao =
+        Proxy.newProxyInstance(
+            BoundedMessageQueryDao::class.java.classLoader,
+            arrayOf(BoundedMessageQueryDao::class.java),
+        ) { _, method, args ->
+            if (method.name.startsWith("search") || method.name.startsWith("query")) {
+                onQuery()
+            }
+            val safeArgs = args ?: emptyArray()
+            method.invoke(delegate, *safeArgs)
+        } as BoundedMessageQueryDao
 }
