@@ -152,6 +152,13 @@ class DeterministicOtpExtractorTest {
                 "Your one-time PIN: 482915 for NetBanking login.",
                 "Never share your OTP with anyone. Your bank account security reminder is active " +
                     "for all domestic and international channels. Branch 849201.",
+                "Your WhatsApp verification code is 123-456.",
+                "Use security code 1234-5678 to sign in.",
+                "G-604219 is your Google verification code.",
+                "Your verification code request dated 2026-08-19 expired.",
+                "Your verification code applies to term 2025-2026.",
+                "Do not share your OTP. Support helpline 1800-123-4567.",
+                "Your OTP was not requested. Number 1234-5678-9012.",
             )
 
         for (sms in samples) {
@@ -163,5 +170,25 @@ class DeterministicOtpExtractorTest {
                 assertEquals(sharedCode!!.any(Char::isLetter), extracted.isAlphanumeric)
             }
         }
+    }
+
+    @Test
+    fun `extracts normalized hyphenated OTPs and rejects dates, year ranges, and multi-segment numbers`() {
+        assertEquals(
+            ExtractedOtp("123456", isAlphanumeric = false),
+            extractor.extract("Your WhatsApp verification code is 123-456."),
+        )
+        assertEquals(
+            ExtractedOtp("12345678", isAlphanumeric = false),
+            extractor.extract("Use security code 1234-5678 to sign in."),
+        )
+        assertEquals(
+            ExtractedOtp("604219", isAlphanumeric = false),
+            extractor.extract("G-604219 is your Google verification code."),
+        )
+        assertNull(extractor.extract("Your verification code request dated 2026-08-19 expired."))
+        assertNull(extractor.extract("Your verification code applies to term 2025-2026."))
+        assertNull(extractor.extract("Do not share your OTP. Support helpline 1800-123-4567."))
+        assertNull(extractor.extract("Your OTP was not requested. Number 1234-5678-9012."))
     }
 }
