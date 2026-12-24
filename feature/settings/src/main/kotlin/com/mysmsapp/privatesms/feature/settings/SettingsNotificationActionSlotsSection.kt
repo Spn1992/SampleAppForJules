@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -42,7 +41,6 @@ internal fun NotificationShadeMuteDuration.labelRes(): Int =
         NotificationShadeMuteDuration.TWENTY_FOUR_HOURS -> R.string.settings_notification_actions_mute_duration_24h
     }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsNotificationActionSlotsSection(
     config: NotificationActionSlotsConfig,
