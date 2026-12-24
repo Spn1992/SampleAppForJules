@@ -16,9 +16,6 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import dagger.Lazy
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -253,10 +250,7 @@ data class DefaultSmsRoleSnapshot(
 class DefaultSmsRoleController(
     private val context: Context,
 ) {
-    private val _roleState = MutableStateFlow(queryRoleState())
-    val roleState: StateFlow<DefaultSmsRoleSnapshot> = _roleState.asStateFlow()
-
-    fun refreshRoleState(): DefaultSmsRoleSnapshot = queryRoleState().also { _roleState.value = it }
+    fun refreshRoleState(): DefaultSmsRoleSnapshot = queryRoleState()
 
     private fun queryRoleState(): DefaultSmsRoleSnapshot {
         val pkg = context.packageName

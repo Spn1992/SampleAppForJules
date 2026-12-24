@@ -622,7 +622,7 @@ class CoreTelephonyFollowupsVerificationTest {
     }
 
     @Test
-    fun `ActiveSimProvider exposes per-SIM icon tint highlight color and metadata with safe defaults`() {
+    fun `ActiveSimProvider exposes per-SIM icon tint and metadata with safe defaults`() {
         val subscriptionManager = app.getSystemService(SubscriptionManager::class.java)!!
         val provider = AndroidActiveSimProvider(app)
         val customTint = 0xFFE91E63.toInt()
@@ -652,24 +652,21 @@ class CoreTelephonyFollowupsVerificationTest {
         val sims = provider.getActiveSims()
         assertEquals(2, sims.size)
         assertEquals(customTint, sims[0].iconTintArgb)
-        assertEquals(customTint, sims[0].highlightColorArgb)
         assertEquals("IN", sims[0].countryIso)
 
-        // Zero iconTint falls back to deterministic per-slot default color
+        // Zero iconTint is normalized to null
         assertNull(sims[1].iconTintArgb)
-        assertEquals(ActiveSimSlot.DEFAULT_SIM_2_COLOR_ARGB, sims[1].highlightColorArgb)
         assertEquals("US", sims[1].countryIso)
 
-        assertEquals(customTint, provider.findSimBySubscriptionId(101)?.highlightColorArgb)
-        assertEquals(ActiveSimSlot.DEFAULT_SIM_2_COLOR_ARGB, provider.findSimBySubscriptionId(202)?.highlightColorArgb)
-        assertNull(provider.findSimBySubscriptionId(999)?.highlightColorArgb)
+        assertEquals(sims[0], provider.findSimBySubscriptionId(101))
+        assertEquals(sims[1], provider.findSimBySubscriptionId(202))
+        assertNull(provider.findSimBySubscriptionId(999))
 
         // Backward-compatible constructor defaults
         val legacySlot = ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio")
         assertNull(legacySlot.iconTintArgb)
         assertNull(legacySlot.countryIso)
         assertFalse(legacySlot.isEmbedded)
-        assertEquals(ActiveSimSlot.DEFAULT_SIM_1_COLOR_ARGB, legacySlot.highlightColorArgb)
     }
 
     private fun createScheduleCoordinator(testScheduler: TestCoroutineScheduler): DirectBootScheduleCoordinator =
