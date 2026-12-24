@@ -245,4 +245,25 @@ class OtpCodeExtractorTest {
         assertNull(OtpCodeExtractor.extractOtpCode(distantTokenSms))
         assertFalse(OtpCodeExtractor.isOtpMessage(distantTokenSms))
     }
+
+    @Test
+    fun `extracts and normalizes hyphenated 3+3 and 4+4 OTP codes while preserving prefixed codes`() {
+        assertEquals("123456", OtpCodeExtractor.extractOtpCode("Your WhatsApp verification code is 123-456."))
+        assertTrue(OtpCodeExtractor.isOtpMessage("123-456 is your login code."))
+        assertEquals("12345678", OtpCodeExtractor.extractOtpCode("Use security code 1234-5678 to sign in."))
+        assertTrue(OtpCodeExtractor.isOtpMessage("Your OTP is 1234-5678."))
+        assertEquals("604219", OtpCodeExtractor.extractOtpCode("G-604219 is your Google verification code."))
+    }
+
+    @Test
+    fun `rejects ISO dates, 4-4 year ranges, and multi-segment hyphenated numbers even with OTP keywords`() {
+        assertNull(OtpCodeExtractor.extractOtpCode("Your verification code request dated 2026-08-19 expired."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Your verification code applies to term 2025-2026."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Do not share your OTP. Support helpline 1800-123-4567."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Your OTP was not requested. Number 1234-5678-9012."))
+        assertEquals(
+            "123456",
+            OtpCodeExtractor.extractOtpCode("Your OTP for 2025-2026 is 123-456. Helpline 1800-123-4567."),
+        )
+    }
 }

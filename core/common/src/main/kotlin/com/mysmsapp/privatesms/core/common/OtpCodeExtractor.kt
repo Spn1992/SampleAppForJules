@@ -18,10 +18,11 @@ object OtpCodeExtractor {
             option = RegexOption.IGNORE_CASE,
         )
 
-    // Matches standalone 4-to-8 character numeric OR mixed-alphanumeric tokens.
+    // Matches standalone hyphenated 3+3/4+4 numeric tokens OR 4-to-8 character numeric/mixed-alphanumeric tokens.
     private val candidateTokenRegex =
         Regex(
-            "(?<![A-Za-z0-9])(?:\\d{4,8}|(?=[A-Za-z0-9]*\\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{4,8})(?![A-Za-z0-9])",
+            "(?<![A-Za-z0-9])(?:\\d{3}-\\d{3}|\\d{4}-\\d{4}|\\d{4,8}|" +
+                "(?=[A-Za-z0-9]*\\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{4,8})(?![A-Za-z0-9])",
         )
 
     private val maskedAccountTokenRegex = Regex("^x{1,4}\\d{2,6}$", RegexOption.IGNORE_CASE)
@@ -100,6 +101,7 @@ object OtpCodeExtractor {
     private const val SUFFIX_LOOKAHEAD_CHARS = 16
     private const val MAX_KEYWORD_DISTANCE_CHARS = 80
     private const val YEAR_TOKEN_LENGTH = 4
+    private const val HYPHENATED_YEAR_RANGE_LENGTH = YEAR_TOKEN_LENGTH * 2 + 1
     private const val MIN_PLAUSIBLE_YEAR = 1900
     private const val MAX_PLAUSIBLE_YEAR = 2099
     private val DATE_TIME_SEPARATORS = charArrayOf('/', '-', ':', '.')
@@ -148,6 +150,7 @@ object OtpCodeExtractor {
                 },
             )?.first
             ?.value
+            ?.replace("-", "")
     }
 
     private fun distanceToKeyword(
@@ -219,6 +222,7 @@ object OtpCodeExtractor {
                 ctx.body[ctx.endExclusive] in DATE_TIME_SEPARATORS &&
                 ctx.body[ctx.endExclusive + 1].isDigit()
         if (hasNumericDatePrefix || hasNumericDateSuffix) return true
+        if (isHyphenatedYearRange(ctx.token)) return true
 
         val year =
             if (ctx.token.length == YEAR_TOKEN_LENGTH && ctx.token.all(Char::isDigit)) {
@@ -229,6 +233,14 @@ object OtpCodeExtractor {
         return year != null &&
             year in MIN_PLAUSIBLE_YEAR..MAX_PLAUSIBLE_YEAR &&
             (monthNamePrefixRegex.containsMatchIn(ctx.prefix) || monthNameSuffixRegex.containsMatchIn(ctx.suffix))
+    }
+
+    private fun isHyphenatedYearRange(token: String): Boolean {
+        if (token.length != HYPHENATED_YEAR_RANGE_LENGTH || token[YEAR_TOKEN_LENGTH] != '-') return false
+        val startYear = token.substring(0, YEAR_TOKEN_LENGTH).toIntOrNull() ?: return false
+        val endYear = token.substring(YEAR_TOKEN_LENGTH + 1).toIntOrNull() ?: return false
+        return startYear in MIN_PLAUSIBLE_YEAR..MAX_PLAUSIBLE_YEAR &&
+            endYear in MIN_PLAUSIBLE_YEAR..MAX_PLAUSIBLE_YEAR
     }
 
     private fun isPhoneOrWebFragment(ctx: CandidateContext): Boolean {
