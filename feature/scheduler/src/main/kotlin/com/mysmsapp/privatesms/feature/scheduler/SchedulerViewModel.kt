@@ -611,7 +611,6 @@ private fun buildSchedulerUiState(
     val needsAttention = mutableListOf<NeedsAttentionMessageCardUiModel>()
     val scheduled = mutableListOf<ScheduledQueueItemUiModel>()
     val sent = mutableListOf<ScheduledQueueItemUiModel>()
-    val editableMeta = LinkedHashMap<String, EditableScheduledMessageMeta>()
     val editableDetails = LinkedHashMap<String, ScheduledMessageActionSheetTarget>()
     val emissionContactCache = HashMap<String, String?>()
 
@@ -644,11 +643,6 @@ private fun buildSchedulerUiState(
         val sentPartCount =
             orderedParts.count {
                 it.state == ScheduledMessagePartState.SENT.name
-            }
-        val hasSentParts =
-            orderedParts.any { part ->
-                part.state == ScheduledMessagePartState.SENT.name ||
-                    part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
             }
         val normalizedRecurrenceRule =
             ReminderRecurrenceCalculator.normalizeSupportedRule(bundle.message.recurrenceRule)
@@ -690,18 +684,6 @@ private fun buildSchedulerUiState(
                         formatDateTime = TelephonyTimeFormatters::formatDateTime,
                         formatTimeOnly = TelephonyTimeFormatters::formatTimeOnly,
                         fallbackOnBlankFailureReason = true,
-                    )
-                editableMeta[bundle.message.scheduleUuid] =
-                    EditableScheduledMessageMeta(
-                        scheduleUuid = bundle.message.scheduleUuid,
-                        recipientTitle = recipientTitle,
-                        bodyText = bundle.message.bodyText,
-                        scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
-                        subId = bundle.message.subId,
-                        simLabel = bundle.message.simLabel,
-                        partCount = totalParts,
-                        hasSentParts = hasSentParts,
-                        recurrenceRule = normalizedRecurrenceRule,
                     )
                 editableDetails[bundle.message.scheduleUuid] =
                     ScheduledMessageActionSheetTarget(
@@ -780,20 +762,6 @@ private fun buildSchedulerUiState(
                         recurrenceProgressLabel = recurrenceProgressLabel,
                         isPaused = isPaused,
                     )
-                if (canEditOrManage) {
-                    editableMeta[bundle.message.scheduleUuid] =
-                        EditableScheduledMessageMeta(
-                            scheduleUuid = bundle.message.scheduleUuid,
-                            recipientTitle = recipientTitle,
-                            bodyText = bundle.message.bodyText,
-                            scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
-                            subId = bundle.message.subId,
-                            simLabel = bundle.message.simLabel,
-                            partCount = totalParts,
-                            hasSentParts = hasSentParts,
-                            recurrenceRule = normalizedRecurrenceRule,
-                        )
-                }
                 editableDetails[bundle.message.scheduleUuid] =
                     ScheduledMessageActionSheetTarget(
                         scheduleUuid = bundle.message.scheduleUuid,
@@ -860,7 +828,6 @@ private fun buildSchedulerUiState(
         needsAttentionItems = needsAttention,
         scheduledItems = scheduled,
         sentItems = sent,
-        editableMetaByUuid = editableMeta,
         editableDetailsByUuid = editableDetails,
         availableSims = availableSims,
         statusMessage = statusMessage,

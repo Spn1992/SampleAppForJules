@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
@@ -121,11 +123,16 @@ class RemindersFormatterCopyAndContrastTest {
             CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
                 MySmsTheme {
                     Box(modifier = Modifier.width(240.dp)) {
-                        RemindersErrorBanner(
+                        RetryDismissErrorBanner(
                             message = "Unable to update reminder right now.",
                             canRetry = true,
                             onRetry = {},
                             onDismiss = {},
+                            retryLabel = stringResource(R.string.reminders_error_retry_action),
+                            dismissLabel = stringResource(R.string.reminders_error_dismiss_action),
+                            bannerTestTag = RemindersTestTags.ERROR_BANNER,
+                            retryButtonTestTag = RemindersTestTags.ERROR_RETRY_BUTTON,
+                            dismissButtonTestTag = RemindersTestTags.ERROR_DISMISS_BUTTON,
                         )
                     }
                 }

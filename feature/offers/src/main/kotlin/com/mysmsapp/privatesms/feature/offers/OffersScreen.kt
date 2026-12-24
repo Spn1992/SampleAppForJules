@@ -105,6 +105,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuardState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -423,12 +424,17 @@ fun OffersScreen(
             val resolvedErrorMessage =
                 state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
             if (!resolvedErrorMessage.isNullOrBlank() && !showFullErrorState) {
-                OffersErrorBanner(
+                RetryDismissErrorBanner(
                     message = resolvedErrorMessage,
                     canRetry = state.canRetryError,
                     onRetry = onRetryError,
                     onDismiss = onDismissError,
+                    retryLabel = stringResource(R.string.offers_error_retry),
+                    dismissLabel = stringResource(R.string.offers_error_dismiss),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    bannerTestTag = OffersTestTags.ERROR_BANNER,
+                    retryButtonTestTag = OffersTestTags.ERROR_RETRY_BUTTON,
+                    dismissButtonTestTag = OffersTestTags.ERROR_DISMISS_BUTTON,
                 )
             }
 

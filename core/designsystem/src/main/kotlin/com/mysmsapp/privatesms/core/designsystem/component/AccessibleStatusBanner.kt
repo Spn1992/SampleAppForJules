@@ -10,20 +10,24 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
@@ -179,6 +183,82 @@ fun AccessibleStatusBanner(
             }
         }
     }
+}
+
+/**
+ * Shared recoverable error banner wrapping [AccessibleStatusBanner] with
+ * [AccessibleStatusBannerSeverity.Error], an optional bold Retry action, and a Dismiss action,
+ * enforcing 48.dp x 48.dp minimum touch targets on both buttons.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun RetryDismissErrorBanner(
+    message: String,
+    canRetry: Boolean,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    retryLabel: String,
+    dismissLabel: String,
+    modifier: Modifier = Modifier,
+    bannerTestTag: String? = null,
+    retryButtonTestTag: String? = null,
+    dismissButtonTestTag: String? = null,
+) {
+    val bannerModifier =
+        if (bannerTestTag != null) {
+            modifier.testTag(bannerTestTag)
+        } else {
+            modifier
+        }
+    AccessibleStatusBanner(
+        message = message,
+        severity = AccessibleStatusBannerSeverity.Error,
+        modifier = bannerModifier,
+        actionsContent = {
+            if (canRetry) {
+                val retryModifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .let { base ->
+                            if (retryButtonTestTag != null) {
+                                base.testTag(retryButtonTestTag)
+                            } else {
+                                base
+                            }
+                        }
+                TextButton(
+                    onClick = onRetry,
+                    modifier = retryModifier,
+                ) {
+                    Text(
+                        text = retryLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+            val dismissModifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .let { base ->
+                        if (dismissButtonTestTag != null) {
+                            base.testTag(dismissButtonTestTag)
+                        } else {
+                            base
+                        }
+                    }
+            TextButton(
+                onClick = onDismiss,
+                modifier = dismissModifier,
+            ) {
+                Text(
+                    text = dismissLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        },
+    )
 }
 
 @Suppress("LongParameterList")
