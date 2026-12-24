@@ -4063,13 +4063,9 @@ private fun TransactionDetailOverlay(
                             val initialLegPaise = splitValidation.remainingPaise.takeIf { it > 0L }
                             val legState =
                                 PassbookPrivacyAmountState(
-                                    savedPaise = null,
-                                    hideBalances = false,
-                                ).apply {
-                                    if (initialLegPaise != null) {
-                                        onValueChange(PassbookBudgetCalculator.formatPaiseForInput(initialLegPaise))
-                                    }
-                                }
+                                    savedPaise = initialLegPaise,
+                                    hideBalances = hideBalances,
+                                ).apply { syncRevealState(isSheetRevealed) }
                             splitDraftLegs.add(
                                 PassbookCategorySplitDraftLeg(
                                     id = nextSplitLegId++,
