@@ -19,8 +19,8 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
-class PassbookCategoryOverrideIndexMigration41To42Test {
-    private val dbName = "passbook_category_override_index_migration_41_42_test.db"
+class PassbookCategoryOverrideIndexMigration42To43Test {
+    private val dbName = "passbook_category_override_index_migration_42_43_test.db"
 
     @After
     fun tearDown() {
@@ -29,14 +29,14 @@ class PassbookCategoryOverrideIndexMigration41To42Test {
     }
 
     @Test
-    fun migration41To42_createsCategoryNameIndexPreservesDataIsIdempotentAndUsesIndexPlan() =
+    fun migration42To43_createsCategoryNameIndexPreservesDataIsIdempotentAndUsesIndexPlan() =
         runTest {
             assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
             val context = ApplicationProvider.getApplicationContext<Context>()
             context.deleteDatabase(dbName)
 
             val now = 1_830_000_000_000L
-            seedVersion41Database(context, now)
+            seedVersion42Database(context, now)
 
             val migratedDb =
                 Room
@@ -50,8 +50,8 @@ class PassbookCategoryOverrideIndexMigration41To42Test {
             try {
                 val sqliteDb = migratedDb.openHelper.writableDatabase
 
-                // Verify idempotency: running MIGRATION_41_42 twice must succeed cleanly.
-                DatabaseMigrations.MIGRATION_41_42.migrate(sqliteDb)
+                // Verify idempotency: running MIGRATION_42_43 twice must succeed cleanly.
+                DatabaseMigrations.MIGRATION_42_43.migrate(sqliteDb)
 
                 // Verify index exists in PRAGMA index_list.
                 val indexes = readIndexNames(sqliteDb, "passbook_category_overrides")
@@ -85,16 +85,16 @@ class PassbookCategoryOverrideIndexMigration41To42Test {
                 val beforeDelete = dao.getAllSnapshot().associate { it.transactionId to it.categoryName }
                 assertEquals(
                     mapOf(
-                        "txn-v41-1" to "CUSTOM:goa_trip",
-                        "txn-v41-2" to "CUSTOM:goa_trip",
-                        "txn-v41-3" to "FOOD_AND_DINING",
+                        "txn-v42-1" to "CUSTOM:goa_trip",
+                        "txn-v42-2" to "CUSTOM:goa_trip",
+                        "txn-v42-3" to "FOOD_AND_DINING",
                     ),
                     beforeDelete,
                 )
 
                 dao.deleteByCategoryName("CUSTOM:goa_trip")
                 val afterDelete = dao.getAllSnapshot().associate { it.transactionId to it.categoryName }
-                assertEquals(mapOf("txn-v41-3" to "FOOD_AND_DINING"), afterDelete)
+                assertEquals(mapOf("txn-v42-3" to "FOOD_AND_DINING"), afterDelete)
             } finally {
                 migratedDb.close()
             }
@@ -152,17 +152,17 @@ class PassbookCategoryOverrideIndexMigration41To42Test {
             }
         }
 
-    private fun seedVersion41Database(
+    private fun seedVersion42Database(
         context: Context,
         now: Long,
     ) {
-        val pre42Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 41 }
-        val v41Config =
+        val pre43Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 42 }
+        val v42Config =
             SupportSQLiteOpenHelper.Configuration
                 .builder(context)
                 .name(dbName)
                 .callback(
-                    object : SupportSQLiteOpenHelper.Callback(41) {
+                    object : SupportSQLiteOpenHelper.Callback(42) {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             db.execSQL(
                                 """
@@ -179,15 +179,15 @@ class PassbookCategoryOverrideIndexMigration41To42Test {
                                 "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` " +
                                     "ON `app_metadata` (`updated_at_epoch_millis`)",
                             )
-                            pre42Migrations.forEach { it.migrate(db) }
+                            pre43Migrations.forEach { it.migrate(db) }
                             db.execSQL(
                                 """
                                 INSERT INTO `passbook_category_overrides` (
                                     `transaction_id`, `category_name`, `updated_at_epoch_millis`
                                 ) VALUES
-                                    ('txn-v41-1', 'CUSTOM:goa_trip', $now),
-                                    ('txn-v41-2', 'CUSTOM:goa_trip', ${now + 1}),
-                                    ('txn-v41-3', 'FOOD_AND_DINING', ${now + 2})
+                                    ('txn-v42-1', 'CUSTOM:goa_trip', $now),
+                                    ('txn-v42-2', 'CUSTOM:goa_trip', ${now + 1}),
+                                    ('txn-v42-3', 'FOOD_AND_DINING', ${now + 2})
                                 """.trimIndent(),
                             )
                         }
@@ -199,7 +199,7 @@ class PassbookCategoryOverrideIndexMigration41To42Test {
                         ) = Unit
                     },
                 ).build()
-        FrameworkSQLiteOpenHelperFactory().create(v41Config).use { helper ->
+        FrameworkSQLiteOpenHelperFactory().create(v42Config).use { helper ->
             helper.writableDatabase
         }
     }
