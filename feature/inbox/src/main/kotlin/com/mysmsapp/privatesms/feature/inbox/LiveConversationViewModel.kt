@@ -7578,7 +7578,6 @@ class LiveConversationViewModel(
             }
         }
 
-        internal const val MAX_SEARCH_JUMP_PAGES = 25
         internal const val MAX_IN_MEMORY_SEARCH_RECORDS = 1_500
         const val DEFAULT_THREAD_SEARCH_DEBOUNCE_MS = 250L
 
