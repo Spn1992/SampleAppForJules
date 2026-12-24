@@ -57,6 +57,7 @@ internal fun PassbookActivityBulkSelectionBar(
     onAddTagClick: () -> Unit,
     onToggleExcludeSpendClick: () -> Unit,
     modifier: Modifier = Modifier,
+    excludeSpendEnabled: Boolean = selectedCount > 0,
 ) {
     val actionsEnabled = selectedCount > 0
     PrivateSmsBulkSelectionBar(
@@ -116,7 +117,7 @@ internal fun PassbookActivityBulkSelectionBar(
         }
         OutlinedButton(
             onClick = onToggleExcludeSpendClick,
-            enabled = actionsEnabled,
+            enabled = actionsEnabled && excludeSpendEnabled,
             shape = CircleShape,
             modifier =
                 Modifier
