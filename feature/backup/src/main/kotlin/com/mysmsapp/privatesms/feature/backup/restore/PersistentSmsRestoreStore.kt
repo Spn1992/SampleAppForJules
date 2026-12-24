@@ -2468,6 +2468,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         return withRestoreIoContext {
             val dao = databaseProvider.get().passbookRecurringCommitmentDao()
             val existingByKey = dao.getAllSnapshot().associateByTo(mutableMapOf()) { it.merchantKey }
+            val pendingByKey = LinkedHashMap<String, PassbookRecurringCommitmentEntity>()
             var restored = 0
             for (record in commitments) {
                 val merchantKey = record.merchantKey.trim()
@@ -2486,9 +2487,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         commitmentKindOverride = record.commitmentKindOverride?.trim()?.ifEmpty { null },
                         updatedAtEpochMillis = record.updatedAtEpochMillis,
                     )
-                dao.upsert(entity)
                 existingByKey[merchantKey] = entity
+                pendingByKey[merchantKey] = entity
                 restored++
+            }
+            if (pendingByKey.isNotEmpty()) {
+                for (chunk in pendingByKey.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                    dao.upsertAll(chunk)
+                }
             }
             restored
         }

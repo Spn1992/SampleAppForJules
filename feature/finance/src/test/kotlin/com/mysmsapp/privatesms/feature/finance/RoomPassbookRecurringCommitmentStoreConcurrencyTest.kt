@@ -346,6 +346,19 @@ private class ControlledFakeRecurringCommitmentDao(
         }
     }
 
+    override suspend fun upsertAll(entities: List<PassbookRecurringCommitmentEntity>) {
+        if (entities.isEmpty()) return
+        val snapshot =
+            synchronized(lock) {
+                for (entity in entities) {
+                    upsertCount++
+                    rows[entity.merchantKey] = entity
+                }
+                rows.values.toList()
+            }
+        emissions.emit(snapshot)
+    }
+
     override suspend fun deleteByMerchantKey(merchantKey: String) {
         val snapshot =
             synchronized(lock) {
