@@ -32,7 +32,8 @@ enum class AccessibleProgressIndicatorVariant {
  * Optional [color], [trackColor], and [trackBorder] allow callers (such as dark media viewers)
  * to supply custom high-contrast foreground, track, and outer boundary styling. Linear
  * indicators default to a 1.dp `controlBorder` around a `surfaceContainerHigh` track interior
- * so both the outer track boundary and progress fill meet WCAG 2.2 AA >= 3.0:1 contrast.
+ * so both the outer track boundary and progress fill meet WCAG 2.2 AA >= 3.0:1 contrast;
+ * `controlBorder` is guaranteed to meet at least 3.0:1 on standard surfaces and `secondaryContainer`.
  */
 @Composable
 fun AccessibleProgressIndicator(

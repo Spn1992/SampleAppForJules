@@ -47,6 +47,8 @@ class ThemeContrastTest {
         assertColorPairMeetsAa("LightExtendedColors.prominentContainer", LightExtendedColors.prominentContainer)
         assertColorPairMeetsAa("LightExtendedColors.solidAction", LightExtendedColors.solidAction)
         assertColorPairMeetsAa("LightExtendedColors.outboundAttachment", LightExtendedColors.outboundAttachment)
+        assertColorPairMeetsAa("LightExtendedColors.onSolidBadge", LightExtendedColors.onSolidBadge)
+        assertColorPairMeetsAa("LightExtendedColors.selectedSurface", LightExtendedColors.selectedSurface)
     }
 
     @Test
@@ -56,6 +58,8 @@ class ThemeContrastTest {
         assertColorPairMeetsAa("DarkExtendedColors.prominentContainer", DarkExtendedColors.prominentContainer)
         assertColorPairMeetsAa("DarkExtendedColors.solidAction", DarkExtendedColors.solidAction)
         assertColorPairMeetsAa("DarkExtendedColors.outboundAttachment", DarkExtendedColors.outboundAttachment)
+        assertColorPairMeetsAa("DarkExtendedColors.onSolidBadge", DarkExtendedColors.onSolidBadge)
+        assertColorPairMeetsAa("DarkExtendedColors.selectedSurface", DarkExtendedColors.selectedSurface)
     }
 
     @Test
@@ -65,6 +69,8 @@ class ThemeContrastTest {
         assertColorPairMeetsAa("AmoledExtendedColors.prominentContainer", AmoledExtendedColors.prominentContainer)
         assertColorPairMeetsAa("AmoledExtendedColors.solidAction", AmoledExtendedColors.solidAction)
         assertColorPairMeetsAa("AmoledExtendedColors.outboundAttachment", AmoledExtendedColors.outboundAttachment)
+        assertColorPairMeetsAa("AmoledExtendedColors.onSolidBadge", AmoledExtendedColors.onSolidBadge)
+        assertColorPairMeetsAa("AmoledExtendedColors.selectedSurface", AmoledExtendedColors.selectedSurface)
         assertEquals(Color.Black, AmoledExtendedColors.surfaceLowest)
     }
 
@@ -1156,19 +1162,17 @@ class NonTextContrastGuardrailTest {
             assertContrast("$name: outlined button primary text on surfaceContainerLow", scheme.primary, scheme.surfaceContainerLow, 4.5)
             assertContrast("$name: unselected chip text on surfaceContainerLow", scheme.onSurfaceVariant, scheme.surfaceContainerLow, 4.5)
         }
-        val darkControlOnSecondaryContainer =
-            NonTextContrastDetectors.contrastRatio(DarkExtendedColors.controlBorder, DarkColors.secondaryContainer)
-        assertTrue(
-            darkControlOnSecondaryContainer < 3.0,
-            "Expected Dark controlBorder on secondaryContainer ($darkControlOnSecondaryContainer) to stay < 3.0:1 " +
-                "(use primary or onSecondaryContainer instead)",
+        assertContrast(
+            "Dark: controlBorder on secondaryContainer",
+            DarkExtendedColors.controlBorder,
+            DarkColors.secondaryContainer,
+            3.0,
         )
-        val amoledControlOnSecondaryContainer =
-            NonTextContrastDetectors.contrastRatio(AmoledExtendedColors.controlBorder, AmoledColors.secondaryContainer)
-        assertTrue(
-            amoledControlOnSecondaryContainer < 3.0,
-            "Expected AMOLED controlBorder on secondaryContainer ($amoledControlOnSecondaryContainer) to stay < 3.0:1 " +
-                "(use primary or onSecondaryContainer instead)",
+        assertContrast(
+            "AMOLED: controlBorder on secondaryContainer",
+            AmoledExtendedColors.controlBorder,
+            AmoledColors.secondaryContainer,
+            3.0,
         )
     }
 
@@ -1662,6 +1666,66 @@ class NonTextContrastGuardrailTest {
             }
         }
         return findings
+    }
+
+    private fun assertContrast(
+        label: String,
+        foreground: Color,
+        background: Color,
+        minimumRatio: Double,
+    ) {
+        val ratio = NonTextContrastDetectors.contrastRatio(foreground, background)
+        assertTrue(
+            ratio >= minimumRatio,
+            "Contrast failure for $label: got ${"%.2f".format(ratio)}:1, expected >= $minimumRatio:1",
+        )
+    }
+}
+
+class WaveN476SemanticContrastTokenTest {
+    private val matrices =
+        listOf(
+            Triple("Light", LightColors, LightExtendedColors),
+            Triple("Dark", DarkColors, DarkExtendedColors),
+            Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+        )
+
+    @Test
+    fun `wave N476 semantic tokens and pairings are opaque and meet WCAG 2_2 AA across themes`() {
+        matrices.forEach { (name, scheme, extended) ->
+            assertEquals(1f, extended.onSolidBadge.container.alpha, "$name onSolidBadge.container must be opaque")
+            assertEquals(1f, extended.onSolidBadge.content.alpha, "$name onSolidBadge.content must be opaque")
+            assertEquals(1f, extended.selectedSurface.container.alpha, "$name selectedSurface.container must be opaque")
+            assertEquals(1f, extended.selectedSurface.content.alpha, "$name selectedSurface.content must be opaque")
+            assertEquals(1f, extended.controlBorder.alpha, "$name controlBorder must be opaque")
+
+            assertContrast("$name: onSolidBadge text", extended.onSolidBadge.content, extended.onSolidBadge.container, 4.5)
+            assertContrast(
+                "$name: onSolidBadge.container on primaryContainerSolid",
+                extended.onSolidBadge.container,
+                extended.primaryContainerSolid,
+                3.0,
+            )
+            assertContrast("$name: selectedSurface text", extended.selectedSurface.content, extended.selectedSurface.container, 4.5)
+            assertContrast("$name: controlBorder on secondaryContainer", extended.controlBorder, scheme.secondaryContainer, 3.0)
+            assertContrast("$name: subtleText on surfaceContainerLow", extended.subtleText, scheme.surfaceContainerLow, 4.5)
+            assertContrast(
+                "$name: outboundAttachmentBorder on primaryContainer",
+                extended.outboundAttachmentBorder,
+                scheme.primaryContainer,
+                3.0,
+            )
+            val todayCellSurface =
+                scheme.secondaryContainer.copy(alpha = 0.45f).compositeOver(scheme.surfaceContainerLowest)
+            listOf(
+                "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                "surfaceContainerLow" to scheme.surfaceContainerLow,
+                "extended.surfaceLowest" to extended.surfaceLowest,
+                "todayCellSurface" to todayCellSurface,
+            ).forEach { (surfaceName, bg) ->
+                assertContrast("$name: accentForeground on $surfaceName", extended.accentForeground, bg, 3.0)
+            }
+        }
     }
 
     private fun assertContrast(

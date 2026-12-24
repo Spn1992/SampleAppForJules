@@ -91,6 +91,12 @@ data class PrivateSmsExtendedColors(
     val destructiveControlBorder: Color = LightColors.error,
     val activeNavIndicatorBorder: Color = primaryAction.container,
     val mediaOverlay: ColorPair = DefaultMediaOverlay,
+    val onSolidBadge: ColorPair = DefaultOnSolidBadge,
+    val selectedSurface: ColorPair =
+        ColorPair(
+            container = LightColors.secondaryContainer,
+            content = LightColors.onSecondaryContainer,
+        ),
 )
 
 internal val LightColors =
@@ -178,6 +184,12 @@ private val DefaultMediaOverlay =
         content = Color.White,
     )
 
+private val DefaultOnSolidBadge =
+    ColorPair(
+        container = Color.White,
+        content = StitchTealPrimary,
+    )
+
 private val LightOutboundAttachment =
     ColorPair(
         container = Color(0xFF004F4F),
@@ -254,6 +266,12 @@ val LightExtendedColors =
         destructiveControlBorder = LightColors.error,
         activeNavIndicatorBorder = LightColors.primary,
         mediaOverlay = DefaultMediaOverlay,
+        onSolidBadge = DefaultOnSolidBadge,
+        selectedSurface =
+            ColorPair(
+                container = LightColors.secondaryContainer,
+                content = LightColors.onSecondaryContainer,
+            ),
     )
 
 val DarkExtendedColors =
@@ -291,13 +309,19 @@ val DarkExtendedColors =
                 content = Color.White,
             ),
         outboundAttachment = DarkOutboundAttachment,
-        controlBorder = DarkColors.outline,
+        controlBorder = Color(0xFF8E9998),
         starAccent = Color(0xFFFFB95F),
         subtleText = DarkColors.onSurfaceVariant,
         outboundAttachmentBorder = opaqueOutboundAttachmentBorder(DarkOutboundAttachment),
         destructiveControlBorder = DarkColors.error,
         activeNavIndicatorBorder = DarkColors.primary,
         mediaOverlay = DefaultMediaOverlay,
+        onSolidBadge = DefaultOnSolidBadge,
+        selectedSurface =
+            ColorPair(
+                container = DarkColors.secondaryContainer,
+                content = DarkColors.onSecondaryContainer,
+            ),
     )
 
 val AmoledExtendedColors =
@@ -462,6 +486,12 @@ internal fun resolveDynamicExtendedColors(
         destructiveControlBorder = colorScheme.error,
         activeNavIndicatorBorder = colorScheme.primary,
         mediaOverlay = DefaultMediaOverlay,
+        onSolidBadge = DefaultOnSolidBadge,
+        selectedSurface =
+            ColorPair(
+                container = colorScheme.secondaryContainer,
+                content = colorScheme.onSecondaryContainer,
+            ),
         subtleText = colorScheme.onSurfaceVariant,
     )
 }

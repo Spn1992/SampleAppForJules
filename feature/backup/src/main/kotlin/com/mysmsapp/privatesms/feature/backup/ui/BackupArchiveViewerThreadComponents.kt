@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageProtocol
@@ -143,12 +145,33 @@ private fun ArchiveViewerMessageBodyContent(
         )
     }
     if (message.attachments.isNotEmpty()) {
+        val extended = LocalPrivateSmsExtendedColors.current
+        val chipContainerColor =
+            if (message.isIncoming) {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            } else {
+                extended.outboundAttachment.container
+            }
+        val chipContentColor =
+            if (message.isIncoming) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                extended.outboundAttachment.content
+            }
+        val chipBorderColor =
+            if (message.isIncoming) {
+                null
+            } else {
+                extended.outboundAttachmentBorder
+            }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             message.attachments.forEach { attachment ->
                 ArchiveAttachmentMetadataChip(
                     attachment = attachment,
                     locale = locale,
-                    tintColor = textColor,
+                    containerColor = chipContainerColor,
+                    contentColor = chipContentColor,
+                    borderColor = chipBorderColor,
                 )
             }
         }
@@ -264,7 +287,9 @@ internal fun ArchiveScopeBadge(scope: ArchiveMessageScope) {
 internal fun ArchiveAttachmentMetadataChip(
     attachment: ArchiveAttachmentMetadata,
     locale: Locale,
-    tintColor: Color,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color? = null,
 ) {
     val primary = attachment.fileName.ifBlank { attachment.contentType }
     val sizeText =
@@ -278,7 +303,8 @@ internal fun ArchiveAttachmentMetadataChip(
             primary
         }
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+        color = containerColor,
+        border = borderColor?.let { BorderStroke(1.dp, it) },
         shape = RoundedCornerShape(8.dp),
     ) {
         Row(
@@ -289,13 +315,13 @@ internal fun ArchiveAttachmentMetadataChip(
             Icon(
                 imageVector = Icons.Outlined.AttachFile,
                 contentDescription = null,
-                tint = tintColor,
+                tint = contentColor,
                 modifier = Modifier.size(14.dp),
             )
             Text(
                 text = summary,
                 style = MaterialTheme.typography.labelSmall,
-                color = tintColor,
+                color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

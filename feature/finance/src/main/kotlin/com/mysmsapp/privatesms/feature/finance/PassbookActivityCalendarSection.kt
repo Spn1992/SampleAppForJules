@@ -402,20 +402,20 @@ private fun rememberCalendarDayCellPalette(day: PassbookCalendarDayAggregate): C
         when {
             day.isSelected -> extendedColors.primaryContainerSolid
             day.isToday -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-            !day.isInActivePeriod -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
+            !day.isInActivePeriod -> MaterialTheme.colorScheme.surfaceContainerLow
             else -> Color.Transparent
         }
     val dayNumberColor =
         when {
             day.isSelected -> extendedColors.onPrimaryContainerSolid
-            !day.isInActivePeriod -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            !day.isInActivePeriod -> extendedColors.subtleText
             day.isToday -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.onSurface
         }
     val spendColor =
         when {
             day.isSelected -> extendedColors.onPrimaryContainerSolid
-            !day.isInActivePeriod -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            !day.isInActivePeriod -> extendedColors.subtleText
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
     val borderStroke =
@@ -536,7 +536,7 @@ private fun CalendarDayIndicatorRow(
                         .size(6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isSelected) extendedColors.onPrimaryContainerSolid else extendedColors.primaryFixed,
+                            if (isSelected) extendedColors.onPrimaryContainerSolid else extendedColors.accentForeground,
                         ),
             )
         }
@@ -545,7 +545,7 @@ private fun CalendarDayIndicatorRow(
                 shape = CircleShape,
                 color =
                     if (isSelected) {
-                        extendedColors.onPrimaryContainerSolid.copy(alpha = 0.22f)
+                        extendedColors.onSolidBadge.container
                     } else {
                         extendedColors.autoPayBadgeContainer
                     },
@@ -555,7 +555,7 @@ private fun CalendarDayIndicatorRow(
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color =
                         if (isSelected) {
-                            extendedColors.onPrimaryContainerSolid
+                            extendedColors.onSolidBadge.content
                         } else {
                             extendedColors.onAutoPayBadgeContainer
                         },
@@ -618,7 +618,7 @@ private fun CalendarLegendRow() {
                     Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(extendedColors.primaryFixed),
+                        .background(extendedColors.accentForeground),
             )
             Text(
                 text = stringResource(R.string.passbook_calendar_legend_credit),

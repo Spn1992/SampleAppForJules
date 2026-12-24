@@ -229,7 +229,7 @@ private fun AppIconDisguiseSelectorSection(
                     shape = MaterialTheme.shapes.small,
                     color =
                         if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            extended.selectedSurface.container
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerLow
                         },
@@ -269,13 +269,18 @@ private fun AppIconDisguiseSelectorSection(
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color =
+                                    if (isSelected) {
+                                        extended.selectedSurface.content
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                             )
                             if (isSelected) {
                                 Text(
                                     text = stringResource(R.string.vault_icon_disguise_active_badge),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = extended.selectedSurface.content,
                                 )
                             }
                         }
