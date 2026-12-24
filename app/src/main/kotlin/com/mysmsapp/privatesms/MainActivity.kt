@@ -439,7 +439,14 @@ enum class PrimarySectionTab(
 private const val CONTENT_OBSERVER_DEBOUNCE_MS = 200L
 internal const val LAUNCHER_SHORTCUT_SYNC_DEBOUNCE_MS = 300L
 private const val RESUME_RECONCILE_MIN_INTERVAL_MS = 60_000L
+private const val STARRED_TIMESTAMP_REFRESH_INTERVAL_MS = 60_000L
 private const val STATE_PENDING_NOTIFICATION_DESTINATION = "pending_notification_destination"
+
+internal fun shouldObserveStarredMessageItems(
+    activeSection: PrimarySectionTab,
+    highlightedSmsId: String?,
+    isStarredInboxTabActive: Boolean,
+): Boolean = activeSection == PrimarySectionTab.MESSAGES && highlightedSmsId == null && isStarredInboxTabActive
 
 @AndroidEntryPoint
 @Suppress("TooManyFunctions")
@@ -1396,9 +1403,20 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    var isStarredInboxTabActive by remember {
+                                        mutableStateOf(defaultInboxTab == InboxFilterTab.STARRED)
+                                    }
+                                    val shouldObserveStarredMessages =
+                                        shouldObserveStarredMessageItems(
+                                            activeSection = activeSection,
+                                            highlightedSmsId = highlightedSmsId,
+                                            isStarredInboxTabActive = isStarredInboxTabActive,
+                                        )
                                     val starredMessages by produceState(
                                         initialValue = emptyList<InboxStarredMessageItem>(),
+                                        key1 = shouldObserveStarredMessages,
                                     ) {
+                                        if (!shouldObserveStarredMessages) return@produceState
                                         val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
                                         observeStarredMessageItems(database = db).collect { nextItems ->
                                             if (nextItems != value) {
@@ -1632,6 +1650,7 @@ class MainActivity : FragmentActivity() {
                                         starredMessageIndex = starredMessageIndex,
                                         starredMessages = starredMessages,
                                         defaultInboxTab = defaultInboxTab,
+                                        onStarredTabActiveChange = { isStarredInboxTabActive = it },
                                         customFolders = customFolders,
                                         previewDensity = previewDensity,
                                         unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
@@ -3569,6 +3588,7 @@ internal fun MainWorkspaceShell(
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     starredMessages: List<InboxStarredMessageItem> = emptyList(),
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
+    onStarredTabActiveChange: (Boolean) -> Unit = {},
     customFolders: List<String> = emptyList(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
@@ -3663,6 +3683,7 @@ internal fun MainWorkspaceShell(
                                 starredMessageIndex = starredMessageIndex,
                                 starredMessages = starredMessages,
                                 defaultInboxTab = defaultInboxTab,
+                                onStarredTabActiveChange = onStarredTabActiveChange,
                                 customFolders = customFolders,
                                 previewDensity = previewDensity,
                                 unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
@@ -3834,6 +3855,7 @@ fun InboxHomeScreen(
     otpClipboardAutoClearSeconds: Int = 0,
     otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
+    onStarredTabActiveChange: (Boolean) -> Unit = {},
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     modifier: Modifier = Modifier,
 ) {
@@ -4005,6 +4027,19 @@ fun InboxHomeScreen(
             }
         }
     val isStarredTabActive = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED
+    val latestOnStarredTabActiveChange by rememberUpdatedState(onStarredTabActiveChange)
+    LaunchedEffect(isStarredTabActive) {
+        latestOnStarredTabActiveChange(isStarredTabActive)
+    }
+    var starredNowEpochMs by remember(nowEpochMsProvider) { mutableStateOf(nowEpochMsProvider()) }
+    LaunchedEffect(isStarredTabActive, nowEpochMsProvider) {
+        if (!isStarredTabActive) return@LaunchedEffect
+        starredNowEpochMs = nowEpochMsProvider()
+        while (true) {
+            delay(STARRED_TIMESTAMP_REFRESH_INTERVAL_MS)
+            starredNowEpochMs = nowEpochMsProvider()
+        }
+    }
     val visibleStarredMessages =
         remember(
             isStarredTabActive,
@@ -4835,7 +4870,7 @@ fun InboxHomeScreen(
                                 paletteIndex = index,
                                 simTintPalette = simTintPalette,
                                 previewMaxLines = previewDensity.maxLines,
-                                nowEpochMs = nowEpochMsProvider(),
+                                nowEpochMs = starredNowEpochMs,
                                 onClick = onStarredRowClick,
                                 onUnstarClick = onStarredRowUnstarClick,
                             )
