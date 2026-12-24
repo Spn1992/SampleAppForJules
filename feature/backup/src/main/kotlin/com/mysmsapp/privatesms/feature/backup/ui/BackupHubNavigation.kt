@@ -330,6 +330,7 @@ internal fun BackupScheduleAndRetentionSection(
                         formatBackupScheduleSummary(
                             config = state.scheduleConfig,
                             isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
+                            isDriveSyncEnabled = state.driveStatus.enabled,
                             is24Hour = is24Hour,
                             locale = locale,
                             resources = resources,
@@ -396,6 +397,7 @@ internal fun formatCloudSyncHubSummary(
         formatBackupScheduleSummary(
             config = state.scheduleConfig,
             isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
+            isDriveSyncEnabled = state.driveStatus.enabled,
             is24Hour = is24Hour,
             locale = locale,
             resources = resources,
