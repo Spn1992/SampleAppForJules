@@ -59,23 +59,13 @@ object SmsDateParser {
             "NZDT" to ZoneOffset.ofHours(13),
         )
 
-    fun parseIsoDate(text: String): LocalDate? = parseIsoDateMatch(text)?.date
-
     fun parseIsoDateMatch(text: String): ParsedDateMatch? = ISO_DATE_REGEX.find(text)?.let(::toIsoDateMatch)
 
     fun findIsoDateMatches(text: String): Sequence<ParsedDateMatch> = ISO_DATE_REGEX.findAll(text).mapNotNull(::toIsoDateMatch)
 
-    fun parseNumericDmy(text: String): LocalDate? = parseNumericDmyMatch(text)?.date
-
     fun parseNumericDmyMatch(text: String): ParsedDateMatch? = DMY_NUMERIC_REGEX.find(text)?.let(::toNumericDmyMatch)
 
     fun findNumericDmyMatches(text: String): Sequence<ParsedDateMatch> = DMY_NUMERIC_REGEX.findAll(text).mapNotNull(::toNumericDmyMatch)
-
-    fun parseAlphaDmy(
-        text: String,
-        anchorDate: LocalDate,
-        rolloverGraceDays: Long = DEFAULT_YEAR_ROLLOVER_GRACE_DAYS,
-    ): LocalDate? = parseAlphaDmyMatch(text, anchorDate, rolloverGraceDays)?.date
 
     fun parseAlphaDmyMatch(
         text: String,
@@ -94,12 +84,6 @@ object SmsDateParser {
         DMY_ALPHA_REGEX.findAll(text).mapNotNull { match ->
             toAlphaDmyMatch(match, anchorDate, rolloverGraceDays)
         }
-
-    fun parseAlphaMdy(
-        text: String,
-        anchorDate: LocalDate,
-        rolloverGraceDays: Long = DEFAULT_YEAR_ROLLOVER_GRACE_DAYS,
-    ): LocalDate? = parseAlphaMdyMatch(text, anchorDate, rolloverGraceDays)?.date
 
     fun parseAlphaMdyMatch(
         text: String,

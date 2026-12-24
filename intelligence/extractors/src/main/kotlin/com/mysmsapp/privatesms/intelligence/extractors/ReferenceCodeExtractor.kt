@@ -127,8 +127,6 @@ object ReferenceCodeExtractor {
             ?.value
     }
 
-    fun extractFirst(text: String): ParsedReferenceCodeMatch? = findReferenceCodeMatches(text).firstOrNull()
-
     fun findReferenceCodeMatches(text: String): Sequence<ParsedReferenceCodeMatch> {
         if (text.isBlank()) return emptySequence()
         return sequence {
