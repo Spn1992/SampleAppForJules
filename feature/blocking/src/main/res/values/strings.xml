@@ -171,6 +171,7 @@
         <item quantity="one">%1$d selected</item>
         <item quantity="other">%1$d selected</item>
     </plurals>
+    <string name="blocking_quarantine_select_cta">Select</string>
     <string name="blocking_quarantine_select_all_cta">Select all visible</string>
     <string name="blocking_quarantine_clear_selection_cta">Clear selection</string>
     <string name="blocking_quarantine_restore_selected_cta">Restore selected</string>

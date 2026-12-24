@@ -205,6 +205,7 @@ fun BlockingRoute(
         onQuarantineSearchQueryChange = viewModel::updateQuarantineSearchQuery,
         onSelectQuarantineReasonFilter = viewModel::selectQuarantineReasonFilter,
         onClearQuarantineFilters = viewModel::clearQuarantineFilters,
+        onEnterQuarantineSelectionMode = viewModel::enterQuarantineSelectionMode,
         onToggleQuarantinedSelection = viewModel::toggleQuarantinedSelection,
         onSelectAllVisibleQuarantined = viewModel::selectAllVisibleQuarantined,
         onClearQuarantinedSelection = viewModel::clearQuarantinedSelection,
@@ -274,6 +275,7 @@ fun BlockingScreen(
     onQuarantineSearchQueryChange: (String) -> Unit = {},
     onSelectQuarantineReasonFilter: (QuarantineReasonFilter) -> Unit = {},
     onClearQuarantineFilters: () -> Unit = {},
+    onEnterQuarantineSelectionMode: () -> Unit = {},
     onToggleQuarantinedSelection: (String) -> Unit = {},
     onSelectAllVisibleQuarantined: () -> Unit = {},
     onClearQuarantinedSelection: () -> Unit = {},
@@ -495,10 +497,12 @@ fun BlockingScreen(
                             searchQuery = state.quarantineSearchQuery,
                             selectedReasonFilter = state.selectedQuarantineReasonFilter,
                             selectedQuarantinedIds = state.selectedQuarantinedIds,
+                            isQuarantineSelectionMode = state.isQuarantineSelectionMode,
                             hasActiveFilters = state.hasActiveQuarantineFilters,
                             onSearchQueryChange = onQuarantineSearchQueryChange,
                             onSelectReasonFilter = onSelectQuarantineReasonFilter,
                             onClearFilters = onClearQuarantineFilters,
+                            onEnterSelectionMode = onEnterQuarantineSelectionMode,
                             onToggleSelection = onToggleQuarantinedSelection,
                             onSelectAllVisible = onSelectAllVisibleQuarantined,
                             onClearSelection = onClearQuarantinedSelection,
@@ -706,10 +710,12 @@ private fun QuarantinedMessagesTabContent(
     searchQuery: String,
     selectedReasonFilter: QuarantineReasonFilter,
     selectedQuarantinedIds: Set<String>,
+    isQuarantineSelectionMode: Boolean,
     hasActiveFilters: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSelectReasonFilter: (QuarantineReasonFilter) -> Unit,
     onClearFilters: () -> Unit,
+    onEnterSelectionMode: () -> Unit,
     onToggleSelection: (String) -> Unit,
     onSelectAllVisible: () -> Unit,
     onClearSelection: () -> Unit,
@@ -721,6 +727,7 @@ private fun QuarantinedMessagesTabContent(
     onDeleteMessage: (QuarantinedMessageItem) -> Unit,
     onRetryLoad: () -> Unit,
 ) {
+    val isSelectionMode = isQuarantineSelectionMode || selectedQuarantinedIds.isNotEmpty()
     SearchFilterBackHandler(
         hasActiveQuery = searchQuery.isNotBlank(),
         hasActiveFilters = selectedReasonFilter != QuarantineReasonFilter.ALL,
@@ -728,7 +735,7 @@ private fun QuarantinedMessagesTabContent(
         onClearFilters = { onSelectReasonFilter(QuarantineReasonFilter.ALL) },
     )
     BackHandler(
-        enabled = selectedQuarantinedIds.isNotEmpty(),
+        enabled = isSelectionMode,
         onBack = onClearSelection,
     )
 
@@ -791,7 +798,6 @@ private fun QuarantinedMessagesTabContent(
         }
 
         is QuarantinedContentState.Populated -> {
-            val isSelectionMode = selectedQuarantinedIds.isNotEmpty()
             Column(modifier = Modifier.fillMaxSize()) {
                 QuarantineSearchAndFilterBar(
                     searchQuery = searchQuery,
@@ -801,6 +807,15 @@ private fun QuarantinedMessagesTabContent(
                     showEmptyQuarantineAction = quarantinedState.messages.isNotEmpty(),
                     isFilteredScope = hasActiveFilters,
                     onEmptyQuarantineClick = onEmptyQuarantine,
+                    isSelectionMode = isSelectionMode,
+                    showSelectAction = quarantinedState.messages.isNotEmpty(),
+                    onToggleSelectionMode = {
+                        if (isSelectionMode) {
+                            onClearSelection()
+                        } else {
+                            onEnterSelectionMode()
+                        }
+                    },
                 )
                 if (isSelectionMode) {
                     QuarantineSelectionBar(
