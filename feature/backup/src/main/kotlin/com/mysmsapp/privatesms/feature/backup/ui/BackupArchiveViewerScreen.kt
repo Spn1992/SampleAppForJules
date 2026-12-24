@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -61,6 +62,7 @@ import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerConversation
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerSearchHit
 import com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore
+import java.time.ZoneId
 import java.util.Locale
 
 object BackupArchiveViewerTestTags {
@@ -424,8 +426,17 @@ private fun ArchiveViewerConversationRow(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 if (conversation.latestTimestampEpochMs > 0L) {
+                    val zoneId = ZoneId.systemDefault()
+                    val formattedTimestamp =
+                        remember(conversation.latestTimestampEpochMs, locale, zoneId) {
+                            formatBackupArchiveTimestamp(
+                                epochMs = conversation.latestTimestampEpochMs,
+                                zoneId = zoneId,
+                                locale = locale,
+                            )
+                        }
                     Text(
-                        text = formatBackupArchiveTimestamp(conversation.latestTimestampEpochMs, locale = locale),
+                        text = formattedTimestamp,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -568,23 +579,40 @@ private fun ArchiveViewerSearchHitCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val highlightedSender =
+                    remember(hit.senderLabel, hit.senderMatchRanges, highlightColor, highlightTextColor) {
+                        buildHighlightedText(hit.senderLabel, hit.senderMatchRanges, highlightColor, highlightTextColor)
+                    }
                 Text(
-                    text = buildHighlightedText(hit.senderLabel, hit.senderMatchRanges, highlightColor, highlightTextColor),
+                    text = highlightedSender,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
                 if (hit.timestampEpochMs > 0L) {
+                    val zoneId = ZoneId.systemDefault()
+                    val formattedTimestamp =
+                        remember(hit.timestampEpochMs, locale, zoneId) {
+                            formatBackupArchiveTimestamp(
+                                epochMs = hit.timestampEpochMs,
+                                zoneId = zoneId,
+                                locale = locale,
+                            )
+                        }
                     Text(
-                        text = formatBackupArchiveTimestamp(hit.timestampEpochMs, locale = locale),
+                        text = formattedTimestamp,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
+            val highlightedBody =
+                remember(hit.body, hit.bodyMatchRanges, highlightColor, highlightTextColor) {
+                    buildHighlightedText(hit.body, hit.bodyMatchRanges, highlightColor, highlightTextColor)
+                }
             Text(
-                text = buildHighlightedText(hit.body, hit.bodyMatchRanges, highlightColor, highlightTextColor),
+                text = highlightedBody,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -606,10 +634,12 @@ private fun ArchiveViewerThreadReaderContent(
     val locale = LocalLocale.current.platformLocale
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val highlightTerms =
-        if (state.threadHighlightQuery.isNotBlank()) {
-            EphemeralArchiveViewerStore.extractSearchTerms(state.threadHighlightQuery)
-        } else {
-            emptyList()
+        remember(state.threadHighlightQuery) {
+            if (state.threadHighlightQuery.isNotBlank()) {
+                EphemeralArchiveViewerStore.extractSearchTerms(state.threadHighlightQuery)
+            } else {
+                emptyList()
+            }
         }
 
     Column(modifier = Modifier.fillMaxSize()) {

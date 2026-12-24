@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,6 +38,7 @@ import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageProtocol
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
 import com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore
+import java.time.ZoneId
 import java.util.Locale
 
 @Composable
@@ -121,13 +123,19 @@ private fun ArchiveViewerMessageBodyContent(
     }
     if (message.body.isNotBlank()) {
         val ranges =
-            if (highlightTerms.isNotEmpty()) {
-                EphemeralArchiveViewerStore.findMatchRanges(message.body, highlightTerms)
-            } else {
-                emptyList()
+            remember(message.body, highlightTerms) {
+                if (highlightTerms.isNotEmpty()) {
+                    EphemeralArchiveViewerStore.findMatchRanges(message.body, highlightTerms)
+                } else {
+                    emptyList()
+                }
+            }
+        val highlightedBody =
+            remember(message.body, ranges, highlightBg, highlightFg) {
+                buildHighlightedText(message.body, ranges, highlightBg, highlightFg)
             }
         Text(
-            text = buildHighlightedText(message.body, ranges, highlightBg, highlightFg),
+            text = highlightedBody,
             style = MaterialTheme.typography.bodyMedium,
             color = textColor,
         )
@@ -157,8 +165,17 @@ private fun ArchiveViewerMessageMetadataRow(
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         if (message.timestampEpochMs > 0L) {
+            val zoneId = ZoneId.systemDefault()
+            val formattedTimestamp =
+                remember(message.timestampEpochMs, locale, zoneId) {
+                    formatBackupArchiveTimestamp(
+                        epochMs = message.timestampEpochMs,
+                        zoneId = zoneId,
+                        locale = locale,
+                    )
+                }
             Text(
-                text = formatBackupArchiveTimestamp(message.timestampEpochMs, locale = locale),
+                text = formattedTimestamp,
                 style = MaterialTheme.typography.labelSmall,
                 color = metaColor,
             )

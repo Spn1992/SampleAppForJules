@@ -60,10 +60,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.feature.backup.R
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-private const val ARCHIVE_TIMESTAMP_PATTERN = "MMM d, hh:mm a"
 
 internal data class BackupRestorePickerTags(
     val modalTag: String,
@@ -511,13 +508,11 @@ internal fun formatBackupArchiveTimestamp(
     epochMs: Long,
     zoneId: ZoneId = ZoneId.systemDefault(),
     locale: Locale = Locale.getDefault(),
-): String {
-    val formatter = DateTimeFormatter.ofPattern(ARCHIVE_TIMESTAMP_PATTERN, locale)
-    return Instant
+): String =
+    Instant
         .ofEpochMilli(epochMs)
         .atZone(zoneId)
-        .format(formatter)
-}
+        .format(BackupTimestampFormatters.archiveTimestampFormatter(locale))
 
 internal fun formatBackupArchiveSize(
     sizeBytes: Long,
