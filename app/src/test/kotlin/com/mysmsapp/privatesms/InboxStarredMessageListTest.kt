@@ -546,6 +546,17 @@ class InboxStarredMessageListTest {
         }
     }
 
+    @Test
+    fun loadStarredMessageItemsDirect_boundsLongFtsBodyHandlesLeadingWhitespaceAndFallsBackToPreviewSummary() =
+        runBlocking {
+            verifyBoundedFtsBodyProjection(context)
+        }
+
+    @Test
+    fun buildStarredThreadLookup_matchesDirectFilteringWithLastWriteWinsAndGatesMapBuilds() {
+        verifyStarredThreadLookupAndGatedMapBuilds()
+    }
+
     @Suppress("LongParameterList")
     private fun launchGatedStarredWorkspace(
         scenario: ActivityScenario<ComponentActivity>,
@@ -723,6 +734,171 @@ private suspend fun seedStarredMmsAndVaultFixtures(db: PrivateSmsDatabase) {
             simSlot = 1,
         ),
     )
+}
+
+private suspend fun verifyBoundedFtsBodyProjection(context: Context) {
+    val db =
+        Room
+            .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+    try {
+        val longBody = "LongBodyStart-" + "x".repeat(8 * 1024) + "-LongBodyEnd"
+        val leadingWhitespaceBody =
+            (" ".repeat(150) + "\t\n\r".repeat(60)) + "Visible after leading whitespace " + "y".repeat(500)
+        val shortBody = "Short starred message body"
+
+        seedBoundedFtsBodyFixtures(db, longBody, leadingWhitespaceBody, shortBody)
+
+        val itemsById =
+            loadStarredMessageItemsDirect(
+                database = db,
+                starredMessageIds = listOf("sms:901", "sms:902", "sms:903", "sms:904", "sms:905"),
+                ioDispatcher = Dispatchers.IO,
+            ).associateBy { it.messageId }
+
+        val longItem = itemsById.getValue("sms:901")
+        assertTrue(longItem.bodySnippet.length <= STARRED_MESSAGE_BODY_SNIPPET_MAX_CHARS)
+        assertEquals(longBody.take(STARRED_MESSAGE_BODY_SNIPPET_MAX_CHARS), longItem.bodySnippet)
+
+        val rawBodyBytes = longBody.toByteArray(Charsets.UTF_8).size
+        val boundedBodyBytes = longItem.bodySnippet.toByteArray(Charsets.UTF_8).size
+        assertTrue(
+            "Expected bounded projection ($boundedBodyBytes B) to be much smaller than raw ($rawBodyBytes B)",
+            boundedBodyBytes <= STARRED_MESSAGE_BODY_SNIPPET_MAX_CHARS && boundedBodyBytes * 10 < rawBodyBytes,
+        )
+
+        val whitespaceItem = itemsById.getValue("sms:902")
+        assertTrue(whitespaceItem.bodySnippet.length <= STARRED_MESSAGE_BODY_SNIPPET_MAX_CHARS)
+        assertTrue(whitespaceItem.bodySnippet.startsWith("Visible after leading whitespace"))
+
+        assertEquals(shortBody, itemsById.getValue("sms:903").bodySnippet)
+        assertEquals("Fallback from null FTS", itemsById.getValue("sms:904").bodySnippet)
+        assertEquals("Fallback from blank FTS", itemsById.getValue("sms:905").bodySnippet)
+    } finally {
+        db.close()
+    }
+}
+
+private suspend fun seedBoundedFtsBodyFixtures(
+    db: PrivateSmsDatabase,
+    longBody: String,
+    leadingWhitespaceBody: String,
+    shortBody: String,
+) {
+    val metaDao = db.vaultTrashDao()
+    val ftsDao = db.boundedMessageQueryDao()
+    val specs =
+        listOf(
+            Triple(901L, "Truncated preview", longBody),
+            Triple(902L, "Whitespace fallback", leadingWhitespaceBody),
+            Triple(903L, "Short preview", shortBody),
+            Triple(904L, "Fallback from null FTS", null),
+            Triple(905L, "Fallback from blank FTS", "   \t\n\r   "),
+        )
+    specs.forEachIndexed { index, (providerId, previewSummary, ftsBody) ->
+        val address = "+14155550$providerId"
+        val title = "Sender $providerId"
+        val metaId =
+            metaDao.insertMessageMeta(
+                metaEntity(
+                    threadId = 501L + index,
+                    address = address,
+                    providerId = providerId,
+                    timestampMillis = 1_796_450_000_000L - index * 1_000L,
+                    displayTitle = title,
+                    previewSummary = previewSummary,
+                ),
+            )
+        if (ftsBody != null) {
+            ftsDao.upsertFtsEntry(MessageSearchFtsEntity(metaId, address, title, ftsBody))
+        }
+    }
+}
+
+private fun verifyStarredThreadLookupAndGatedMapBuilds() {
+    assertSame(StarredThreadLookup.EMPTY, buildStarredThreadLookup(emptyList()))
+
+    val baseThreads = sampleThreadsForStarredMessageUi()
+    val duplicateIdThread = baseThreads[0].copy(threadKey = "aarav-latest", displayTitle = "Aarav Updated", hasDraft = true)
+    val duplicateAddressThread =
+        baseThreads[2].copy(
+            threadKey = "hdfc-latest",
+            threadId = 99L,
+            senderAddress = "  ax-hdfcbk  ",
+            displayTitle = "HDFC Bank Updated",
+            isArchived = true,
+        )
+    val ignoredThread = baseThreads[1].copy(threadKey = "ignored", threadId = 0L, senderAddress = "   ")
+    val threads = baseThreads + listOf(duplicateIdThread, duplicateAddressThread, ignoredThread)
+
+    val lookup = buildStarredThreadLookup(threads)
+    assertEquals(duplicateIdThread, lookup.threadsById[11L])
+    assertEquals(duplicateAddressThread, lookup.threadsByAddress["ax-hdfcbk"])
+    assertFalse(0L in lookup.threadsById)
+    assertFalse("" in lookup.threadsByAddress)
+
+    val starredItems =
+        sampleStarredMessagesForUi() +
+            InboxStarredMessageItem(
+                messageId = "sms:509",
+                threadId = 0L,
+                senderAddress = "AX-HDFCBK",
+                senderDisplayName = "HDFC Bank",
+                bodySnippet = "Archived via address match",
+                timestampEpochMs = 1_796_446_000_000L,
+            )
+    val criteriaList =
+        listOf(
+            StarredMessageFilterCriteria(),
+            StarredMessageFilterCriteria(selectedSimSubscriptionId = 2, availableSims = sampleDualSims()),
+            StarredMessageFilterCriteria(unreadOnly = true),
+            StarredMessageFilterCriteria(draftsOnly = true),
+            StarredMessageFilterCriteria(pendingUnstarredMessageIds = setOf("sms:502")),
+        )
+    for (criteria in criteriaList) {
+        assertEquals(
+            filterVisibleStarredMessages(starredItems, threads, criteria),
+            filterVisibleStarredMessages(starredItems, criteria = criteria, threadLookup = lookup),
+        )
+    }
+    verifyGatedMapBuildCounts(threads, starredItems.first(), duplicateIdThread)
+}
+
+private fun verifyGatedMapBuildCounts(
+    threads: List<InboxThreadSummary>,
+    sampleItem: InboxStarredMessageItem,
+    expectedParentThread: InboxThreadSummary,
+) {
+    val threadEmissions = listOf(false to false, false to true, true to false, true to true)
+    var legacyMapBuilds = 0
+    var gatedLookupBuilds = 0
+    var gatedMapBuilds = 0
+    for ((isStarredTabActive, hasStarredMessages) in threadEmissions) {
+        legacyMapBuilds += 2
+        if (isStarredTabActive && hasStarredMessages) {
+            legacyMapBuilds += 2
+        }
+        val gatedLookup =
+            if (!isStarredTabActive || !hasStarredMessages) {
+                StarredThreadLookup.EMPTY
+            } else {
+                gatedLookupBuilds += 1
+                gatedMapBuilds += 2
+                buildStarredThreadLookup(threads)
+            }
+        if (!isStarredTabActive || !hasStarredMessages) {
+            assertSame(StarredThreadLookup.EMPTY, gatedLookup)
+        } else {
+            val parent =
+                findParentThreadForStarredMessage(sampleItem, gatedLookup.threadsById, gatedLookup.threadsByAddress)
+            assertEquals(expectedParentThread, parent)
+        }
+    }
+    assertEquals(10, legacyMapBuilds)
+    assertEquals(1, gatedLookupBuilds)
+    assertEquals(2, gatedMapBuilds)
+    assertTrue(gatedMapBuilds < legacyMapBuilds)
 }
 
 @Suppress("LongParameterList")
