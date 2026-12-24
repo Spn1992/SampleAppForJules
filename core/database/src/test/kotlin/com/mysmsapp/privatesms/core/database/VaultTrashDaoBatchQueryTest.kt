@@ -433,6 +433,41 @@ class VaultTrashDaoBatchQueryTest {
                 projections,
             )
         }
+
+    @Test
+    fun findThreadIdsWithMessageState_handlesEmptyMixedStatesAndOver500ThreadIds() =
+        runTest {
+            assertTrue(dao.findThreadIdsWithMessageState(emptyList(), MessageStorageState.VAULT_OWNED).isEmpty())
+
+            val vaultedThreadIds = (1L..520L).toList()
+            for (tid in vaultedThreadIds) {
+                insertSimpleMeta(
+                    threadId = tid,
+                    protocol = MessageProtocol.SMS,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                )
+            }
+            val trashedThreadId = 900L
+            val inboxThreadId = 901L
+            insertSimpleMeta(
+                threadId = trashedThreadId,
+                protocol = MessageProtocol.SMS,
+                storageState = MessageStorageState.TRASH_OWNED,
+            )
+            insertSimpleMeta(
+                threadId = inboxThreadId,
+                protocol = MessageProtocol.SMS,
+                storageState = MessageStorageState.PROVIDER_BACKED,
+                providerMessageId = 901L,
+            )
+
+            val queryIds = vaultedThreadIds + listOf(trashedThreadId, inboxThreadId, 9999L, 1L, 520L)
+            val matchedVaulted = dao.findThreadIdsWithMessageState(queryIds, MessageStorageState.VAULT_OWNED)
+            assertEquals(vaultedThreadIds.toSet(), matchedVaulted)
+
+            val matchedTrashed = dao.findThreadIdsWithMessageState(queryIds, MessageStorageState.TRASH_OWNED)
+            assertEquals(setOf(trashedThreadId), matchedTrashed)
+        }
 }
 
 private fun buildTestPartEntity(
