@@ -714,4 +714,46 @@ class PaidBillReceiptSmartCardExtractorTest {
             assertEquals(expectedCategory, card!!.category)
         }
     }
+
+    @Test
+    fun `preserves upcoming bills with future or negated paid, renewed, and received phrasing`() {
+        val upcomingBills =
+            listOf(
+                Triple(
+                    "AX-HDFCBK-S",
+                    "HDFC Credit Card bill of Rs 18,450 to be paid by 22-Dec-2026.",
+                    SmartCardCategory.CREDIT_CARD_BILL,
+                ),
+                Triple(
+                    "JD-LICIND-S",
+                    "LIC Insurance Policy 887766554 premium Rs 15,000 to be renewed by 28-Dec-2026.",
+                    SmartCardCategory.INSURANCE_RENEWAL,
+                ),
+                Triple(
+                    "AD-BESCOM-G",
+                    "Electricity bill of Rs 1,200 not paid yet, due by 15-Dec-2026.",
+                    SmartCardCategory.UTILITY_BILL,
+                ),
+                Triple(
+                    "AX-HDFCBK-S",
+                    "HDFC Credit Card XX4821 bill of Rs 18,450 due by 22-Dec-2026. " +
+                        "Late fee applies if payment is not received by due date.",
+                    SmartCardCategory.CREDIT_CARD_BILL,
+                ),
+            )
+        upcomingBills.forEachIndexed { idx, (sender, body, expectedCategory) ->
+            val card =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:upcoming-negated-$idx",
+                        sender = sender,
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull(card, "Expected upcoming bill to be extracted: $body")
+            assertEquals(expectedCategory, card!!.category)
+        }
+    }
 }
