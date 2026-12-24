@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
@@ -116,19 +117,19 @@ internal fun RestorePreviewMessageFiltersSection(
                 } else {
                     val startLabel =
                         selection.dateRangeStartEpochMs?.let {
-                            BackupCustomDateRangeHelper.formatChipDateUtc(it, locale)
+                            ExportDateRangeFilter.formatUtcDate(it, locale)
                         } ?: openBound
                     val endLabel =
                         selection.dateRangeEndEpochMs?.let {
-                            BackupCustomDateRangeHelper.formatChipDateUtc(it, locale)
+                            ExportDateRangeFilter.formatUtcDate(it, locale)
                         } ?: openBound
                     stringResource(R.string.backup_scope_custom_date_summary, startLabel, endLabel)
                 }
             val archiveBoundsSummary =
                 stringResource(
                     R.string.backup_restore_preview_date_range_archive_bounds,
-                    BackupCustomDateRangeHelper.formatChipDateUtc(preview.earliestTimestampEpochMs, locale),
-                    BackupCustomDateRangeHelper.formatChipDateUtc(preview.latestTimestampEpochMs, locale),
+                    ExportDateRangeFilter.formatUtcDate(preview.earliestTimestampEpochMs, locale),
+                    ExportDateRangeFilter.formatUtcDate(preview.latestTimestampEpochMs, locale),
                 )
             ConversationFilterSummaryRow(
                 title = stringResource(R.string.backup_restore_preview_date_range_title),
