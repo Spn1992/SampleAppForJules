@@ -732,9 +732,6 @@ fun ConversationMoveRuleScreen(
     var showLocalMessageDetailsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showLocalSelectTextSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showLocalThreadGallery by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
-    var localThreadGalleryInitialTab by remember(state.threadHeader.rawSender) {
-        mutableStateOf(ThreadGalleryTab.MEDIA)
-    }
     var showTextSizeControlBar by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showChatSnoozeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localSnoozedUntilEpochMillis by remember(state.threadHeader.rawSender) { mutableStateOf<Long?>(null) }
@@ -1357,15 +1354,6 @@ fun ConversationMoveRuleScreen(
         }
     }
     val handleOpenThreadGallery: () -> Unit = {
-        localThreadGalleryInitialTab = ThreadGalleryTab.MEDIA
-        if (onOpenThreadGallery != null) {
-            onOpenThreadGallery()
-        } else {
-            showLocalThreadGallery = true
-        }
-    }
-    val handleOpenStarredMessages: () -> Unit = {
-        localThreadGalleryInitialTab = ThreadGalleryTab.STARRED
         if (onOpenThreadGallery != null) {
             onOpenThreadGallery()
         } else {
@@ -1978,7 +1966,6 @@ fun ConversationMoveRuleScreen(
             content = galleryContent,
             isLoading = isGalleryLoading,
             isEnrichingSizes = state.isThreadGalleryOpen && state.isThreadGalleryEnrichingSizes,
-            initialTab = localThreadGalleryInitialTab,
             onDismiss = handleCloseThreadGallery,
             onOpenPhoto = { parts, initialIndex ->
                 viewerPhotoSession = parts to initialIndex
@@ -2568,15 +2555,11 @@ fun ConversationMoveRuleScreen(
                         onMoveConversationToTrash = onMoveConversationToTrash,
                         triageActions =
                             ConversationTopBarTriageActions(
-                                starredCount = state.starredMessageIds.size,
-                                isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
                                 isMuted = effectiveChatMuted,
                                 showEmptySpam = canEmptySpam,
-                                onOpenStarredMessages = handleOpenStarredMessages,
                                 onOpenTextSizeControls = { showTextSizeControlBar = !showTextSizeControlBar },
                                 onOpenChatThemePicker = { showChatThemePickerSheet = true },
                                 onOpenNotificationSettings = { showNotificationSettingsSheet = true },
-                                onOpenSnoozeSheet = { showChatSnoozeSheet = true },
                                 onOpenRemindMeSheet = {
                                     remindMeTargetMessage = selectedItem ?: state.messages.lastOrNull()
                                     showRemindMeSheet = true
@@ -4764,15 +4747,11 @@ private fun resolveTopBarTitleClick(
     }
 
 internal data class ConversationTopBarTriageActions(
-    val starredCount: Int = 0,
-    val isSnoozed: Boolean = false,
     val isMuted: Boolean = false,
     val showEmptySpam: Boolean = false,
-    val onOpenStarredMessages: () -> Unit = {},
     val onOpenTextSizeControls: () -> Unit = {},
     val onOpenChatThemePicker: () -> Unit = {},
     val onOpenNotificationSettings: () -> Unit = {},
-    val onOpenSnoozeSheet: () -> Unit = {},
     val onOpenRemindMeSheet: () -> Unit = {},
     val onRequestEmptySpam: () -> Unit = {},
     val onExportChat: (() -> Unit)? = null,
