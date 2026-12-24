@@ -40,14 +40,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -360,21 +358,19 @@ internal fun PlaintextExportConfirmationDialog(
     val effectiveIncludeVaultAndTrash =
         includeVaultAndTrash && canExportRealVault && showVaultExportControls
 
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_DIALOG),
-        onDismissRequest = onDismiss,
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.backup_export_plaintext_dialog_title),
-        text = {
+        impactSummary = stringResource(R.string.backup_export_plaintext_dialog_warning),
+        confirmLabel = stringResource(R.string.backup_export_plaintext_confirm_btn),
+        cancelLabel = stringResource(R.string.backup_cancel),
+        onConfirm = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) },
+        onDismiss = onDismiss,
+        dialogTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_DIALOG,
+        confirmTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN,
+        extraContent = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.backup_export_plaintext_dialog_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.Medium,
-                )
-
                 Column(
                     modifier = Modifier.selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -473,25 +469,6 @@ internal fun PlaintextExportConfirmationDialog(
                     selectedFilter = selectedDateRange,
                     onFilterChange = { selectedDateRange = it },
                 )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN),
-            ) {
-                Text(stringResource(R.string.backup_export_plaintext_confirm_btn))
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.backup_cancel))
             }
         },
     )

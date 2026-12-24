@@ -1,15 +1,8 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 
 internal object PassbookDiscardChangesTestTags {
     const val DIALOG = "passbook_discard_changes_dialog"
@@ -28,41 +21,15 @@ internal fun PassbookDiscardChangesDialog(
     title: String = stringResource(R.string.passbook_discard_changes_title),
     body: String = stringResource(R.string.passbook_discard_changes_body),
 ) {
-    PrivateSmsAlertDialog(
-        modifier = Modifier.testTag(PassbookDiscardChangesTestTags.DIALOG),
-        onDismissRequest = onKeepEditing,
+    DestructiveActionConfirmDialog(
         title = title,
-        text = {
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDiscard,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_discard_changes_confirm),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onKeepEditing,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON),
-            ) {
-                Text(text = stringResource(R.string.passbook_discard_changes_keep_editing))
-            }
-        },
+        impactSummary = body,
+        confirmLabel = stringResource(R.string.passbook_discard_changes_confirm),
+        cancelLabel = stringResource(R.string.passbook_discard_changes_keep_editing),
+        onConfirm = onDiscard,
+        onDismiss = onKeepEditing,
+        dialogTestTag = PassbookDiscardChangesTestTags.DIALOG,
+        confirmTestTag = PassbookDiscardChangesTestTags.DISCARD_BUTTON,
+        dismissTestTag = PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON,
     )
 }
