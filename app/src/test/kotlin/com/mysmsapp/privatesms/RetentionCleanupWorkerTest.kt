@@ -26,8 +26,10 @@ import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.MmsEnvelope
 import com.mysmsapp.privatesms.core.model.MmsPartEntry
+import com.mysmsapp.privatesms.core.model.MmsPduHeader
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScopedMoveRule
@@ -36,6 +38,7 @@ import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.InsertedProviderMessage
+import com.mysmsapp.privatesms.core.telephony.ProviderMmsPartDescriptor
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.RetentionPolicy
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -56,6 +59,7 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -369,6 +373,75 @@ class RetentionCleanupWorkerTest {
                     normalizedTemplateHash = normalizedTemplateHash,
                     phishingFlagged = false,
                     passbookEligible = passbookEligible,
+                    visibleInAllMessages = true,
+                    evaluatedAtEpochMs = nowMillis,
+                ),
+            ),
+        )
+        return metaId
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun seedMms(
+        providerId: Long,
+        address: String,
+        previewSummary: String,
+        ageDays: Int?,
+        category: SmsCategory = SmsCategory.PROMOTIONS,
+        subject: String? = null,
+        parts: List<ProviderMmsPartDescriptor> = emptyList(),
+        isRead: Boolean = true,
+    ): Long {
+        val ts = if (ageDays == null) 0L else nowMillis - ageDays * RetentionPolicy.MILLIS_PER_DAY
+        provider.mmsRows[providerId] =
+            ProviderMmsRecord(
+                pdu =
+                    MmsPduHeader(
+                        originalPduId = providerId,
+                        originalThreadId = providerId,
+                        msgBox = 1,
+                        dateSeconds = ts / 1_000L,
+                        dateSentSeconds = ts / 1_000L,
+                        read = isRead,
+                        seen = isRead,
+                        subject = subject,
+                    ),
+                addresses = listOf(MmsAddressEntry(0, address, MmsAddressEntry.PDU_HEADER_FROM)),
+                parts = parts,
+            )
+        val metaId =
+            db.vaultTrashDao().insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = providerId,
+                    address = address,
+                    protocol = MessageProtocol.MMS,
+                    providerMessageId = providerId,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = ts,
+                    isRead = isRead,
+                    displayTitle = address,
+                    previewSummary = previewSummary,
+                    createdAtMillis = nowMillis,
+                    updatedAtMillis = nowMillis,
+                ),
+            )
+        db.classificationAuditDao().upsertAll(
+            listOf(
+                ClassificationAuditEntity(
+                    messageId = "mms:$providerId",
+                    category = category.name,
+                    customFolderName = null,
+                    labelsCsv = "",
+                    transactionScore = 0.2,
+                    promotionScore = 0.8,
+                    confidence = 0.9,
+                    traiSuffix = "P",
+                    traiPriorWeight = 0.5,
+                    winningRuleId = "test",
+                    rulePackVersion = "v1",
+                    normalizedTemplateHash = "mms-$providerId",
+                    phishingFlagged = false,
+                    passbookEligible = false,
                     visibleInAllMessages = true,
                     evaluatedAtEpochMs = nowMillis,
                 ),
@@ -1328,18 +1401,226 @@ class RetentionCleanupWorkerTest {
             assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(otpGlobalShorterId)!!.storageState)
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `batches full-body keyword rescue lookups once per page across SMS and MMS messages`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            db.keywordSortingRuleDao().upsert(
+                KeywordSortingRuleEntity(
+                    ruleId = "kw-tax-batch",
+                    keyword = "tax-receipt",
+                    targetCategory = SmsCategory.TRANSACTIONS.name,
+                    matchMode = KeywordMatchMode.CONTAINS.name,
+                    isEnabled = true,
+                    priority = 5,
+                    createdAtEpochMs = nowMillis,
+                    updatedAtEpochMs = nowMillis,
+                ),
+            )
+
+            val longPrefix = "Seasonal update from your merchant partner with account details and loyalty summary. ".repeat(2)
+            val rescuedSms1 =
+                seedSms(
+                    providerId = 1001L,
+                    address = "VM-MERCH-P",
+                    body = "${longPrefix}Official tax-receipt enclosed.",
+                    previewSummary = longPrefix.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                )
+            val rescuedSms2 =
+                seedSms(
+                    providerId = 1002L,
+                    address = "+919800001002",
+                    body = "${longPrefix}Your tax-receipt is ready.",
+                    previewSummary = longPrefix.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.SPAM,
+                )
+            val unrescuedSms =
+                seedSms(
+                    providerId = 1003L,
+                    address = "VM-MERCH-P",
+                    body = "${longPrefix}Weekend discount offer.",
+                    previewSummary = longPrefix.take(120),
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                )
+            val rescuedMmsTextPart =
+                seedMms(
+                    providerId = 2001L,
+                    address = "VM-MERCH-P",
+                    previewSummary = "MMS preview",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    subject = "Monthly newsletter",
+                    parts =
+                        listOf(
+                            ProviderMmsPartDescriptor(
+                                partId = 1L,
+                                seqOrder = 0,
+                                seq = 0,
+                                contentType = "text/plain; charset=utf-8",
+                                textContent = "${longPrefix}Attached tax-receipt for filing.",
+                            ),
+                        ),
+                )
+            val rescuedMmsSubjectFallback =
+                seedMms(
+                    providerId = 2002L,
+                    address = "VM-MERCH-P",
+                    previewSummary = "MMS preview",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    subject = "Annual tax-receipt summary",
+                    parts =
+                        listOf(
+                            ProviderMmsPartDescriptor(
+                                partId = 2L,
+                                seqOrder = 0,
+                                seq = 0,
+                                contentType = "text/plain",
+                                textContent = "   ",
+                            ),
+                        ),
+                )
+            val unrescuedMms =
+                seedMms(
+                    providerId = 2003L,
+                    address = "VM-MERCH-P",
+                    previewSummary = "Weekend sale flyer",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    subject = "Weekend sale flyer",
+                    parts =
+                        listOf(
+                            ProviderMmsPartDescriptor(
+                                partId = 3L,
+                                seqOrder = 0,
+                                seq = 0,
+                                contentType = "text/plain",
+                                textContent = "Weekend sale flyer",
+                            ),
+                        ),
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(2, report.movedToTrashCount)
+            assertEquals(0, provider.readSmsEnvelopeCalls.get())
+            assertEquals(0, provider.readMmsRecordCalls.get())
+            // First batch is the page-level full-body keyword rescue lookup; second batch is VaultTrashStateMachine.moveToTrash.
+            assertEquals(
+                listOf(listOf(1001L, 1002L, 1003L), listOf(1003L)),
+                provider.readSmsEnvelopesByIdsBatches,
+            )
+            assertEquals(
+                listOf(listOf(2001L, 2002L, 2003L), listOf(2003L)),
+                provider.readMmsRecordsByIdsBatches,
+            )
+
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedSms1)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedSms2)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unrescuedSms)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(rescuedMmsTextPart)!!.storageState)
+            assertEquals(
+                MessageStorageState.PROVIDER_BACKED,
+                db.vaultTrashDao().getMessageMetaById(rescuedMmsSubjectFallback)!!.storageState,
+            )
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unrescuedMms)!!.storageState)
+        }
+
+    @Test
+    fun `skips batched keyword rescue provider lookups when ROLE_SMS is lost mid-run`() =
+        runTest {
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+            db.keywordSortingRuleDao().upsert(
+                KeywordSortingRuleEntity(
+                    ruleId = "kw-role-lost",
+                    keyword = "tax-receipt",
+                    targetCategory = SmsCategory.TRANSACTIONS.name,
+                    matchMode = KeywordMatchMode.CONTAINS.name,
+                    isEnabled = true,
+                    priority = 5,
+                    createdAtEpochMs = nowMillis,
+                    updatedAtEpochMs = nowMillis,
+                ),
+            )
+
+            val smsId =
+                seedSms(
+                    providerId = 1101L,
+                    address = "VM-MERCH-P",
+                    body = "Full body with tax-receipt",
+                    previewSummary = "Truncated preview",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                )
+            val mmsId =
+                seedMms(
+                    providerId = 2101L,
+                    address = "VM-MERCH-P",
+                    previewSummary = "Truncated MMS",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    subject = "tax-receipt",
+                )
+
+            val roleChecks = AtomicInteger(0)
+            val report =
+                buildCoordinator(roleHeld = { roleChecks.incrementAndGet() == 1 }).runCleanup()
+
+            assertFalse(report.skippedNoRole)
+            assertEquals(0, report.movedToTrashCount)
+            assertFalse(provider.anyCallMade.get())
+            assertEquals(0, provider.readSmsEnvelopesByIdsCalls.get())
+            assertEquals(0, provider.readMmsRecordsByIdsCalls.get())
+            assertEquals(0, provider.readSmsEnvelopeCalls.get())
+            assertEquals(0, provider.readMmsRecordCalls.get())
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(smsId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(mmsId)!!.storageState)
+        }
+
     private class FakeProviderGateway : TelephonyProviderGateway {
         val smsRows = LinkedHashMap<Long, SmsEnvelope>()
+        val mmsRows = LinkedHashMap<Long, ProviderMmsRecord>()
         val anyCallMade = AtomicBoolean(false)
+        val readSmsEnvelopeCalls = AtomicInteger(0)
+        val readMmsRecordCalls = AtomicInteger(0)
+        val readSmsEnvelopesByIdsCalls = AtomicInteger(0)
+        val readMmsRecordsByIdsCalls = AtomicInteger(0)
+        val readSmsEnvelopesByIdsBatches = mutableListOf<List<Long>>()
+        val readMmsRecordsByIdsBatches = mutableListOf<List<Long>>()
 
         override fun readSmsEnvelope(providerSmsId: Long): SmsEnvelope? {
             anyCallMade.set(true)
+            readSmsEnvelopeCalls.incrementAndGet()
             return smsRows[providerSmsId]
         }
 
         override fun readMmsRecord(providerPduId: Long): ProviderMmsRecord? {
             anyCallMade.set(true)
-            return null
+            readMmsRecordCalls.incrementAndGet()
+            return mmsRows[providerPduId]
+        }
+
+        override fun readSmsEnvelopesByIds(providerSmsIds: Collection<Long>): List<SmsEnvelope> {
+            anyCallMade.set(true)
+            readSmsEnvelopesByIdsCalls.incrementAndGet()
+            val distinctIds = providerSmsIds.distinct()
+            readSmsEnvelopesByIdsBatches += distinctIds
+            return distinctIds.mapNotNull { smsRows[it] }
+        }
+
+        override fun readMmsRecordsByIds(providerPduIds: Collection<Long>): List<ProviderMmsRecord> {
+            anyCallMade.set(true)
+            readMmsRecordsByIdsCalls.incrementAndGet()
+            val distinctIds = providerPduIds.distinct()
+            readMmsRecordsByIdsBatches += distinctIds
+            return distinctIds.mapNotNull { mmsRows[it] }
         }
 
         override fun openMmsPartInputStream(partId: Long): InputStream {
@@ -1354,7 +1635,7 @@ class RetentionCleanupWorkerTest {
 
         override fun listAllMmsRecords(): List<ProviderMmsRecord> {
             anyCallMade.set(true)
-            return emptyList()
+            return mmsRows.values.toList()
         }
 
         override fun deleteSms(providerSmsId: Long): Boolean {
@@ -1364,7 +1645,7 @@ class RetentionCleanupWorkerTest {
 
         override fun deleteMms(providerPduId: Long): Boolean {
             anyCallMade.set(true)
-            return false
+            return mmsRows.remove(providerPduId) != null
         }
 
         override fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage {
@@ -1393,6 +1674,10 @@ class RetentionCleanupWorkerTest {
         override fun canonicalUri(
             protocol: MessageProtocol,
             providerId: Long,
-        ): String = "content://sms/$providerId"
+        ): String =
+            when (protocol) {
+                MessageProtocol.SMS -> "content://sms/$providerId"
+                MessageProtocol.MMS -> "content://mms/$providerId"
+            }
     }
 }
