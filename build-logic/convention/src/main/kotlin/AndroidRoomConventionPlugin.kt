@@ -23,7 +23,7 @@ class AndroidRoomConventionPlugin : Plugin<Project> {
 
             dependencies {
                 add("implementation", libs.findLibrary("androidx-room-runtime").get())
-                add("implementation", libs.findLibrary("androidx-sqlite-ktx").get())
+                add("implementation", libs.findLibrary("androidx-sqlite").get())
                 add("implementation", libs.findLibrary("sqlcipher-android").get())
                 add("ksp", libs.findLibrary("androidx-room-compiler").get())
                 add("testImplementation", libs.findLibrary("androidx-room-testing").get())

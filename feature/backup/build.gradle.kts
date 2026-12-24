@@ -69,7 +69,7 @@ dependencies {
     implementation(libs.sqlcipher.android)
 
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.documentfile)
     api(libs.androidx.work.runtime.ktx)

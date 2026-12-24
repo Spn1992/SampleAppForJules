@@ -24,7 +24,7 @@ class AndroidRoomConventionPluginTest {
     }
 
     @Test
-    fun `AndroidRoomConventionPlugin omits obsolete KSP args and room-ktx while keeping schema provider`() {
+    fun `AndroidRoomConventionPlugin omits obsolete KSP args and empty KTX redirects while keeping schema provider`() {
         val pluginSource =
             File(repoRoot, "build-logic/convention/src/main/kotlin/AndroidRoomConventionPlugin.kt").readText()
 
@@ -35,6 +35,10 @@ class AndroidRoomConventionPluginTest {
         assertTrue(
             pluginSource.contains("libs.findLibrary(\"androidx-room-runtime\")"),
             "AndroidRoomConventionPlugin must keep androidx-room-runtime dependency",
+        )
+        assertTrue(
+            pluginSource.contains("libs.findLibrary(\"androidx-sqlite\")"),
+            "AndroidRoomConventionPlugin must use base androidx-sqlite dependency",
         )
         assertTrue(
             pluginSource.contains("libs.findLibrary(\"androidx-room-compiler\")"),
@@ -51,6 +55,10 @@ class AndroidRoomConventionPluginTest {
         assertFalse(
             pluginSource.contains("androidx-room-ktx"),
             "AndroidRoomConventionPlugin must omit empty androidx-room-ktx compatibility artifact",
+        )
+        assertFalse(
+            pluginSource.contains("androidx-sqlite-ktx"),
+            "AndroidRoomConventionPlugin must omit empty androidx-sqlite-ktx redirect artifact",
         )
     }
 }
