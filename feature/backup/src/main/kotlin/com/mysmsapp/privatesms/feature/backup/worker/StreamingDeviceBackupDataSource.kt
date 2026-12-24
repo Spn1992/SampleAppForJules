@@ -52,6 +52,7 @@ import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsThreadAddressBatchResolver
 import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookCategorySplitBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
@@ -748,6 +749,14 @@ internal class StreamingDeviceBackupDataSource(
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
                         excludedFromSpend = wire.excludedFromSpend,
                         personalSharePaise = wire.personalSharePaise,
+                        categorySplits =
+                            wire.categorySplits.map { split ->
+                                PassbookCategorySplitBackupRecord(
+                                    categoryKey = split.categoryKey,
+                                    amountPaise = split.amountPaise,
+                                    note = split.note,
+                                )
+                            },
                     ),
                 )
             }

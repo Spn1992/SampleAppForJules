@@ -600,4 +600,30 @@
     <string name="passbook_detail_amount_privacy_preserved_hint">Amount hidden. Leave blank to keep current amount.</string>
     <string name="passbook_detail_amount_parsed_label">Parsed from SMS: %1$s</string>
     <string name="passbook_detail_amount_revert_button">Revert to parsed</string>
+    <plurals name="passbook_badge_category_split_count">
+        <item quantity="one">Split · %1$d category</item>
+        <item quantity="other">Split · %1$d categories</item>
+    </plurals>
+    <string name="passbook_badge_category_split_filtered">Split · %1$s %2$s</string>
+    <string name="passbook_detail_split_categories_button">Split categories</string>
+    <string name="passbook_detail_split_categories_title">Split categories</string>
+    <string name="passbook_detail_split_categories_clear">Clear split</string>
+    <string name="passbook_detail_split_categories_add_leg">Add category</string>
+    <string name="passbook_detail_split_categories_target_label">Target net spend: %1$s</string>
+    <string name="passbook_detail_split_categories_remaining_label">Remaining: %1$s</string>
+    <string name="passbook_detail_split_categories_over_label">Over by: %1$s</string>
+    <string name="passbook_detail_split_categories_balanced_label">Fully allocated</string>
+    <string name="passbook_detail_split_leg_category_label">Category %1$d: %2$s</string>
+    <string name="passbook_detail_split_leg_category_picker_cd">Change category for split %1$d</string>
+    <string name="passbook_detail_split_leg_amount_label">Amount (%1$s)</string>
+    <string name="passbook_detail_split_leg_amount_placeholder">e.g. 250</string>
+    <string name="passbook_detail_split_leg_amount_privacy_hint">Amount hidden. Leave blank to keep saved split.</string>
+    <string name="passbook_detail_split_leg_amount_reveal_cd">Reveal split amount</string>
+    <string name="passbook_detail_split_leg_amount_hide_cd">Hide split amount</string>
+    <string name="passbook_detail_split_leg_note_label">Split note (optional)</string>
+    <string name="passbook_detail_split_leg_note_placeholder">e.g. Groceries portion</string>
+    <string name="passbook_detail_split_leg_remove_cd">Remove split category %1$d</string>
+    <string name="passbook_detail_split_error_min_legs">Add at least two category splits or clear the split.</string>
+    <string name="passbook_detail_split_error_invalid_amount">Enter a positive amount for every split category.</string>
+    <string name="passbook_detail_split_error_total_mismatch">Split amounts must total %1$s to save.</string>
 </resources>

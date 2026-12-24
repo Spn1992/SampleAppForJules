@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
@@ -270,6 +271,14 @@ internal object PassbookLocalMetadataCodec {
                     updatedAtEpochMillis = item.updatedAtEpochMillis,
                     excludedFromSpend = item.excludedFromSpend,
                     personalSharePaise = item.personalSharePaise,
+                    categorySplits =
+                        item.categorySplits.map { split ->
+                            PassbookCategorySplitWireRecord(
+                                categoryKey = split.categoryKey.rawKey,
+                                amountPaise = split.amountPaise,
+                                note = split.note,
+                            )
+                        },
                 )
             },
         )
@@ -286,6 +295,16 @@ internal object PassbookLocalMetadataCodec {
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
                         excludedFromSpend = wire.excludedFromSpend,
                         personalSharePaise = wire.personalSharePaise,
+                        categorySplits =
+                            wire.categorySplits.map { split ->
+                                TransactionCategorySplit(
+                                    categoryKey =
+                                        PassbookCategoryKey.fromPersistedOrNull(split.categoryKey)
+                                            ?: PassbookCategoryKey.of(PassbookExpenseCategory.OTHER),
+                                    amountPaise = split.amountPaise,
+                                    note = split.note,
+                                )
+                            },
                     )
             }
 

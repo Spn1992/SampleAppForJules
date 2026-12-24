@@ -82,6 +82,8 @@ import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -223,6 +225,9 @@ fun PassbookScreen(
     onToggleTrendMonthFilter: ((YearMonth) -> Unit)? = null,
     onToggleRecurringBillFilter: ((String, String?) -> Unit)? = null,
     onSaveTransactionSpendAnnotation: ((String, String, List<String>, Boolean, Long?) -> Unit)? = null,
+    onSaveTransactionCategorySplitsAnnotation: (
+        (String, String, List<String>, Boolean, Long?, List<TransactionCategorySplit>) -> Unit
+    )? = null,
     onOpenBillReminder: (String) -> Unit = {},
     onLinkRefund: ((String, String, Long) -> Unit)? = null,
     onUnlinkRefund: ((String, String) -> Unit)? = null,
@@ -433,6 +438,46 @@ fun PassbookScreen(
                         personalSharePaise = personalSharePaise,
                     )
                 if (onSaveTransactionAnnotation != null) {
+                    onSaveTransactionAnnotation(txnId, note, tags)
+                }
+            }
+        }
+    val effectiveOnSaveTransactionCategorySplitsAnnotation: (
+        String,
+        String,
+        List<String>,
+        Boolean,
+        Long?,
+        List<TransactionCategorySplit>,
+    ) -> Unit =
+        onSaveTransactionCategorySplitsAnnotation ?: {
+            txnId,
+            note,
+            tags,
+            excludedFromSpend,
+            personalSharePaise,
+            categorySplits,
+            ->
+            val canUseLegacyAnnotationCallback =
+                categorySplits.isEmpty() && !excludedFromSpend && personalSharePaise == null
+            if (categorySplits.isEmpty() && onSaveTransactionSpendAnnotation != null) {
+                onSaveTransactionSpendAnnotation(txnId, note, tags, excludedFromSpend, personalSharePaise)
+            } else if (canUseLegacyAnnotationCallback && onSaveTransactionAnnotation != null) {
+                onSaveTransactionAnnotation(txnId, note, tags)
+            } else {
+                PassbookLocalMetadataStoreRegistry
+                    .getOrCreate(context)
+                    .setAnnotation(
+                        transactionId = txnId,
+                        note = note,
+                        tags = tags,
+                        excludedFromSpend = excludedFromSpend,
+                        personalSharePaise = personalSharePaise,
+                        categorySplits = categorySplits,
+                    )
+                if (onSaveTransactionSpendAnnotation != null) {
+                    onSaveTransactionSpendAnnotation(txnId, note, tags, excludedFromSpend, personalSharePaise)
+                } else if (onSaveTransactionAnnotation != null) {
                     onSaveTransactionAnnotation(txnId, note, tags)
                 }
             }
@@ -1707,6 +1752,16 @@ fun PassbookScreen(
                         tags,
                         excludedFromSpend,
                         personalSharePaise,
+                    )
+                },
+                onSaveCategorySplitsAnnotation = { note, tags, excludedFromSpend, personalSharePaise, categorySplits ->
+                    effectiveOnSaveTransactionCategorySplitsAnnotation(
+                        selectedTxn.id,
+                        note,
+                        tags,
+                        excludedFromSpend,
+                        personalSharePaise,
+                        categorySplits,
                     )
                 },
                 onEditManualCash =
@@ -3000,6 +3055,8 @@ internal fun ActivityTransactionRow(
     customCategoryLabel: String? = null,
     annotation: TransactionAnnotation? = null,
     refundDisplayInfo: TransactionRefundDisplayInfo? = null,
+    splitAllocations: List<PassbookCategoryAllocation> = emptyList(),
+    selectedCategoryKey: PassbookCategoryKey? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
@@ -3168,15 +3225,29 @@ internal fun ActivityTransactionRow(
                     )
                 }
 
-                val resolvedCategoryBadgeText =
-                    customCategoryLabel ?: categoryOverride?.let { stringResource(it.labelResId) }
-                if (resolvedCategoryBadgeText != null) {
-                    StateBadgePill(
-                        text = resolvedCategoryBadgeText,
-                        backgroundColor = MaterialTheme.colorScheme.primaryContainer,
-                        textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
+                val hasActiveCategorySplits =
+                    txn.direction == TransactionDirection.DEBIT &&
+                        annotation?.excludedFromSpend != true &&
+                        annotation?.categorySplits.orEmpty().isNotEmpty() &&
+                        splitAllocations.isNotEmpty()
+                if (hasActiveCategorySplits) {
+                    CategorySplitBadge(
+                        txn = txn,
+                        splitAllocations = splitAllocations,
+                        selectedCategoryKey = selectedCategoryKey,
+                        hideBalances = hideBalances,
                     )
+                } else {
+                    val resolvedCategoryBadgeText =
+                        customCategoryLabel ?: categoryOverride?.let { stringResource(it.labelResId) }
+                    if (resolvedCategoryBadgeText != null) {
+                        StateBadgePill(
+                            text = resolvedCategoryBadgeText,
+                            backgroundColor = MaterialTheme.colorScheme.primaryContainer,
+                            textColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
+                        )
+                    }
                 }
 
                 SpendAdjustmentBadge(
@@ -3212,6 +3283,66 @@ internal fun ActivityTransactionRow(
             text = visualAmountText,
             style = MaterialTheme.typography.titleMedium,
             color = amountColor,
+        )
+    }
+}
+
+@Composable
+private fun CategorySplitBadge(
+    txn: FinancialTransaction,
+    splitAllocations: List<PassbookCategoryAllocation>,
+    selectedCategoryKey: PassbookCategoryKey?,
+    hideBalances: Boolean,
+) {
+    val matchedAllocation =
+        selectedCategoryKey?.let { key ->
+            splitAllocations.firstOrNull { it.categoryKey == key }
+        }
+    val (visualText, spokenText, isMaskedText) =
+        if (matchedAllocation != null) {
+            val amountDisplay =
+                passbookMaskedAmountDisplay(
+                    paise = matchedAllocation.amountPaise,
+                    hideBalances = hideBalances,
+                    currencyCode = txn.currencyCode,
+                )
+            val categoryLabel =
+                matchedAllocation.resolvedCategory.builtIn?.let { stringResource(it.labelResId) }
+                    ?: matchedAllocation.resolvedCategory.label
+            Triple(
+                stringResource(
+                    R.string.passbook_badge_category_split_filtered,
+                    categoryLabel,
+                    amountDisplay.visualText,
+                ),
+                stringResource(
+                    R.string.passbook_badge_category_split_filtered,
+                    categoryLabel,
+                    amountDisplay.spokenText,
+                ),
+                hideBalances,
+            )
+        } else {
+            val countText =
+                pluralStringResource(
+                    R.plurals.passbook_badge_category_split_count,
+                    splitAllocations.size,
+                    splitAllocations.size,
+                )
+            Triple(countText, countText, false)
+        }
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.testTag("txn_category_split_badge_${txn.id}"),
+    ) {
+        PassbookMaskedText(
+            visualText = visualText,
+            spokenText = spokenText,
+            isMasked = isMaskedText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }
@@ -3364,6 +3495,9 @@ private fun TransactionDetailOverlay(
     onDeleteCustomCategory: (String) -> Unit = {},
     onSaveAnnotation: (String, List<String>) -> Unit = { _, _ -> },
     onSaveSpendAnnotation: ((String, List<String>, Boolean, Long?) -> Unit)? = null,
+    onSaveCategorySplitsAnnotation: (
+        (String, List<String>, Boolean, Long?, List<TransactionCategorySplit>) -> Unit
+    )? = null,
     onEditManualCash: ((ManualCashExpense) -> Unit)? = null,
     onDeleteManualCash: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -3392,6 +3526,12 @@ private fun TransactionDetailOverlay(
         } else {
             null
         }
+    val initialCategorySplits =
+        if (isDebitTransaction && !initialExcluded) {
+            normalizeCategorySplits(annotation?.categorySplits.orEmpty())
+        } else {
+            emptyList()
+        }
     var excludedFromSpendInput by remember(transaction.id, annotation?.excludedFromSpend) {
         mutableStateOf(initialExcluded)
     }
@@ -3404,6 +3544,31 @@ private fun TransactionDetailOverlay(
             hideBalances = hideBalances,
             transaction.id,
         )
+    var isSplitModeActive by remember(transaction.id, initialCategorySplits) {
+        mutableStateOf(initialCategorySplits.isNotEmpty())
+    }
+    var nextSplitLegId by remember(transaction.id, initialCategorySplits) {
+        mutableIntStateOf(initialCategorySplits.size)
+    }
+    val splitDraftLegs =
+        remember(transaction.id, initialCategorySplits, hideBalances) {
+            mutableStateListOf<PassbookCategorySplitDraftLeg>().apply {
+                initialCategorySplits.forEachIndexed { idx, split ->
+                    add(
+                        PassbookCategorySplitDraftLeg(
+                            id = idx,
+                            initialCategoryKey = split.categoryKey,
+                            amountState =
+                                PassbookPrivacyAmountState(
+                                    savedPaise = split.amountPaise,
+                                    hideBalances = hideBalances,
+                                ),
+                            initialNote = split.note,
+                        ),
+                    )
+                }
+            }
+        }
     val isSmsTransaction = manualCashExpense == null
     val amountOverrideState =
         rememberPassbookPrivacyAmountState(
@@ -3413,9 +3578,10 @@ private fun TransactionDetailOverlay(
             transaction.amountPaise,
             transaction.parsedAmountPaise,
         )
-    LaunchedEffect(personalShareState, amountOverrideState, isSheetRevealed) {
+    LaunchedEffect(personalShareState, amountOverrideState, splitDraftLegs.size, isSheetRevealed) {
         personalShareState.syncRevealState(isSheetRevealed)
         amountOverrideState.syncRevealState(isSheetRevealed)
+        splitDraftLegs.forEach { leg -> leg.amountState.syncRevealState(isSheetRevealed) }
     }
 
     val effectiveMerchantRuleKey =
@@ -3497,6 +3663,40 @@ private fun TransactionDetailOverlay(
                 }
             }
         }
+    val linkedRefundPaiseForTxn =
+        remember(refundLinks, transaction.id) {
+            refundLinks
+                .filter { it.debitTransactionId == transaction.id && it.appliedAmountPaise > 0L }
+                .sumOf { it.appliedAmountPaise }
+        }
+    val targetEffectiveSpendPaise =
+        if (!isDebitTransaction || excludedFromSpendInput || effectiveTransactionAmountPaise <= 0L) {
+            0L
+        } else {
+            val baseSpend =
+                parsedPersonalSharePaise?.coerceIn(1L, effectiveTransactionAmountPaise)
+                    ?: effectiveTransactionAmountPaise
+            val cappedRefund = linkedRefundPaiseForTxn.coerceIn(0L, baseSpend)
+            (baseSpend - cappedRefund).coerceAtLeast(0L)
+        }
+    val splitValidation =
+        validateCategorySplitDraft(
+            isSplitModeActive = isSplitModeActive && isDebitTransaction && !excludedFromSpendInput,
+            legs = splitDraftLegs,
+            targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+        )
+    val draftCategorySplits =
+        if (isSplitModeActive && isDebitTransaction && !excludedFromSpendInput) {
+            splitValidation.resolvedSplits
+        } else {
+            emptyList()
+        }
+    val categorySplitsChanged =
+        if (isSplitModeActive && isDebitTransaction && !excludedFromSpendInput) {
+            !splitValidation.isValid || draftCategorySplits != initialCategorySplits
+        } else {
+            initialCategorySplits.isNotEmpty()
+        }
     val categoryChanged = selectedCategoryKeyOverride != currentCategoryKeyOverride
     val merchantRuleChanged =
         applyToMerchant &&
@@ -3506,7 +3706,8 @@ private fun TransactionDetailOverlay(
         noteInput.trim() != initialNote.trim() ||
             parsedTags != initialTags ||
             excludedFromSpendInput != initialExcluded ||
-            parsedPersonalSharePaise != initialPersonalShare
+            parsedPersonalSharePaise != initialPersonalShare ||
+            categorySplitsChanged
     val amountOverrideChanged =
         isSmsTransaction &&
             amountOverrideState.isDirty &&
@@ -3516,9 +3717,10 @@ private fun TransactionDetailOverlay(
             merchantInput.trim() != transaction.merchantDisplayName.trim() ||
             amountOverrideChanged
     val hasUnsavedChanges = categoryChanged || merchantRuleChanged || annotationChanged || overrideChanged
+    val canSaveDetailChanges = personalShareError == null && amountOverrideError == null && splitValidation.isValid
 
     val commitBufferedChanges: (dismissAfter: Boolean) -> Unit = { dismissAfter ->
-        if (personalShareError == null && amountOverrideError == null) {
+        if (canSaveDetailChanges) {
             if (categoryChanged) {
                 onSelectCategoryKeyOverride(selectedCategoryKeyOverride)
             }
@@ -3526,7 +3728,15 @@ private fun TransactionDetailOverlay(
                 onSetMerchantCategoryRule(effectiveMerchantRuleKey, selectedCategoryKeyOverride)
             }
             if (annotationChanged) {
-                if (onSaveSpendAnnotation != null) {
+                if (onSaveCategorySplitsAnnotation != null) {
+                    onSaveCategorySplitsAnnotation(
+                        noteInput,
+                        parsedTags,
+                        excludedFromSpendInput,
+                        parsedPersonalSharePaise,
+                        draftCategorySplits,
+                    )
+                } else if (onSaveSpendAnnotation != null) {
                     onSaveSpendAnnotation(noteInput, parsedTags, excludedFromSpendInput, parsedPersonalSharePaise)
                 } else {
                     onSaveAnnotation(noteInput, parsedTags)
@@ -3657,36 +3867,126 @@ private fun TransactionDetailOverlay(
                             .testTag("merchant_override_input"),
                 )
 
-                CategoryOverrideSelector(
-                    transaction = transaction,
-                    currentCategoryKeyOverride = selectedCategoryKeyOverride,
-                    customCategories = customCategories,
-                    merchantRuleKey = effectiveMerchantRuleKey,
-                    merchantDisplayName = effectiveMerchantDisplay,
-                    activeMerchantRuleKey = activeMerchantRuleKey,
-                    applyToMerchant = applyToMerchant,
-                    onToggleApplyToMerchant = { applyToMerchant = it },
-                    onSelectCategoryKeyOverride = { key ->
-                        selectedCategoryKeyOverride = key
-                        if (key == null) {
+                val showCategorySplitEditor =
+                    isSplitModeActive && isDebitTransaction && !excludedFromSpendInput && targetEffectiveSpendPaise > 0L
+                if (showCategorySplitEditor) {
+                    PassbookCategorySplitEditor(
+                        legs = splitDraftLegs,
+                        validation = splitValidation,
+                        targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+                        currencyCode = transaction.currencyCode,
+                        customCategories = customCategories,
+                        isEffectivelyMasked = isEffectivelyMasked,
+                        onAddLeg = {
+                            val existingKeys = splitDraftLegs.mapTo(HashSet()) { it.categoryKey }
+                            val defaultKey =
+                                PassbookExpenseCategory.entries
+                                    .map(PassbookCategoryKey::of)
+                                    .firstOrNull { it !in existingKeys }
+                                    ?: PassbookCategoryKey.of(PassbookExpenseCategory.OTHER)
+                            val initialLegPaise = splitValidation.remainingPaise.takeIf { it > 0L }
+                            val legState =
+                                PassbookPrivacyAmountState(
+                                    savedPaise = null,
+                                    hideBalances = false,
+                                ).apply {
+                                    if (initialLegPaise != null) {
+                                        onValueChange(PassbookBudgetCalculator.formatPaiseForInput(initialLegPaise))
+                                    }
+                                }
+                            splitDraftLegs.add(
+                                PassbookCategorySplitDraftLeg(
+                                    id = nextSplitLegId++,
+                                    initialCategoryKey = defaultKey,
+                                    amountState = legState,
+                                ),
+                            )
+                        },
+                        onRemoveLeg = { indexToRemove ->
+                            if (splitDraftLegs.size > 2 && indexToRemove in splitDraftLegs.indices) {
+                                splitDraftLegs.removeAt(indexToRemove)
+                            }
+                        },
+                        onClearSplits = {
+                            splitDraftLegs.clear()
+                            isSplitModeActive = false
+                        },
+                    )
+                } else {
+                    CategoryOverrideSelector(
+                        transaction = transaction,
+                        currentCategoryKeyOverride = selectedCategoryKeyOverride,
+                        customCategories = customCategories,
+                        merchantRuleKey = effectiveMerchantRuleKey,
+                        merchantDisplayName = effectiveMerchantDisplay,
+                        activeMerchantRuleKey = activeMerchantRuleKey,
+                        applyToMerchant = applyToMerchant,
+                        onToggleApplyToMerchant = { applyToMerchant = it },
+                        onSelectCategoryKeyOverride = { key ->
+                            selectedCategoryKeyOverride = key
+                            if (key == null) {
+                                applyToMerchant = false
+                            }
+                        },
+                        onClearMerchantRule = {
+                            if (effectiveMerchantRuleKey.isNotEmpty()) {
+                                onSetMerchantCategoryRule(effectiveMerchantRuleKey, null)
+                            }
                             applyToMerchant = false
-                        }
-                    },
-                    onClearMerchantRule = {
-                        if (effectiveMerchantRuleKey.isNotEmpty()) {
-                            onSetMerchantCategoryRule(effectiveMerchantRuleKey, null)
-                        }
-                        applyToMerchant = false
-                    },
-                    onAddCustomCategory = onAddCustomCategory,
-                    onDeleteCustomCategory = { categoryId ->
-                        if (selectedCategoryKeyOverride == PassbookCategoryKey.custom(categoryId)) {
-                            selectedCategoryKeyOverride = null
-                            applyToMerchant = false
-                        }
-                        onDeleteCustomCategory(categoryId)
-                    },
-                )
+                        },
+                        onAddCustomCategory = onAddCustomCategory,
+                        onDeleteCustomCategory = { categoryId ->
+                            val deletedKey = PassbookCategoryKey.custom(categoryId)
+                            if (selectedCategoryKeyOverride == deletedKey) {
+                                selectedCategoryKeyOverride = null
+                                applyToMerchant = false
+                            }
+                            splitDraftLegs.forEach { leg ->
+                                if (leg.categoryKey == deletedKey) {
+                                    leg.categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.OTHER)
+                                }
+                            }
+                            onDeleteCustomCategory(categoryId)
+                        },
+                        onStartCategorySplit =
+                            if (isDebitTransaction && !excludedFromSpendInput && targetEffectiveSpendPaise >= 2L) {
+                                { defaultFirstKey ->
+                                    val firstKey = selectedCategoryKeyOverride ?: defaultFirstKey
+                                    val secondKey = pickDefaultSecondSplitCategory(firstKey)
+                                    val firstHalf = targetEffectiveSpendPaise / 2L
+                                    val secondHalf = targetEffectiveSpendPaise - firstHalf
+                                    splitDraftLegs.clear()
+                                    val leg0State =
+                                        PassbookPrivacyAmountState(
+                                            savedPaise = firstHalf,
+                                            hideBalances = hideBalances,
+                                        ).apply { syncRevealState(isSheetRevealed) }
+                                    val leg1State =
+                                        PassbookPrivacyAmountState(
+                                            savedPaise = secondHalf,
+                                            hideBalances = hideBalances,
+                                        ).apply { syncRevealState(isSheetRevealed) }
+                                    splitDraftLegs.add(
+                                        PassbookCategorySplitDraftLeg(
+                                            id = nextSplitLegId++,
+                                            initialCategoryKey = firstKey,
+                                            amountState = leg0State,
+                                        ),
+                                    )
+                                    splitDraftLegs.add(
+                                        PassbookCategorySplitDraftLeg(
+                                            id = nextSplitLegId++,
+                                            initialCategoryKey = secondKey,
+                                            amountState = leg1State,
+                                        ),
+                                    )
+                                    isSplitModeActive = true
+                                }
+                            } else {
+                                null
+                            },
+                    )
+                }
 
                 PrivateSmsLabeledTextField(
                     value = noteInput,
@@ -3739,6 +4039,8 @@ private fun TransactionDetailOverlay(
                         excludedFromSpendInput = excluded
                         if (excluded) {
                             personalShareState.onValueChange("")
+                            splitDraftLegs.clear()
+                            isSplitModeActive = false
                         }
                     },
                     personalShareState = personalShareState,
@@ -3756,7 +4058,7 @@ private fun TransactionDetailOverlay(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             TransactionDetailStickyFooter(
-                enabled = personalShareError == null && amountOverrideError == null,
+                enabled = canSaveDetailChanges,
                 onSave = { commitBufferedChanges(true) },
             )
         }
@@ -4566,6 +4868,7 @@ private fun CategoryOverrideSelector(
     onClearMerchantRule: () -> Unit,
     onAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult,
     onDeleteCustomCategory: (String) -> Unit,
+    onStartCategorySplit: ((PassbookCategoryKey) -> Unit)? = null,
 ) {
     val resources = LocalResources.current
     val autoCategoryKey =
@@ -4596,11 +4899,31 @@ private fun CategoryOverrideSelector(
         mutableStateOf(false)
     }
 
-    SectionHeader(
-        title = stringResource(R.string.passbook_detail_category_header),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_detail_category_header),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (onStartCategorySplit != null) {
+            TextButton(
+                onClick = { onStartCategorySplit(autoCategoryKey) },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("detail_split_categories_toggle_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_detail_split_categories_button),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
     PrivateSmsSingleSelectChipGroup(
         layout = SingleSelectChipLayout.FlowWrap,
         trailingAccessory = {

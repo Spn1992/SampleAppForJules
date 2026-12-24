@@ -389,6 +389,7 @@ internal fun FinancePassbookSection(
             onRetryLoad = passbookViewModel::retryLoad,
             onDismissCsvExportFeedback = passbookViewModel::dismissCsvExportFeedback,
             onSetCategoryOverride = passbookViewModel::setCategoryOverride,
+            onSaveTransactionCategorySplitsAnnotation = passbookViewModel::setTransactionAnnotation,
             onSetCreditCardConfig = passbookViewModel::setAccountCreditCardConfig,
             onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
             selectedTab = passbookState.selectedTab,

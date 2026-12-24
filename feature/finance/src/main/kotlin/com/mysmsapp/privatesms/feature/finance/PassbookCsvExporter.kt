@@ -87,10 +87,8 @@ object PassbookCsvExporter {
                 merchantRules = merchantCategoryRules,
                 validCustomCategoryIds = customCategoriesById.keys,
             )
-        val category = resolvePassbookCategory(resolvedKey, customCategoriesById).label
-        val direction = txn.direction.name
+        val fallbackResolved = resolvePassbookCategory(resolvedKey, customCategoriesById)
         val currency = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode)
-        val amount = InrCurrencyFormatter.formatDecimalForCsv(txn.amountPaise, currency)
         val rawDebitRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L
         val linkedRefundPaise =
             if (txn.countsTowardMonthlySpend) {
@@ -98,37 +96,62 @@ object PassbookCsvExporter {
             } else {
                 refundLinkByCreditId[txn.id]?.appliedAmountPaise ?: 0L
             }
-        val netSpendPaise = effectiveSpendPaise(txn, annotations[txn.id], rawDebitRefundPaise)
-        val linkedRefund = InrCurrencyFormatter.formatDecimalForCsv(linkedRefundPaise, currency)
-        val netSpend = InrCurrencyFormatter.formatDecimalForCsv(netSpendPaise, currency)
-        val institution = AccountMaskValidator.redactAccountRuns(txn.institution)
-        val accountKind = txn.accountKind.name
-        val maskedLast4 = "····${AccountMaskValidator.requireMaskedLast4(txn.last4)}"
-        val paymentRail = txn.paymentRail.name
-        val state = txn.state.name
-        val rrn = txn.rrn.orEmpty()
         val annotation = annotations[txn.id]
-        val tags = formatTagsForCsv(annotation)
-        val note = AccountMaskValidator.redactAccountRuns(annotation?.note.orEmpty())
-
+        val netSpendPaise = effectiveSpendPaise(txn, annotation, rawDebitRefundPaise)
+        val category =
+            formatCategoryForCsv(txn, annotation, fallbackResolved, customCategoriesById, rawDebitRefundPaise, currency)
         return CsvSanitizer.escapeCsvRow(
             occurredAtUtc,
             merchant,
             category,
-            direction,
+            txn.direction.name,
             currency,
-            amount,
-            linkedRefund,
-            netSpend,
-            institution,
-            accountKind,
-            maskedLast4,
-            paymentRail,
-            state,
-            rrn,
-            tags,
-            note,
+            InrCurrencyFormatter.formatDecimalForCsv(txn.amountPaise, currency),
+            InrCurrencyFormatter.formatDecimalForCsv(linkedRefundPaise, currency),
+            InrCurrencyFormatter.formatDecimalForCsv(netSpendPaise, currency),
+            AccountMaskValidator.redactAccountRuns(txn.institution),
+            txn.accountKind.name,
+            "····${AccountMaskValidator.requireMaskedLast4(txn.last4)}",
+            txn.paymentRail.name,
+            txn.state.name,
+            txn.rrn.orEmpty(),
+            formatTagsForCsv(annotation),
+            AccountMaskValidator.redactAccountRuns(annotation?.note.orEmpty()),
         )
+    }
+
+    @Suppress("LongParameterList")
+    private fun formatCategoryForCsv(
+        txn: FinancialTransaction,
+        annotation: TransactionAnnotation?,
+        fallbackResolved: PassbookResolvedCategory,
+        customCategoriesById: Map<String, PassbookCustomCategory>,
+        rawDebitRefundPaise: Long,
+        currency: String,
+    ): String {
+        val rawSplits = annotation?.categorySplits.orEmpty().filter { it.amountPaise > 0L }
+        if (rawSplits.isEmpty()) {
+            return fallbackResolved.label
+        }
+        val allocations =
+            resolveCategoryAllocationsPaise(
+                transaction = txn,
+                annotation = annotation,
+                fallbackCategory = fallbackResolved,
+                customCategoriesById = customCategoriesById,
+                linkedRefundPaise = rawDebitRefundPaise,
+            )
+        if (allocations.isEmpty()) {
+            return fallbackResolved.label
+        }
+        if (allocations.size == 1) {
+            return AccountMaskValidator.redactAccountRuns(allocations.first().resolvedCategory.label)
+        }
+        return allocations.joinToString(" | ") { allocation ->
+            val label = AccountMaskValidator.redactAccountRuns(allocation.resolvedCategory.label)
+            val allocatedDecimal = InrCurrencyFormatter.formatDecimalForCsv(allocation.amountPaise, currency)
+            "$label ($allocatedDecimal)"
+        }
     }
 
     private fun formatTagsForCsv(annotation: TransactionAnnotation?): String =

@@ -78,8 +78,17 @@ data class ManualCashExpense(
 }
 
 /**
- * Personal note, tags, spend exclusion, and split personal share attached locally to any Passbook
- * transaction (SMS-derived or manual cash).
+ * A single category leg within a multi-category split attached to a debit [TransactionAnnotation].
+ */
+data class TransactionCategorySplit(
+    val categoryKey: PassbookCategoryKey,
+    val amountPaise: Long,
+    val note: String = "",
+)
+
+/**
+ * Personal note, tags, spend exclusion, split personal share, and multi-category splits attached
+ * locally to any Passbook transaction (SMS-derived or manual cash).
  */
 data class TransactionAnnotation(
     val transactionId: String,
@@ -88,9 +97,15 @@ data class TransactionAnnotation(
     val updatedAtEpochMillis: Long = 0L,
     val excludedFromSpend: Boolean = false,
     val personalSharePaise: Long? = null,
+    val categorySplits: List<TransactionCategorySplit> = emptyList(),
 ) {
     val isEmpty: Boolean
-        get() = note.isBlank() && tags.isEmpty() && !excludedFromSpend && personalSharePaise == null
+        get() =
+            note.isBlank() &&
+                tags.isEmpty() &&
+                !excludedFromSpend &&
+                personalSharePaise == null &&
+                categorySplits.isEmpty()
 }
 
 fun isManualCashTransaction(txn: FinancialTransaction): Boolean = txn.id.startsWith(MANUAL_CASH_ID_PREFIX)
@@ -148,12 +163,14 @@ interface PassbookLocalMetadataStore {
 
     fun deleteManualCashExpense(expenseId: String)
 
+    @Suppress("LongParameterList")
     fun setAnnotation(
         transactionId: String,
         note: String,
         tags: List<String>,
         excludedFromSpend: Boolean = false,
         personalSharePaise: Long? = null,
+        categorySplits: List<TransactionCategorySplit> = emptyList(),
     )
 
     fun batchUpdateAnnotations(
@@ -242,17 +259,20 @@ class InMemoryPassbookLocalMetadataStore(
         }
     }
 
+    @Suppress("LongParameterList")
     override fun setAnnotation(
         transactionId: String,
         note: String,
         tags: List<String>,
         excludedFromSpend: Boolean,
         personalSharePaise: Long?,
+        categorySplits: List<TransactionCategorySplit>,
     ) {
         if (transactionId.isBlank()) return
         val normalizedNote = note.trim()
         val normalizedTags = normalizeTagList(tags)
         val normalizedPersonalShare = if (excludedFromSpend) null else personalSharePaise?.takeIf { it > 0L }
+        val normalizedSplits = if (excludedFromSpend) emptyList() else normalizeCategorySplits(categorySplits)
         val now = clockMillis()
         _annotations.update { current ->
             val candidate =
@@ -263,6 +283,7 @@ class InMemoryPassbookLocalMetadataStore(
                     updatedAtEpochMillis = now,
                     excludedFromSpend = excludedFromSpend,
                     personalSharePaise = normalizedPersonalShare,
+                    categorySplits = normalizedSplits,
                 )
             if (candidate.isEmpty) {
                 current - transactionId
@@ -316,6 +337,7 @@ class InMemoryPassbookLocalMetadataStore(
                         updatedAtEpochMillis = now,
                         excludedFromSpend = nextExcluded,
                         personalSharePaise = if (nextExcluded) null else existing?.personalSharePaise?.takeIf { it > 0L },
+                        categorySplits = if (nextExcluded) emptyList() else existing?.categorySplits.orEmpty(),
                     )
                 if (candidate.isEmpty) {
                     next.remove(txnId)
@@ -447,6 +469,7 @@ class InMemoryPassbookLocalMetadataStore(
                     updatedAtEpochMillis = expense.updatedAtEpochMillis,
                     excludedFromSpend = existing?.excludedFromSpend ?: false,
                     personalSharePaise = existing?.personalSharePaise,
+                    categorySplits = existing?.categorySplits.orEmpty(),
                 )
             if (candidate.isEmpty) {
                 current - expense.id
@@ -548,17 +571,20 @@ class RoomPassbookLocalMetadataStore(
         dispatchMutation(MutationCommand.DeleteManualCashExpense(expenseId))
     }
 
+    @Suppress("LongParameterList")
     override fun setAnnotation(
         transactionId: String,
         note: String,
         tags: List<String>,
         excludedFromSpend: Boolean,
         personalSharePaise: Long?,
+        categorySplits: List<TransactionCategorySplit>,
     ) {
         if (transactionId.isBlank()) return
         val normalizedNote = note.trim()
         val normalizedTags = normalizeTagList(tags)
         val normalizedPersonalShare = if (excludedFromSpend) null else personalSharePaise?.takeIf { it > 0L }
+        val normalizedSplits = if (excludedFromSpend) emptyList() else normalizeCategorySplits(categorySplits)
         dispatchMutation(
             MutationCommand.SetAnnotation(
                 transactionId = transactionId,
@@ -566,6 +592,7 @@ class RoomPassbookLocalMetadataStore(
                 tags = normalizedTags,
                 excludedFromSpend = excludedFromSpend,
                 personalSharePaise = normalizedPersonalShare,
+                categorySplits = normalizedSplits,
                 updatedAtEpochMillis = clockMillis(),
             ),
         )
@@ -837,6 +864,7 @@ class RoomPassbookLocalMetadataStore(
             val tags: List<String>,
             val excludedFromSpend: Boolean,
             val personalSharePaise: Long?,
+            val categorySplits: List<TransactionCategorySplit>,
             val updatedAtEpochMillis: Long,
         ) : MutationCommand
 
@@ -915,6 +943,7 @@ class RoomPassbookLocalMetadataStore(
                 updatedAtEpochMillis = sanitized.updatedAtEpochMillis,
                 excludedFromSpend = existingAnnotation?.excludedFromSpend ?: false,
                 personalSharePaise = existingAnnotation?.personalSharePaise,
+                categorySplits = existingAnnotation?.categorySplits.orEmpty(),
             )
         val nextAnnotations =
             if (candidateAnnotation.isEmpty) {
@@ -968,6 +997,7 @@ class RoomPassbookLocalMetadataStore(
                 updatedAtEpochMillis = command.updatedAtEpochMillis,
                 excludedFromSpend = command.excludedFromSpend,
                 personalSharePaise = command.personalSharePaise,
+                categorySplits = command.categorySplits,
             )
         val nextAnnotations =
             if (candidate.isEmpty) {
@@ -1181,6 +1211,7 @@ private fun computeBatchUpdatedAnnotations(
                 updatedAtEpochMillis = updatedAtEpochMillis,
                 excludedFromSpend = nextExcluded,
                 personalSharePaise = if (nextExcluded) null else existing?.personalSharePaise?.takeIf { it > 0L },
+                categorySplits = if (nextExcluded) emptyList() else existing?.categorySplits.orEmpty(),
             )
         if (candidate.isEmpty) {
             nextAnnotations.remove(txnId)
@@ -1255,6 +1286,23 @@ private fun sanitizeManualExpense(
         tags = normalizeTagList(expense.tags),
         updatedAtEpochMillis = nowMillis,
     )
+}
+
+internal fun normalizeCategorySplits(splits: List<TransactionCategorySplit>): List<TransactionCategorySplit> {
+    if (splits.isEmpty()) return emptyList()
+    val result = ArrayList<TransactionCategorySplit>(splits.size)
+    for (split in splits) {
+        val parsedKey = PassbookCategoryKey.fromPersistedOrNull(split.categoryKey.rawKey) ?: continue
+        if (split.amountPaise <= 0L) continue
+        result.add(
+            TransactionCategorySplit(
+                categoryKey = parsedKey,
+                amountPaise = split.amountPaise,
+                note = split.note.trim(),
+            ),
+        )
+    }
+    return result
 }
 
 internal fun normalizeTagList(tags: List<String>): List<String> =

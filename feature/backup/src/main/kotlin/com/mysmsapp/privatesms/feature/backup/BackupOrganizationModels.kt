@@ -247,6 +247,13 @@ data class PassbookManualCashExpenseBackupRecord(
 )
 
 @Serializable
+data class PassbookCategorySplitBackupRecord(
+    val categoryKey: String,
+    val amountPaise: Long,
+    val note: String = "",
+)
+
+@Serializable
 data class PassbookTransactionAnnotationBackupRecord(
     val transactionId: String,
     val note: String = "",
@@ -256,6 +263,7 @@ data class PassbookTransactionAnnotationBackupRecord(
     val protocol: String? = null,
     val excludedFromSpend: Boolean = false,
     val personalSharePaise: Long? = null,
+    val categorySplits: List<PassbookCategorySplitBackupRecord> = emptyList(),
 )
 
 @Serializable

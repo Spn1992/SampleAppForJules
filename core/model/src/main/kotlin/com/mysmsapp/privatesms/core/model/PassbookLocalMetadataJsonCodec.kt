@@ -31,6 +31,13 @@ data class PassbookManualCashExpenseWireRecord(
 )
 
 @Serializable
+data class PassbookCategorySplitWireRecord(
+    val categoryKey: String,
+    val amountPaise: Long,
+    val note: String = "",
+)
+
+@Serializable
 data class PassbookTransactionAnnotationWireRecord(
     val transactionId: String,
     val note: String = "",
@@ -38,6 +45,7 @@ data class PassbookTransactionAnnotationWireRecord(
     val updatedAtEpochMillis: Long = 0L,
     val excludedFromSpend: Boolean = false,
     val personalSharePaise: Long? = null,
+    val categorySplits: List<PassbookCategorySplitWireRecord> = emptyList(),
 )
 
 @Serializable
@@ -127,37 +135,49 @@ object PassbookLocalMetadataJsonCodec {
         val array =
             buildJsonArray {
                 annotations.forEach { item ->
-                    val normalizedPersonalShare =
-                        if (item.excludedFromSpend) null else item.personalSharePaise?.takeIf { it > 0L }
-                    val hasContent =
-                        item.note.isNotBlank() ||
-                            item.tags.isNotEmpty() ||
-                            item.excludedFromSpend ||
-                            normalizedPersonalShare != null
-                    if (!hasContent) return@forEach
-                    add(
-                        buildJsonObject {
-                            put("transactionId", item.transactionId)
-                            put("note", item.note)
-                            put(
-                                "tags",
-                                buildJsonArray {
-                                    item.tags.forEach { tag -> add(JsonPrimitive(tag)) }
-                                },
-                            )
-                            put("updatedAtEpochMillis", item.updatedAtEpochMillis)
-                            if (item.excludedFromSpend) {
-                                put("excludedFromSpend", true)
-                            }
-                            if (normalizedPersonalShare != null) {
-                                put("personalSharePaise", normalizedPersonalShare)
-                            }
-                        },
-                    )
+                    encodeTransactionAnnotationObject(item)?.let(::add)
                 }
             }
         return array.toString()
     }
+
+    private fun encodeTransactionAnnotationObject(item: PassbookTransactionAnnotationWireRecord): JsonObject? {
+        val normalizedPersonalShare =
+            if (item.excludedFromSpend) null else item.personalSharePaise?.takeIf { it > 0L }
+        val normalizedSplits =
+            if (item.excludedFromSpend) emptyList() else normalizeCategorySplits(item.categorySplits)
+        val hasContent =
+            item.note.isNotBlank() ||
+                item.tags.isNotEmpty() ||
+                item.excludedFromSpend ||
+                normalizedPersonalShare != null ||
+                normalizedSplits.isNotEmpty()
+        if (!hasContent) return null
+        return buildJsonObject {
+            put("transactionId", item.transactionId)
+            put("note", item.note)
+            put("tags", buildJsonArray { item.tags.forEach { tag -> add(JsonPrimitive(tag)) } })
+            put("updatedAtEpochMillis", item.updatedAtEpochMillis)
+            if (item.excludedFromSpend) put("excludedFromSpend", true)
+            if (normalizedPersonalShare != null) put("personalSharePaise", normalizedPersonalShare)
+            if (normalizedSplits.isNotEmpty()) {
+                put("categorySplits", encodeCategorySplitsArray(normalizedSplits))
+            }
+        }
+    }
+
+    private fun encodeCategorySplitsArray(splits: List<PassbookCategorySplitWireRecord>): JsonArray =
+        buildJsonArray {
+            splits.forEach { split ->
+                add(
+                    buildJsonObject {
+                        put("categoryKey", split.categoryKey)
+                        put("amountPaise", split.amountPaise)
+                        if (split.note.isNotEmpty()) put("note", split.note)
+                    },
+                )
+            }
+        }
 
     fun decodeHiddenAccountIds(rawJson: String?): Set<String> {
         val array = parseJsonArrayOrNull(rawJson) ?: return emptySet()
@@ -291,6 +311,23 @@ object PassbookLocalMetadataJsonCodec {
         return array.toString()
     }
 
+    fun normalizeCategorySplits(splits: List<PassbookCategorySplitWireRecord>): List<PassbookCategorySplitWireRecord> {
+        if (splits.isEmpty()) return emptyList()
+        val result = ArrayList<PassbookCategorySplitWireRecord>(splits.size)
+        for (split in splits) {
+            val key = split.categoryKey.trim()
+            if (key.isEmpty() || split.amountPaise <= 0L) continue
+            result.add(
+                PassbookCategorySplitWireRecord(
+                    categoryKey = key,
+                    amountPaise = split.amountPaise,
+                    note = split.note.trim(),
+                ),
+            )
+        }
+        return result
+    }
+
     fun normalizeTagList(tags: List<String>): List<String> {
         if (tags.isEmpty()) return emptyList()
         val seen = HashSet<String>(tags.size)
@@ -380,11 +417,13 @@ object PassbookLocalMetadataJsonCodec {
         val excludedFromSpend = obj.optBoolean("excludedFromSpend", fallback = false)
         val rawPersonalShare = obj.optPositiveLongOrNull("personalSharePaise")
         val personalSharePaise = if (excludedFromSpend) null else rawPersonalShare
+        val categorySplits = if (excludedFromSpend) emptyList() else decodeCategorySplitsArray(obj["categorySplits"])
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
                 excludedFromSpend ||
-                personalSharePaise != null
+                personalSharePaise != null ||
+                categorySplits.isNotEmpty()
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txnId,
@@ -393,7 +432,29 @@ object PassbookLocalMetadataJsonCodec {
             updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
             excludedFromSpend = excludedFromSpend,
             personalSharePaise = personalSharePaise,
+            categorySplits = categorySplits,
         )
+    }
+
+    private fun decodeCategorySplitsArray(element: JsonElement?): List<PassbookCategorySplitWireRecord> {
+        val array = element as? JsonArray ?: return emptyList()
+        if (array.isEmpty()) return emptyList()
+        val items = ArrayList<PassbookCategorySplitWireRecord>(array.size)
+        for (entry in array) {
+            val splitObj = entry as? JsonObject ?: continue
+            val categoryKey = splitObj.optTrimmedString("categoryKey")
+            val amountPaise = splitObj.optPositiveLongOrNull("amountPaise") ?: continue
+            if (categoryKey.isEmpty()) continue
+            val note = splitObj.optTrimmedString("note")
+            items.add(
+                PassbookCategorySplitWireRecord(
+                    categoryKey = categoryKey,
+                    amountPaise = amountPaise,
+                    note = note,
+                ),
+            )
+        }
+        return items
     }
 
     private fun parseRefundLinkObject(obj: JsonObject): PassbookRefundLinkWireRecord? {

@@ -200,11 +200,14 @@ object PassbookAnalyticsCalculator {
         categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
     ): CategoryAggregationResult {
         val amountsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
         val totalsBuiltIn = LinkedHashMap<PassbookExpenseCategory, Long>()
         val countsByKey = LinkedHashMap<PassbookCategoryKey, Int>()
         val resolvedByKey = LinkedHashMap<PassbookCategoryKey, PassbookResolvedCategory>()
+        val customCategoriesById =
+            if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
         var totalSpendPaise = 0L
 
         settledActivity.forEach { txn ->
@@ -217,44 +220,66 @@ object PassbookAnalyticsCalculator {
                     refundTotalsByDebitId = refundTotalsByDebitId,
                 )
             if (effectiveSpend <= 0L) return@forEach
-            val resolved = categorizer(txn)
-            amountsByKey[resolved.key] = (amountsByKey[resolved.key] ?: 0L) + effectiveSpend
-            val builtIn = resolved.builtIn ?: PassbookExpenseCategory.OTHER
-            totalsBuiltIn[builtIn] = (totalsBuiltIn[builtIn] ?: 0L) + effectiveSpend
-            countsByKey[resolved.key] = (countsByKey[resolved.key] ?: 0) + 1
-            resolvedByKey.putIfAbsent(resolved.key, resolved)
+            val fallbackResolved = categorizer(txn)
+            val allocations =
+                resolveCategoryAllocationsPaise(
+                    transaction = txn,
+                    annotation = annotations[txn.id],
+                    fallbackCategory = fallbackResolved,
+                    customCategoriesById = customCategoriesById,
+                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
+                )
+            allocations.forEach { allocation ->
+                val resolved = allocation.resolvedCategory
+                amountsByKey[resolved.key] = (amountsByKey[resolved.key] ?: 0L) + allocation.amountPaise
+                val builtIn = resolved.builtIn ?: PassbookExpenseCategory.OTHER
+                totalsBuiltIn[builtIn] = (totalsBuiltIn[builtIn] ?: 0L) + allocation.amountPaise
+                countsByKey[resolved.key] = (countsByKey[resolved.key] ?: 0) + 1
+                resolvedByKey.putIfAbsent(resolved.key, resolved)
+            }
             totalSpendPaise += effectiveSpend
         }
 
         val breakdown =
-            if (totalSpendPaise <= 0L) {
-                emptyList()
-            } else {
-                amountsByKey.entries
-                    .asSequence()
-                    .filter { it.value > 0L }
-                    .map { (key, amount) ->
-                        val resolved = resolvedByKey.getValue(key)
-                        val fraction = (amount.toDouble() / totalSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
-                        PassbookCategorySpendBreakdownItem(
-                            category = resolved.builtIn ?: PassbookExpenseCategory.OTHER,
-                            amountPaise = amount,
-                            shareFraction = fraction,
-                            sharePercent = (fraction * 100f).roundToInt(),
-                            transactionCount = countsByKey[key] ?: 0,
-                            categoryKey = resolved.key,
-                            categoryLabel = resolved.label,
-                        )
-                    }.sortedWith(
-                        compareByDescending<PassbookCategorySpendBreakdownItem> { it.amountPaise }
-                            .thenBy { it.categoryLabel },
-                    ).toList()
-            }
+            buildCategoryBreakdownItems(
+                amountsByKey = amountsByKey,
+                countsByKey = countsByKey,
+                resolvedByKey = resolvedByKey,
+                totalSpendPaise = totalSpendPaise,
+            )
         return CategoryAggregationResult(
             totalsByKey = amountsByKey,
             totalsBuiltIn = totalsBuiltIn,
             breakdown = breakdown,
         )
+    }
+
+    private fun buildCategoryBreakdownItems(
+        amountsByKey: Map<PassbookCategoryKey, Long>,
+        countsByKey: Map<PassbookCategoryKey, Int>,
+        resolvedByKey: Map<PassbookCategoryKey, PassbookResolvedCategory>,
+        totalSpendPaise: Long,
+    ): List<PassbookCategorySpendBreakdownItem> {
+        if (totalSpendPaise <= 0L) return emptyList()
+        return amountsByKey.entries
+            .asSequence()
+            .filter { it.value > 0L }
+            .map { (key, amount) ->
+                val resolved = resolvedByKey.getValue(key)
+                val fraction = (amount.toDouble() / totalSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+                PassbookCategorySpendBreakdownItem(
+                    category = resolved.builtIn ?: PassbookExpenseCategory.OTHER,
+                    amountPaise = amount,
+                    shareFraction = fraction,
+                    sharePercent = (fraction * 100f).roundToInt(),
+                    transactionCount = countsByKey[key] ?: 0,
+                    categoryKey = resolved.key,
+                    categoryLabel = resolved.label,
+                )
+            }.sortedWith(
+                compareByDescending<PassbookCategorySpendBreakdownItem> { it.amountPaise }
+                    .thenBy { it.categoryLabel },
+            ).toList()
     }
 
     @Suppress("LongParameterList")
@@ -265,6 +290,7 @@ object PassbookAnalyticsCalculator {
         categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
     ): List<PassbookCategorySpendBreakdownItem> =
         computeCategoryAggregation(
             settledActivity = settledActivity,
@@ -273,6 +299,7 @@ object PassbookAnalyticsCalculator {
             categorizer = categorizer,
             annotations = annotations,
             refundTotalsByDebitId = refundTotalsByDebitId,
+            customCategories = customCategories,
         ).breakdown
 
     @Suppress("LongParameterList")

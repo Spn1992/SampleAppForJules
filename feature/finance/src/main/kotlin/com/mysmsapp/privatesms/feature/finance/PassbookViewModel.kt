@@ -944,6 +944,7 @@ class PassbookDerivedCache {
                 categorizer = buildResolvedCategorizer(state, key),
                 annotations = state.transactionAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
+                customCategories = key.customCategories,
             )
         return CategoryTotalsResult(
             key = key,
@@ -1245,8 +1246,10 @@ class PassbookDerivedCache {
         merchantCategoryRules: Map<String, PassbookCategoryKey>,
         customCategories: List<PassbookCustomCategory>,
         transactionAnnotations: Map<String, TransactionAnnotation>,
-    ): List<FinancialTransaction> =
-        source.filter { txn ->
+    ): List<FinancialTransaction> {
+        val customCategoriesById =
+            if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
+        return source.filter { txn ->
             if (
                 !matchesCheapTransactionFilters(
                     txn = txn,
@@ -1262,9 +1265,10 @@ class PassbookDerivedCache {
             ) {
                 return@filter false
             }
+            val annotation = transactionAnnotations[txn.id]
             if (selectedTag != null) {
                 val hasExactTag =
-                    transactionAnnotations[txn.id]?.tags?.any { tag ->
+                    annotation?.tags?.any { tag ->
                         tag.trim().equals(selectedTag, ignoreCase = true)
                     } == true
                 if (!hasExactTag) return@filter false
@@ -1272,8 +1276,50 @@ class PassbookDerivedCache {
             if (selectedCategoryKey == null && trimmedQuery.isEmpty()) {
                 return@filter true
             }
-            val cachedResolved =
-                if (selectedCategoryKey != null) {
+            matchesCategoryAndSearch(
+                txn = txn,
+                annotation = annotation,
+                selectedCategoryKey = selectedCategoryKey,
+                trimmedQuery = trimmedQuery,
+                summary = summary,
+                categoryKeyOverrides = categoryKeyOverrides,
+                manualCategories = manualCategories,
+                merchantCategoryRules = merchantCategoryRules,
+                customCategories = customCategories,
+                customCategoriesById = customCategoriesById,
+            )
+        }
+    }
+
+    @Suppress("LongParameterList", "ReturnCount")
+    private fun matchesCategoryAndSearch(
+        txn: FinancialTransaction,
+        annotation: TransactionAnnotation?,
+        selectedCategoryKey: PassbookCategoryKey?,
+        trimmedQuery: String,
+        summary: MonthlyPassbookSummary,
+        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        manualCategories: Map<String, PassbookExpenseCategory>,
+        merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        customCategories: List<PassbookCustomCategory>,
+        customCategoriesById: Map<String, PassbookCustomCategory>,
+    ): Boolean {
+        val activeSplits =
+            if (txn.direction == TransactionDirection.DEBIT && annotation?.excludedFromSpend != true) {
+                annotation?.categorySplits.orEmpty().filter { it.amountPaise > 0L }
+            } else {
+                emptyList()
+            }
+        val cachedResolved =
+            if (selectedCategoryKey != null) {
+                if (activeSplits.isNotEmpty()) {
+                    val matchesSplit =
+                        activeSplits.any { split ->
+                            resolvePassbookCategory(split.categoryKey, customCategoriesById).key == selectedCategoryKey
+                        }
+                    if (!matchesSplit) return false
+                    null
+                } else {
                     categorizeResolved(
                         summary = summary,
                         categoryKeyOverrides = categoryKeyOverrides,
@@ -1282,25 +1328,34 @@ class PassbookDerivedCache {
                         customCategories = customCategories,
                         txn = txn,
                     ).also { resolved ->
-                        if (resolved.key != selectedCategoryKey) return@filter false
+                        if (resolved.key != selectedCategoryKey) return false
                     }
-                } else {
-                    null
                 }
-            if (trimmedQuery.isEmpty() || matchesCheapSearchFields(txn, trimmedQuery, transactionAnnotations[txn.id])) {
-                return@filter true
+            } else {
+                null
             }
-            val effectiveResolved =
-                cachedResolved ?: categorizeResolved(
-                    summary = summary,
-                    categoryKeyOverrides = categoryKeyOverrides,
-                    manualCategories = manualCategories,
-                    merchantCategoryRules = merchantCategoryRules,
-                    customCategories = customCategories,
-                    txn = txn,
-                )
-            effectiveResolved.label.contains(trimmedQuery, ignoreCase = true)
+        if (trimmedQuery.isEmpty() || matchesCheapSearchFields(txn, trimmedQuery, annotation)) {
+            return true
         }
+        val matchesSplitSearch =
+            activeSplits.any { split ->
+                resolvePassbookCategory(split.categoryKey, customCategoriesById)
+                    .label
+                    .contains(trimmedQuery, ignoreCase = true) ||
+                    split.note.contains(trimmedQuery, ignoreCase = true)
+            }
+        if (matchesSplitSearch) return true
+        val effectiveResolved =
+            cachedResolved ?: categorizeResolved(
+                summary = summary,
+                categoryKeyOverrides = categoryKeyOverrides,
+                manualCategories = manualCategories,
+                merchantCategoryRules = merchantCategoryRules,
+                customCategories = customCategories,
+                txn = txn,
+            )
+        return effectiveResolved.label.contains(trimmedQuery, ignoreCase = true)
+    }
 
     override fun equals(other: Any?): Boolean = other is PassbookDerivedCache
 
@@ -3313,12 +3368,14 @@ class PassbookViewModel(
         localMetadataStore.deleteManualCashExpense(expenseId)
     }
 
+    @Suppress("LongParameterList")
     fun setTransactionAnnotation(
         transactionId: String,
         note: String,
         tags: List<String>,
         excludedFromSpend: Boolean = false,
         personalSharePaise: Long? = null,
+        categorySplits: List<TransactionCategorySplit> = emptyList(),
     ) {
         localMetadataStore.setAnnotation(
             transactionId = transactionId,
@@ -3326,6 +3383,7 @@ class PassbookViewModel(
             tags = tags,
             excludedFromSpend = excludedFromSpend,
             personalSharePaise = personalSharePaise,
+            categorySplits = categorySplits,
         )
     }
 
