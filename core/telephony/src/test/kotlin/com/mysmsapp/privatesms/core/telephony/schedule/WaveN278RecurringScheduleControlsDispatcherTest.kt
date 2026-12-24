@@ -503,6 +503,102 @@ class WaveN278RecurringScheduleControlsDispatcherTest {
             assertNull(blockedSkip)
         }
 
+    @Test
+    fun `restored bounded recurring SMS and MMS enforce restored completed count and end date`() =
+        runTest {
+            val now = 1_800_000_000_000L
+            val due = now + 3_600_000L
+            val smsUuid = "22222222-2222-4222-8222-222222222291"
+            val mmsUuid = "22222222-2222-4222-8222-222222222292"
+            val dao = database.scheduledMessageLedgerDao()
+
+            insertRestoredRecurringRow(
+                dao = dao,
+                uuid = smsUuid,
+                due = due,
+                now = now,
+                rule = ReminderRecurrenceCalculator.RULE_DAILY,
+                maxOccurrences = 3,
+                completedCount = 2,
+                isMms = false,
+            )
+            insertRestoredRecurringRow(
+                dao = dao,
+                uuid = mmsUuid,
+                due = due,
+                now = now,
+                rule = ReminderRecurrenceCalculator.RULE_WEEKLY,
+                endEpochMillis = due + 86_400_000L,
+                completedCount = 1,
+                isMms = true,
+            )
+
+            dispatcher.dispatchDueMessage(smsUuid, nowEpochMillis = due + 500L)
+            dispatcher.onSegmentRadioResult(
+                scheduleUuid = smsUuid,
+                partIndex = 0,
+                resultCode = Activity.RESULT_OK,
+                nowEpochMillis = due + 1_000L,
+            )
+            dispatchAndConfirmMms(mmsUuid, due)
+
+            val allRows = dao.getAllWithParts()
+            assertEquals(2, allRows.size)
+            assertEquals(3, dao.getWithParts(smsUuid)!!.message.recurrenceCompletedCount)
+            assertEquals(2, dao.getWithParts(mmsUuid)!!.message.recurrenceCompletedCount)
+        }
+
+    @Suppress("LongParameterList")
+    private suspend fun insertRestoredRecurringRow(
+        dao: ScheduledMessageLedgerDao,
+        uuid: String,
+        due: Long,
+        now: Long,
+        rule: String,
+        endEpochMillis: Long? = null,
+        maxOccurrences: Int? = null,
+        completedCount: Int = 0,
+        isMms: Boolean = false,
+    ) {
+        val body = "Restored recurring body"
+        dao.insertScheduledMessageWithParts(
+            com.mysmsapp.privatesms.core.database.ScheduledMessageEntity(
+                scheduleUuid = uuid,
+                conversationId = 291L,
+                recipientAddress = "+15551112291",
+                recipientDisplayName = "Restored Contact",
+                bodyText = body,
+                subId = 1,
+                simLabel = "SIM 1",
+                scheduledForEpochMillis = due,
+                exactAlarmGranted = true,
+                state = ScheduledMessageState.SCHEDULED.name,
+                attemptCount = 0,
+                recurrenceRule = rule,
+                recurrenceEndEpochMillis = endEpochMillis,
+                recurrenceMaxOccurrences = maxOccurrences,
+                recurrenceCompletedCount = completedCount,
+                isMms = isMms,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+            listOf(
+                com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity(
+                    scheduleUuid = uuid,
+                    partIndex = 0,
+                    totalParts = 1,
+                    charStartOffset = 0,
+                    charEndOffset = body.length,
+                    state = com.mysmsapp.privatesms.core.model.ScheduledMessagePartState.QUEUED.name,
+                    requestCode = if (isMms) 102 else 101,
+                    attemptCount = 0,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            ),
+        )
+    }
+
     private class TestPassThroughMasterKeyWrapper : MasterKeyWrapper {
         override fun wrap(
             plaintext: ByteArray,

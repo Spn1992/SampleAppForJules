@@ -72,6 +72,7 @@
     <string name="inbox_export_section_scope">Scope</string>
     <string name="inbox_export_section_delivery">Delivery</string>
     <string name="inbox_export_section_format">Format</string>
+    <string name="inbox_export_section_date_range">Date range</string>
     <string name="inbox_export_confirm_save_cta">Save %1$s</string>
     <string name="inbox_export_confirm_share_cta">Share %1$s</string>
     <string name="inbox_export_saving_feedback">Saving %1$s transcript…</string>
@@ -87,6 +88,8 @@
     <string name="inbox_export_format_pdf_subtitle">Printable conversation transcript</string>
     <string name="inbox_export_format_xml_title">XML backup (SMS Backup &amp; Restore)</string>
     <string name="inbox_export_format_xml_subtitle">Standard XML compatible with Android migration tools</string>
+    <string name="inbox_export_format_html_title">Web page (HTML)</string>
+    <string name="inbox_export_format_html_subtitle">Self-contained printable chat transcript</string>
     <string name="inbox_export_delivery_save_title">Save to device</string>
     <string name="inbox_export_delivery_save_subtitle">Choose a folder on your device to save the file</string>
     <string name="inbox_export_delivery_share_title">Share</string>

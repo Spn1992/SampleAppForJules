@@ -382,6 +382,7 @@
     <string name="backup_plaintext_format_json">JSON (.json)</string>
     <string name="backup_plaintext_format_pdf">Paginated PDF (.pdf)</string>
     <string name="backup_plaintext_format_xml">SMS Backup &amp; Restore XML (.xml)</string>
+    <string name="backup_plaintext_format_html">Web Page (.html)</string>
     <string name="backup_saf_not_configured">Backup folder storage is not set up</string>
     <string name="backup_saf_unable_to_read">Unable to read selected backup folder</string>
     <string name="backup_saf_no_encrypted_backups">No encrypted backups found in the selected folder</string>

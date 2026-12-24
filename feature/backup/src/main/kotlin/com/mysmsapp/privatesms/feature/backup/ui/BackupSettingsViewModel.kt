@@ -1457,6 +1457,8 @@ class BackupSettingsViewModel
             format: PlaintextExportFormat,
             includeVaultAndTrash: Boolean,
             openOutputStream: () -> OutputStream?,
+            startEpochMs: Long? = null,
+            endEpochMs: Long? = null,
         ) {
             if (_uiState.value.isExportingPlaintext) return
             if (isFinanceLockBlockingPlaintextExport() || !authGate.isPlaintextExportAuthorized) {
@@ -1538,6 +1540,8 @@ class BackupSettingsViewModel
                                             format = format,
                                             outputStream = out,
                                             includeVaultAndTrash = includeVaultAndTrash,
+                                            startEpochMs = startEpochMs,
+                                            endEpochMs = endEpochMs,
                                             isRealVaultExportAuthorized = realVaultAuthorizedPredicate,
                                             onProgress = { progress ->
                                                 val progressLabel =

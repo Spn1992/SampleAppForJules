@@ -52,10 +52,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.common.HtmlTranscriptMessage
+import com.mysmsapp.privatesms.core.common.HtmlTranscriptWriter
 import com.mysmsapp.privatesms.core.common.PdfTextEncoder
 import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -88,6 +92,7 @@ enum class ChatExportFormat(
     JSON("JSON", "json", "application/json"),
     PDF("PDF", "pdf", "application/pdf"),
     XML("XML", "xml", "application/xml"),
+    HTML("HTML", "html", "text/html"),
 }
 
 enum class ChatExportDelivery {
@@ -108,6 +113,17 @@ sealed interface ChatShareResult {
 enum class ChatExportScope {
     FULL_CONVERSATION,
     LOADED_ONLY,
+    ;
+
+    fun filterMessages(
+        messages: List<ExportableChatMessage>,
+        dateRangeFilter: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
+    ): List<ExportableChatMessage> =
+        if (dateRangeFilter.isUnfiltered) {
+            messages
+        } else {
+            messages.filter { dateRangeFilter.matches(it.timestampEpochMs) }
+        }
 }
 
 data class CreateExportDocumentRequest(
@@ -238,6 +254,7 @@ object PerChatExporter {
         conversationTitle: String,
         messages: List<ExportableChatMessage>,
         format: ChatExportFormat,
+        dateRangeFilter: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
         zoneId: ZoneId = ZoneId.systemDefault(),
         exportedAtEpochMs: Long = System.currentTimeMillis(),
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -255,6 +272,7 @@ object PerChatExporter {
                         messages = messages,
                         format = format,
                         outputStream = stream,
+                        dateRangeFilter = dateRangeFilter,
                         zoneId = zoneId,
                         exportedAtEpochMs = exportedAtEpochMs,
                         ioDispatcher = ioDispatcher,
@@ -281,18 +299,29 @@ object PerChatExporter {
         messages: List<ExportableChatMessage>,
         format: ChatExportFormat,
         outputStream: OutputStream,
+        dateRangeFilter: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
         zoneId: ZoneId = ZoneId.systemDefault(),
         exportedAtEpochMs: Long = System.currentTimeMillis(),
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): ChatExportResult =
         withContext(ioDispatcher) {
             currentCoroutineContext().ensureActive()
+            val filteredMessages = ChatExportScope.FULL_CONVERSATION.filterMessages(messages, dateRangeFilter)
             when (format) {
-                ChatExportFormat.TXT -> streamTxt(conversationTitle, messages, outputStream, zoneId, exportedAtEpochMs)
-                ChatExportFormat.CSV -> streamCsv(messages, outputStream, zoneId)
-                ChatExportFormat.JSON -> streamJson(conversationTitle, messages, outputStream, zoneId, exportedAtEpochMs)
-                ChatExportFormat.PDF -> streamPdf(conversationTitle, messages, outputStream, zoneId, exportedAtEpochMs)
-                ChatExportFormat.XML -> streamXml(conversationTitle, messages, outputStream, exportedAtEpochMs)
+                ChatExportFormat.TXT -> streamTxt(conversationTitle, filteredMessages, outputStream, zoneId, exportedAtEpochMs)
+                ChatExportFormat.CSV -> streamCsv(filteredMessages, outputStream, zoneId)
+                ChatExportFormat.JSON -> streamJson(conversationTitle, filteredMessages, outputStream, zoneId, exportedAtEpochMs)
+                ChatExportFormat.PDF -> streamPdf(conversationTitle, filteredMessages, outputStream, zoneId, exportedAtEpochMs)
+                ChatExportFormat.XML -> streamXml(conversationTitle, filteredMessages, outputStream, exportedAtEpochMs)
+                ChatExportFormat.HTML ->
+                    streamHtml(
+                        conversationTitle = conversationTitle,
+                        messages = filteredMessages,
+                        outputStream = outputStream,
+                        dateRangeFilter = dateRangeFilter,
+                        zoneId = zoneId,
+                        exportedAtEpochMs = exportedAtEpochMs,
+                    )
             }
         }
 
@@ -307,6 +336,7 @@ object PerChatExporter {
         conversationTitle: String,
         messages: List<ExportableChatMessage>,
         format: ChatExportFormat,
+        dateRangeFilter: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
         stagingStore: MmsPduStagingStore = MmsPduStagingStore(context),
         pruneScheduler: MmsStagedFilePruneScheduler = WorkManagerMmsStagedFilePruneScheduler(context),
         zoneId: ZoneId = ZoneId.systemDefault(),
@@ -328,6 +358,7 @@ object PerChatExporter {
                                     messages = messages,
                                     format = format,
                                     outputStream = out,
+                                    dateRangeFilter = dateRangeFilter,
                                     zoneId = zoneId,
                                     exportedAtEpochMs = exportedAtEpochMs,
                                     ioDispatcher = ioDispatcher,
@@ -585,6 +616,44 @@ object PerChatExporter {
         bufferedOut.flush()
         return ChatExportResult(messages.size, redactedCount, ChatExportFormat.XML)
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun streamHtml(
+        conversationTitle: String,
+        messages: List<ExportableChatMessage>,
+        outputStream: OutputStream,
+        dateRangeFilter: ExportDateRangeFilter,
+        zoneId: ZoneId,
+        exportedAtEpochMs: Long,
+    ): ChatExportResult {
+        val htmlWriter = HtmlTranscriptWriter(outputStream)
+        val exportedDate = PerChatExportFormatters.formatTimestamp(exportedAtEpochMs, zoneId)
+        htmlWriter.writeHeader(
+            title = conversationTitle.ifBlank { "Conversation" },
+            exportedAtLabel = exportedDate,
+            dateRangeLabel = dateRangeFilter.formatSummaryLabel(),
+        )
+        var redactedCount = 0
+        for (message in messages) {
+            currentCoroutineContext().ensureActive()
+            val (safeBody, didRedact) = redactOtpForExport(message.body, message.isOtpLabeled)
+            if (didRedact) redactedCount += 1
+            val ts = PerChatExportFormatters.formatTimestamp(message.timestampEpochMs, zoneId)
+            val isOutbound = message.direction.equals("OUTBOUND", ignoreCase = true)
+            htmlWriter.writeMessage(
+                HtmlTranscriptMessage(
+                    sender = message.sender,
+                    timestampLabel = ts,
+                    direction = message.direction,
+                    category = message.category,
+                    body = safeBody,
+                    isOutgoing = isOutbound,
+                ),
+            )
+        }
+        htmlWriter.writeFooter(messages.size)
+        return ChatExportResult(messages.size, redactedCount, ChatExportFormat.HTML)
+    }
 }
 
 internal fun buildChatTranscriptShareIntent(
@@ -747,6 +816,8 @@ internal fun ChatExportFormatDialog(
     allowShare: Boolean = true,
     selectedDelivery: ChatExportDelivery = ChatExportDelivery.SAVE_TO_DEVICE,
     onSelectDelivery: (ChatExportDelivery) -> Unit = {},
+    selectedDateRange: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
+    onSelectDateRange: (ExportDateRangeFilter) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val effectiveDelivery = if (allowShare) selectedDelivery else ChatExportDelivery.SAVE_TO_DEVICE
@@ -776,6 +847,11 @@ internal fun ChatExportFormatDialog(
                 ChatExportFormat.XML,
                 stringResource(R.string.inbox_export_format_xml_title),
                 stringResource(R.string.inbox_export_format_xml_subtitle),
+            ),
+            Triple(
+                ChatExportFormat.HTML,
+                stringResource(R.string.inbox_export_format_html_title),
+                stringResource(R.string.inbox_export_format_html_subtitle),
             ),
         )
     val confirmCtaLabel =
@@ -987,6 +1063,15 @@ internal fun ChatExportFormatDialog(
                         }
                     }
                 }
+
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+
+                ExportDateRangeSelector(
+                    selectedFilter = selectedDateRange,
+                    onFilterChange = onSelectDateRange,
+                    title = stringResource(R.string.inbox_export_section_date_range),
+                    showHeadingSemantics = true,
+                )
             }
 
             // Sticky Footer
