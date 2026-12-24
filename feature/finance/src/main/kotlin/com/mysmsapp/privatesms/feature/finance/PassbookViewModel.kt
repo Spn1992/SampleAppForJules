@@ -492,18 +492,24 @@ class PassbookDerivedCache {
         if (messages.isEmpty()) return emptySet()
         cachedExcludedIncomeSmsIds?.takeIf { it.messages === messages }?.let { return it.smsIds }
         excludedIncomeSmsIdsComputeCount.incrementAndGet()
-        val computed =
-            messages
-                .asSequence()
-                .filter { isRefundOrReversalSmsBody(it.body) }
-                .mapTo(HashSet()) { it.smsId }
+        val computed = extractExcludedIncomeSmsIds(messages)
         cachedExcludedIncomeSmsIds = ExcludedIncomeSmsIdsEntry(messages = messages, smsIds = computed)
         return computed
     }
 
+    internal fun excludedIncomeSmsIds(state: PassbookUiState): Set<String> {
+        val fromMessages = excludedIncomeSmsIds(state.messages)
+        val persisted = state.persistedExcludedIncomeSmsIds
+        return when {
+            persisted.isEmpty() -> fromMessages
+            fromMessages.isEmpty() -> persisted
+            else -> persisted + fromMessages
+        }
+    }
+
     internal fun refundDisplayInfoByTxnId(state: PassbookUiState): Map<String, TransactionRefundDisplayInfo> {
         if (state.summary.allTransactions.isEmpty()) return emptyMap()
-        val excludedSmsIds = excludedIncomeSmsIds(state.messages)
+        val excludedSmsIds = excludedIncomeSmsIds(state)
         cachedRefundDisplayInfo
             ?.takeIf {
                 it.summary === state.summary &&
@@ -697,7 +703,7 @@ class PassbookDerivedCache {
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     internal fun periodTotals(state: PassbookUiState): PeriodTotalsResult {
         val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
-        val excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages)
+        val excludedIncomeSmsIds = excludedIncomeSmsIds(state)
         val key =
             PeriodTotalsKey(
                 summary = state.summary,
@@ -987,7 +993,7 @@ class PassbookDerivedCache {
             filterKey = buildFilterKey(state),
             cardBillDueByAccountId = state.cardBillDueByAccountId,
             refundLinks = state.refundLinks,
-            excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages),
+            excludedIncomeSmsIds = excludedIncomeSmsIds(state),
             recurringCommitmentOverrides = state.recurringCommitmentOverrides,
             recurringCadenceHistory = state.recurringCadenceHistory,
             persistedAvailableYearMonths = state.persistedAvailableYearMonths,
@@ -1252,7 +1258,7 @@ class PassbookDerivedCache {
 
     internal fun cashflowTrendSummary(state: PassbookUiState): PassbookCashflowTrendSummary {
         val spendKey = buildSpendAnalyticsKey(state)
-        val excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages)
+        val excludedIncomeSmsIds = excludedIncomeSmsIds(state)
         val key = CashflowTrendKey(spendKey = spendKey, excludedIncomeSmsIds = excludedIncomeSmsIds)
         cachedCashflowTrendSummary?.takeIf { it.key == key }?.let { return it.summary }
         cashflowTrendSummaryComputeCount.incrementAndGet()
@@ -1345,7 +1351,7 @@ class PassbookDerivedCache {
         spendKey: SpendAnalyticsKey,
     ): PassbookCashflowTrendSummary? {
         val cached = cachedCashflowTrendSummary ?: return null
-        val key = CashflowTrendKey(spendKey = spendKey, excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages))
+        val key = CashflowTrendKey(spendKey = spendKey, excludedIncomeSmsIds = excludedIncomeSmsIds(state))
         return cached.takeIf { it.key == key }?.summary
     }
 
@@ -1774,6 +1780,7 @@ data class PassbookUiState(
     @StringRes val loadErrorMessageRes: Int? = null,
     val cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
     internal val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
+    internal val persistedExcludedIncomeSmsIds: Set<String> = emptySet(),
     internal val loadedSelectedTransaction: FinancialTransaction? = null,
     internal val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
     internal val precomputedAnalytics: PassbookAnalyticsSnapshot? = null,
@@ -1986,7 +1993,7 @@ data class PassbookUiState(
             refundLinks = refundLinks,
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay),
             persistedAvailableYearMonths = persistedAvailableYearMonths,
-            excludedIncomeSmsIds = if (isFinanceLocked) emptySet() else derivedCache.excludedIncomeSmsIds(messages),
+            excludedIncomeSmsIds = if (isFinanceLocked) emptySet() else derivedCache.excludedIncomeSmsIds(this),
             recurringCommitmentOverrides = recurringCommitmentOverrides,
             recurringCadenceHistory = recurringCadenceHistory,
             calendarInputKey =
@@ -2133,6 +2140,7 @@ class PassbookViewModel(
         val isHydrated: Boolean,
         val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
         val recurringCadenceHistory: List<RecurringCadenceDebitProjection> = emptyList(),
+        val excludedIncomeSmsIds: Set<String> = emptySet(),
     )
 
     private data class LocalSummaryAdjustments(
@@ -2140,6 +2148,7 @@ class PassbookViewModel(
         val hiddenAccountIds: Set<String>,
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         val cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
+        val refundLinks: List<RefundLink> = emptyList(),
     )
 
     private data class AdjustedLedgerProjection(
@@ -2219,6 +2228,7 @@ class PassbookViewModel(
                 val initialHiddenAccountIds = localMetadataStore.hiddenAccountIds.value
                 val initialFinancialMonthStartDay = localMetadataStore.financialMonthStartDay.value
                 val initialCashWalletOpeningBalance = localMetadataStore.cashWalletOpeningBalance.value
+                val initialRefundLinks = localMetadataStore.refundLinks.value
                 val (mergedSummary, hiddenAccounts) =
                     if (initialLocked) {
                         baseEmpty.summary to emptyList()
@@ -2237,6 +2247,7 @@ class PassbookViewModel(
                                     hiddenAccountIds = initialHiddenAccountIds,
                                     financialMonthStartDay = initialFinancialMonthStartDay,
                                     cashWalletOpeningBalance = initialCashWalletOpeningBalance,
+                                    refundLinks = initialRefundLinks,
                                 )
                         }
                     }
@@ -2403,6 +2414,7 @@ class PassbookViewModel(
                     showExportCsvDialog = false,
                     fullSettledExportCount = null,
                     messages = emptyList(),
+                    persistedExcludedIncomeSmsIds = emptySet(),
                     precomputedAnalytics = null,
                 )
             } else {
@@ -2536,13 +2548,15 @@ class PassbookViewModel(
                     localMetadataStore.hiddenAccountIds,
                     localMetadataStore.financialMonthStartDay,
                     localMetadataStore.cashWalletOpeningBalance,
-                ) { manualExpenses, hiddenAccountIds, financialMonthStartDay, cashWalletOpeningBalance ->
+                    localMetadataStore.refundLinks,
+                ) { manualExpenses, hiddenAccountIds, financialMonthStartDay, cashWalletOpeningBalance, refundLinks ->
                     LocalSummaryAdjustments(
                         manualExpenses = manualExpenses,
                         hiddenAccountIds = hiddenAccountIds,
                         financialMonthStartDay =
                             SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay),
                         cashWalletOpeningBalance = cashWalletOpeningBalance,
+                        refundLinks = refundLinks,
                     )
                 }.distinctUntilChanged()
 
@@ -2558,14 +2572,7 @@ class PassbookViewModel(
                 if (applied != null && (base.generation < applied.first || applied == key)) {
                     return@collectLatest
                 }
-                val (adjustedSummary, hiddenAccounts) =
-                    localAdjustmentRunner(
-                        base.summary,
-                        local.manualExpenses,
-                        local.hiddenAccountIds,
-                        base.referenceTimeMillis,
-                        base.monthLabelOverride,
-                    )
+                val (adjustedSummary, hiddenAccounts) = runLocalSummaryAdjustments(base, local)
                 applyAdjustedLedgerProjection(
                     AdjustedLedgerProjection(
                         base = base,
@@ -2643,6 +2650,12 @@ class PassbookViewModel(
                 } else {
                     current.persistedAvailableYearMonths
                 },
+            persistedExcludedIncomeSmsIds =
+                if (projection.base.isHydrated) {
+                    projection.base.excludedIncomeSmsIds
+                } else {
+                    current.persistedExcludedIncomeSmsIds
+                },
             recurringCadenceHistory =
                 if (projection.base.isHydrated) {
                     projection.base.recurringCadenceHistory
@@ -2706,6 +2719,7 @@ class PassbookViewModel(
                         lastObservedFinancialMonthStartDay = input.financialMonthStartDay
                         if (isInitial || isUserNavigation) 0L else ledgerDebounceMillis
                     }.map { input ->
+                        val excludedIncomeSmsIds = loadExcludedIncomeSmsIds(repo, input.persisted.transactions)
                         baseSummaryGeneration.get() to
                             computeBaseLedgerState(
                                 persisted = input.persisted,
@@ -2714,6 +2728,7 @@ class PassbookViewModel(
                                 maxTimestampMillis = input.metadata.maxTimestampMillis,
                                 persistedAvailableYearMonths = input.metadata.availableYearMonths,
                                 financialMonthStartDay = input.financialMonthStartDay,
+                                excludedIncomeSmsIds = excludedIncomeSmsIds,
                             )
                     }.catch { err ->
                         if (err is CancellationException) throw err
@@ -2873,7 +2888,8 @@ class PassbookViewModel(
                 currentBase.monthLabelOverride == baseState.monthLabelOverride &&
                 currentBase.overrides == baseState.overrides &&
                 currentBase.persistedAvailableYearMonths == baseState.persistedAvailableYearMonths &&
-                currentBase.recurringCadenceHistory == baseState.recurringCadenceHistory
+                currentBase.recurringCadenceHistory == baseState.recurringCadenceHistory &&
+                currentBase.excludedIncomeSmsIds == baseState.excludedIncomeSmsIds
         if (!isEquivalent) {
             baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
         }
@@ -2920,6 +2936,7 @@ class PassbookViewModel(
         }
     }
 
+    @Suppress("LongParameterList")
     private fun computeBaseLedgerState(
         persisted: PersistedLedgerSnapshot,
         timeConfig: LedgerTimeConfig,
@@ -2927,6 +2944,7 @@ class PassbookViewModel(
         maxTimestampMillis: Long? = null,
         persistedAvailableYearMonths: List<YearMonth> = emptyList(),
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        excludedIncomeSmsIds: Set<String> = emptySet(),
     ): BaseLedgerState {
         val activeCycleReferenceTimeMillis =
             resolveActiveCycleReferenceTimeMillis(
@@ -2978,7 +2996,54 @@ class PassbookViewModel(
             isHydrated = true,
             persistedAvailableYearMonths = effectiveAvailableYearMonths,
             recurringCadenceHistory = persisted.recurringCadenceHistory,
+            excludedIncomeSmsIds = excludedIncomeSmsIds,
         )
+    }
+
+    private suspend fun loadExcludedIncomeSmsIds(
+        repo: OfflinePassbookRepository,
+        transactions: List<FinancialTransaction>,
+    ): Set<String> {
+        val creditSmsIds =
+            transactions
+                .asSequence()
+                .filter { it.direction == TransactionDirection.CREDIT && it.sourceSmsId.isNotBlank() }
+                .mapTo(LinkedHashSet()) { it.sourceSmsId }
+        if (creditSmsIds.isEmpty()) return emptySet()
+        val records = withContext(ioDispatcher) { repo.getSmsByIds(creditSmsIds) }
+        return extractExcludedIncomeSmsIds(records)
+    }
+
+    private fun runLocalSummaryAdjustments(
+        base: BaseLedgerState,
+        local: LocalSummaryAdjustments,
+    ): Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> {
+        val (adjusted, hidden) =
+            localAdjustmentRunner(
+                base.summary,
+                local.manualExpenses,
+                local.hiddenAccountIds,
+                base.referenceTimeMillis,
+                base.monthLabelOverride,
+            )
+        val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(local.refundLinks)
+        val enriched =
+            if (base.excludedIncomeSmsIds.isEmpty() && linkedRefundCreditIds.isEmpty()) {
+                adjusted
+            } else {
+                enrichMonthlyIncomeTotals(
+                    summary = adjusted,
+                    referenceTimeMillis = base.referenceTimeMillis,
+                    monthLabelOverride = base.monthLabelOverride,
+                    financialMonthStartDay = local.financialMonthStartDay,
+                    exclusions =
+                        MonthlyIncomeExclusions(
+                            excludedIncomeSmsIds = base.excludedIncomeSmsIds,
+                            linkedRefundCreditIds = linkedRefundCreditIds,
+                        ),
+                )
+            }
+        return enriched to hidden
     }
 
     private fun resolveEffectiveAvailableYearMonths(
@@ -4263,6 +4328,7 @@ class PassbookViewModel(
                         monthLabelOverride = monthLabelOverride,
                         overrides = current.userOverrides,
                         isHydrated = true,
+                        excludedIncomeSmsIds = extractExcludedIncomeSmsIds(current.messages),
                     )
             }
         }
@@ -4354,6 +4420,12 @@ class PassbookViewModel(
         val nextGeneration = baseSummaryGeneration.incrementAndGet()
         val currentStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(localMetadataStore.financialMonthStartDay.value)
         val preservedAvailableMonths = resolvePreservedAvailableMonths(baseSummary, ingestedMessages, currentStartDay)
+        val resolvedExcludedIncomeSmsIds =
+            if (ingestedMessages != null) {
+                extractExcludedIncomeSmsIds(ingestedMessages)
+            } else {
+                baseSummaryFlow.value.excludedIncomeSmsIds
+            }
         val nextBase =
             BaseLedgerState(
                 generation = nextGeneration,
@@ -4363,6 +4435,7 @@ class PassbookViewModel(
                 overrides = overrides,
                 isHydrated = true,
                 persistedAvailableYearMonths = preservedAvailableMonths,
+                excludedIncomeSmsIds = resolvedExcludedIncomeSmsIds,
             )
         val local =
             LocalSummaryAdjustments(
@@ -4370,6 +4443,7 @@ class PassbookViewModel(
                 hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
                 financialMonthStartDay = currentStartDay,
                 cashWalletOpeningBalance = localMetadataStore.cashWalletOpeningBalance.value,
+                refundLinks = localMetadataStore.refundLinks.value,
             )
         val (mergedSummary, hiddenAccounts, precomputedPair) =
             computeIngestedSummaryAndAnalytics(nextBase, local, ingestedMessages)
@@ -4391,14 +4465,7 @@ class PassbookViewModel(
         ingestedMessages: List<PassbookSmsRecord>?,
     ): Triple<MonthlyPassbookSummary, List<FinancialAccountRef>, Pair<PassbookAnalyticsInputKey, PassbookAnalyticsSnapshot>> =
         withContext(defaultDispatcher) {
-            val (adjusted, hidden) =
-                localAdjustmentRunner(
-                    nextBase.summary,
-                    local.manualExpenses,
-                    local.hiddenAccountIds,
-                    nextBase.referenceTimeMillis,
-                    nextBase.monthLabelOverride,
-                )
+            val (adjusted, hidden) = runLocalSummaryAdjustments(nextBase, local)
             val candidate = buildIngestedLedgerState(_uiState.value, adjusted, local, hidden, nextBase, ingestedMessages)
             Triple(
                 adjusted,
@@ -4431,6 +4498,7 @@ class PassbookViewModel(
             referenceTimeMillis = nextBase.referenceTimeMillis,
             userOverrides = nextBase.overrides,
             persistedAvailableYearMonths = nextBase.persistedAvailableYearMonths,
+            persistedExcludedIncomeSmsIds = nextBase.excludedIncomeSmsIds,
             isLoading = if (ingestedMessages != null) false else current.isLoading,
             loadErrorMessage = if (ingestedMessages != null) null else current.loadErrorMessage,
             loadErrorMessageRes = if (ingestedMessages != null) null else current.loadErrorMessageRes,
@@ -5024,6 +5092,8 @@ internal fun applyLocalAdjustmentsToSummary(
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
+    excludedIncomeSmsIds: Set<String> = emptySet(),
+    linkedRefundCreditIds: Set<String> = emptySet(),
 ): Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> {
     val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
     val hasBaseSummaryContent = baseSummary.allTransactions.isNotEmpty() || baseSummary.monthLabel.isNotBlank()
@@ -5075,15 +5145,36 @@ internal fun applyLocalAdjustmentsToSummary(
             referenceTimeMillis = referenceTimeMillis,
             monthLabelOverride = effectiveMonthLabelOverride,
             financialMonthStartDay = normalizedStartDay,
+            exclusions =
+                MonthlyIncomeExclusions(
+                    excludedIncomeSmsIds = excludedIncomeSmsIds,
+                    linkedRefundCreditIds = linkedRefundCreditIds,
+                ),
         )
     return hydratedSummary to hiddenAccounts
 }
+
+private data class MonthlyIncomeExclusions(
+    val excludedIncomeSmsIds: Set<String> = emptySet(),
+    val linkedRefundCreditIds: Set<String> = emptySet(),
+)
+
+private fun extractExcludedIncomeSmsIds(messages: List<PassbookSmsRecord>): Set<String> =
+    if (messages.isEmpty()) {
+        emptySet()
+    } else {
+        messages
+            .asSequence()
+            .filter { isRefundOrReversalSmsBody(it.body) }
+            .mapTo(HashSet()) { it.smsId }
+    }
 
 private fun enrichMonthlyIncomeTotals(
     summary: MonthlyPassbookSummary,
     referenceTimeMillis: Long,
     monthLabelOverride: String?,
     financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+    exclusions: MonthlyIncomeExclusions = MonthlyIncomeExclusions(),
 ): MonthlyPassbookSummary {
     if (summary.settledActivity.isEmpty()) {
         val expectedNet = summary.totalIncomePaise - summary.netSpendPaise
@@ -5104,7 +5195,10 @@ private fun enrichMonthlyIncomeTotals(
     var totalIncome = 0L
     var incomeCount = 0
     for (txn in summary.settledActivity) {
-        if (txn.isInr && txn.occurredAtEpochMillis in monthStart until monthEnd && txn.countsTowardMonthlyIncome) {
+        if (txn.isInr &&
+            txn.occurredAtEpochMillis in monthStart until monthEnd &&
+            countsTowardPassbookIncome(txn, exclusions.excludedIncomeSmsIds, exclusions.linkedRefundCreditIds)
+        ) {
             totalIncome += txn.amountPaise
             incomeCount += 1
         }
@@ -5195,6 +5289,7 @@ private fun computeUnmodifiedMonthPeriodTotals(
 ): PassbookDerivedCache.PeriodTotalsResult {
     var computedIncome = 0L
     var computedIncomeCount = 0
+    var hasSettledCreditInPeriod = false
     val fallbackForeignSpend = LinkedHashMap<String, Long>()
     for (txn in summary.settledActivity) {
         if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
@@ -5202,13 +5297,17 @@ private fun computeUnmodifiedMonthPeriodTotals(
             accumulateRawForeignSpend(txn, fallbackForeignSpend)
             continue
         }
+        if (txn.direction == TransactionDirection.CREDIT) {
+            hasSettledCreditInPeriod = true
+        }
         if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundCreditIds)) {
             computedIncome += txn.amountPaise
             computedIncomeCount += 1
         }
     }
-    val totalIncome = if (computedIncomeCount > 0) computedIncome else summary.totalIncomePaise
-    val settledIncomeCount = if (computedIncomeCount > 0) computedIncomeCount else summary.settledIncomeCount
+    val useComputedIncome = computedIncomeCount > 0 || hasSettledCreditInPeriod
+    val totalIncome = if (useComputedIncome) computedIncome else summary.totalIncomePaise
+    val settledIncomeCount = if (useComputedIncome) computedIncomeCount else summary.settledIncomeCount
     val foreignSpend =
         summary.foreignCurrencySpendByCode.ifEmpty { sortForeignCurrencySpend(fallbackForeignSpend) }
     return PassbookDerivedCache.PeriodTotalsResult(
