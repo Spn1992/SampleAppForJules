@@ -267,6 +267,7 @@ class WaveG4aGroupRenameAndExportTest {
                         assertTrue(text.contains("<sms "))
                         assertTrue(text.contains("address=\"BankAlert\""))
                     }
+                    ChatExportFormat.HTML -> assertTrue(text.startsWith("<!DOCTYPE html>"))
                 }
             }
         }

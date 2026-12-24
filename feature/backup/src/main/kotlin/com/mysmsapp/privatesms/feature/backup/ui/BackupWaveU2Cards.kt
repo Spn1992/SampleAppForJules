@@ -42,9 +42,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -337,13 +339,18 @@ internal fun BackupImportAndPlaintextExportCard(
 @Composable
 internal fun PlaintextExportConfirmationDialog(
     onDismiss: () -> Unit,
-    onConfirm: (format: PlaintextExportFormat, includeVaultAndTrash: Boolean) -> Unit,
+    onConfirm: (
+        format: PlaintextExportFormat,
+        includeVaultAndTrash: Boolean,
+        dateRange: ExportDateRangeFilter,
+    ) -> Unit,
     canExportRealVault: Boolean = false,
     showVaultExportControls: Boolean = true,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
     var includeVaultAndTrash by remember { mutableStateOf(false) }
+    var selectedDateRange by remember { mutableStateOf(ExportDateRangeFilter.allMessages()) }
 
     LaunchedEffect(canExportRealVault, showVaultExportControls) {
         if (!canExportRealVault || !showVaultExportControls) {
@@ -459,11 +466,18 @@ internal fun PlaintextExportConfirmationDialog(
                         )
                     }
                 }
+
+                HorizontalDivider()
+
+                ExportDateRangeSelector(
+                    selectedFilter = selectedDateRange,
+                    onFilterChange = { selectedDateRange = it },
+                )
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash) },
+                onClick = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) },
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)

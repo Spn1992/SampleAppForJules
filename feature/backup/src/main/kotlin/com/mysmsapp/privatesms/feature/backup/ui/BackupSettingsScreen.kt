@@ -114,6 +114,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -488,7 +489,7 @@ fun BackupSettingsRoute(
         )
     }
 
-    var pendingPlaintextExport by remember { mutableStateOf<Pair<PlaintextExportFormat, Boolean>?>(null) }
+    var pendingPlaintextExport by remember { mutableStateOf<PendingPlaintextExportRequest?>(null) }
 
     val openXmlImportLauncher =
         rememberLauncherForActivityResult(
@@ -517,8 +518,10 @@ fun BackupSettingsRoute(
             pendingPlaintextExport = null
             if (targetUri != null && request != null) {
                 viewModel.onExportPlaintextToStream(
-                    format = request.first,
-                    includeVaultAndTrash = request.second,
+                    format = request.format,
+                    includeVaultAndTrash = request.includeVaultAndTrash,
+                    startEpochMs = request.dateRange.startEpochMs,
+                    endEpochMs = request.dateRange.endEpochMs,
                     openOutputStream = { context.contentResolver.openOutputStream(targetUri) },
                 )
             } else {
@@ -678,11 +681,16 @@ fun BackupSettingsRoute(
             canExportRealVault = canExportRealVault,
             showVaultPlaintextExportOption = showVaultPlaintextExportOption,
             onDismissPlaintextExportDialog = viewModel::onCancelPlaintextExportAuth,
-            onConfirmPlaintextExport = { format, includeVaultAndTrash ->
+            onConfirmPlaintextExportWithDateRange = { format, includeVaultAndTrash, dateRange ->
                 val effectiveIncludeVault =
                     includeVaultAndTrash && canExportRealVault && showVaultPlaintextExportOption
                 if (viewModel.onConfirmPlaintextExportForPicker(effectiveIncludeVault)) {
-                    pendingPlaintextExport = format to effectiveIncludeVault
+                    pendingPlaintextExport =
+                        PendingPlaintextExportRequest(
+                            format = format,
+                            includeVaultAndTrash = effectiveIncludeVault,
+                            dateRange = dateRange,
+                        )
                     isLaunchingPlaintextExportPicker = true
                     createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
                 }
@@ -974,6 +982,7 @@ fun BackupSettingsScreen(
     showVaultPlaintextExportOption: Boolean = true,
     onDismissPlaintextExportDialog: () -> Unit = {},
     onConfirmPlaintextExport: (PlaintextExportFormat, Boolean) -> Unit = { _, _ -> },
+    onConfirmPlaintextExportWithDateRange: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
     onCancelPlaintextExport: () -> Unit = {},
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
@@ -1614,12 +1623,24 @@ fun BackupSettingsScreen(
     if (state.showPlaintextExportDialog) {
         PlaintextExportConfirmationDialog(
             onDismiss = onDismissPlaintextExportDialog,
-            onConfirm = onConfirmPlaintextExport,
+            onConfirm = { format, includeVaultAndTrash, dateRange ->
+                if (onConfirmPlaintextExportWithDateRange != null) {
+                    onConfirmPlaintextExportWithDateRange(format, includeVaultAndTrash, dateRange)
+                } else {
+                    onConfirmPlaintextExport(format, includeVaultAndTrash)
+                }
+            },
             canExportRealVault = canExportRealVault,
             showVaultExportControls = showVaultPlaintextExportOption,
         )
     }
 }
+
+private data class PendingPlaintextExportRequest(
+    val format: PlaintextExportFormat,
+    val includeVaultAndTrash: Boolean,
+    val dateRange: ExportDateRangeFilter,
+)
 
 internal fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean =
     when (val op = state.failedOperation) {
