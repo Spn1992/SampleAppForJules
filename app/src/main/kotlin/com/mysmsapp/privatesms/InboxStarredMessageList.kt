@@ -25,6 +25,7 @@ import java.util.Locale
 private const val STARRED_MESSAGE_META_TABLE = "message_meta"
 private const val STARRED_MESSAGE_FTS_TABLE = "message_search_fts"
 private const val STARRED_MESSAGE_IN_CLAUSE_CHUNK_SIZE = 200
+internal const val STARRED_MESSAGE_BODY_SNIPPET_MAX_CHARS = 300
 
 /**
  * Individually starred `PROVIDER_BACKED` SMS or MMS message displayed inside `InboxFilterTab.STARRED`.
@@ -115,7 +116,9 @@ private fun queryProtocolStarredMessages(
         val sql =
             "SELECT m.thread_id, m.address, m.provider_message_id, m.timestamp_millis, " +
                 "m.is_read, m.display_title, m.preview_summary, m.attachment_count, " +
-                "m.mms_photo_count, m.subscription_id, m.sim_slot, fts.searchable_body " +
+                "m.mms_photo_count, m.subscription_id, m.sim_slot, " +
+                "SUBSTR(LTRIM(fts.searchable_body, ' ' || char(9) || char(10) || char(13)), " +
+                "1, $STARRED_MESSAGE_BODY_SNIPPET_MAX_CHARS) " +
                 "FROM $STARRED_MESSAGE_META_TABLE AS m " +
                 "LEFT JOIN $STARRED_MESSAGE_FTS_TABLE AS fts ON fts.rowid = m.message_meta_id " +
                 "WHERE m.storage_state = ? AND m.protocol = ? AND m.provider_message_id IN ($placeholders)"
@@ -128,22 +131,12 @@ private fun queryProtocolStarredMessages(
                 }
             }
         db.query(sql, args).use { cursor ->
-            collectStarredMessageRows(cursor, protocol, idPrefix, outItemsById)
-        }
-    }
-}
-
-private fun collectStarredMessageRows(
-    cursor: Cursor,
-    protocol: MessageProtocol,
-    idPrefix: String,
-    outItemsById: MutableMap<String, InboxStarredMessageItem>,
-) {
-    while (cursor.moveToNext()) {
-        val item = readStarredMessageRow(cursor, protocol, idPrefix) ?: continue
-        val existing = outItemsById[item.messageId]
-        if (existing == null || existing.timestampEpochMs < item.timestampEpochMs) {
-            outItemsById[item.messageId] = item
+            while (cursor.moveToNext()) {
+                val item = readStarredMessageRow(cursor, protocol, idPrefix) ?: continue
+                val existing = outItemsById[item.messageId]
+                outItemsById[item.messageId] =
+                    existing?.takeIf { it.timestampEpochMs >= item.timestampEpochMs } ?: item
+            }
         }
     }
 }
@@ -203,6 +196,35 @@ internal fun observeStarredMessageItems(
             }
         }.distinctUntilChanged()
         .flowOn(ioDispatcher)
+
+@Immutable
+internal data class StarredThreadLookup(
+    val threadsById: Map<Long, InboxThreadSummary>,
+    val threadsByAddress: Map<String, InboxThreadSummary>,
+) {
+    companion object {
+        val EMPTY = StarredThreadLookup(emptyMap(), emptyMap())
+    }
+}
+
+internal fun buildStarredThreadLookup(threads: List<InboxThreadSummary>): StarredThreadLookup {
+    if (threads.isEmpty()) return StarredThreadLookup.EMPTY
+    val threadsById = HashMap<Long, InboxThreadSummary>(threads.size)
+    val threadsByAddress = HashMap<String, InboxThreadSummary>(threads.size)
+    for (thread in threads) {
+        if (thread.threadId > 0L) {
+            threadsById[thread.threadId] = thread
+        }
+        val normalizedAddress = thread.senderAddress.trim().lowercase(Locale.ROOT)
+        if (normalizedAddress.isNotEmpty()) {
+            threadsByAddress[normalizedAddress] = thread
+        }
+    }
+    return StarredThreadLookup(
+        threadsById = threadsById,
+        threadsByAddress = threadsByAddress,
+    )
+}
 
 internal fun findParentThreadForStarredMessage(
     item: InboxStarredMessageItem,
@@ -274,25 +296,22 @@ internal fun resolveStarredMessageSimBadgeLabel(
 
 internal fun filterVisibleStarredMessages(
     starredMessages: List<InboxStarredMessageItem>,
-    threads: List<InboxThreadSummary>,
+    threads: List<InboxThreadSummary> = emptyList(),
     criteria: StarredMessageFilterCriteria,
+    threadLookup: StarredThreadLookup? = null,
 ): List<InboxStarredMessageItem> {
     if (starredMessages.isEmpty()) return emptyList()
-    val threadsById =
-        threads
-            .asSequence()
-            .filter { it.threadId > 0L }
-            .associateBy { it.threadId }
-    val threadsByAddress =
-        threads
-            .asSequence()
-            .filter { it.senderAddress.isNotBlank() }
-            .associateBy { it.senderAddress.trim().lowercase(Locale.ROOT) }
+    val resolvedLookup = threadLookup ?: buildStarredThreadLookup(threads)
     return starredMessages
         .asSequence()
         .filter { item -> item.messageId !in criteria.pendingUnstarredMessageIds }
         .filter { item ->
-            val parentThread = findParentThreadForStarredMessage(item, threadsById, threadsByAddress)
+            val parentThread =
+                findParentThreadForStarredMessage(
+                    item = item,
+                    threadsById = resolvedLookup.threadsById,
+                    threadsByAddress = resolvedLookup.threadsByAddress,
+                )
             val isArchived = parentThread?.isArchived == true
             val simMatches =
                 starredMessageMatchesSimFilter(

@@ -4161,11 +4161,20 @@ fun InboxHomeScreen(
             starredNowEpochMs = nowEpochMsProvider()
         }
     }
+    val hasStarredMessages = starredMessages.isNotEmpty()
+    val starredThreadLookup =
+        remember(isStarredTabActive, hasStarredMessages, threads) {
+            if (!isStarredTabActive || !hasStarredMessages) {
+                StarredThreadLookup.EMPTY
+            } else {
+                buildStarredThreadLookup(threads)
+            }
+        }
     val visibleStarredMessages =
         remember(
             isStarredTabActive,
             starredMessages,
-            threads,
+            starredThreadLookup,
             activeSimFilterId,
             availableSims,
             unreadOnly,
@@ -4177,7 +4186,7 @@ fun InboxHomeScreen(
             } else {
                 filterVisibleStarredMessages(
                     starredMessages = starredMessages,
-                    threads = threads,
+                    threadLookup = starredThreadLookup,
                     criteria =
                         StarredMessageFilterCriteria(
                             selectedSimSubscriptionId = activeSimFilterId,
@@ -4200,20 +4209,6 @@ fun InboxHomeScreen(
                     visibleStarredMessages = visibleStarredMessages,
                 )
             }
-        }
-    val threadsByIdForStarred =
-        remember(threads) {
-            threads
-                .asSequence()
-                .filter { it.threadId > 0L }
-                .associateBy { it.threadId }
-        }
-    val threadsByAddressForStarred =
-        remember(threads) {
-            threads
-                .asSequence()
-                .filter { it.senderAddress.isNotBlank() }
-                .associateBy { it.senderAddress.trim().lowercase() }
         }
     val threadsByKey =
         remember(threads) {
@@ -4966,11 +4961,11 @@ fun InboxHomeScreen(
                             key = { _, item -> "starred_msg_${item.messageId}" },
                         ) { index, starredItem ->
                             val parentThread =
-                                remember(starredItem, threadsByIdForStarred, threadsByAddressForStarred) {
+                                remember(starredItem, starredThreadLookup) {
                                     findParentThreadForStarredMessage(
                                         item = starredItem,
-                                        threadsById = threadsByIdForStarred,
-                                        threadsByAddress = threadsByAddressForStarred,
+                                        threadsById = starredThreadLookup.threadsById,
+                                        threadsByAddress = starredThreadLookup.threadsByAddress,
                                     )
                                 }
                             val onStarredRowClick =
