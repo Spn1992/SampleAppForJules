@@ -20,10 +20,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class RemindersPnrClipboardTest {
     @Test
-    fun copyPnrToClipboard_returnsCopiedOnSuccessAndTypedFailureOnError() {
+    fun copyReferenceCodeToClipboard_returnsCopiedOnSuccessAndTypedFailureOnError() {
         val base = ApplicationProvider.getApplicationContext<Context>()
 
-        val success = copyPnrToClipboard(base, "ABC123")
+        val success = copyReferenceCodeToClipboard(base, CopyableReferenceCode(CopyableCodeKind.PNR, "ABC123"))
         assertEquals(ClipboardCopyResult.Copied, success)
         assertTrue(success.isSuccess)
 
@@ -34,7 +34,7 @@ class RemindersPnrClipboardTest {
                 override fun getSystemService(name: String): Any? =
                     if (name == Context.CLIPBOARD_SERVICE) failingClipboard else super.getSystemService(name)
             }
-        val denied = copyPnrToClipboard(restrictedContext, "ABC123")
+        val denied = copyReferenceCodeToClipboard(restrictedContext, CopyableReferenceCode(CopyableCodeKind.PNR, "ABC123"))
         assertEquals(ClipboardCopyResult.SecurityDenied, denied)
         assertFalse(denied.isSuccess)
 
@@ -43,7 +43,7 @@ class RemindersPnrClipboardTest {
                 override fun getSystemService(name: String): Any? =
                     if (name == Context.CLIPBOARD_SERVICE) null else super.getSystemService(name)
             }
-        val unavailable = copyPnrToClipboard(noClipboardContext, "ABC123")
+        val unavailable = copyReferenceCodeToClipboard(noClipboardContext, CopyableReferenceCode(CopyableCodeKind.PNR, "ABC123"))
         assertEquals(ClipboardCopyResult.ClipboardUnavailable, unavailable)
         assertFalse(unavailable.isSuccess)
     }

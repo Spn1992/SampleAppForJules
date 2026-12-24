@@ -32,6 +32,7 @@ import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -711,7 +712,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
             assertEquals(listOf("sms:4"), toggleOffItems.map { it.smsId })
             assertEquals(QuarantineReason.Spam, toggleOffItems.single().reason)
 
-            repositoryWithPermission.setQuarantineUnknownSenders(true)
+            repositoryWithPermission.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
             val toggleOnItems = repositoryWithPermission.observeQuarantinedMessages().first()
             assertEquals(listOf("sms:2", "sms:4"), toggleOnItems.map { it.smsId })
             assertEquals(QuarantineReason.UnknownSender, toggleOnItems[0].reason)

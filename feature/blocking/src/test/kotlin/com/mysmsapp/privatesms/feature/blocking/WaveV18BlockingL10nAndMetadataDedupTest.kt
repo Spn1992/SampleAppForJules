@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -84,7 +85,7 @@ class WaveV18BlockingL10nAndMetadataDedupTest {
         ) { _, _, _ -> null } as SingleMessageOverrideDao
 
     @Test
-    fun `BlockingRepository observeQuarantineUnknownSenders suppresses unrelated metadata writes`() =
+    fun `BlockingRepository observeUnknownSenderQuarantineMode suppresses unrelated metadata writes`() =
         runTest {
             val metadataDao = ReemittingMetadataDao()
             val ruleDao = EmptyBlockRuleDao()
@@ -98,23 +99,23 @@ class WaveV18BlockingL10nAndMetadataDedupTest {
                     scanConfig = QuarantinedScanConfig(computeDispatcher = UnconfinedTestDispatcher(testScheduler)),
                 )
 
-            val emissions = mutableListOf<Boolean>()
+            val emissions = mutableListOf<UnknownSenderQuarantineMode>()
             val job =
                 backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                    repository.observeQuarantineUnknownSenders().collect { emissions += it }
+                    repository.observeUnknownSenderQuarantineMode().collect { emissions += it }
                 }
 
-            assertEquals(listOf(false), emissions)
+            assertEquals(listOf(UnknownSenderQuarantineMode.OFF), emissions)
 
             // Unrelated metadata writes must not trigger redundant emissions.
             metadataDao.upsertValue("unrelated_a", "1", 1_000L)
             metadataDao.upsertValue("unrelated_b", "2", 2_000L)
-            assertEquals(listOf(false), emissions)
+            assertEquals(listOf(UnknownSenderQuarantineMode.OFF), emissions)
 
-            // Updating to true emits once; subsequent unrelated writes are ignored.
-            repository.setQuarantineUnknownSenders(enabled = true, nowEpochMillis = 3_000L)
+            // Updating to ALL emits once; subsequent unrelated writes are ignored.
+            repository.setUnknownSenderQuarantineMode(mode = UnknownSenderQuarantineMode.ALL, nowEpochMillis = 3_000L)
             metadataDao.upsertValue("unrelated_c", "3", 4_000L)
-            assertEquals(listOf(false, true), emissions)
+            assertEquals(listOf(UnknownSenderQuarantineMode.OFF, UnknownSenderQuarantineMode.ALL), emissions)
 
             job.cancel()
         }

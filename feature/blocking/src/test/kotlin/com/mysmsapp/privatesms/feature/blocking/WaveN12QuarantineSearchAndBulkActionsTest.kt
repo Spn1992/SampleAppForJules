@@ -48,6 +48,7 @@ import com.mysmsapp.privatesms.core.telephony.PassbookCleanupHook
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -372,7 +373,7 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
             val dispatcher = UnconfinedTestDispatcher()
             seedRichQuarantineFixture()
             val repository = createRepository(dispatcher)
-            repository.setQuarantineUnknownSenders(true)
+            repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
 
             val quarantined = repository.observeQuarantinedMessages().first()
             assertEquals(setOf("sms:101", "sms:102", "sms:103", "sms:104"), quarantined.map { it.smsId }.toSet())
@@ -415,7 +416,7 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
             val gateway = FakeTelephonyProviderGateway()
             seedRichQuarantineFixture(providerGateway = gateway)
             val repository = createRepository(dispatcher, providerGateway = gateway)
-            repository.setQuarantineUnknownSenders(true)
+            repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
 
             // 1. Safe default: MOVE_TO_RECYCLE_BIN for sms:101 and sms:104
             val moveResult =
@@ -463,7 +464,7 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 val gateway = FakeTelephonyProviderGateway()
                 seedRichQuarantineFixture(providerGateway = gateway)
                 val repository = createRepository(dispatcher, providerGateway = gateway)
-                repository.setQuarantineUnknownSenders(true)
+                repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
                 viewModel =
                     BlockingViewModel(
                         repository = repository,
@@ -593,7 +594,7 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 val gateway = FakeTelephonyProviderGateway()
                 seedRichQuarantineFixture(providerGateway = gateway)
                 val repository = createRepository(dispatcher, providerGateway = gateway)
-                repository.setQuarantineUnknownSenders(true)
+                repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
                 val vm =
                     BlockingViewModel(
                         repository = repository,
@@ -723,7 +724,7 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 val gateway = FakeTelephonyProviderGateway()
                 seedRichQuarantineFixture(providerGateway = gateway)
                 val repository = createRepository(dispatcher, providerGateway = gateway)
-                repository.setQuarantineUnknownSenders(true)
+                repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
                 val vm =
                     BlockingViewModel(
                         repository = repository,

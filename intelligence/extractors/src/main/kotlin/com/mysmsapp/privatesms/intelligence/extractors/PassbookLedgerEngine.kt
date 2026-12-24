@@ -204,29 +204,6 @@ open class PassbookLedgerEngine(
     internal fun extractionCacheSize(): Int = synchronized(extractionCacheLock) { extractionCache.size }
 
     /**
-     * Strictly gates Passbook extraction on BOTH `SmsCategory.TRANSACTIONS` placement,
-     * absence of phishing banners, and a verified financial anchor (`decision.passbookEligible`).
-     */
-    fun extractGated(
-        sms: IncomingSms,
-        decision: ClassificationDecision,
-    ): FinancialTransaction? {
-        if (decision.category != SmsCategory.TRANSACTIONS) return null
-        if (!decision.passbookEligible) return null
-        if (decision.phishingBanner != null) return null
-
-        val record =
-            PassbookSmsRecord(
-                smsId = sms.messageId,
-                senderAddress = sms.sender,
-                body = sms.body,
-                timestampEpochMillis = sms.timestampEpochMs,
-                category = decision.category.displayName,
-            )
-        return extractor.extract(record)
-    }
-
-    /**
      * Processes pre-classified `(IncomingSms, ClassificationDecision)` pairs through the
      * multi-state Passbook ledger, gating each message with [JointSmsScorer]'s decision.
      */

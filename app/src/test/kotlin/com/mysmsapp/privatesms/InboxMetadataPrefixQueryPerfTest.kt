@@ -119,7 +119,7 @@ class InboxMetadataPrefixQueryPerfTest {
 
             val legacyGroupNanos = measureNanos(BENCHMARK_ITERATIONS) { queryLegacyCustomGroupNamesLike(sqliteDb) }
             val indexedSqlGroupNanos = measureNanos(BENCHMARK_ITERATIONS) { queryIndexedCustomGroupNamesRange(sqliteDb) }
-            val indexedDaoGroupNanos = measureNanos(BENCHMARK_ITERATIONS) { loadCustomGroupNamesByThreadKey(db) }
+            val indexedDaoGroupNanos = measureNanos(BENCHMARK_ITERATIONS) { loadCustomGroupNamesViaDao(db) }
 
             println(
                 "InboxMetadataPrefixQueryPerfTest (5000 unrelated rows, $BENCHMARK_ITERATIONS iters): " +
@@ -148,7 +148,7 @@ class InboxMetadataPrefixQueryPerfTest {
         assertEquals(legacyDrafts, queryIndexedDraftsRange(sqliteDb))
 
         val legacyGroupNames = queryLegacyCustomGroupNamesLike(sqliteDb)
-        val indexedGroupNames = loadCustomGroupNamesByThreadKey(db)
+        val indexedGroupNames = loadCustomGroupNamesViaDao(db)
         assertEquals(20, indexedGroupNames.size)
         assertEquals(legacyGroupNames, indexedGroupNames)
         assertEquals(legacyGroupNames, queryIndexedCustomGroupNamesRange(sqliteDb))
@@ -159,8 +159,15 @@ class InboxMetadataPrefixQueryPerfTest {
             filterFallbackReplyDrafts(dao.getByKeyPrefix("reply_draft:"))
             queryLegacyCustomGroupNamesLike(sqliteDb)
             queryIndexedCustomGroupNamesRange(sqliteDb)
-            loadCustomGroupNamesByThreadKey(db)
+            loadCustomGroupNamesViaDao(db)
         }
+    }
+
+    private suspend fun loadCustomGroupNamesViaDao(database: PrivateSmsDatabase): Map<String, String> {
+        val dao = database.appMetadataDao()
+        val primaryRows = dao.getByKeyPrefix("group_custom_name:")
+        val legacyRows = dao.getByKeyPrefix("custom_group_name:")
+        return mapCustomGroupNamesByThreadKey(primaryRows = primaryRows, legacyRows = legacyRows)
     }
 
     private suspend fun seedMetadataTable(

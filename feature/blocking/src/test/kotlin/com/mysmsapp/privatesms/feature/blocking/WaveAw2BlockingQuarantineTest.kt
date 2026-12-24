@@ -168,7 +168,7 @@ class WaveAw2BlockingQuarantineTest {
                     contactsResolver = contactsResolver,
                 )
 
-            repository.setQuarantineUnknownSenders(true)
+            repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
             val quarantined = repository.observeQuarantinedMessages().first()
 
             assertEquals(listOf("sms:1", "sms:2"), quarantined.map { it.smsId })

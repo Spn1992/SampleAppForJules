@@ -38,7 +38,11 @@ class WaveN48MultiCurrencySmsExtractorTest {
 
         cases.forEachIndexed { idx, (body, expectedCurrency, expectedMinorUnits) ->
             val sms = IncomingSms("sms-iso-$idx", "AD-HDFCBK-T", body, refTime)
-            val txn = engine.extractGated(sms, scorer.classify(sms, includeTemplateHash = false))
+            val txn =
+                engine
+                    .processClassifiedBatch(listOf(sms to scorer.classify(sms, includeTemplateHash = false)))
+                    .allTransactions
+                    .singleOrNull()
             assertNotNull("Expected transaction for $expectedCurrency: $body", txn)
             assertEquals("Currency mismatch for $body", expectedCurrency, txn!!.currencyCode)
             assertEquals("Amount mismatch for $body", expectedMinorUnits, txn.amountPaise)
@@ -83,7 +87,11 @@ class WaveN48MultiCurrencySmsExtractorTest {
 
         falsePositives.forEachIndexed { idx, body ->
             val sms = IncomingSms("sms-fp-$idx", "AD-HDFCBK-T", body, refTime)
-            val txn = engine.extractGated(sms, scorer.classify(sms, includeTemplateHash = false))
+            val txn =
+                engine
+                    .processClassifiedBatch(listOf(sms to scorer.classify(sms, includeTemplateHash = false)))
+                    .allTransactions
+                    .singleOrNull()
             assertNull("Expected false positive rejected: $body", txn)
         }
     }

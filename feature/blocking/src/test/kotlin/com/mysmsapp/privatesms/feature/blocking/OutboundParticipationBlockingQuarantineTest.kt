@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,7 +123,7 @@ class OutboundParticipationBlockingQuarantineTest {
                     inboxThreadSummaryDao = summaryDao,
                 )
 
-            repository.setQuarantineUnknownSenders(true)
+            repository.setUnknownSenderQuarantineMode(UnknownSenderQuarantineMode.ALL)
             repository.addRule(BlockingRuleKind.SENDER, "+919820144104")
 
             val quarantined = repository.observeQuarantinedMessages().first()

@@ -2721,15 +2721,6 @@ internal fun copyReferenceCodeToClipboard(
     )
 }
 
-internal fun copyPnrToClipboard(
-    context: Context,
-    pnrCode: String,
-): ClipboardCopyResult =
-    copyReferenceCodeToClipboard(
-        context = context,
-        copyableCode = CopyableReferenceCode(CopyableCodeKind.PNR, pnrCode),
-    )
-
 @Composable
 private fun resolveReminderSubtitle(item: ReminderCardUiModel): String =
     when (val display = item.subtitleDisplay) {
