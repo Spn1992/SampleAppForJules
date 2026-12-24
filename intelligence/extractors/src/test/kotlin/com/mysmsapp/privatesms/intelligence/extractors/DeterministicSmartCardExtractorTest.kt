@@ -544,4 +544,86 @@ class DeterministicSmartCardExtractorTest {
             flightUtc!!.eventEpochMillis,
         )
     }
+
+    @Test
+    fun `selects cue-anchored bill due dates over earlier statement dates and mixed formats`() {
+        val ccCard =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:bill-today-payby",
+                    sender = "AX-HDFCBK-S",
+                    body = "HDFC Bank Credit Card XX4821 statement generated today. Total due INR 18,450.00. Pay by 15 Jan 2027.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertEquals(LocalDate.of(2027, 1, 15), Instant.ofEpochMilli(ccCard!!.eventEpochMillis).atZone(istZone).toLocalDate())
+        assertEquals(
+            listOf(LocalDate.of(2027, 1, 12), LocalDate.of(2027, 1, 15)),
+            ccCard.alertTriggerEpochMillis.map { Instant.ofEpochMilli(it).atZone(istZone).toLocalDate() },
+        )
+
+        val sameFmt =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:bill-same-fmt",
+                    sender = "JD-LICIND-S",
+                    body = "LIC Insurance Policy 887766554 notice dated 01-Dec-2026. Renewal premium Rs 15,000 due by 22-Dec-2026.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertEquals(LocalDate.of(2026, 12, 22), Instant.ofEpochMilli(sameFmt!!.eventEpochMillis).atZone(istZone).toLocalDate())
+
+        val mixedFmt =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:bill-mixed-fmt",
+                    sender = "AD-BESCOM-G",
+                    body = "BESCOM Electricity Bill dated 2026-12-01 for CA 123456789 of Rs. 1,840.00. Due date: 18/12/2026.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertEquals(LocalDate.of(2026, 12, 18), Instant.ofEpochMilli(mixedFmt!!.eventEpochMillis).atZone(istZone).toLocalDate())
+    }
+
+    @Test
+    fun `handles cue-anchored relative bill dates and preserves delivery today behavior`() {
+        val dueToday =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:bill-due-today",
+                    sender = "AD-BESCOM-G",
+                    body = "BESCOM Electricity Bill dated 01-Dec-2026 of Rs. 1,200.00 is due today.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertEquals(LocalDate.of(2026, 12, 10), Instant.ofEpochMilli(dueToday!!.eventEpochMillis).atZone(istZone).toLocalDate())
+
+        val payByTomorrow =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:emi-pay-tomorrow",
+                    sender = "VM-BAJAJF-S",
+                    body = "Bajaj Finserv Loan EMI Rs 12,500 notice dated 01-Dec-2026. Pay by tomorrow.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertEquals(LocalDate.of(2026, 12, 11), Instant.ofEpochMilli(payByTomorrow!!.eventEpochMillis).atZone(istZone).toLocalDate())
+
+        val deliveryToday =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:deliv-today",
+                    sender = "VM-AMAZON-S",
+                    body = "Amazon: Your package is out for delivery today (original estimate 15-Dec-2026). Tracking AWB99887766.",
+                    timestampEpochMillis = anchorMillis,
+                    zoneId = istZone,
+                ),
+            )
+        assertEquals(LocalDate.of(2026, 12, 10), Instant.ofEpochMilli(deliveryToday!!.eventEpochMillis).atZone(istZone).toLocalDate())
+    }
 }
