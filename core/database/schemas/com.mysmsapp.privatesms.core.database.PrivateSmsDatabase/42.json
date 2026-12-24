@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 42,
-    "identityHash": "13ea73becbc427212a0215f9486ebaab",
+    "identityHash": "fa0cd42856972509818bbb552934edb2",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -3066,7 +3066,7 @@
       },
       {
         "tableName": "inbox_thread_summaries",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`thread_key` TEXT NOT NULL, `thread_id` INTEGER NOT NULL, `latest_message_row_id` INTEGER NOT NULL, `latest_message_is_mms` INTEGER NOT NULL, `sender_address` TEXT NOT NULL, `snippet` TEXT NOT NULL, `timestamp_epoch_ms` INTEGER NOT NULL, `latest_message_is_read` INTEGER NOT NULL, `sub_id` INTEGER NOT NULL, `mms_download_state` TEXT NOT NULL, `unread_count` INTEGER NOT NULL, `is_otp` INTEGER NOT NULL, `has_autopay_notice` INTEGER NOT NULL, `category` TEXT NOT NULL, `updated_at_epoch_ms` INTEGER NOT NULL, `custom_folder_name` TEXT, `latest_message_is_outbound` INTEGER, `has_outbound_message` INTEGER, PRIMARY KEY(`thread_key`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`thread_key` TEXT NOT NULL, `thread_id` INTEGER NOT NULL, `latest_message_row_id` INTEGER NOT NULL, `latest_message_is_mms` INTEGER NOT NULL, `sender_address` TEXT NOT NULL COLLATE NOCASE, `snippet` TEXT NOT NULL, `timestamp_epoch_ms` INTEGER NOT NULL, `latest_message_is_read` INTEGER NOT NULL, `sub_id` INTEGER NOT NULL, `mms_download_state` TEXT NOT NULL, `unread_count` INTEGER NOT NULL, `is_otp` INTEGER NOT NULL, `has_autopay_notice` INTEGER NOT NULL, `category` TEXT NOT NULL, `updated_at_epoch_ms` INTEGER NOT NULL, `custom_folder_name` TEXT, `latest_message_is_outbound` INTEGER, `has_outbound_message` INTEGER, PRIMARY KEY(`thread_key`))",
         "fields": [
           {
             "fieldPath": "threadKey",
@@ -3239,6 +3239,39 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_unread_count_timestamp_epoch_ms` ON `${TABLE_NAME}` (`unread_count`, `timestamp_epoch_ms`)"
+          },
+          {
+            "name": "index_inbox_thread_summaries_sender_address_timestamp_epoch_ms",
+            "unique": false,
+            "columnNames": [
+              "sender_address",
+              "timestamp_epoch_ms"
+            ],
+            "orders": [
+              "ASC",
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_sender_address_timestamp_epoch_ms` ON `${TABLE_NAME}` (`sender_address` ASC, `timestamp_epoch_ms` DESC)"
+          },
+          {
+            "name": "index_inbox_thread_summaries_has_outbound_message_sender_address",
+            "unique": false,
+            "columnNames": [
+              "has_outbound_message",
+              "sender_address"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_has_outbound_message_sender_address` ON `${TABLE_NAME}` (`has_outbound_message`, `sender_address`)"
+          },
+          {
+            "name": "index_inbox_thread_summaries_latest_message_is_outbound_sender_address",
+            "unique": false,
+            "columnNames": [
+              "latest_message_is_outbound",
+              "sender_address"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_latest_message_is_outbound_sender_address` ON `${TABLE_NAME}` (`latest_message_is_outbound`, `sender_address`)"
           }
         ]
       },
@@ -3947,53 +3980,11 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_pinned_messages_pinned_at_epoch_millis` ON `${TABLE_NAME}` (`pinned_at_epoch_millis`)"
           }
         ]
-      },
-      {
-        "tableName": "thread_auto_delete_timers",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`thread_key` TEXT NOT NULL, `retention_days` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`thread_key`))",
-        "fields": [
-          {
-            "fieldPath": "threadKey",
-            "columnName": "thread_key",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "retentionDays",
-            "columnName": "retention_days",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAtEpochMillis",
-            "columnName": "updated_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "0"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "thread_key"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_thread_auto_delete_timers_updated_at_epoch_millis",
-            "unique": false,
-            "columnNames": [
-              "updated_at_epoch_millis"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_thread_auto_delete_timers_updated_at_epoch_millis` ON `${TABLE_NAME}` (`updated_at_epoch_millis`)"
-          }
-        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '13ea73becbc427212a0215f9486ebaab')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'fa0cd42856972509818bbb552934edb2')"
     ]
   }
 }

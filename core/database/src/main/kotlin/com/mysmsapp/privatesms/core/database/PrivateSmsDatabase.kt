@@ -2556,11 +2556,113 @@ object DatabaseMigrations {
         }
 
     /**
-     * Non-destructive migration adding `thread_auto_delete_timers` for opt-in per-conversation
-     * auto-delete timer settings keyed by canonical `thread_key`.
+     * v41 -> v42: Non-destructive table rebuild of `inbox_thread_summaries` adding `COLLATE NOCASE`
+     * to `sender_address` and three composite indexes (`(sender_address ASC, timestamp_epoch_ms DESC)`,
+     * `(has_outbound_message, sender_address)`, and `(latest_message_is_outbound, sender_address)`)
+     * so unread, sender-lookup, and outbound-participation queries use indexed seeks instead of full scans.
      */
     val MIGRATION_41_42: Migration =
         object : Migration(41, 42) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                rebuildInboxThreadSummariesWithNocaseSender(db)
+                createInboxThreadSummaryIndexes(db)
+            }
+        }
+
+    private fun rebuildInboxThreadSummariesWithNocaseSender(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS `inbox_thread_summaries_new`")
+        db.execSQL(
+            """
+            CREATE TABLE `inbox_thread_summaries_new` (
+                `thread_key` TEXT NOT NULL,
+                `thread_id` INTEGER NOT NULL,
+                `latest_message_row_id` INTEGER NOT NULL,
+                `latest_message_is_mms` INTEGER NOT NULL,
+                `sender_address` TEXT NOT NULL COLLATE NOCASE,
+                `snippet` TEXT NOT NULL,
+                `timestamp_epoch_ms` INTEGER NOT NULL,
+                `latest_message_is_read` INTEGER NOT NULL,
+                `sub_id` INTEGER NOT NULL,
+                `mms_download_state` TEXT NOT NULL,
+                `unread_count` INTEGER NOT NULL,
+                `is_otp` INTEGER NOT NULL,
+                `has_autopay_notice` INTEGER NOT NULL,
+                `category` TEXT NOT NULL,
+                `updated_at_epoch_ms` INTEGER NOT NULL,
+                `custom_folder_name` TEXT,
+                `latest_message_is_outbound` INTEGER,
+                `has_outbound_message` INTEGER,
+                PRIMARY KEY(`thread_key`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            INSERT INTO `inbox_thread_summaries_new` (
+                `thread_key`, `thread_id`, `latest_message_row_id`, `latest_message_is_mms`,
+                `sender_address`, `snippet`, `timestamp_epoch_ms`, `latest_message_is_read`,
+                `sub_id`, `mms_download_state`, `unread_count`, `is_otp`,
+                `has_autopay_notice`, `category`, `updated_at_epoch_ms`,
+                `custom_folder_name`, `latest_message_is_outbound`, `has_outbound_message`
+            )
+            SELECT
+                `thread_key`, `thread_id`, `latest_message_row_id`, `latest_message_is_mms`,
+                `sender_address`, `snippet`, `timestamp_epoch_ms`, `latest_message_is_read`,
+                `sub_id`, `mms_download_state`, `unread_count`, `is_otp`,
+                `has_autopay_notice`, `category`, `updated_at_epoch_ms`,
+                `custom_folder_name`, `latest_message_is_outbound`, `has_outbound_message`
+            FROM `inbox_thread_summaries`
+            """.trimIndent(),
+        )
+        db.execSQL("DROP TABLE `inbox_thread_summaries`")
+        db.execSQL("ALTER TABLE `inbox_thread_summaries_new` RENAME TO `inbox_thread_summaries`")
+    }
+
+    private fun createInboxThreadSummaryIndexes(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_thread_id` " +
+                "ON `inbox_thread_summaries` (`thread_id`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_timestamp_epoch_ms` " +
+                "ON `inbox_thread_summaries` (`timestamp_epoch_ms`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_timestamp_epoch_ms_thread_key` " +
+                "ON `inbox_thread_summaries` (`timestamp_epoch_ms` DESC, `thread_key` ASC)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_category` " +
+                "ON `inbox_thread_summaries` (`category`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_custom_folder_name` " +
+                "ON `inbox_thread_summaries` (`custom_folder_name`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_unread_count_timestamp_epoch_ms` " +
+                "ON `inbox_thread_summaries` (`unread_count`, `timestamp_epoch_ms`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_sender_address_timestamp_epoch_ms` " +
+                "ON `inbox_thread_summaries` (`sender_address` ASC, `timestamp_epoch_ms` DESC)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_has_outbound_message_sender_address` " +
+                "ON `inbox_thread_summaries` (`has_outbound_message`, `sender_address`)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_inbox_thread_summaries_latest_message_is_outbound_sender_address` " +
+                "ON `inbox_thread_summaries` (`latest_message_is_outbound`, `sender_address`)",
+        )
+    }
+
+    /**
+     * Non-destructive migration adding `thread_auto_delete_timers` for opt-in per-conversation
+     * auto-delete timer settings keyed by canonical `thread_key`.
+     */
+    val MIGRATION_42_43: Migration =
+        object : Migration(42, 43) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -2622,6 +2724,7 @@ object DatabaseMigrations {
             MIGRATION_39_40,
             MIGRATION_40_41,
             MIGRATION_41_42,
+            MIGRATION_42_43,
         )
 }
 
@@ -2666,7 +2769,7 @@ object DatabaseMigrations {
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
     ],
-    version = 42,
+    version = 43,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class ThreadAutoDeleteMigrationTest {
-    private val dbName = "thread_auto_delete_migration_41_42_test.db"
+    private val dbName = "thread_auto_delete_migration_42_43_test.db"
 
     @After
     fun tearDown() {
@@ -31,13 +31,13 @@ class ThreadAutoDeleteMigrationTest {
     }
 
     @Test
-    fun migration41To42_createsThreadAutoDeleteTablePreservesExistingDataAndSupportsCrud() =
+    fun migration42To43_createsThreadAutoDeleteTablePreservesExistingDataAndSupportsCrud() =
         runTest {
             assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
             val context = ApplicationProvider.getApplicationContext<Context>()
             context.deleteDatabase(dbName)
 
-            seedVersion41Database(context)
+            seedVersion42Database(context)
 
             val migratedDb =
                 Room
@@ -49,23 +49,23 @@ class ThreadAutoDeleteMigrationTest {
                     .build()
 
             try {
-                // Verify pre-existing v41 data is preserved intact
-                val existingMeta = migratedDb.appMetadataDao().getByKey("v41_sentinel_key")?.metadataValue
-                assertEquals("v41_sentinel_value", existingMeta)
+                // Verify pre-existing v42 data is preserved intact
+                val existingMeta = migratedDb.appMetadataDao().getByKey("v42_sentinel_key")?.metadataValue
+                assertEquals("v42_sentinel_value", existingMeta)
                 val existingPref =
-                    migratedDb.conversationNotificationPreferenceDao().getByThreadKey("thread:41")
+                    migratedDb.conversationNotificationPreferenceDao().getByThreadKey("thread:42")
                 assertNotNull(existingPref)
                 assertEquals(true, existingPref?.isMuted)
 
-                // Verify idempotency: running MIGRATION_41_42 again must not fail
-                DatabaseMigrations.MIGRATION_41_42.migrate(migratedDb.openHelper.writableDatabase)
+                // Verify idempotency: running MIGRATION_42_43 again must not fail
+                DatabaseMigrations.MIGRATION_42_43.migrate(migratedDb.openHelper.writableDatabase)
 
                 val dao = migratedDb.threadAutoDeleteDao()
                 assertEquals(0, dao.countActive())
 
                 dao.upsert(
                     ThreadAutoDeleteEntity(
-                        threadKey = "thread:41",
+                        threadKey = "thread:42",
                         retentionDays = 7,
                         updatedAtEpochMillis = 1_765_500_000_000L,
                     ),
@@ -79,12 +79,12 @@ class ThreadAutoDeleteMigrationTest {
                 )
 
                 assertEquals(2, dao.countActive())
-                assertEquals(ThreadAutoDeleteWindow.DAYS_7, dao.getByThreadKey("thread:41")?.toWindow())
+                assertEquals(ThreadAutoDeleteWindow.DAYS_7, dao.getByThreadKey("thread:42")?.toWindow())
                 assertEquals(ThreadAutoDeleteWindow.DAYS_30, dao.getByThreadKey("sender:+919876543210")?.toWindow())
 
                 // Turning Off removes the row
-                dao.deleteByThreadKey("thread:41")
-                assertNull(dao.getByThreadKey("thread:41"))
+                dao.deleteByThreadKey("thread:42")
+                assertNull(dao.getByThreadKey("thread:42"))
                 assertEquals(1, dao.countActive())
 
                 // Full clear removes all rows
@@ -96,14 +96,14 @@ class ThreadAutoDeleteMigrationTest {
             }
         }
 
-    private fun seedVersion41Database(context: Context) {
-        val pre42Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 41 }
-        val v41Config =
+    private fun seedVersion42Database(context: Context) {
+        val pre43Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 42 }
+        val v42Config =
             SupportSQLiteOpenHelper.Configuration
                 .builder(context)
                 .name(dbName)
                 .callback(
-                    object : SupportSQLiteOpenHelper.Callback(41) {
+                    object : SupportSQLiteOpenHelper.Callback(42) {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             db.execSQL(
                                 """
@@ -120,13 +120,13 @@ class ThreadAutoDeleteMigrationTest {
                                 "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` " +
                                     "ON `app_metadata` (`updated_at_epoch_millis`)",
                             )
-                            pre42Migrations.forEach { it.migrate(db) }
+                            pre43Migrations.forEach { it.migrate(db) }
                             db.execSQL(
                                 """
                                 INSERT INTO `app_metadata` (
                                     `metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`
                                 ) VALUES (
-                                    'v41_sentinel_key', 'v41_sentinel_value', 1765000000000, 1765000000000
+                                    'v42_sentinel_key', 'v42_sentinel_value', 1765000000000, 1765000000000
                                 )
                                 """.trimIndent(),
                             )
@@ -135,7 +135,7 @@ class ThreadAutoDeleteMigrationTest {
                                 INSERT INTO `conversation_notification_preferences` (
                                     `thread_key`, `alert_level`, `is_muted`, `bypass_dnd`, `updated_at_epoch_millis`
                                 ) VALUES (
-                                    'thread:41', 'MUTED', 1, 0, 1765000000000
+                                    'thread:42', 'MUTED', 1, 0, 1765000000000
                                 )
                                 """.trimIndent(),
                             )
@@ -148,6 +148,6 @@ class ThreadAutoDeleteMigrationTest {
                         ) = Unit
                     },
                 ).build()
-        FrameworkSQLiteOpenHelperFactory().create(v41Config).writableDatabase.close()
+        FrameworkSQLiteOpenHelperFactory().create(v42Config).writableDatabase.close()
     }
 }
