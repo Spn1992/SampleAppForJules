@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,11 +20,11 @@ import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -176,11 +177,39 @@ fun ExportDateRangeSelector(
     }
 }
 
+@Immutable
+data class CustomDateRangeDialogTags(
+    val dialogTag: String,
+    val pickerTag: String,
+    val startChipTag: String,
+    val endChipTag: String,
+    val errorTextTag: String,
+    val helperTextTag: String,
+    val allButtonTag: String,
+    val cancelButtonTag: String,
+    val applyButtonTag: String,
+)
+
+@Immutable
+data class CustomDateRangeDialogCopy(
+    val title: String,
+    val openBoundLabel: String,
+    @StringRes val startChipFormatRes: Int,
+    @StringRes val endChipFormatRes: Int,
+    val clearStartContentDescription: String,
+    val clearEndContentDescription: String,
+    val invertedErrorText: String,
+    val emptyHintText: String,
+    val validHintText: String,
+    val allButtonLabel: String,
+    val cancelButtonLabel: String,
+    val applyButtonLabel: String,
+)
+
 /**
  * Reusable Material 3 [DatePickerDialog] wrapping [DateRangePicker] with clearable start/end bound
  * chips, inverted-range validation, and 48.dp minimum touch targets.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportCustomDateRangeDialog(
     initialStartEpochMs: Long?,
@@ -189,10 +218,62 @@ fun ExportCustomDateRangeDialog(
     onApply: (startEpochMs: Long?, endEpochMs: Long?) -> Unit,
     onSelectAllMessages: (() -> Unit)? = null,
 ) {
+    CustomDateRangeDialog(
+        initialStartEpochMs = initialStartEpochMs,
+        initialEndEpochMs = initialEndEpochMs,
+        onDismiss = onDismiss,
+        onApply = onApply,
+        onSelectAll = onSelectAllMessages,
+        tags =
+            CustomDateRangeDialogTags(
+                dialogTag = ExportDateRangePickerTestTags.CUSTOM_DIALOG,
+                pickerTag = ExportDateRangePickerTestTags.CUSTOM_PICKER,
+                startChipTag = ExportDateRangePickerTestTags.CUSTOM_START_CHIP,
+                endChipTag = ExportDateRangePickerTestTags.CUSTOM_END_CHIP,
+                errorTextTag = ExportDateRangePickerTestTags.CUSTOM_ERROR_TEXT,
+                helperTextTag = ExportDateRangePickerTestTags.CUSTOM_HELPER_TEXT,
+                allButtonTag = ExportDateRangePickerTestTags.CUSTOM_ALL_BTN,
+                cancelButtonTag = ExportDateRangePickerTestTags.CUSTOM_CANCEL_BTN,
+                applyButtonTag = ExportDateRangePickerTestTags.CUSTOM_APPLY_BTN,
+            ),
+        copy =
+            CustomDateRangeDialogCopy(
+                title = stringResource(R.string.export_date_range_dialog_title),
+                openBoundLabel = stringResource(R.string.export_date_range_custom_open_bound),
+                startChipFormatRes = R.string.export_date_range_start_chip,
+                endChipFormatRes = R.string.export_date_range_end_chip,
+                clearStartContentDescription = stringResource(R.string.export_date_range_clear_start),
+                clearEndContentDescription = stringResource(R.string.export_date_range_clear_end),
+                invertedErrorText = stringResource(R.string.export_date_range_inverted_error),
+                emptyHintText = stringResource(R.string.export_date_range_empty_hint),
+                validHintText = stringResource(R.string.export_date_range_valid_hint),
+                allButtonLabel = stringResource(R.string.export_date_range_all),
+                cancelButtonLabel = stringResource(R.string.export_date_range_cancel),
+                applyButtonLabel = stringResource(R.string.export_date_range_apply),
+            ),
+    )
+}
+
+/**
+ * Shared Material 3 [DatePickerDialog] wrapping [DateRangePicker] with configurable copy and test
+ * tags, clearable tonal bound chips, detached-end-date sync, inverted-range validation, and
+ * adaptive action-row reflow.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CustomDateRangeDialog(
+    initialStartEpochMs: Long?,
+    initialEndEpochMs: Long?,
+    onDismiss: () -> Unit,
+    onApply: (startEpochMs: Long?, endEpochMs: Long?) -> Unit,
+    copy: CustomDateRangeDialogCopy,
+    tags: CustomDateRangeDialogTags,
+    onSelectAll: (() -> Unit)? = null,
+) {
     val locale = LocalLocale.current.platformLocale
     val initialState =
         remember(initialStartEpochMs, initialEndEpochMs) {
-            ExportCustomDateRangeHelper.resolveInitialState(initialStartEpochMs, initialEndEpochMs)
+            CustomDateRangeHelper.resolveInitialState(initialStartEpochMs, initialEndEpochMs)
         }
     val dateRangePickerState =
         rememberDateRangePickerState(
@@ -221,7 +302,7 @@ fun ExportCustomDateRangeDialog(
     val effectiveEndDayUtcMs = dateRangePickerState.selectedEndDateMillis ?: detachedEndDayUtcMs
     val validation =
         remember(effectiveStartDayUtcMs, effectiveEndDayUtcMs) {
-            ExportCustomDateRangeHelper.validate(effectiveStartDayUtcMs, effectiveEndDayUtcMs)
+            CustomDateRangeHelper.validate(effectiveStartDayUtcMs, effectiveEndDayUtcMs)
         }
     val pickerColors =
         DatePickerDefaults.colors(
@@ -240,7 +321,7 @@ fun ExportCustomDateRangeDialog(
         )
 
     DatePickerDialog(
-        modifier = Modifier.testTag(ExportDateRangePickerTestTags.CUSTOM_DIALOG),
+        modifier = Modifier.testTag(tags.dialogTag),
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
         colors = pickerColors,
@@ -249,13 +330,13 @@ fun ExportCustomDateRangeDialog(
                 modifier = Modifier.padding(horizontal = 8.dp),
                 leadingContent = {
                     TextButton(
-                        onClick = { onSelectAllMessages?.invoke() ?: onApply(null, null) },
+                        onClick = { onSelectAll?.invoke() ?: onApply(null, null) },
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag(ExportDateRangePickerTestTags.CUSTOM_ALL_BTN),
+                                .testTag(tags.allButtonTag),
                     ) {
-                        Text(stringResource(R.string.export_date_range_all))
+                        Text(copy.allButtonLabel)
                     }
                 },
                 trailingContent = {
@@ -264,24 +345,24 @@ fun ExportCustomDateRangeDialog(
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag(ExportDateRangePickerTestTags.CUSTOM_CANCEL_BTN),
+                                .testTag(tags.cancelButtonTag),
                     ) {
-                        Text(stringResource(R.string.export_date_range_cancel))
+                        Text(copy.cancelButtonLabel)
                     }
                     PrivateSmsPrimaryButton(
                         onClick = {
-                            if (validation is ExportCustomDateRangeValidation.Valid) {
+                            if (validation is CustomDateRangeValidation.Valid) {
                                 onApply(validation.startEpochMs, validation.endEpochMs)
                             }
                         },
-                        enabled = validation is ExportCustomDateRangeValidation.Valid,
+                        enabled = validation is CustomDateRangeValidation.Valid,
                         shape = CircleShape,
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag(ExportDateRangePickerTestTags.CUSTOM_APPLY_BTN),
+                                .testTag(tags.applyButtonTag),
                     ) {
-                        Text(stringResource(R.string.export_date_range_apply))
+                        Text(copy.applyButtonLabel)
                     }
                 },
             )
@@ -293,12 +374,12 @@ fun ExportCustomDateRangeDialog(
             modifier =
                 Modifier
                     .weight(1f, fill = false)
-                    .testTag(ExportDateRangePickerTestTags.CUSTOM_PICKER),
+                    .testTag(tags.pickerTag),
             colors = pickerColors,
             showModeToggle = true,
             title = {
                 Text(
-                    text = stringResource(R.string.export_date_range_dialog_title),
+                    text = copy.title,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -309,11 +390,13 @@ fun ExportCustomDateRangeDialog(
                 )
             },
             headline = {
-                ExportCustomDateRangeHeadline(
+                CustomDateRangeDialogHeadline(
                     startDayUtcMs = effectiveStartDayUtcMs,
                     endDayUtcMs = effectiveEndDayUtcMs,
                     validation = validation,
                     locale = locale,
+                    copy = copy,
+                    tags = tags,
                     onClearStart = {
                         detachedEndDayUtcMs = effectiveEndDayUtcMs
                         dateRangePickerState.setSelection(null, null)
@@ -329,24 +412,25 @@ fun ExportCustomDateRangeDialog(
 }
 
 @Composable
-private fun ExportCustomDateRangeHeadline(
+private fun CustomDateRangeDialogHeadline(
     startDayUtcMs: Long?,
     endDayUtcMs: Long?,
-    validation: ExportCustomDateRangeValidation,
+    validation: CustomDateRangeValidation,
     locale: Locale,
+    copy: CustomDateRangeDialogCopy,
+    tags: CustomDateRangeDialogTags,
     onClearStart: () -> Unit,
     onClearEnd: () -> Unit,
 ) {
-    val openBound = stringResource(R.string.export_date_range_custom_open_bound)
     val startLabel =
         stringResource(
-            R.string.export_date_range_start_chip,
-            startDayUtcMs?.let { ExportDateRangeFilter.formatUtcDate(it, locale) } ?: openBound,
+            copy.startChipFormatRes,
+            startDayUtcMs?.let { ExportDateRangeFilter.formatUtcDate(it, locale) } ?: copy.openBoundLabel,
         )
     val endLabel =
         stringResource(
-            R.string.export_date_range_end_chip,
-            endDayUtcMs?.let { ExportDateRangeFilter.formatUtcDate(it, locale) } ?: openBound,
+            copy.endChipFormatRes,
+            endDayUtcMs?.let { ExportDateRangeFilter.formatUtcDate(it, locale) } ?: copy.openBoundLabel,
         )
 
     Column(
@@ -358,47 +442,47 @@ private fun ExportCustomDateRangeHeadline(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ExportCustomDateBoundChip(
+            CustomDateBoundChip(
                 label = startLabel,
-                clearContentDescription = stringResource(R.string.export_date_range_clear_start),
+                clearContentDescription = copy.clearStartContentDescription,
                 isClearable = startDayUtcMs != null,
                 onClear = onClearStart,
-                modifier = Modifier.weight(1f).testTag(ExportDateRangePickerTestTags.CUSTOM_START_CHIP),
+                modifier = Modifier.weight(1f).testTag(tags.startChipTag),
             )
-            ExportCustomDateBoundChip(
+            CustomDateBoundChip(
                 label = endLabel,
-                clearContentDescription = stringResource(R.string.export_date_range_clear_end),
+                clearContentDescription = copy.clearEndContentDescription,
                 isClearable = endDayUtcMs != null,
                 onClear = onClearEnd,
-                modifier = Modifier.weight(1f).testTag(ExportDateRangePickerTestTags.CUSTOM_END_CHIP),
+                modifier = Modifier.weight(1f).testTag(tags.endChipTag),
             )
         }
         when (validation) {
-            ExportCustomDateRangeValidation.Inverted -> {
+            CustomDateRangeValidation.Inverted -> {
                 Text(
-                    text = stringResource(R.string.export_date_range_inverted_error),
+                    text = copy.invertedErrorText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier =
                         Modifier
                             .semantics { liveRegion = LiveRegionMode.Assertive }
-                            .testTag(ExportDateRangePickerTestTags.CUSTOM_ERROR_TEXT),
+                            .testTag(tags.errorTextTag),
                 )
             }
-            ExportCustomDateRangeValidation.Empty -> {
+            CustomDateRangeValidation.Empty -> {
                 Text(
-                    text = stringResource(R.string.export_date_range_empty_hint),
+                    text = copy.emptyHintText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag(ExportDateRangePickerTestTags.CUSTOM_HELPER_TEXT),
+                    modifier = Modifier.testTag(tags.helperTextTag),
                 )
             }
-            is ExportCustomDateRangeValidation.Valid -> {
+            is CustomDateRangeValidation.Valid -> {
                 Text(
-                    text = stringResource(R.string.export_date_range_valid_hint),
+                    text = copy.validHintText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag(ExportDateRangePickerTestTags.CUSTOM_HELPER_TEXT),
+                    modifier = Modifier.testTag(tags.helperTextTag),
                 )
             }
         }
@@ -406,7 +490,7 @@ private fun ExportCustomDateRangeHeadline(
 }
 
 @Composable
-private fun ExportCustomDateBoundChip(
+private fun CustomDateBoundChip(
     label: String,
     clearContentDescription: String,
     isClearable: Boolean,
@@ -425,15 +509,21 @@ private fun ExportCustomDateBoundChip(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         }
-    Surface(
+    val border =
+        if (isClearable) {
+            PrivateSmsInteractiveSurfaceDefaults.tonalBorder()
+        } else {
+            PrivateSmsInteractiveSurfaceDefaults.border()
+        }
+    PrivateSmsInteractiveTonalSurface(
         onClick = onClear,
         enabled = isClearable,
         shape = RoundedCornerShape(8.dp),
         color = containerColor,
         contentColor = contentColor,
+        border = border,
         modifier =
             modifier
-                .heightIn(min = 48.dp)
                 .semantics {
                     if (isClearable) {
                         role = Role.Button
@@ -475,34 +565,34 @@ private fun exportDateRangePresetLabel(preset: ExportDateRangePreset): String =
         ExportDateRangePreset.CUSTOM -> stringResource(R.string.export_date_range_custom)
     }
 
-internal sealed interface ExportCustomDateRangeValidation {
-    data object Empty : ExportCustomDateRangeValidation
+sealed interface CustomDateRangeValidation {
+    data object Empty : CustomDateRangeValidation
 
-    data object Inverted : ExportCustomDateRangeValidation
+    data object Inverted : CustomDateRangeValidation
 
     data class Valid(
         val startEpochMs: Long?,
         val endEpochMs: Long?,
-    ) : ExportCustomDateRangeValidation
+    ) : CustomDateRangeValidation
 }
 
-internal data class ExportCustomDateRangeInitialState(
+data class CustomDateRangeInitialState(
     val pickerStartDayUtcMs: Long?,
     val pickerEndDayUtcMs: Long?,
     val detachedEndDayUtcMs: Long?,
     val displayedMonthUtcMs: Long?,
 )
 
-internal object ExportCustomDateRangeHelper {
+object CustomDateRangeHelper {
     fun resolveInitialState(
         initialStartEpochMs: Long?,
         initialEndEpochMs: Long?,
-    ): ExportCustomDateRangeInitialState {
+    ): CustomDateRangeInitialState {
         val startDay = initialStartEpochMs?.let(ExportDateRangeFilter::normalizeToUtcStartOfDay)
         val endDay = initialEndEpochMs?.let(ExportDateRangeFilter::normalizeToUtcStartOfDay)
         val isInverted = startDay != null && endDay != null && startDay > endDay
         val detachEnd = startDay == null || isInverted
-        return ExportCustomDateRangeInitialState(
+        return CustomDateRangeInitialState(
             pickerStartDayUtcMs = startDay,
             pickerEndDayUtcMs = if (detachEnd) null else endDay,
             detachedEndDayUtcMs = if (detachEnd) endDay else null,
@@ -513,15 +603,15 @@ internal object ExportCustomDateRangeHelper {
     fun validate(
         startDayUtcMs: Long?,
         endDayUtcMs: Long?,
-    ): ExportCustomDateRangeValidation {
+    ): CustomDateRangeValidation {
         val normalizedStart = startDayUtcMs?.let(ExportDateRangeFilter::normalizeToUtcStartOfDay)
         val normalizedEnd = endDayUtcMs?.let(ExportDateRangeFilter::normalizeToUtcStartOfDay)
         return when {
-            normalizedStart == null && normalizedEnd == null -> ExportCustomDateRangeValidation.Empty
+            normalizedStart == null && normalizedEnd == null -> CustomDateRangeValidation.Empty
             normalizedStart != null && normalizedEnd != null && normalizedStart > normalizedEnd ->
-                ExportCustomDateRangeValidation.Inverted
+                CustomDateRangeValidation.Inverted
             else ->
-                ExportCustomDateRangeValidation.Valid(
+                CustomDateRangeValidation.Valid(
                     startEpochMs = normalizedStart,
                     endEpochMs = normalizedEnd?.let(ExportDateRangeFilter::toUtcEndOfDay),
                 )

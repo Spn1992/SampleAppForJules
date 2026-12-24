@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeHelper
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeValidation
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import org.junit.Assert.assertEquals
@@ -60,25 +62,25 @@ class BackupCustomDateRangeDialogTest {
         val mar31Midday = utcStartOfDay(2026, 3, 31) + 12L * 60L * 60L * 1000L
         val mar31End = utcEndOfDay(2026, 3, 31)
 
-        val bounded = BackupCustomDateRangeHelper.validate(mar1Start, mar31Midday)
-        assertEquals(BackupCustomDateRangeValidation.Valid(mar1Start, mar31End), bounded)
+        val bounded = CustomDateRangeHelper.validate(mar1Start, mar31Midday)
+        assertEquals(CustomDateRangeValidation.Valid(mar1Start, mar31End), bounded)
 
-        val sameDay = BackupCustomDateRangeHelper.validate(mar1Start, mar1Start)
-        assertEquals(BackupCustomDateRangeValidation.Valid(mar1Start, utcEndOfDay(2026, 3, 1)), sameDay)
+        val sameDay = CustomDateRangeHelper.validate(mar1Start, mar1Start)
+        assertEquals(CustomDateRangeValidation.Valid(mar1Start, utcEndOfDay(2026, 3, 1)), sameDay)
 
-        val startOnly = BackupCustomDateRangeHelper.validate(mar1Start, null)
-        assertEquals(BackupCustomDateRangeValidation.Valid(mar1Start, null), startOnly)
+        val startOnly = CustomDateRangeHelper.validate(mar1Start, null)
+        assertEquals(CustomDateRangeValidation.Valid(mar1Start, null), startOnly)
 
-        val endOnly = BackupCustomDateRangeHelper.validate(null, mar31Midday)
-        assertEquals(BackupCustomDateRangeValidation.Valid(null, mar31End), endOnly)
+        val endOnly = CustomDateRangeHelper.validate(null, mar31Midday)
+        assertEquals(CustomDateRangeValidation.Valid(null, mar31End), endOnly)
 
         assertEquals(
-            BackupCustomDateRangeValidation.Inverted,
-            BackupCustomDateRangeHelper.validate(mar31Midday, mar1Start),
+            CustomDateRangeValidation.Inverted,
+            CustomDateRangeHelper.validate(mar31Midday, mar1Start),
         )
         assertEquals(
-            BackupCustomDateRangeValidation.Empty,
-            BackupCustomDateRangeHelper.validate(null, null),
+            CustomDateRangeValidation.Empty,
+            CustomDateRangeHelper.validate(null, null),
         )
     }
 
