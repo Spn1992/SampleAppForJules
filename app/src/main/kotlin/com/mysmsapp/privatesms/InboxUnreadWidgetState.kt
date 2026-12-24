@@ -290,6 +290,7 @@ internal object InboxUnreadWidgetRenderer {
         views.setViewVisibility(R.id.widget_empty_container, View.GONE)
         views.setViewVisibility(R.id.widget_rows_container, View.GONE)
         views.setViewVisibility(R.id.widget_unread_count_badge, View.GONE)
+        views.setContentDescription(R.id.widget_unread_count_badge, null)
         views.setTextViewText(R.id.widget_locked_title, context.getString(titleResId))
         views.setTextViewText(R.id.widget_locked_subtitle, context.getString(subtitleResId))
         if (showComposeButton) {
@@ -308,6 +309,7 @@ internal object InboxUnreadWidgetRenderer {
         views.setViewVisibility(R.id.widget_empty_container, View.VISIBLE)
         views.setViewVisibility(R.id.widget_rows_container, View.GONE)
         views.setViewVisibility(R.id.widget_unread_count_badge, View.GONE)
+        views.setContentDescription(R.id.widget_unread_count_badge, null)
         views.setViewVisibility(R.id.widget_compose_button, View.VISIBLE)
         views.setOnClickPendingIntent(R.id.widget_compose_button, buildComposePendingIntent(context))
     }
@@ -326,6 +328,10 @@ internal object InboxUnreadWidgetRenderer {
 
         val totalUnreadText = formatWidgetBadgeCount(context, state.totalUnreadThreads)
         views.setTextViewText(R.id.widget_unread_count_badge, totalUnreadText)
+        views.setContentDescription(
+            R.id.widget_unread_count_badge,
+            formatWidgetTotalUnreadContentDescription(context, state.totalUnreadThreads),
+        )
         views.setViewVisibility(R.id.widget_unread_count_badge, View.VISIBLE)
 
         val limitedRows = state.rows.take(rowViewIds.size)
@@ -336,6 +342,10 @@ internal object InboxUnreadWidgetRenderer {
             views.setTextViewText(ids.snippetId, row.snippet)
             views.setTextViewText(ids.timeId, formatWidgetTimestamp(context, row.timestampEpochMs, nowEpochMs))
             views.setTextViewText(ids.badgeId, formatWidgetBadgeCount(context, row.unreadCount))
+            views.setContentDescription(
+                ids.badgeId,
+                formatWidgetRowUnreadContentDescription(context, row.unreadCount),
+            )
             views.setOnClickPendingIntent(
                 ids.containerId,
                 buildConversationPendingIntent(context, row, index),
@@ -350,6 +360,7 @@ internal object InboxUnreadWidgetRenderer {
             views.setTextViewText(ids.snippetId, "")
             views.setTextViewText(ids.timeId, "")
             views.setTextViewText(ids.badgeId, "")
+            views.setContentDescription(ids.badgeId, null)
         }
     }
 
@@ -422,6 +433,28 @@ private fun formatWidgetBadgeCount(
         context.getString(R.string.widget_unread_overflow)
     } else {
         count.coerceAtLeast(1).toString()
+    }
+
+private fun formatWidgetTotalUnreadContentDescription(
+    context: Context,
+    count: Int,
+): String =
+    if (count > WIDGET_BADGE_MAX_DISPLAY) {
+        context.getString(R.string.widget_unread_conversations_overflow_cd)
+    } else {
+        val normalized = count.coerceAtLeast(1)
+        context.resources.getQuantityString(R.plurals.widget_unread_conversations_cd, normalized, normalized)
+    }
+
+private fun formatWidgetRowUnreadContentDescription(
+    context: Context,
+    count: Int,
+): String =
+    if (count > WIDGET_BADGE_MAX_DISPLAY) {
+        context.getString(R.string.widget_row_unread_messages_overflow_cd)
+    } else {
+        val normalized = count.coerceAtLeast(1)
+        context.resources.getQuantityString(R.plurals.widget_row_unread_messages_cd, normalized, normalized)
     }
 
 private val WIDGET_TIME_24H_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
