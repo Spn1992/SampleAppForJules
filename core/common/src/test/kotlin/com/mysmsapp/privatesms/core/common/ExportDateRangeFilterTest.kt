@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -130,5 +131,120 @@ class ExportDateRangeFilterTest {
             val expected = expectedDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy", locale))
             assertEquals(expected, ExportDateRangeFilter.formatUtcDate(sampleEpochMs, locale))
         }
+    }
+
+    @Test
+    fun `pickerDayToLocalStartOfDay and pickerDayToLocalEndOfDay respect positive and negative timezone offsets`() {
+        val pickerMar15Utc =
+            LocalDate
+                .of(2026, 3, 15)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+
+        val kolkata = ZoneId.of("Asia/Kolkata")
+        val kolkataStart = ExportDateRangeFilter.pickerDayToLocalStartOfDay(pickerMar15Utc, kolkata)
+        val kolkataEnd = ExportDateRangeFilter.pickerDayToLocalEndOfDay(pickerMar15Utc, kolkata)
+        assertEquals(
+            LocalDate
+                .of(2026, 3, 15)
+                .atStartOfDay(kolkata)
+                .toInstant()
+                .toEpochMilli(),
+            kolkataStart,
+        )
+        assertEquals(
+            LocalDate
+                .of(2026, 3, 16)
+                .atStartOfDay(kolkata)
+                .toInstant()
+                .toEpochMilli() - 1L,
+            kolkataEnd,
+        )
+        val kolkataFilter = ExportDateRangeFilter.custom(kolkataStart, kolkataEnd)
+        assertTrue(kolkataFilter.matches(kolkataStart))
+        assertTrue(kolkataFilter.matches(kolkataEnd))
+        assertFalse(kolkataFilter.matches(kolkataStart - 1L))
+        assertFalse(kolkataFilter.matches(kolkataEnd + 1L))
+
+        val losAngeles = ZoneId.of("America/Los_Angeles")
+        val laStart = ExportDateRangeFilter.pickerDayToLocalStartOfDay(pickerMar15Utc, losAngeles)
+        val laEnd = ExportDateRangeFilter.pickerDayToLocalEndOfDay(pickerMar15Utc, losAngeles)
+        assertEquals(
+            LocalDate
+                .of(2026, 3, 15)
+                .atStartOfDay(losAngeles)
+                .toInstant()
+                .toEpochMilli(),
+            laStart,
+        )
+        assertEquals(
+            LocalDate
+                .of(2026, 3, 16)
+                .atStartOfDay(losAngeles)
+                .toInstant()
+                .toEpochMilli() - 1L,
+            laEnd,
+        )
+        assertEquals(24L * 60L * 60L * 1000L, laEnd - laStart + 1L)
+    }
+
+    @Test
+    fun `pickerDayToLocalEndOfDay handles 23-hour spring-forward and 25-hour fall-back DST days`() {
+        val losAngeles = ZoneId.of("America/Los_Angeles")
+
+        val springForwardPickerUtc =
+            LocalDate
+                .of(2026, 3, 8)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        val springStart = ExportDateRangeFilter.pickerDayToLocalStartOfDay(springForwardPickerUtc, losAngeles)
+        val springEnd = ExportDateRangeFilter.pickerDayToLocalEndOfDay(springForwardPickerUtc, losAngeles)
+        assertEquals(23L * 60L * 60L * 1000L, springEnd - springStart + 1L)
+
+        val fallBackPickerUtc =
+            LocalDate
+                .of(2026, 11, 1)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        val fallStart = ExportDateRangeFilter.pickerDayToLocalStartOfDay(fallBackPickerUtc, losAngeles)
+        val fallEnd = ExportDateRangeFilter.pickerDayToLocalEndOfDay(fallBackPickerUtc, losAngeles)
+        assertEquals(25L * 60L * 60L * 1000L, fallEnd - fallStart + 1L)
+    }
+
+    @Test
+    fun `formatDate and formatSummaryLabel format bounds in the requested zoneId`() {
+        val kolkata = ZoneId.of("Asia/Kolkata")
+        val pickerMar15Utc =
+            LocalDate
+                .of(2026, 3, 15)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        val kolkataStart = ExportDateRangeFilter.pickerDayToLocalStartOfDay(pickerMar15Utc, kolkata)
+        val kolkataEnd = ExportDateRangeFilter.pickerDayToLocalEndOfDay(pickerMar15Utc, kolkata)
+
+        // kolkataStart is 2026-03-14T18:30:00Z in UTC, so UTC formatting would wrongly show Mar 14, 2026.
+        assertEquals("Mar 14, 2026", ExportDateRangeFilter.formatUtcDate(kolkataStart, Locale.US))
+        assertEquals("Mar 15, 2026", ExportDateRangeFilter.formatDate(kolkataStart, Locale.US, kolkata))
+
+        val filter = ExportDateRangeFilter.custom(kolkataStart, kolkataEnd)
+        assertEquals(
+            "Mar 15, 2026 – Mar 15, 2026",
+            filter.formatSummaryLabel(locale = Locale.US, zoneId = kolkata),
+        )
+
+        val losAngeles = ZoneId.of("America/Los_Angeles")
+        val laStart = ExportDateRangeFilter.pickerDayToLocalStartOfDay(pickerMar15Utc, losAngeles)
+        val laEnd = ExportDateRangeFilter.pickerDayToLocalEndOfDay(pickerMar15Utc, losAngeles)
+        // laEnd is 2026-03-16T06:59:59.999Z in UTC, so UTC formatting would wrongly show Mar 16, 2026.
+        assertEquals("Mar 16, 2026", ExportDateRangeFilter.formatUtcDate(laEnd, Locale.US))
+        assertEquals("Mar 15, 2026", ExportDateRangeFilter.formatDate(laEnd, Locale.US, losAngeles))
+        assertEquals(
+            "Mar 15, 2026 – Mar 15, 2026",
+            ExportDateRangeFilter.custom(laStart, laEnd).formatSummaryLabel(locale = Locale.US, zoneId = losAngeles),
+        )
     }
 }

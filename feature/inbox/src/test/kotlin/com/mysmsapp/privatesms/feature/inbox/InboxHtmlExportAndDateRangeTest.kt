@@ -26,6 +26,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
@@ -166,4 +168,40 @@ class InboxHtmlExportAndDateRangeTest {
         composeRule.waitForIdle()
         assertTrue(confirmed)
     }
+
+    @Test
+    fun `PerChatExporter HTML formats custom date range header in export zoneId`() =
+        runBlocking {
+            val kolkata = ZoneId.of("Asia/Kolkata")
+            val pickerMar15Utc =
+                LocalDate
+                    .of(2026, 3, 15)
+                    .atStartOfDay(ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli()
+            val startMs = ExportDateRangeFilter.pickerDayToLocalStartOfDay(pickerMar15Utc, kolkata)
+            val endMs = ExportDateRangeFilter.pickerDayToLocalEndOfDay(pickerMar15Utc, kolkata)
+            val filter = ExportDateRangeFilter.custom(startEpochMs = startMs, endEpochMs = endMs)
+            val messages =
+                listOf(
+                    ExportableChatMessage("m1", startMs + 60_000L, "INBOUND", "Alex", "PERSONAL", "Early morning IST"),
+                )
+            val out = ByteArrayOutputStream()
+
+            val result =
+                PerChatExporter.exportToStream(
+                    conversationTitle = "Alex",
+                    messages = messages,
+                    format = ChatExportFormat.HTML,
+                    outputStream = out,
+                    dateRangeFilter = filter,
+                    zoneId = kolkata,
+                    exportedAtEpochMs = endMs,
+                )
+
+            assertEquals(1, result.exportedMessageCount)
+            val html = out.toString(StandardCharsets.UTF_8.name())
+            assertTrue("Expected local IST date range label in HTML header", html.contains("Mar 15, 2026 – Mar 15, 2026"))
+            assertFalse("UTC-shifted date must not appear in HTML header", html.contains("Mar 14, 2026"))
+        }
 }

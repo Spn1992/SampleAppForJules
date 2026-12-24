@@ -36,7 +36,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
 import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimate
 import java.time.Instant
-import java.time.ZoneOffset
+import java.time.ZoneId
 import java.util.Locale
 
 object BackupScopeTestTags {
@@ -249,8 +249,8 @@ internal fun BackupScopeFilterSection(
         }
         if (selection.dateRangePreset == BackupDateRangePreset.CUSTOM) {
             val openBound = stringResource(R.string.backup_scope_custom_date_open_bound)
-            val startText = selection.customDateRangeStartEpochMs?.let(::formatIsoDateUtc) ?: openBound
-            val endText = selection.customDateRangeEndEpochMs?.let(::formatIsoDateUtc) ?: openBound
+            val startText = selection.customDateRangeStartEpochMs?.let(::formatIsoDateLocal) ?: openBound
+            val endText = selection.customDateRangeEndEpochMs?.let(::formatIsoDateLocal) ?: openBound
             Text(
                 text = stringResource(R.string.backup_scope_custom_date_summary, startText, endText),
                 style = MaterialTheme.typography.bodySmall,
@@ -404,9 +404,9 @@ internal fun formatBackupEstimateBytes(
     }
 }
 
-private fun formatIsoDateUtc(epochMs: Long): String =
+private fun formatIsoDateLocal(epochMs: Long): String =
     Instant
         .ofEpochMilli(epochMs)
-        .atZone(ZoneOffset.UTC)
+        .atZone(ZoneId.systemDefault())
         .toLocalDate()
         .toString()

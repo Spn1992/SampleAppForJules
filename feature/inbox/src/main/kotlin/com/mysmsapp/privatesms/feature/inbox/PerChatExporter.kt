@@ -631,7 +631,7 @@ object PerChatExporter {
         htmlWriter.writeHeader(
             title = conversationTitle.ifBlank { "Conversation" },
             exportedAtLabel = exportedDate,
-            dateRangeLabel = dateRangeFilter.formatSummaryLabel(),
+            dateRangeLabel = dateRangeFilter.formatSummaryLabel(zoneId = zoneId),
         )
         var redactedCount = 0
         for (message in messages) {

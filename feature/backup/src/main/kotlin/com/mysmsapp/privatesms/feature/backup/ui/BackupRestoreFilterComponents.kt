@@ -120,19 +120,19 @@ internal fun RestorePreviewMessageFiltersSection(
                 } else {
                     val startLabel =
                         selection.dateRangeStartEpochMs?.let {
-                            ExportDateRangeFilter.formatUtcDate(it, locale)
+                            ExportDateRangeFilter.formatDate(it, locale)
                         } ?: openBound
                     val endLabel =
                         selection.dateRangeEndEpochMs?.let {
-                            ExportDateRangeFilter.formatUtcDate(it, locale)
+                            ExportDateRangeFilter.formatDate(it, locale)
                         } ?: openBound
                     stringResource(R.string.backup_scope_custom_date_summary, startLabel, endLabel)
                 }
             val archiveBoundsSummary =
                 stringResource(
                     R.string.backup_restore_preview_date_range_archive_bounds,
-                    ExportDateRangeFilter.formatUtcDate(effectivePreview.earliestTimestampEpochMs, locale),
-                    ExportDateRangeFilter.formatUtcDate(effectivePreview.latestTimestampEpochMs, locale),
+                    ExportDateRangeFilter.formatDate(effectivePreview.earliestTimestampEpochMs, locale),
+                    ExportDateRangeFilter.formatDate(effectivePreview.latestTimestampEpochMs, locale),
                 )
             ConversationFilterSummaryRow(
                 title = stringResource(R.string.backup_restore_preview_date_range_title),

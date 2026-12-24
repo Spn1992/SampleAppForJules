@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.common.ExportDateRangePreset
 import com.mysmsapp.privatesms.core.designsystem.R
+import java.time.ZoneId
 import java.util.Locale
 
 object ExportDateRangePickerTestTags {
@@ -131,8 +132,8 @@ fun ExportDateRangeSelector(
         if (selectedFilter.preset == ExportDateRangePreset.CUSTOM) {
             val openBound = stringResource(R.string.export_date_range_custom_open_bound)
             val (startMs, endMs) = selectedFilter.normalizedBounds
-            val startText = startMs?.let { ExportDateRangeFilter.formatUtcDate(it, locale) } ?: openBound
-            val endText = endMs?.let { ExportDateRangeFilter.formatUtcDate(it, locale) } ?: openBound
+            val startText = startMs?.let { ExportDateRangeFilter.formatDate(it, locale) } ?: openBound
+            val endText = endMs?.let { ExportDateRangeFilter.formatDate(it, locale) } ?: openBound
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -271,9 +272,10 @@ fun CustomDateRangeDialog(
     onSelectAll: (() -> Unit)? = null,
 ) {
     val locale = LocalLocale.current.platformLocale
+    val zoneId = ZoneId.systemDefault()
     val initialState =
-        remember(initialStartEpochMs, initialEndEpochMs) {
-            CustomDateRangeHelper.resolveInitialState(initialStartEpochMs, initialEndEpochMs)
+        remember(initialStartEpochMs, initialEndEpochMs, zoneId) {
+            CustomDateRangeHelper.resolveInitialState(initialStartEpochMs, initialEndEpochMs, zoneId)
         }
     val dateRangePickerState =
         rememberDateRangePickerState(
@@ -301,8 +303,8 @@ fun CustomDateRangeDialog(
     val effectiveStartDayUtcMs = dateRangePickerState.selectedStartDateMillis
     val effectiveEndDayUtcMs = dateRangePickerState.selectedEndDateMillis ?: detachedEndDayUtcMs
     val validation =
-        remember(effectiveStartDayUtcMs, effectiveEndDayUtcMs) {
-            CustomDateRangeHelper.validate(effectiveStartDayUtcMs, effectiveEndDayUtcMs)
+        remember(effectiveStartDayUtcMs, effectiveEndDayUtcMs, zoneId) {
+            CustomDateRangeHelper.validate(effectiveStartDayUtcMs, effectiveEndDayUtcMs, zoneId)
         }
     val pickerColors =
         DatePickerDefaults.colors(
@@ -587,9 +589,10 @@ object CustomDateRangeHelper {
     fun resolveInitialState(
         initialStartEpochMs: Long?,
         initialEndEpochMs: Long?,
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): CustomDateRangeInitialState {
-        val startDay = initialStartEpochMs?.let(ExportDateRangeFilter::normalizeToUtcStartOfDay)
-        val endDay = initialEndEpochMs?.let(ExportDateRangeFilter::normalizeToUtcStartOfDay)
+        val startDay = initialStartEpochMs?.let { DateTimePickerMath.toUtcDatePickerInitialMillis(it, zoneId) }
+        val endDay = initialEndEpochMs?.let { DateTimePickerMath.toUtcDatePickerInitialMillis(it, zoneId) }
         val isInverted = startDay != null && endDay != null && startDay > endDay
         val detachEnd = startDay == null || isInverted
         return CustomDateRangeInitialState(
@@ -603,6 +606,7 @@ object CustomDateRangeHelper {
     fun validate(
         startDayUtcMs: Long?,
         endDayUtcMs: Long?,
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): CustomDateRangeValidation {
         val normalizedStart = startDayUtcMs?.let(ExportDateRangeFilter::normalizeToUtcStartOfDay)
         val normalizedEnd = endDayUtcMs?.let(ExportDateRangeFilter::normalizeToUtcStartOfDay)
@@ -612,8 +616,14 @@ object CustomDateRangeHelper {
                 CustomDateRangeValidation.Inverted
             else ->
                 CustomDateRangeValidation.Valid(
-                    startEpochMs = normalizedStart,
-                    endEpochMs = normalizedEnd?.let(ExportDateRangeFilter::toUtcEndOfDay),
+                    startEpochMs =
+                        normalizedStart?.let {
+                            ExportDateRangeFilter.pickerDayToLocalStartOfDay(it, zoneId)
+                        },
+                    endEpochMs =
+                        normalizedEnd?.let {
+                            ExportDateRangeFilter.pickerDayToLocalEndOfDay(it, zoneId)
+                        },
                 )
         }
     }
