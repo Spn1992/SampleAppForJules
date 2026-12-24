@@ -11,9 +11,6 @@ import com.mysmsapp.privatesms.core.security.DatabaseMasterKeyPolicy
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.WrappingKeyRotationResult
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.security.SecureRandom
@@ -87,37 +84,6 @@ sealed interface StagingRecoveryResult {
     ) : StagingRecoveryResult
 }
 
-enum class DatabaseKeyMaintenanceOperation {
-    ROTATE_WRAPPING_KEY,
-    REKEY_DATABASE,
-}
-
-sealed interface DatabaseKeyMaintenanceState {
-    data object Idle : DatabaseKeyMaintenanceState
-
-    data class InProgress(
-        val operation: DatabaseKeyMaintenanceOperation,
-    ) : DatabaseKeyMaintenanceState
-
-    data class WrappingKeyRotated(
-        val previousVersion: Int,
-        val newVersion: Int,
-        val newAlias: String,
-        val previousAliasRetired: Boolean,
-    ) : DatabaseKeyMaintenanceState
-
-    data class DatabaseRekeyed(
-        val wrappingKeyVersion: Int,
-        val wrappingKeyAlias: String,
-    ) : DatabaseKeyMaintenanceState
-
-    data class Failed(
-        val operation: DatabaseKeyMaintenanceOperation,
-        val message: String,
-        val failureReason: DatabaseKeyFailureReason? = null,
-    ) : DatabaseKeyMaintenanceState
-}
-
 /**
  * Crash-safe coordinator for on-demand SQLCipher database re-keying and startup orphan-staging
  * recovery.
@@ -143,9 +109,6 @@ class SqlCipherRekeyCoordinator(
     private val secureRandom: SecureRandom = SecureRandom(),
 ) {
     private val rekeyLock = ReentrantLock()
-    private val mutableMaintenanceState =
-        MutableStateFlow<DatabaseKeyMaintenanceState>(DatabaseKeyMaintenanceState.Idle)
-    val maintenanceState: StateFlow<DatabaseKeyMaintenanceState> = mutableMaintenanceState.asStateFlow()
 
     suspend fun inspectKeyHealth(): DatabaseKeyHealth =
         withContext(Dispatchers.IO) {
@@ -163,39 +126,12 @@ class SqlCipherRekeyCoordinator(
         rekeyLock.withLock {
             val recoveryRejection = recoveryModeRejectionMessage("rotate wrapping key")
             if (recoveryRejection != null) {
-                val failure =
-                    WrappingKeyRotationResult.Failed(
-                        reason = DatabaseKeyFailureReason.KEYSTORE_ERROR,
-                        message = recoveryRejection,
-                    )
-                mutableMaintenanceState.value =
-                    DatabaseKeyMaintenanceState.Failed(
-                        operation = DatabaseKeyMaintenanceOperation.ROTATE_WRAPPING_KEY,
-                        message = failure.message,
-                        failureReason = failure.reason,
-                    )
-                return@withLock failure
+                return@withLock WrappingKeyRotationResult.Failed(
+                    reason = DatabaseKeyFailureReason.KEYSTORE_ERROR,
+                    message = recoveryRejection,
+                )
             }
-            mutableMaintenanceState.value =
-                DatabaseKeyMaintenanceState.InProgress(DatabaseKeyMaintenanceOperation.ROTATE_WRAPPING_KEY)
-            val result = keyProvider.rotateWrappingKey()
-            mutableMaintenanceState.value =
-                when (result) {
-                    is WrappingKeyRotationResult.Rotated ->
-                        DatabaseKeyMaintenanceState.WrappingKeyRotated(
-                            previousVersion = result.previousVersion,
-                            newVersion = result.newVersion,
-                            newAlias = result.newAlias,
-                            previousAliasRetired = result.previousAliasRetired,
-                        )
-                    is WrappingKeyRotationResult.Failed ->
-                        DatabaseKeyMaintenanceState.Failed(
-                            operation = DatabaseKeyMaintenanceOperation.ROTATE_WRAPPING_KEY,
-                            message = result.message,
-                            failureReason = result.reason,
-                        )
-                }
-            result
+            keyProvider.rotateWrappingKey()
         }
 
     suspend fun rekeyDatabase(): SqlCipherRekeyResult =
@@ -207,38 +143,14 @@ class SqlCipherRekeyCoordinator(
         rekeyLock.withLock {
             val recoveryRejection = recoveryModeRejectionMessage("rekey SQLCipher database")
             if (recoveryRejection != null) {
-                val failure = SqlCipherRekeyResult.Failed(message = recoveryRejection)
-                mutableMaintenanceState.value =
-                    DatabaseKeyMaintenanceState.Failed(
-                        operation = DatabaseKeyMaintenanceOperation.REKEY_DATABASE,
-                        message = failure.message,
-                    )
-                return@withLock failure
+                return@withLock SqlCipherRekeyResult.Failed(message = recoveryRejection)
             }
-            mutableMaintenanceState.value =
-                DatabaseKeyMaintenanceState.InProgress(DatabaseKeyMaintenanceOperation.REKEY_DATABASE)
             val freshKey = DatabaseMasterKeyPolicy.generateRandomDatabaseKey(secureRandom)
-            val result =
-                try {
-                    executeSerializedRekey(freshKey)
-                } finally {
-                    SecretMemory.zeroize(freshKey)
-                }
-            mutableMaintenanceState.value =
-                when (result) {
-                    is SqlCipherRekeyResult.Success ->
-                        DatabaseKeyMaintenanceState.DatabaseRekeyed(
-                            wrappingKeyVersion = result.wrappingKeyVersion,
-                            wrappingKeyAlias = result.wrappingKeyAlias,
-                        )
-                    is SqlCipherRekeyResult.Failed ->
-                        DatabaseKeyMaintenanceState.Failed(
-                            operation = DatabaseKeyMaintenanceOperation.REKEY_DATABASE,
-                            message = result.message,
-                            failureReason = result.failureReason,
-                        )
-                }
-            result
+            try {
+                executeSerializedRekey(freshKey)
+            } finally {
+                SecretMemory.zeroize(freshKey)
+            }
         }
 
     private fun recoveryModeRejectionMessage(action: String): String? =

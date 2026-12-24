@@ -375,7 +375,7 @@ class WaveAp2DatabaseTest {
                 preservedDatabasePath = dbFile.absolutePath,
                 message = "AEAD tag mismatch",
             )
-            assertTrue(controller.isInRecoveryMode)
+            assertTrue(controller.recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed)
             assertFalse(controller.requiresAppRestart)
 
             val reset = controller.resetCorruptedAppDatabase()
@@ -387,7 +387,7 @@ class WaveAp2DatabaseTest {
             controller.resetRecoveryState()
             assertEquals(DatabaseKeyRecoveryState.Healthy, controller.recoveryState.value)
             assertFalse(controller.requiresAppRestart)
-            assertFalse(controller.isInRecoveryMode)
+            assertFalse(controller.recoveryState.value is DatabaseKeyRecoveryState.KeyUnwrapFailed)
             assertFalse(controller.isResetInProgress.value)
 
             // Verify concurrent state transitions remain thread-safe

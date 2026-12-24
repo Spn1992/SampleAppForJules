@@ -179,15 +179,6 @@ class PassbookPrivacyPreferencesStore
                         ?.toBooleanStrictOrNull() ?: false
                 }.distinctUntilChanged()
 
-        suspend fun getHideBalancesDefault(): Boolean =
-            appMetadataDao
-                .getByKey(KEY_PASSBOOK_HIDE_BALANCES_DEFAULT)
-                ?.metadataValue
-                ?.trim()
-                ?.lowercase()
-                ?.toBooleanStrictOrNull()
-                ?: false
-
         suspend fun setHideBalancesDefault(
             enabled: Boolean,
             nowMillis: Long = System.currentTimeMillis(),
