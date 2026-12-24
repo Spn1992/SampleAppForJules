@@ -139,4 +139,70 @@ class BlockingQuarantineBackHandlerTest {
         assertEquals(0, clearSelectionCount.get())
         assertEquals(1, parentBackCount.get())
     }
+
+    @Test
+    fun systemBackOnQuarantineTab_clearsSelectionThenSearchQueryThenReasonFilterBeforeExiting() {
+        var uiState by mutableStateOf(
+            BlockingUiState(
+                contentState = BlockingContentState.Empty,
+                selectedTab = BlockingTab.QUARANTINED,
+                quarantinedState = QuarantinedContentState.Populated(sampleQuarantined),
+                quarantineSearchQuery = "prize",
+                selectedQuarantineReasonFilter = QuarantineReasonFilter.SPAM,
+                selectedQuarantinedIds = setOf("sms_1"),
+                totalQuarantinedCount = sampleQuarantined.size,
+            ),
+        )
+        val clearSelectionCount = AtomicInteger(0)
+        val clearQueryCount = AtomicInteger(0)
+        val clearFilterCount = AtomicInteger(0)
+        val parentBackCount = AtomicInteger(0)
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackHandler { parentBackCount.incrementAndGet() }
+                BlockingScreen(
+                    state = uiState,
+                    onQuarantineSearchQueryChange = { updated ->
+                        if (updated.isEmpty()) clearQueryCount.incrementAndGet()
+                        uiState = uiState.copy(quarantineSearchQuery = updated)
+                    },
+                    onSelectQuarantineReasonFilter = { updated ->
+                        if (updated == QuarantineReasonFilter.ALL) clearFilterCount.incrementAndGet()
+                        uiState = uiState.copy(selectedQuarantineReasonFilter = updated)
+                    },
+                    onClearQuarantinedSelection = {
+                        clearSelectionCount.incrementAndGet()
+                        uiState = uiState.copy(selectedQuarantinedIds = emptySet())
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Back #1: clears multi-selection first
+        triggerSystemBack()
+        assertEquals(1, clearSelectionCount.get())
+        assertTrue(uiState.selectedQuarantinedIds.isEmpty())
+        assertEquals("prize", uiState.quarantineSearchQuery)
+        assertEquals(QuarantineReasonFilter.SPAM, uiState.selectedQuarantineReasonFilter)
+        assertEquals(0, parentBackCount.get())
+
+        // Back #2: clears search query while preserving reason filter
+        triggerSystemBack()
+        assertEquals(1, clearQueryCount.get())
+        assertEquals("", uiState.quarantineSearchQuery)
+        assertEquals(QuarantineReasonFilter.SPAM, uiState.selectedQuarantineReasonFilter)
+        assertEquals(0, parentBackCount.get())
+
+        // Back #3: clears reason filter back to ALL
+        triggerSystemBack()
+        assertEquals(1, clearFilterCount.get())
+        assertEquals(QuarantineReasonFilter.ALL, uiState.selectedQuarantineReasonFilter)
+        assertEquals(0, parentBackCount.get())
+
+        // Back #4: delegates to parent back handler
+        triggerSystemBack()
+        assertEquals(1, parentBackCount.get())
+    }
 }

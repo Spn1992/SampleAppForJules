@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 
 const val MAX_GROUP_NAME_LENGTH = 64
@@ -107,7 +107,7 @@ internal fun GroupRenameDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = draftName,
                 onValueChange = { updated ->
                     draftName =
@@ -117,26 +117,19 @@ internal fun GroupRenameDialog(
                             updated
                         }
                 },
-                label = { Text(stringResource(R.string.inbox_group_rename_input_label)) },
-                placeholder = {
-                    Text(
-                        fallbackTitle.ifBlank {
-                            stringResource(R.string.inbox_group_rename_input_placeholder)
-                        },
-                    )
-                },
+                label = stringResource(R.string.inbox_group_rename_input_label),
+                placeholder =
+                    fallbackTitle.ifBlank {
+                        stringResource(R.string.inbox_group_rename_input_placeholder)
+                    },
+                supportingText =
+                    stringResource(
+                        R.string.inbox_group_rename_counter,
+                        draftName.length,
+                        MAX_GROUP_NAME_LENGTH,
+                    ),
+                supportingTextModifier = Modifier.testTag("group_rename_char_counter"),
                 singleLine = true,
-                supportingText = {
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.inbox_group_rename_counter,
-                                draftName.length,
-                                MAX_GROUP_NAME_LENGTH,
-                            ),
-                        modifier = Modifier.testTag("group_rename_char_counter"),
-                    )
-                },
                 modifier =
                     Modifier
                         .fillMaxWidth()

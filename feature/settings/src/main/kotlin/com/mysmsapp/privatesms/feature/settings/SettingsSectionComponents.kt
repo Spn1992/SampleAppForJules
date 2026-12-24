@@ -3,14 +3,7 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +14,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -70,42 +64,18 @@ internal fun SettingsSearchBar(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    PrivateSmsSearchField(
         value = query,
         onValueChange = onQueryChange,
+        label = stringResource(R.string.settings_search_label),
+        placeholder = stringResource(R.string.settings_search_placeholder),
+        clearButtonContentDescription = stringResource(R.string.settings_search_clear_cd),
+        clearButtonTestTag = SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON,
+        shape = MaterialTheme.shapes.large,
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_SEARCH_INPUT),
-        singleLine = true,
-        label = { Text(stringResource(R.string.settings_search_label)) },
-        placeholder = { Text(stringResource(R.string.settings_search_placeholder)) },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = null,
-            )
-        },
-        trailingIcon =
-            if (query.isNotEmpty()) {
-                {
-                    IconButton(
-                        onClick = { onQueryChange("") },
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag(SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.settings_search_clear_cd),
-                        )
-                    }
-                }
-            } else {
-                null
-            },
-        shape = MaterialTheme.shapes.large,
     )
 }
 
