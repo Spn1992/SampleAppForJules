@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
@@ -168,34 +169,57 @@ internal object ThreadGalleryExtractor {
         hasPhishingBanner: Boolean,
         starredMessageIds: Set<String> = emptySet(),
         context: Context? = null,
+    ): ThreadGalleryContent =
+        extractFromRecordsInternal(
+            records = records,
+            safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner),
+            starredMessageIds = starredMessageIds,
+            context = context,
+            isOtpBody = { otpExtractor.extract(it) != null },
+        )
+
+    internal fun extractFromRecordsWithOtpDetector(
+        records: List<ThreadSmsRecord>,
+        isSavedContact: Boolean = false,
+        hasPhishingBanner: Boolean = false,
+        isOtpBody: (String) -> Boolean,
+    ): ThreadGalleryContent =
+        extractFromRecordsInternal(
+            records = records,
+            safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner),
+            starredMessageIds = emptySet(),
+            context = null,
+            isOtpBody = isOtpBody,
+        )
+
+    private fun extractFromRecordsInternal(
+        records: List<ThreadSmsRecord>,
+        safetyFlags: LinkSafetyFlags,
+        starredMessageIds: Set<String>,
+        context: Context?,
+        isOtpBody: (String) -> Boolean,
     ): ThreadGalleryContent {
-        val sortedNewestFirst =
-            records.sortedWith(
-                compareByDescending<ThreadSmsRecord> { it.timestampEpochMs }
-                    .thenByDescending { it.providerId },
-            )
+        val orderedRecords = recordsNewestFirst(records)
         val media = ArrayList<ThreadGalleryMediaItem>()
         val links = ArrayList<ThreadGalleryLinkItem>()
         val files = ArrayList<ThreadGalleryFileItem>()
         val starred = ArrayList<ThreadGalleryStarredItem>()
         val hasTextCaptionByMessageId = LinkedHashMap<String, Boolean>()
-        val safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner)
         val selfLabel = context?.getString(R.string.inbox_group_participants_you) ?: "You"
 
         val partTarget = PartExtractionTarget(outMedia = media, outFiles = files, context = context)
 
-        for (record in sortedNewestFirst) {
+        for (record in orderedRecords) {
             if (record.isMms) {
                 hasTextCaptionByMessageId[record.stableMessageId] = record.body.isNotBlank()
             }
-            val isOtp = otpExtractor.extract(record.body) != null
             links +=
                 extractLinksForMessage(
                     messageId = record.stableMessageId,
                     body = record.body,
                     timestampEpochMs = record.timestampEpochMs,
-                    isOtpMessage = isOtp,
                     safetyFlags = safetyFlags,
+                    resolveIsOtpMessage = { isOtpBody(record.body) },
                 )
             extractPartsForMessage(
                 messageId = record.stableMessageId,
@@ -232,7 +256,7 @@ internal object ThreadGalleryExtractor {
                 isSavedContact = !state.contactDisplayName.isNullOrBlank() || !state.contactLookupKey.isNullOrBlank(),
                 hasPhishingBanner = state.messages.any { it.decision.phishingBanner != null },
             )
-        val sortedNewestFirst = state.messages.sortedByDescending { it.sms.timestampEpochMs }
+        val orderedMessages = messagesNewestFirst(state.messages)
         val media = ArrayList<ThreadGalleryMediaItem>()
         val links = ArrayList<ThreadGalleryLinkItem>()
         val files = ArrayList<ThreadGalleryFileItem>()
@@ -242,17 +266,16 @@ internal object ThreadGalleryExtractor {
 
         val partTarget = PartExtractionTarget(outMedia = media, outFiles = files, context = context)
 
-        for (item in sortedNewestFirst) {
+        for (item in orderedMessages) {
             val messageId = item.sms.messageId
             hasTextCaptionByMessageId[messageId] = item.sms.body.isNotBlank()
-            val isOtp = MessageLabel.OTP in item.decision.labels
             links +=
                 extractLinksForMessage(
                     messageId = messageId,
                     body = item.sms.body,
                     timestampEpochMs = item.sms.timestampEpochMs,
-                    isOtpMessage = isOtp,
                     safetyFlags = safetyFlags,
+                    resolveIsOtpMessage = { MessageLabel.OTP in item.decision.labels },
                 )
             val parts = state.mmsMetaByMessageId[messageId]?.parts.orEmpty()
             extractPartsForMessage(
@@ -287,18 +310,66 @@ internal object ThreadGalleryExtractor {
         )
     }
 
+    private fun compareRecordKey(
+        a: ThreadSmsRecord,
+        b: ThreadSmsRecord,
+    ): Int {
+        val tsCmp = a.timestampEpochMs.compareTo(b.timestampEpochMs)
+        return if (tsCmp != 0) tsCmp else a.providerId.compareTo(b.providerId)
+    }
+
+    private fun recordsNewestFirst(records: List<ThreadSmsRecord>): List<ThreadSmsRecord> {
+        if (records.size <= 1) return records
+        var isDescending = true
+        var isStrictlyAscending = true
+        for (index in 1 until records.size) {
+            val cmp = compareRecordKey(records[index - 1], records[index])
+            if (cmp < 0) isDescending = false
+            if (cmp >= 0) isStrictlyAscending = false
+            if (!isDescending && !isStrictlyAscending) break
+        }
+        return when {
+            isDescending -> records
+            isStrictlyAscending -> records.asReversed()
+            else ->
+                records.sortedWith(
+                    compareByDescending<ThreadSmsRecord> { it.timestampEpochMs }
+                        .thenByDescending { it.providerId },
+                )
+        }
+    }
+
+    private fun messagesNewestFirst(messages: List<EvaluatedSmsMessage>): List<EvaluatedSmsMessage> {
+        if (messages.size <= 1) return messages
+        var isDescending = true
+        var isStrictlyAscending = true
+        for (index in 1 until messages.size) {
+            val prevTs = messages[index - 1].sms.timestampEpochMs
+            val currTs = messages[index].sms.timestampEpochMs
+            if (prevTs < currTs) isDescending = false
+            if (prevTs >= currTs) isStrictlyAscending = false
+            if (!isDescending && !isStrictlyAscending) break
+        }
+        return when {
+            isDescending -> messages
+            isStrictlyAscending -> messages.asReversed()
+            else -> messages.sortedByDescending { it.sms.timestampEpochMs }
+        }
+    }
+
     private fun extractLinksForMessage(
         messageId: String,
         body: String,
         timestampEpochMs: Long,
-        isOtpMessage: Boolean,
         safetyFlags: LinkSafetyFlags,
+        resolveIsOtpMessage: () -> Boolean,
     ): List<ThreadGalleryLinkItem> {
         if (body.isBlank()) return emptyList()
-        val detected = ConversationLinkDetector.detectLinks(body)
-        val result = ArrayList<ThreadGalleryLinkItem>()
+        val detected = ConversationLinkDetector.detectUrlLinks(body)
+        if (detected.isEmpty()) return emptyList()
+        val isOtpMessage = resolveIsOtpMessage()
+        val result = ArrayList<ThreadGalleryLinkItem>(detected.size)
         for (span in detected) {
-            if (span.kind != DetectedLinkKind.URL) continue
             val assessment =
                 ConversationLinkDetector.assessUrlSafety(
                     url = span.normalizedTarget,

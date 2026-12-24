@@ -184,7 +184,11 @@ internal object ThreadGalleryStorageHelpers {
     ): List<ThreadGalleryMediaItem> =
         when (sortOrder) {
             ThreadGallerySortOrder.NEWEST_FIRST ->
-                items.sortedByDescending { it.timestampEpochMs }
+                if (isSortedDescendingByTimestamp(items) { it.timestampEpochMs }) {
+                    items
+                } else {
+                    items.sortedByDescending { it.timestampEpochMs }
+                }
             ThreadGallerySortOrder.LARGEST_FIRST ->
                 items.sortedWith(
                     compareByDescending<ThreadGalleryMediaItem> { it.sizeBytes ?: -1L }
@@ -198,7 +202,11 @@ internal object ThreadGalleryStorageHelpers {
     ): List<ThreadGalleryFileItem> =
         when (sortOrder) {
             ThreadGallerySortOrder.NEWEST_FIRST ->
-                items.sortedByDescending { it.timestampEpochMs }
+                if (isSortedDescendingByTimestamp(items) { it.timestampEpochMs }) {
+                    items
+                } else {
+                    items.sortedByDescending { it.timestampEpochMs }
+                }
             ThreadGallerySortOrder.LARGEST_FIRST ->
                 items.sortedWith(
                     compareByDescending<ThreadGalleryFileItem> { it.sizeBytes ?: -1L }
@@ -274,4 +282,16 @@ internal object ThreadGalleryStorageHelpers {
             }
         }
     }
+}
+
+private inline fun <T> isSortedDescendingByTimestamp(
+    items: List<T>,
+    timestampSelector: (T) -> Long,
+): Boolean {
+    for (index in 1 until items.size) {
+        if (timestampSelector(items[index - 1]) < timestampSelector(items[index])) {
+            return false
+        }
+    }
+    return true
 }

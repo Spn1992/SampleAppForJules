@@ -107,6 +107,13 @@ internal object ConversationLinkDetector {
         return spans
     }
 
+    fun detectUrlLinks(text: String): List<DetectedLinkSpan> {
+        if (text.isBlank()) return emptyList()
+        val spans = ArrayList<DetectedLinkSpan>()
+        collectUrlSpans(text, spans)
+        return spans
+    }
+
     private fun collectUrlSpans(
         text: String,
         spans: MutableList<DetectedLinkSpan>,
