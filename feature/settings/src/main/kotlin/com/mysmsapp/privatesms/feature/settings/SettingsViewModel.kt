@@ -252,6 +252,10 @@ class SettingsViewModel private constructor(
     private val quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
     private val exactAlarmCapability: ExactAlarmCapability? = null,
     private val backupHealthProvider: BackupHealthProvider? = null,
+    private val notificationChannelReader: (Context) -> List<NotificationChannelStatus> =
+        NotificationChannelStatusReader::readChannels,
+    private val simNotificationChannelReader: (Context, List<ActiveSimSlot>) -> List<NotificationChannelStatus> =
+        NotificationChannelStatusReader::readSimSlotChannels,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
@@ -437,6 +441,10 @@ class SettingsViewModel private constructor(
         quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
         exactAlarmCapability: ExactAlarmCapability? = null,
         backupHealthProvider: BackupHealthProvider? = null,
+        notificationChannelReader: (Context) -> List<NotificationChannelStatus> =
+            NotificationChannelStatusReader::readChannels,
+        simNotificationChannelReader: (Context, List<ActiveSimSlot>) -> List<NotificationChannelStatus> =
+            NotificationChannelStatusReader::readSimSlotChannels,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) : this(
         context = context,
@@ -480,6 +488,8 @@ class SettingsViewModel private constructor(
         quietHoursPreferencesStore = quietHoursPreferencesStore,
         exactAlarmCapability = exactAlarmCapability,
         backupHealthProvider = backupHealthProvider,
+        notificationChannelReader = notificationChannelReader,
+        simNotificationChannelReader = simNotificationChannelReader,
         ioDispatcher = ioDispatcher,
     )
 
@@ -833,6 +843,7 @@ class SettingsViewModel private constructor(
             val batteryStatus = batteryOptimizationChecker?.checkStatus() ?: BatteryOptimizationStatus.UNKNOWN
             val exactAlarmsAllowed = readCanScheduleExactAlarms(source.sdkInt)
             val backupHealth = readBackupHealthSnapshot()
+            val refreshedNotificationChannels = readNotificationChannels()
             backgroundInboxSorter.syncAuthorizationState()
             _uiState.update { current ->
                 current.copy(
@@ -840,6 +851,7 @@ class SettingsViewModel private constructor(
                     isSmsRoleHeld = roleHeld,
                     isNotificationsGranted = notifGranted,
                     isContactsGranted = contactsGranted,
+                    notificationChannels = refreshedNotificationChannels,
                     batteryOptimizationStatus = batteryStatus,
                     canScheduleExactAlarms = exactAlarmsAllowed,
                     backupHealth = backupHealth,
@@ -970,61 +982,106 @@ class SettingsViewModel private constructor(
         }
     }
 
-    private fun refreshForegroundState() {
-        val roleHeld = smsRoleController.isSmsRoleHeld()
-        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
-        val previousContactsGranted = _uiState.value.isContactsGranted
-        val contactsGranted = contactsResolver?.hasReadContactsPermission() ?: previousContactsGranted
-        val contactsNewlyGranted = !previousContactsGranted && contactsGranted
-        val refreshedBatteryStatus =
-            batteryOptimizationChecker?.checkStatus() ?: _uiState.value.batteryOptimizationStatus
-        val refreshedExactAlarms = readCanScheduleExactAlarms(_uiState.value.installSource.sdkInt)
-        val refreshedBackupHealth = readBackupHealthSnapshot()
+    private fun refreshForegroundState(completionSnackbarMessage: String? = null) {
+        val refreshed = readForegroundRefreshSnapshot()
         backgroundInboxSorter.syncAuthorizationState()
 
-        if (contactsNewlyGranted) {
+        if (refreshed.contactsNewlyGranted) {
             refreshContactTitlesAfterGrant()
         }
 
-        if (roleHeld) {
-            val contactsGrantedEvent =
-                if (contactsNewlyGranted) {
-                    newSnackbarEvent(context.getString(R.string.settings_status_contacts_granted))
-                } else {
-                    null
-                }
-            _uiState.update {
-                it.copy(
-                    isSmsRoleHeld = true,
-                    isNotificationsGranted = notifGranted,
-                    isContactsGranted = contactsGranted,
-                    hasRequestedContactsPermission = if (contactsGranted) false else it.hasRequestedContactsPermission,
-                    showRestrictedUnlockGuide = false,
-                    awaitingReturnFromAppInfo = false,
-                    restrictedUnlockStatusMessage = null,
-                    batteryOptimizationStatus = refreshedBatteryStatus,
-                    canScheduleExactAlarms = refreshedExactAlarms,
-                    backupHealth = refreshedBackupHealth,
-                    snackbarEvent = contactsGrantedEvent ?: it.snackbarEvent,
-                )
-            }
-            return
-        }
+        val previousSnapshot = _uiState.value
+        val snackbarOverride = resolveRefreshSnackbarOverride(refreshed, completionSnackbarMessage)
 
-        val snapshot = _uiState.value
-        _uiState.update {
-            it.copy(
-                isSmsRoleHeld = false,
-                isNotificationsGranted = notifGranted,
-                isContactsGranted = contactsGranted,
-                hasRequestedContactsPermission = if (contactsGranted) false else it.hasRequestedContactsPermission,
-                batteryOptimizationStatus = refreshedBatteryStatus,
-                canScheduleExactAlarms = refreshedExactAlarms,
-                backupHealth = refreshedBackupHealth,
+        _uiState.update { current ->
+            applyForegroundRefreshSnapshot(
+                current = current,
+                refreshed = refreshed,
+                snackbarOverride = snackbarOverride,
             )
         }
-        handleReturnFromAppInfoIfNeeded(snapshot)
+
+        if (!refreshed.roleHeld) {
+            handleReturnFromAppInfoIfNeeded(previousSnapshot)
+        }
     }
+
+    private fun resolveRefreshSnackbarOverride(
+        refreshed: ForegroundRefreshSnapshot,
+        completionSnackbarMessage: String?,
+    ): SettingsSnackbarEvent? =
+        when {
+            completionSnackbarMessage != null -> newSnackbarEvent(completionSnackbarMessage)
+            refreshed.roleHeld && refreshed.contactsNewlyGranted ->
+                newSnackbarEvent(context.getString(R.string.settings_status_contacts_granted))
+            else -> null
+        }
+
+    private fun applyForegroundRefreshSnapshot(
+        current: SettingsUiState,
+        refreshed: ForegroundRefreshSnapshot,
+        snackbarOverride: SettingsSnackbarEvent?,
+    ): SettingsUiState {
+        val nextSimChannels =
+            when {
+                !current.perSimNotificationChannelsEnabled -> emptyList()
+                refreshed.simNotificationChannels != null -> refreshed.simNotificationChannels
+                else -> current.simNotificationChannels
+            }
+        return current.copy(
+            isSmsRoleHeld = refreshed.roleHeld,
+            isNotificationsGranted = refreshed.notifGranted,
+            isContactsGranted = refreshed.contactsGranted,
+            hasRequestedContactsPermission =
+                if (refreshed.contactsGranted) false else current.hasRequestedContactsPermission,
+            showRestrictedUnlockGuide =
+                if (refreshed.roleHeld) false else current.showRestrictedUnlockGuide,
+            awaitingReturnFromAppInfo =
+                if (refreshed.roleHeld) false else current.awaitingReturnFromAppInfo,
+            restrictedUnlockStatusMessage =
+                if (refreshed.roleHeld) null else current.restrictedUnlockStatusMessage,
+            notificationChannels = refreshed.notificationChannels,
+            activeSims = refreshed.activeSims ?: current.activeSims,
+            simNotificationChannels = nextSimChannels,
+            batteryOptimizationStatus = refreshed.batteryStatus,
+            canScheduleExactAlarms = refreshed.exactAlarmsAllowed,
+            backupHealth = refreshed.backupHealth,
+            snackbarEvent = snackbarOverride ?: current.snackbarEvent,
+        )
+    }
+
+    private fun readForegroundRefreshSnapshot(): ForegroundRefreshSnapshot {
+        val current = _uiState.value
+        val roleHeld = smsRoleController.isSmsRoleHeld()
+        val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+        val contactsGranted = contactsResolver?.hasReadContactsPermission() ?: current.isContactsGranted
+        val refreshedBatteryStatus =
+            batteryOptimizationChecker?.checkStatus() ?: current.batteryOptimizationStatus
+        val refreshedExactAlarms = readCanScheduleExactAlarms(current.installSource.sdkInt)
+        val refreshedBackupHealth = readBackupHealthSnapshot()
+        val refreshedNotificationChannels = readNotificationChannels()
+        val refreshedSims = if (current.perSimNotificationChannelsEnabled) loadCurrentActiveSims() else null
+        val refreshedSimChannels = refreshedSims?.let(::ensureAndReadSimSlotChannels)
+        return ForegroundRefreshSnapshot(
+            roleHeld = roleHeld,
+            notifGranted = notifGranted,
+            contactsGranted = contactsGranted,
+            contactsNewlyGranted = !current.isContactsGranted && contactsGranted,
+            batteryStatus = refreshedBatteryStatus,
+            exactAlarmsAllowed = refreshedExactAlarms,
+            backupHealth = refreshedBackupHealth,
+            notificationChannels = refreshedNotificationChannels,
+            activeSims = refreshedSims,
+            simNotificationChannels = refreshedSimChannels,
+        )
+    }
+
+    private fun readNotificationChannels(): List<NotificationChannelStatus> =
+        runCatching {
+            notificationChannelReader(context)
+        }.onFailure { throwable ->
+            if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+        }.getOrDefault(_uiState.value.notificationChannels)
 
     private fun handleReturnFromAppInfoIfNeeded(snapshot: SettingsUiState) {
         if (!snapshot.showRestrictedUnlockGuide || !snapshot.awaitingReturnFromAppInfo) return
@@ -1956,7 +2013,7 @@ class SettingsViewModel private constructor(
                 )
             }
         NotificationChannelSupport.ensureSimSlotChannelsRegistered(context, descriptors)
-        return NotificationChannelStatusReader.readSimSlotChannels(context, sims)
+        return simNotificationChannelReader(context, sims)
     }
 
     fun onSelectRepeatUnreadIntervalMinutes(intervalMinutes: Int) {
@@ -3190,13 +3247,9 @@ class SettingsViewModel private constructor(
 
     fun onRefreshSystemHealthClicked() {
         viewModelScope.launch(ioDispatcher) {
-            refreshForegroundState()
-            _uiState.update {
-                it.copy(
-                    snackbarEvent =
-                        newSnackbarEvent(context.getString(R.string.settings_health_status_refreshed)),
-                )
-            }
+            refreshForegroundState(
+                completionSnackbarMessage = context.getString(R.string.settings_health_status_refreshed),
+            )
         }
     }
 
@@ -3231,6 +3284,19 @@ class SettingsViewModel private constructor(
             }
     }
 }
+
+private data class ForegroundRefreshSnapshot(
+    val roleHeld: Boolean,
+    val notifGranted: Boolean,
+    val contactsGranted: Boolean,
+    val contactsNewlyGranted: Boolean,
+    val batteryStatus: BatteryOptimizationStatus,
+    val exactAlarmsAllowed: Boolean,
+    val backupHealth: BackupHealthSnapshot,
+    val notificationChannels: List<NotificationChannelStatus>,
+    val activeSims: List<ActiveSimSlot>?,
+    val simNotificationChannels: List<NotificationChannelStatus>?,
+)
 
 internal fun formatSettingsDiagnosticsReport(
     state: SettingsUiState,

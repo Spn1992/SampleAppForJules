@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.BackupHealthIssueKind
 import com.mysmsapp.privatesms.core.model.BackupHealthLevel
 import com.mysmsapp.privatesms.core.model.BackupHealthSnapshot
@@ -411,6 +412,7 @@ internal fun SettingsSystemHealthChecklistSection(
     onOpenContactsAppInfoClick: () -> Unit,
     onOpenBackupClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
 ) {
     Column(
         modifier =
@@ -435,6 +437,7 @@ internal fun SettingsSystemHealthChecklistSection(
             }
             SystemHealthChecklistRow(
                 item = item,
+                appName = appName,
                 selectedOemSkin = selectedOemSkin,
                 onFixClick =
                     resolveRemediationClick(
@@ -551,6 +554,7 @@ private fun SystemHealthSummaryPill(checklist: SystemHealthChecklistState) {
 @Composable
 private fun SystemHealthChecklistRow(
     item: SystemHealthCheckItem,
+    appName: String,
     selectedOemSkin: OemSkin,
     onFixClick: (() -> Unit)?,
 ) {
@@ -609,7 +613,12 @@ private fun SystemHealthChecklistRow(
             }
         }
         Text(
-            text = systemHealthCheckExplanation(item = item, selectedOemSkin = selectedOemSkin),
+            text =
+                systemHealthCheckExplanation(
+                    item = item,
+                    appName = appName,
+                    selectedOemSkin = selectedOemSkin,
+                ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -707,21 +716,25 @@ private fun systemHealthCheckTitle(id: SystemHealthCheckId): String =
 @Composable
 private fun systemHealthCheckExplanation(
     item: SystemHealthCheckItem,
+    appName: String,
     selectedOemSkin: OemSkin,
 ): String =
     when (item.id) {
         SystemHealthCheckId.BACKUP_HEALTH -> systemHealthBackupExplanation(item.detailCode)
         SystemHealthCheckId.BATTERY_OPTIMIZATION -> systemHealthBatteryExplanation(item.detailCode, selectedOemSkin)
-        else -> systemHealthCoreExplanation(item)
+        else -> systemHealthCoreExplanation(item = item, appName = appName)
     }
 
 @Composable
-private fun systemHealthCoreExplanation(item: SystemHealthCheckItem): String =
+private fun systemHealthCoreExplanation(
+    item: SystemHealthCheckItem,
+    appName: String,
+): String =
     when (item.detailCode) {
         SystemHealthDetailCode.DEFAULT_SMS_ACTIVE ->
-            stringResource(R.string.settings_health_check_default_sms_pass)
+            stringResource(R.string.settings_health_check_default_sms_pass, appName)
         SystemHealthDetailCode.DEFAULT_SMS_MISSING ->
-            stringResource(R.string.settings_health_check_default_sms_critical)
+            stringResource(R.string.settings_health_check_default_sms_critical, appName)
         SystemHealthDetailCode.NOTIFICATIONS_OK ->
             stringResource(R.string.settings_health_check_notifications_pass)
         SystemHealthDetailCode.NOTIFICATIONS_PERMISSION_DENIED ->
