@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,7 +39,10 @@ internal class PassbookRoomStoreCoordinator(
         synchronized(lock) {
             erasureGeneration++
             writeGeneration++
-            streams.forEach { it.hasDeferredSnapshot = false }
+            streams.forEach {
+                it.hasDeferredSnapshot = false
+                it.bypassNextDeduplication = true
+            }
             onEraseLocked()
         }
     }
@@ -83,9 +87,12 @@ internal class PassbookRoomStoreCoordinator(
         scope.launch {
             try {
                 waitForJob?.join()
-                flow.collect { rawSnapshot ->
-                    collectSnapshot(stream, rawSnapshot)
-                }
+                flow
+                    .distinctUntilChanged { old, new ->
+                        synchronized(lock) { !stream.bypassNextDeduplication } && old == new
+                    }.collect { rawSnapshot ->
+                        collectSnapshot(stream, rawSnapshot)
+                    }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -102,16 +109,16 @@ internal class PassbookRoomStoreCoordinator(
         lastPersistJob =
             scope.launch {
                 previousJob?.join()
-                persistMutex.withLock {
-                    try {
+                try {
+                    persistMutex.withLock {
                         val isStaleAfterErasure =
                             synchronized(lock) { erasureGeneration != enqueuedErasureGeneration }
                         if (!isStaleAfterErasure) {
                             operation()
                         }
-                    } finally {
-                        refreshDeferredSnapshotsLocked()
                     }
+                } finally {
+                    refreshDeferredSnapshots()
                 }
             }
     }
@@ -129,40 +136,57 @@ internal class PassbookRoomStoreCoordinator(
         stream: ObservedStream<T, R>,
         rawSnapshot: T,
     ) {
+        var needsVerification = false
         val observedGeneration =
             synchronized(lock) {
                 if (pendingWriteCount > 0) {
                     stream.hasDeferredSnapshot = true
+                    stream.bypassNextDeduplication = true
                     return
                 }
+                needsVerification = stream.reconciledWriteGeneration < writeGeneration
                 writeGeneration
             }
-        if (observedGeneration == 0L) {
+        if (!needsVerification) {
             val mapped = stream.map(rawSnapshot)
-            synchronized(lock) {
-                if (pendingWriteCount == 0 && writeGeneration == 0L) {
-                    stream.applyLocked(mapped)
-                }
-            }
-        } else {
-            val freshRaw =
-                try {
-                    persistMutex.withLock { stream.fetchSnapshot() }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    return
-                }
-            val mapped = stream.map(freshRaw)
             synchronized(lock) {
                 if (pendingWriteCount == 0 && writeGeneration == observedGeneration) {
                     stream.applyLocked(mapped)
+                    stream.bypassNextDeduplication = false
+                } else {
+                    stream.bypassNextDeduplication = true
                 }
+            }
+            return
+        }
+        val freshRaw =
+            try {
+                stream.fetchSnapshot()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                synchronized(lock) {
+                    stream.bypassNextDeduplication = true
+                }
+                return
+            }
+        val mapped = stream.map(freshRaw)
+        synchronized(lock) {
+            if (pendingWriteCount == 0 && writeGeneration == observedGeneration) {
+                stream.applyLocked(mapped)
+                if (freshRaw == rawSnapshot) {
+                    stream.reconciledWriteGeneration = observedGeneration
+                    stream.bypassNextDeduplication = false
+                } else {
+                    stream.bypassNextDeduplication = true
+                }
+            } else {
+                stream.bypassNextDeduplication = true
             }
         }
     }
 
-    private suspend fun refreshDeferredSnapshotsLocked() {
+    private suspend fun refreshDeferredSnapshots() {
         var refreshGeneration = 0L
         val deferredStreams =
             synchronized(lock) {
@@ -191,6 +215,8 @@ internal class PassbookRoomStoreCoordinator(
         val applyLocked: (R) -> Unit,
     ) {
         var hasDeferredSnapshot: Boolean = false
+        var reconciledWriteGeneration: Long = 0L
+        var bypassNextDeduplication: Boolean = false
 
         suspend fun refreshDeferred(generation: Long) {
             val freshRaw =
