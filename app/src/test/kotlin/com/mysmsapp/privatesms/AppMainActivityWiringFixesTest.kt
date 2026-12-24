@@ -7,16 +7,25 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -25,6 +34,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveUiState
@@ -580,6 +590,86 @@ class AppMainActivityWiringFixesTest {
             assertEquals("Draft from metadata", merged.single().draftPreview)
         }
 
+    @Test
+    fun mainActivity_allNonOnboardingNavigationCallsSetLaunchSingleTop() {
+        val mainActivityFile =
+            listOf(
+                File("src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt"),
+                File("app/src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt"),
+            ).firstOrNull(File::exists)
+        assertTrue("MainActivity.kt must exist", mainActivityFile != null)
+        val calls = extractNavControllerNavigateCalls(mainActivityFile!!.readText())
+        assertTrue("Expected at least 38 navController.navigate calls, found ${calls.size}", calls.size >= 38)
+
+        val onboardingPopCalls = calls.filter { it.trailingBlock.contains("popUpTo(AppRoutes.ONBOARDING)") }
+        assertEquals(
+            "Onboarding exit calls using popUpTo(AppRoutes.ONBOARDING) must remain intact",
+            6,
+            onboardingPopCalls.size,
+        )
+
+        val unprotectedCalls =
+            calls.filterNot { call ->
+                call.trailingBlock.contains("popUpTo(AppRoutes.ONBOARDING)") ||
+                    call.trailingBlock.contains("launchSingleTop = true")
+            }
+        assertTrue(
+            "Found non-onboarding navController.navigate calls without launchSingleTop = true:\n" +
+                unprotectedCalls.joinToString("\n") { "L${it.lineNumber}: ${it.callText}" },
+            unprotectedCalls.isEmpty(),
+        )
+    }
+
+    @Test
+    fun launchSingleTopNavigation_doubleTapsKeepSingleBackStackEntry() {
+        var navControllerRef: NavHostController? = null
+        composeRule.setContent {
+            val navController = rememberNavController()
+            navControllerRef = navController
+            LaunchSingleTopTestNavHost(navController = navController)
+        }
+        composeRule.waitForIdle()
+        val navController = requireNotNull(navControllerRef)
+
+        assertDoubleTapKeepsSingleEntry(composeRule, navController, AppRoutes.VAULT_AND_RECYCLE_BIN, AppRoutes.VAULT_AND_RECYCLE_BIN)
+        assertDoubleTapKeepsSingleEntry(composeRule, navController, AppRoutes.BACKUP, AppRoutes.BACKUP)
+        assertDoubleTapKeepsSingleEntry(composeRule, navController, AppRoutes.APP_LOCK, AppRoutes.APP_LOCK)
+        assertDoubleTapKeepsSingleEntry(
+            composeRule = composeRule,
+            navController = navController,
+            route = ComposeDestination.createRoute(openSchedule = true),
+            expectedPattern = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
+        ) { entry ->
+            assertEquals(true, entry.arguments?.getBoolean(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET))
+        }
+        assertDoubleTapKeepsSingleEntry(
+            composeRule = composeRule,
+            navController = navController,
+            route = ComposeDestination.createRoute(scheduleUuid = "sched-42"),
+            expectedPattern = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
+        ) { entry ->
+            assertEquals("sched-42", entry.arguments?.getString(ComposeDestination.ARG_SCHEDULE_UUID))
+        }
+        assertDoubleTapKeepsSingleEntry(
+            composeRule = composeRule,
+            navController = navController,
+            route =
+                AppRoutes.composeRouteWithAttachments(
+                    body = "Forwarded with media",
+                    attachmentUris = listOf("content://media/1"),
+                ),
+            expectedPattern = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
+        ) { entry ->
+            assertEquals("Forwarded with media", entry.arguments?.getString(ComposeDestination.ARG_BODY))
+            assertEquals(
+                listOf("content://media/1"),
+                ComposeDestination.decodeAttachmentUris(
+                    entry.arguments?.getString(ComposeDestination.ARG_ATTACHMENT_URIS),
+                ),
+            )
+        }
+    }
+
     private fun sampleThread(
         threadKey: String,
         preview: String,
@@ -597,4 +687,132 @@ class AppMainActivityWiringFixesTest {
             formattedTimestamp = "10:00 AM",
             unreadCount = 0,
         )
+}
+
+@Composable
+private fun LaunchSingleTopTestNavHost(navController: NavHostController) {
+    NavHost(
+        navController = navController,
+        startDestination = AppRoutes.SETTINGS,
+    ) {
+        composable(AppRoutes.SETTINGS) { Text("Settings") }
+        composable(AppRoutes.VAULT_AND_RECYCLE_BIN) { Text("Vault") }
+        composable(AppRoutes.BACKUP) { Text("Backup") }
+        composable(AppRoutes.APP_LOCK) { Text("App Lock") }
+        composable(
+            route = AppRoutes.COMPOSE_PATTERN_WITH_ATTACHMENTS,
+            arguments =
+                listOf(
+                    navArgument(ComposeDestination.ARG_RECIPIENTS) {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument(ComposeDestination.ARG_BODY) {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument(ComposeDestination.ARG_SCHEDULE_UUID) {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument(ComposeDestination.ARG_OPEN_SCHEDULE_SHEET) {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                    navArgument(ComposeDestination.ARG_ATTACHMENT_URIS) {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+        ) { Text("Compose") }
+    }
+}
+
+private fun assertDoubleTapKeepsSingleEntry(
+    composeRule: ComposeContentTestRule,
+    navController: NavHostController,
+    route: String,
+    expectedPattern: String,
+    verifyArgs: (NavBackStackEntry) -> Unit = {},
+) {
+    composeRule.runOnIdle {
+        navController.navigate(route) { launchSingleTop = true }
+        navController.navigate(route) { launchSingleTop = true }
+    }
+    composeRule.waitForIdle()
+
+    val matchingEntries =
+        navController.currentBackStack.value.filter { it.destination.route == expectedPattern }
+    assertEquals(
+        "Double-tap on $route must keep a single entry for $expectedPattern",
+        1,
+        matchingEntries.size,
+    )
+    verifyArgs(matchingEntries.single())
+
+    composeRule.runOnIdle {
+        assertTrue("Single popBackStack should return to origin", navController.popBackStack())
+    }
+    composeRule.waitForIdle()
+    assertEquals(AppRoutes.SETTINGS, navController.currentDestination?.route)
+}
+
+private data class NavigateCallSite(
+    val lineNumber: Int,
+    val callText: String,
+    val trailingBlock: String,
+)
+
+private fun extractNavControllerNavigateCalls(source: String): List<NavigateCallSite> {
+    val marker = "navController.navigate("
+    val results = mutableListOf<NavigateCallSite>()
+    var searchIndex = 0
+    while (searchIndex < source.length) {
+        val start = source.indexOf(marker, searchIndex)
+        if (start == -1) break
+        val lineNumber = source.substring(0, start).count { it == '\n' } + 1
+        val argsEnd = findBalancedDelimiterEnd(source, start + marker.length - 1, '(', ')')
+        val blockStart = skipWhitespace(source, argsEnd)
+        val hasTrailingBlock = blockStart < source.length && source[blockStart] == '{'
+        val end =
+            if (hasTrailingBlock) {
+                findBalancedDelimiterEnd(source, blockStart, '{', '}')
+            } else {
+                argsEnd
+            }
+        val trailingBlock = if (hasTrailingBlock) source.substring(blockStart, end) else ""
+        results += NavigateCallSite(lineNumber, source.substring(start, end), trailingBlock)
+        searchIndex = end
+    }
+    return results
+}
+
+private fun skipWhitespace(
+    source: String,
+    startIndex: Int,
+): Int {
+    var cursor = startIndex
+    while (cursor < source.length && source[cursor].isWhitespace()) {
+        cursor++
+    }
+    return cursor
+}
+
+private fun findBalancedDelimiterEnd(
+    source: String,
+    openIndex: Int,
+    openChar: Char,
+    closeChar: Char,
+): Int {
+    var depth = 1
+    var cursor = openIndex + 1
+    while (cursor < source.length && depth > 0) {
+        if (source[cursor] == openChar) {
+            depth++
+        } else if (source[cursor] == closeChar) {
+            depth--
+        }
+        cursor++
+    }
+    return cursor
 }
