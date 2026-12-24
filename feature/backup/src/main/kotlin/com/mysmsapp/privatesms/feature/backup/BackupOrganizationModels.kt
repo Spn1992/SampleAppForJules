@@ -408,6 +408,24 @@ data class PassbookRecurringCommitmentBackupRecord(
 )
 
 @Serializable
+data class PassbookSmartReminderBackupRecord(
+    val reminderId: String,
+    val sourceSmsId: String,
+    val linkedTransactionId: String,
+    val title: String,
+    val provider: String,
+    val amountPaise: Long,
+    val dueAtEpochMillis: Long,
+    val umnOrMandateRef: String? = null,
+    val accountLast4: String,
+    val state: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val sourceMessageFingerprint: String? = null,
+    val protocol: String? = null,
+)
+
+@Serializable
 data class SavedOfferBookmarkBackupRecord(
     val offerId: String,
     val sourceSmsId: String,
@@ -536,6 +554,7 @@ data class RestoredOrganizationCounts(
     val threadCustomizationsRestored: Int = 0,
     val passbookRefundLinksRestored: Int = 0,
     val passbookRecurringCommitmentsRestored: Int = 0,
+    val passbookSmartRemindersRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -560,7 +579,8 @@ data class RestoredOrganizationCounts(
                 savedOfferBookmarksRestored +
                 threadCustomizationsRestored +
                 passbookRefundLinksRestored +
-                passbookRecurringCommitmentsRestored
+                passbookRecurringCommitmentsRestored +
+                passbookSmartRemindersRestored
 }
 
 internal data class ParsedCanonicalMessageId(

@@ -305,6 +305,12 @@ class BackupOrchestrator
                                     } else {
                                         emptyList()
                                     }
+                                val passbookSmartReminders =
+                                    if (contentSelection.includeFinance) {
+                                        dataSource.passbookSmartReminders().toList()
+                                    } else {
+                                        emptyList()
+                                    }
                                 val referencedSmsProviderIds = HashSet<Long>()
                                 val referencedMmsProviderIds = HashSet<Long>()
                                 for (starred in starredMessages) {
@@ -385,6 +391,13 @@ class BackupOrchestrator
                                             referencedMmsProviderIds,
                                         )
                                     }
+                                }
+                                for (smartReminder in passbookSmartReminders) {
+                                    collectSmartReminderReferencedProviderIds(
+                                        reminder = smartReminder,
+                                        referencedSmsProviderIds = referencedSmsProviderIds,
+                                        referencedMmsProviderIds = referencedMmsProviderIds,
+                                    )
                                 }
                                 if (contentSelection.includeFinance) {
                                     dataSource.financeTransactions().collect { finance ->
@@ -808,6 +821,17 @@ class BackupOrchestrator
                                     dataSource.passbookRecurringCommitments().collect { commitment ->
                                         ndjsonWriter.writeRecord(
                                             NdjsonArchiveRecord.PassbookRecurringCommitment(commitment),
+                                        )
+                                    }
+                                    for (smartReminder in passbookSmartReminders) {
+                                        val enriched =
+                                            enrichSmartReminderRecord(
+                                                reminder = smartReminder,
+                                                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                            )
+                                        ndjsonWriter.writeRecord(
+                                            NdjsonArchiveRecord.PassbookSmartReminder(enriched),
                                         )
                                     }
                                 }

@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.BackupPayload
@@ -18,6 +19,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
@@ -863,6 +865,7 @@ class PassbookBackupStateRelinkTest {
             val outcome = restoreArchiveToDb(archiveFile = archiveFile, db = targetDb)
             assertEquals(1, outcome.summary.financeRecordsMerged)
             assertEquals(0, outcome.organizationCounts.passbookRecurringCommitmentsRestored)
+            assertEquals(0, outcome.organizationCounts.passbookSmartRemindersRestored)
             assertEquals(1, outcome.organizationCounts.settingsRestored)
 
             val restoredTx = targetDb.passbookDao().getTransactionsSnapshot().single()
@@ -872,6 +875,296 @@ class PassbookBackupStateRelinkTest {
             assertNull(restoredTx.supersededByTransactionId)
             assertNull(restoredTx.matchedMandateId)
             assertTrue(targetDb.passbookRecurringCommitmentDao().getAllSnapshot().isEmpty())
+            assertTrue(targetDb.passbookDao().getRemindersSnapshot().isEmpty())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun passbookSmartReminders_ndjsonCodec_andFullEncryptedRoundTrip_respectsIncludeFinance() =
+        runBlocking {
+            val now = 1_767_000_000_000L
+            val activeReminder =
+                SmartReminderEntity(
+                    reminderId = "rem_autopay_netflix",
+                    sourceSmsId = "sms:101",
+                    linkedTransactionId = "txn_sms:101",
+                    title = "Netflix AutoPay due",
+                    provider = "Netflix",
+                    amountPaise = 64_900L,
+                    dueAtEpochMillis = now + 86_400_000L,
+                    umnOrMandateRef = "UMN987654321",
+                    accountLast4 = "4321",
+                    state = ReminderLifecycleState.ACTIVE,
+                    createdAt = now,
+                    updatedAt = now + 1_000L,
+                )
+            val dismissedReminder =
+                SmartReminderEntity(
+                    reminderId = "rem_autopay_spotify",
+                    sourceSmsId = "sms:102",
+                    linkedTransactionId = "txn_sms:102",
+                    title = "Spotify UPI Mandate",
+                    provider = "Spotify",
+                    amountPaise = 11_900L,
+                    dueAtEpochMillis = now + 172_800_000L,
+                    umnOrMandateRef = null,
+                    accountLast4 = "8765",
+                    state = ReminderLifecycleState.DISMISSED,
+                    createdAt = now,
+                    updatedAt = now + 2_000L,
+                )
+            sourceDb.passbookDao().upsertReminders(listOf(activeReminder, dismissedReminder))
+
+            // Verify NDJSON codec serialization and deserialization.
+            val codecRecord =
+                PassbookSmartReminderBackupRecord(
+                    reminderId = activeReminder.reminderId,
+                    sourceSmsId = activeReminder.sourceSmsId,
+                    linkedTransactionId = activeReminder.linkedTransactionId,
+                    title = activeReminder.title,
+                    provider = activeReminder.provider,
+                    amountPaise = activeReminder.amountPaise,
+                    dueAtEpochMillis = activeReminder.dueAtEpochMillis,
+                    umnOrMandateRef = activeReminder.umnOrMandateRef,
+                    accountLast4 = activeReminder.accountLast4,
+                    state = activeReminder.state.name,
+                    createdAt = activeReminder.createdAt,
+                    updatedAt = activeReminder.updatedAt,
+                    sourceMessageFingerprint = "fp_101",
+                    protocol = CanonicalMessageIdCodec.PROTOCOL_SMS,
+                )
+            val out = ByteArrayOutputStream()
+            val writer = BackupArchiveNdjsonCodec.openWriter(out)
+            writer.writeRecord(NdjsonArchiveRecord.PassbookSmartReminder(codecRecord))
+            writer.flush()
+            val serialized = out.toString(StandardCharsets.UTF_8.name())
+            assertTrue(serialized.contains("\"type\":\"passbook_smart_reminder\""))
+            val decoded = mutableListOf<NdjsonArchiveRecord>()
+            BackupArchiveNdjsonCodec.forEachRecord(ByteArrayInputStream(out.toByteArray())) { decoded.add(it) }
+            assertEquals(listOf(NdjsonArchiveRecord.PassbookSmartReminder(codecRecord)), decoded)
+
+            // Full encrypted export + restore with includeFinance = true.
+            val archiveFile =
+                runOrchestratorBackup(
+                    db = sourceDb,
+                    safDir = tempFolder.newFolder("smart_reminders_roundtrip"),
+                    contentSelection = BackupContentSelection(includeFinance = true),
+                    now = now,
+                )
+            val outcome = restoreArchiveToDb(archiveFile = archiveFile, db = targetDb)
+            assertEquals(2, outcome.organizationCounts.passbookSmartRemindersRestored)
+
+            val restoredById = targetDb.passbookDao().getRemindersSnapshot().associateBy { it.reminderId }
+            assertEquals(2, restoredById.size)
+            assertEquals(activeReminder, restoredById["rem_autopay_netflix"])
+            assertEquals(dismissedReminder, restoredById["rem_autopay_spotify"])
+
+            // Export with includeFinance = false omits smart reminders.
+            val noFinanceArchive =
+                runOrchestratorBackup(
+                    db = sourceDb,
+                    safDir = tempFolder.newFolder("smart_reminders_no_finance"),
+                    contentSelection = BackupContentSelection(includeFinance = false),
+                    now = now,
+                )
+            val targetWithoutFinanceExport = buildInMemoryDb()
+            try {
+                val noFinanceOutcome = restoreArchiveToDb(archiveFile = noFinanceArchive, db = targetWithoutFinanceExport)
+                assertEquals(0, noFinanceOutcome.organizationCounts.passbookSmartRemindersRestored)
+                assertTrue(targetWithoutFinanceExport.passbookDao().getRemindersSnapshot().isEmpty())
+            } finally {
+                targetWithoutFinanceExport.close()
+            }
+
+            // Restore with includeFinance = false skips smart reminders present in archive.
+            val targetWithoutFinanceRestore = buildInMemoryDb()
+            try {
+                val skippedOutcome =
+                    restoreArchiveToDb(
+                        archiveFile = archiveFile,
+                        db = targetWithoutFinanceRestore,
+                        contentSelection = RestoreContentSelection(includeFinance = false),
+                    )
+                assertEquals(0, skippedOutcome.organizationCounts.passbookSmartRemindersRestored)
+                assertTrue(targetWithoutFinanceRestore.passbookDao().getRemindersSnapshot().isEmpty())
+            } finally {
+                targetWithoutFinanceRestore.close()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun passbookSmartReminders_relinksIds_mergesUpdatedAt_resolvesUniqueConflicts_andSkipsInvalid() =
+        runBlocking {
+            val baseTime = 1_767_100_000_000L
+            val sms10 = SmsMessageRecord("HDFCBK", baseTime, "AutoPay INR 499 will be debited from a/c 1234", providerMessageId = 10L)
+            val sms20 =
+                SmsMessageRecord("ICICIB", baseTime + 1_000L, "AutoPay INR 999 will be debited from a/c 5678", providerMessageId = 20L)
+            val fp10 = MessageDeduplicator.messageFingerprint(sms10)
+            val fp20 = MessageDeduplicator.messageFingerprint(sms20)
+
+            val backupRem10 =
+                PassbookSmartReminderBackupRecord(
+                    reminderId = "rem_10",
+                    sourceSmsId = "sms:10",
+                    linkedTransactionId = "txn_sms:10",
+                    title = "Prime AutoPay",
+                    provider = "Amazon Prime",
+                    amountPaise = 49_900L,
+                    dueAtEpochMillis = baseTime + 86_400_000L,
+                    umnOrMandateRef = "UMN10",
+                    accountLast4 = "1234",
+                    state = ReminderLifecycleState.COMPLETED.name,
+                    createdAt = baseTime,
+                    updatedAt = baseTime + 5_000L,
+                )
+            val backupRem20 =
+                PassbookSmartReminderBackupRecord(
+                    reminderId = "rem_20",
+                    sourceSmsId = "sms:20",
+                    linkedTransactionId = "txn_sms:20",
+                    title = "Cloud AutoPay",
+                    provider = "Cloud Storage",
+                    amountPaise = 99_900L,
+                    dueAtEpochMillis = baseTime + 172_800_000L,
+                    umnOrMandateRef = "UMN20",
+                    accountLast4 = "5678",
+                    state = ReminderLifecycleState.ACTIVE.name,
+                    createdAt = baseTime,
+                    updatedAt = baseTime + 2_000L,
+                )
+
+            val customDataSource =
+                object : StreamingBackupDataSource {
+                    override val createdAtEpochMs: Long = baseTime
+
+                    override fun smsMessages(): Flow<SmsMessageRecord> = listOf(sms10, sms20).asFlow()
+
+                    override fun passbookSmartReminders(): Flow<PassbookSmartReminderBackupRecord> =
+                        listOf(backupRem10, backupRem20).asFlow()
+                }
+            val exportedArchive =
+                runOrchestratorBackupWithDataSource(
+                    dataSource = customDataSource,
+                    safDir = tempFolder.newFolder("smart_reminders_relink"),
+                    contentSelection = BackupContentSelection(includeFinance = true),
+                    now = baseTime,
+                )
+            val enrichedReminders = readSmartReminderRecordsFromArchive(exportedArchive)
+            assertEquals(2, enrichedReminders.size)
+            val enriched10 = enrichedReminders.first { it.reminderId == "rem_10" }
+            val enriched20 = enrichedReminders.first { it.reminderId == "rem_20" }
+            assertEquals(fp10, enriched10.sourceMessageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, enriched10.protocol)
+            assertEquals(fp20, enriched20.sourceMessageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, enriched20.protocol)
+
+            // Seed target DB:
+            // 1. Existing older local row on relinked txn_sms:210 with DIFFERENT reminderId -> backup (updatedAt +5000) should supersede it cleanly.
+            // 2. Existing newer local row on relinked txn_sms:220 (DISMISSED at +10000) -> local should survive older backup (+2000).
+            val localOlderConflict =
+                SmartReminderEntity(
+                    reminderId = "rem_local_old_210",
+                    sourceSmsId = "sms:210",
+                    linkedTransactionId = "txn_sms:210",
+                    title = "Old Local Prime",
+                    provider = "Amazon Prime",
+                    amountPaise = 49_900L,
+                    dueAtEpochMillis = baseTime + 86_400_000L,
+                    umnOrMandateRef = "UMN10",
+                    accountLast4 = "1234",
+                    state = ReminderLifecycleState.ACTIVE,
+                    createdAt = baseTime,
+                    updatedAt = baseTime + 1_000L,
+                )
+            val localNewerDismissed =
+                SmartReminderEntity(
+                    reminderId = "rem_local_new_220",
+                    sourceSmsId = "sms:220",
+                    linkedTransactionId = "txn_sms:220",
+                    title = "Cloud AutoPay",
+                    provider = "Cloud Storage",
+                    amountPaise = 99_900L,
+                    dueAtEpochMillis = baseTime + 172_800_000L,
+                    umnOrMandateRef = "UMN20",
+                    accountLast4 = "5678",
+                    state = ReminderLifecycleState.DISMISSED,
+                    createdAt = baseTime,
+                    updatedAt = baseTime + 10_000L,
+                )
+            targetDb.passbookDao().upsertReminders(listOf(localOlderConflict, localNewerDismissed))
+
+            // Add same-batch unique linkedTransactionId conflict (older vs newer) and invalid records.
+            val batchDupOlder =
+                PassbookSmartReminderBackupRecord(
+                    reminderId = "rem_dup_old",
+                    sourceSmsId = "sms:300",
+                    linkedTransactionId = "txn_sms:300",
+                    title = "Older Dup",
+                    provider = "DupCo",
+                    amountPaise = 10_000L,
+                    dueAtEpochMillis = baseTime + 50_000L,
+                    accountLast4 = "9999",
+                    state = ReminderLifecycleState.ACTIVE.name,
+                    createdAt = baseTime,
+                    updatedAt = baseTime + 1_000L,
+                )
+            val batchDupNewer =
+                batchDupOlder.copy(
+                    reminderId = "rem_dup_new",
+                    title = "Newer Dup",
+                    state = ReminderLifecycleState.EXPIRED.name,
+                    updatedAt = baseTime + 6_000L,
+                )
+            val invalidBlankId = batchDupOlder.copy(reminderId = "   ", linkedTransactionId = "txn_sms:301")
+            val invalidUnknownState =
+                batchDupOlder.copy(reminderId = "rem_bad_state", linkedTransactionId = "txn_sms:302", state = "INVALID_STATE")
+            val invalidAccountLast4 =
+                batchDupOlder.copy(reminderId = "rem_bad_last4", linkedTransactionId = "txn_sms:303", accountLast4 = "123456789012")
+
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { targetDb },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+                )
+            val targetSmsByFp = mapOf(fp10 to 210L, fp20 to 220L)
+            val restoredCount =
+                restoreStore.restorePassbookSmartRemindersBatch(
+                    reminders =
+                        listOf(
+                            enriched10,
+                            enriched20,
+                            batchDupOlder,
+                            batchDupNewer,
+                            invalidBlankId,
+                            invalidUnknownState,
+                            invalidAccountLast4,
+                        ),
+                    resolveSmsProviderId = { fp -> targetSmsByFp[fp] },
+                )
+            // Only enriched10 (superseding rem_local_old_210) and batchDupNewer should be upserted.
+            assertEquals(2, restoredCount)
+
+            val persistedByLinkedTx = targetDb.passbookDao().getRemindersSnapshot().associateBy { it.linkedTransactionId }
+            assertEquals(3, persistedByLinkedTx.size)
+
+            // Relinked txn_sms:210 updated to COMPLETED with relinked sourceSmsId sms:210.
+            val rem210 = persistedByLinkedTx.getValue("txn_sms:210")
+            assertEquals("sms:210", rem210.sourceSmsId)
+            assertEquals(ReminderLifecycleState.COMPLETED, rem210.state)
+            assertEquals(baseTime + 5_000L, rem210.updatedAt)
+
+            // Relinked txn_sms:220 preserved newer local DISMISSED state.
+            assertEquals(localNewerDismissed, persistedByLinkedTx["txn_sms:220"])
+
+            // Same-batch duplicate linkedTransactionId kept newer updatedAt row.
+            val rem300 = persistedByLinkedTx.getValue("txn_sms:300")
+            assertEquals("rem_dup_new", rem300.reminderId)
+            assertEquals(ReminderLifecycleState.EXPIRED, rem300.state)
+            assertEquals("Newer Dup", rem300.title)
         }
 
     private suspend fun runOrchestratorBackup(
@@ -989,6 +1282,23 @@ class PassbookBackupStateRelinkTest {
             ) { plaintextStream, _ ->
                 BackupArchiveNdjsonCodec.forEachRecord(plaintextStream) { record ->
                     if (record is NdjsonArchiveRecord.Finance) {
+                        results.add(record.record)
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    private fun readSmartReminderRecordsFromArchive(archiveFile: File): List<PassbookSmartReminderBackupRecord> {
+        val results = mutableListOf<PassbookSmartReminderBackupRecord>()
+        archiveFile.inputStream().use { encrypted ->
+            StreamingBackupEngine().readAuthenticatedStream(
+                encryptedInputStream = encrypted,
+                credential = StreamingUnlockCredential.Passphrase(passphrase.copyOf()),
+            ) { plaintextStream, _ ->
+                BackupArchiveNdjsonCodec.forEachRecord(plaintextStream) { record ->
+                    if (record is NdjsonArchiveRecord.PassbookSmartReminder) {
                         results.add(record.record)
                     }
                 }

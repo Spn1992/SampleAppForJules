@@ -169,6 +169,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun passbookRecurringCommitments(): Flow<PassbookRecurringCommitmentBackupRecord> = emptyFlow()
 
+    fun passbookSmartReminders(): Flow<PassbookSmartReminderBackupRecord> = emptyFlow()
+
     fun savedOfferBookmarks(): Flow<SavedOfferBookmarkBackupRecord> = emptyFlow()
 
     fun vaultTrashSmsMessages(): Flow<VaultTrashSmsRecord> = emptyFlow()
