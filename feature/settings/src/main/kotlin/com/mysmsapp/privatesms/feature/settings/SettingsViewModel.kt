@@ -78,6 +78,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
@@ -489,6 +490,7 @@ class SettingsViewModel private constructor(
     private val pendingKeywordSpecsByRuleId = LinkedHashMap<String, KeywordRematerializationSpec>()
     private var keywordRematerializationGeneration = 0L
     private var keywordRematerializationJob: Job? = null
+    private var preferenceSimChannelHydrationJob: Job? = null
 
     private val _uiState =
         MutableStateFlow(
@@ -758,14 +760,14 @@ class SettingsViewModel private constructor(
         if (settingsExperiencePreferencesStore != null) {
             viewModelScope.launch {
                 settingsExperiencePreferencesStore.observePreferences().collect { prefs ->
+                    preferenceSimChannelHydrationJob?.cancel()
+                    preferenceSimChannelHydrationJob = null
                     _uiState.update { current ->
                         val nextSimChannels =
                             if (!prefs.perSimNotificationChannelsEnabled) {
                                 emptyList()
-                            } else if (current.simNotificationChannels.isNotEmpty() || current.activeSims.isEmpty()) {
-                                current.simNotificationChannels
                             } else {
-                                ensureAndReadSimSlotChannels(current.activeSims)
+                                current.simNotificationChannels
                             }
                         current.copy(
                             hideNotificationPreviews = prefs.hideNotificationPreviews,
@@ -787,6 +789,15 @@ class SettingsViewModel private constructor(
                                 prefs.rightSwipeOverride
                                     ?: SwipeActionUiOption.fromCoreAction(current.rightSwipeAction),
                         )
+                    }
+                    val stateAfterPreferenceUpdate = _uiState.value
+                    val simsToHydrate = stateAfterPreferenceUpdate.activeSims
+                    if (
+                        prefs.perSimNotificationChannelsEnabled &&
+                        stateAfterPreferenceUpdate.simNotificationChannels.isEmpty() &&
+                        simsToHydrate.isNotEmpty()
+                    ) {
+                        launchPreferenceSimChannelHydration(simsToHydrate)
                     }
                 }
             }
@@ -1915,6 +1926,24 @@ class SettingsViewModel private constructor(
         }.onFailure { throwable ->
             if (throwable is kotlinx.coroutines.CancellationException) throw throwable
         }.getOrDefault(emptyList())
+    }
+
+    private fun launchPreferenceSimChannelHydration(sims: List<ActiveSimSlot>) {
+        preferenceSimChannelHydrationJob =
+            viewModelScope.launch(ioDispatcher) {
+                val simChannels = ensureAndReadSimSlotChannels(sims)
+                if (!isActive) return@launch
+                _uiState.update { current ->
+                    if (
+                        current.perSimNotificationChannelsEnabled &&
+                        current.activeSims == sims
+                    ) {
+                        current.copy(simNotificationChannels = simChannels)
+                    } else {
+                        current
+                    }
+                }
+            }
     }
 
     private fun ensureAndReadSimSlotChannels(sims: List<ActiveSimSlot>): List<NotificationChannelStatus> {
