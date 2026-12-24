@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
@@ -149,71 +151,16 @@ private fun CategoryBreakdownRow(
             item.sharePercent,
             item.transactionCount,
         )
-    val selectedStateLabel = stringResource(R.string.passbook_insights_row_selected_state)
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.small)
-                .clickable(role = Role.Button, onClick = onClick)
-                .testTag(rowTag)
-                .clearAndSetSemantics {
-                    role = Role.Button
-                    selected = isSelected
-                    if (isSelected) {
-                        stateDescription = selectedStateLabel
-                    }
-                    contentDescription = rowCd
-                },
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isSelected) 8.dp else 4.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "$categoryLabel · $countText",
-                    style =
-                        MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                    color =
-                        if (isSelected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                )
-                Text(
-                    text = "${amountDisplay.visualText} (${item.sharePercent}%)",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            AccessibleProgressIndicator(
-                contentDescription = rowCd,
-                variant = AccessibleProgressIndicatorVariant.Linear,
-                progress = { item.shareFraction.coerceIn(0f, 1f) },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(6.dp),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
+    AnalyticsBreakdownRow(
+        title = "$categoryLabel · $countText",
+        valueText = "${amountDisplay.visualText} (${item.sharePercent}%)",
+        progress = item.shareFraction.coerceIn(0f, 1f),
+        accentColor = MaterialTheme.colorScheme.primary,
+        isSelected = isSelected,
+        testTag = rowTag,
+        contentDescription = rowCd,
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -296,79 +243,16 @@ private fun TopMerchantRow(
             item.sharePercent,
             item.transactionCount,
         )
-    val selectedStateLabel = stringResource(R.string.passbook_insights_row_selected_state)
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.small)
-                .then(
-                    if (onClick != null) {
-                        Modifier.clickable(role = Role.Button, onClick = onClick)
-                    } else {
-                        Modifier
-                    },
-                ).testTag(PassbookAnalyticsTestTags.merchantRow(index))
-                .clearAndSetSemantics {
-                    if (onClick != null) {
-                        role = Role.Button
-                    }
-                    selected = isSelected
-                    if (isSelected) {
-                        stateDescription = selectedStateLabel
-                    }
-                    contentDescription = rowCd
-                },
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isSelected) 8.dp else 4.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${index + 1}. $merchantName · $countText",
-                    style =
-                        MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                    color =
-                        if (isSelected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    modifier = Modifier.padding(end = 8.dp),
-                )
-                Text(
-                    text = "${amountDisplay.visualText} (${item.sharePercent}%)",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                )
-            }
-            AccessibleProgressIndicator(
-                contentDescription = rowCd,
-                variant = AccessibleProgressIndicatorVariant.Linear,
-                progress = { barFraction },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(6.dp),
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-            )
-        }
-    }
+    AnalyticsBreakdownRow(
+        title = "${index + 1}. $merchantName · $countText",
+        valueText = "${amountDisplay.visualText} (${item.sharePercent}%)",
+        progress = barFraction,
+        accentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+        isSelected = isSelected,
+        testTag = PassbookAnalyticsTestTags.merchantRow(index),
+        contentDescription = rowCd,
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -436,10 +320,34 @@ private fun TagBreakdownRow(
             item.sharePercent,
             item.transactionCount,
         )
-    AnalyticsSelectableRowContainer(
+    AnalyticsBreakdownRow(
+        title = "#${item.tagLabel} · $countText",
+        valueText = "${amountDisplay.visualText} (${item.sharePercent}%)",
+        progress = item.shareFraction.coerceIn(0f, 1f),
+        accentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
         isSelected = isSelected,
         testTag = PassbookAnalyticsTestTags.tagRow(item.tagKey),
         contentDescription = rowCd,
+        onClick = onClick,
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun AnalyticsBreakdownRow(
+    title: String,
+    valueText: String,
+    progress: Float,
+    accentColor: Color,
+    isSelected: Boolean,
+    testTag: String,
+    contentDescription: String,
+    onClick: (() -> Unit)?,
+) {
+    AnalyticsSelectableRowContainer(
+        isSelected = isSelected,
+        testTag = testTag,
+        contentDescription = contentDescription,
         onClick = onClick,
     ) {
         Column(
@@ -456,7 +364,7 @@ private fun TagBreakdownRow(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "#${item.tagLabel} · $countText",
+                    text = title,
                     style =
                         MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
@@ -470,20 +378,20 @@ private fun TagBreakdownRow(
                     modifier = Modifier.padding(end = 8.dp),
                 )
                 Text(
-                    text = "${amountDisplay.visualText} (${item.sharePercent}%)",
+                    text = valueText,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                    color = accentColor,
                 )
             }
             AccessibleProgressIndicator(
-                contentDescription = rowCd,
+                contentDescription = contentDescription,
                 variant = AccessibleProgressIndicatorVariant.Linear,
-                progress = { item.shareFraction.coerceIn(0f, 1f) },
+                progress = { progress.coerceIn(0f, 1f) },
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .height(6.dp),
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                color = accentColor,
             )
         }
     }
