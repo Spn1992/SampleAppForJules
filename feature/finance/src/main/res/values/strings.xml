@@ -555,7 +555,8 @@
     <string name="passbook_accounts_cash_opening_balance_privacy_hide_cd">Hide saved opening balance</string>
     <string name="passbook_accounts_cash_opening_balance_privacy_hint">Saved opening balance hidden. Leave blank to keep existing balance.</string>
     <string name="passbook_accounts_cash_effective_date_label">Effective from %1$s</string>
-    <string name="passbook_accounts_cash_effective_date_cd">Opening balance effective date %1$s. Tap to pick date.</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated passbook_accounts_cash_effective_date_label text. -->
+    <string name="passbook_accounts_cash_effective_date_cd">Effective from %1$s, opening balance effective date. Tap to pick date.</string>
     <string name="passbook_accounts_cash_opening_balance_clear_confirm_title">Clear cash opening balance?</string>
     <string name="passbook_accounts_cash_opening_balance_clear_confirm_impact">This removes the opening balance for %1$s and excludes it from Net Liquid Position until set again. Manual cash entries are kept.</string>
     <string name="passbook_accounts_cash_opening_balance_clear_confirm_action">Clear balance</string>
@@ -645,7 +646,8 @@
     <string name="passbook_detail_split_categories_over_label">Over by: %1$s</string>
     <string name="passbook_detail_split_categories_balanced_label">Fully allocated</string>
     <string name="passbook_detail_split_leg_category_label">Category %1$d: %2$s</string>
-    <string name="passbook_detail_split_leg_category_picker_cd">Change category for split %1$d</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated passbook_detail_split_leg_category_label text. -->
+    <string name="passbook_detail_split_leg_category_picker_cd">Category %1$d: %2$s, change split category</string>
     <string name="passbook_detail_split_leg_amount_label">Amount (%1$s)</string>
     <string name="passbook_detail_split_leg_amount_placeholder">e.g. 250</string>
     <string name="passbook_detail_split_leg_amount_privacy_hint">Amount hidden. Leave blank to keep saved split.</string>

@@ -39,7 +39,10 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import kotlin.math.abs
 
 @Stable
@@ -343,7 +346,7 @@ private fun PassbookCategorySplitLegCard(
 ) {
     val resolvedCategory = resolvePassbookCategory(leg.categoryKey, customCategoriesById)
     val categoryLabel = resolvedCategory.builtIn?.let { stringResource(it.labelResId) } ?: resolvedCategory.label
-    val pickerCd = stringResource(R.string.passbook_detail_split_leg_category_picker_cd, index + 1)
+    val pickerCd = stringResource(R.string.passbook_detail_split_leg_category_picker_cd, index + 1, categoryLabel)
     val removeCd = stringResource(R.string.passbook_detail_split_leg_remove_cd, index + 1)
 
     Surface(
@@ -385,6 +388,7 @@ private fun PassbookCategorySplitLegCard(
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
+                            .disclosureState(leg.isCategoryPickerExpanded)
                             .semantics { contentDescription = pickerCd }
                             .testTag("detail_split_leg_category_$index"),
                 )
@@ -406,17 +410,15 @@ private fun PassbookCategorySplitLegCard(
             }
 
             if (leg.isCategoryPickerExpanded) {
-                FlowRow(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("detail_split_leg_picker_$index"),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.FlowWrap,
+                    groupModifier = Modifier.testTag("detail_split_leg_picker_$index"),
+                    horizontalSpacing = 6.dp,
+                    verticalSpacing = 6.dp,
                 ) {
                     PassbookExpenseCategory.entries.forEach { builtIn ->
                         val key = PassbookCategoryKey.of(builtIn)
-                        PrivateSmsFilterChip(
+                        RadioChip(
                             selected = leg.categoryKey == key,
                             onClick = {
                                 leg.categoryKey = key
@@ -428,7 +430,7 @@ private fun PassbookCategorySplitLegCard(
                         )
                     }
                     customCategories.forEach { custom ->
-                        PrivateSmsFilterChip(
+                        RadioChip(
                             selected = leg.categoryKey == custom.key,
                             onClick = {
                                 leg.categoryKey = custom.key

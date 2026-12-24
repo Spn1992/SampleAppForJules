@@ -331,28 +331,19 @@ fun SelectableActionCard(
     actions: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val defaultSelectionLabel =
-        stringResource(
-            if (isSelected) {
-                R.string.selectable_card_deselect_action
-            } else {
-                R.string.selectable_card_select_action
-            },
-        )
-    val defaultLongClickLabel = stringResource(R.string.selectable_card_enter_selection_action)
     val primaryModifier =
-        buildSelectableActionPrimaryModifier(
-            isSelected = isSelected,
-            isSelectionMode = isSelectionMode,
-            onToggleSelect = onToggleSelect,
-            onPrimaryClick = onPrimaryClick,
-            onLongClick = onLongClick,
-            primaryClickLabel = primaryClickLabel,
-            selectionClickLabel = selectionClickLabel ?: defaultSelectionLabel,
-            longClickLabel = longClickLabel ?: defaultLongClickLabel,
-            stateDescription = stateDescription,
-            contentModifier = contentModifier,
-        )
+        Modifier
+            .selectableActionItem(
+                isSelected = isSelected,
+                isSelectionMode = isSelectionMode,
+                onToggleSelect = onToggleSelect,
+                onPrimaryClick = onPrimaryClick,
+                onLongClick = onLongClick,
+                primaryClickLabel = primaryClickLabel,
+                selectionClickLabel = selectionClickLabel,
+                longClickLabel = longClickLabel,
+                stateDescription = stateDescription,
+            ).then(contentModifier)
 
     Surface(
         shape = shape,
@@ -399,6 +390,58 @@ fun SelectableActionCard(
             actions?.invoke()
         }
     }
+}
+
+/**
+ * Shared accessible selection-mode `combinedClickable` modifier satisfying WCAG 2.2 SC 4.1.2
+ * (Techniques G10 and G135).
+ *
+ * When [isSelectionMode] is `true`, exposes [Role.Checkbox], [ToggleableState], optional
+ * [stateDescription], and a localized [selectionClickLabel] (defaulting to select/deselect item
+ * strings) without setting conflicting `SemanticsProperties.Selected`.
+ *
+ * When [isSelectionMode] is `false`, exposes [Role.Button], [primaryClickLabel], and—when
+ * [onLongClick] is non-null—a localized [longClickLabel], a matching [CustomAccessibilityAction],
+ * and hardware context-menu key support (`Menu` / `Shift+F10`).
+ */
+@Suppress("LongParameterList")
+@Composable
+fun Modifier.selectableActionItem(
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onToggleSelect: () -> Unit,
+    onPrimaryClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    primaryClickLabel: String? = null,
+    selectionClickLabel: String? = null,
+    longClickLabel: String? = null,
+    stateDescription: String? = null,
+): Modifier {
+    val resolvedSelectionClickLabel =
+        selectionClickLabel
+            ?: stringResource(
+                if (isSelected) {
+                    R.string.selectable_card_deselect_action
+                } else {
+                    R.string.selectable_card_select_action
+                },
+            )
+    val resolvedLongClickLabel =
+        longClickLabel ?: stringResource(R.string.selectable_card_enter_selection_action)
+    return this.then(
+        buildSelectableActionPrimaryModifier(
+            isSelected = isSelected,
+            isSelectionMode = isSelectionMode,
+            onToggleSelect = onToggleSelect,
+            onPrimaryClick = onPrimaryClick,
+            onLongClick = onLongClick,
+            primaryClickLabel = primaryClickLabel,
+            selectionClickLabel = resolvedSelectionClickLabel,
+            longClickLabel = resolvedLongClickLabel,
+            stateDescription = stateDescription,
+            contentModifier = Modifier,
+        ),
+    )
 }
 
 @Suppress("LongParameterList")
@@ -708,6 +751,68 @@ fun <T> PrivateSmsSingleSelectChipGroup(
         items(items = items, key = key) { item ->
             DefaultSingleSelectChipGroupScope.itemContent(item)
         }
+    }
+}
+
+/**
+ * Receiver scope for [PrivateSmsSingleSelectFlowGroup] providing [Modifier.selectableRadioOption]
+ * so custom single-select cards or tiles inside a `Modifier.selectableGroup()` container
+ * consistently expose [Role.RadioButton] and selection state (WCAG 2.2 SC 1.3.1 & SC 4.1.2).
+ */
+interface SingleSelectFlowGroupScope {
+    fun Modifier.selectableRadioOption(
+        selected: Boolean,
+        onClick: () -> Unit,
+        enabled: Boolean = true,
+        contentDescription: String? = null,
+    ): Modifier
+}
+
+private object DefaultSingleSelectFlowGroupScope : SingleSelectFlowGroupScope {
+    override fun Modifier.selectableRadioOption(
+        selected: Boolean,
+        onClick: () -> Unit,
+        enabled: Boolean,
+        contentDescription: String?,
+    ): Modifier =
+        this
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick,
+            ).let { base ->
+                if (contentDescription != null) {
+                    base.semantics(mergeDescendants = true) {
+                        this.contentDescription = contentDescription
+                    }
+                } else {
+                    base
+                }
+            }
+}
+
+/**
+ * Shared accessible single-select [FlowRow] container satisfying WCAG 2.2 SC 1.3.1 and SC 4.1.2.
+ *
+ * Applies [Modifier.selectableGroup] to the [FlowRow] and provides [SingleSelectFlowGroupScope]
+ * so every child option uses [Modifier.selectable] with [Role.RadioButton].
+ */
+@Composable
+fun PrivateSmsSingleSelectFlowGroup(
+    modifier: Modifier = Modifier,
+    horizontalSpacing: Dp = 8.dp,
+    verticalSpacing: Dp = 8.dp,
+    itemVerticalAlignment: Alignment.Vertical = Alignment.Top,
+    content: @Composable SingleSelectFlowGroupScope.() -> Unit,
+) {
+    FlowRow(
+        modifier = modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+        itemVerticalAlignment = itemVerticalAlignment,
+    ) {
+        DefaultSingleSelectFlowGroupScope.content()
     }
 }
 
