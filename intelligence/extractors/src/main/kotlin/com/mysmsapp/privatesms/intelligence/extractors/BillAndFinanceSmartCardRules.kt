@@ -214,7 +214,7 @@ internal object BillAndFinanceSmartCardRules {
         Regex(
             "\\b(?:(?:please|kindly)\\s+)?(?:ignore|disregard)\\s+(?:this\\s+(?:sms|message|reminder|alert)\\s+)?if\\b[^.!?;\\n]*|" +
                 "\\bif\\s+(?:you\\s+have\\s+)?(?:already\\s+)?(?:paid|bill\\s+paid|emi\\s+paid|premium\\s+paid|" +
-                "payment\\s+(?:is\\s+|has\\s+been\\s+)?(?:made|done|received))\\b[^.!?;\\n]*",
+                "payment\\s+(?:is\\s+(?:not\\s+)?|has\\s+(?:not\\s+)?been\\s+|not\\s+)?(?:made|done|received))\\b[^.!?;\\n]*",
         )
     private val HISTORICAL_PAYMENT_REGEX =
         Regex(
@@ -222,11 +222,17 @@ internal object BillAndFinanceSmartCardRules {
         )
     private val ALREADY_PAID_REGEXES =
         listOf(
-            Regex("\\bpayment\\b[^.!?;\\n]{0,80}\\breceived\\b"),
-            Regex("\\breceived\\b[^.!?;\\n]{0,40}\\bpayment\\b"),
+            Regex("\\bpayment\\b[^.!?;\\n]{0,80}(?<!\\bnot\\s)(?<!\\bbe\\s)(?<!\\bnot\\sbeen\\s)\\breceived\\b"),
+            Regex("(?<!\\bnot\\s)\\breceived\\b[^.!?;\\n]{0,40}\\bpayment\\b"),
             Regex("\\bcredited\\s+to\\s+(?:your\\s+)?(?:[a-z]+\\s+){0,3}credit\\s+card\\b"),
-            Regex("\\b(?:emi|premium|bill)\\b[^.!?;\\n]{0,48}\\b(?:is\\s+|has\\s+been\\s+)?paid\\b"),
-            Regex("\\bpolicy\\b[^.!?;\\n]{0,48}\\b(?:is\\s+|has\\s+been\\s+)?renewed\\b"),
+            Regex(
+                "\\b(?:emi|premium|bill)\\b[^.!?;\\n]{0,48}(?:\\b(?:is|has\\s+been)\\s+)?" +
+                    "(?<!\\bbe\\s)(?<!\\bnot\\s)(?<!\\bnot\\sbeen\\s)\\bpaid\\b",
+            ),
+            Regex(
+                "\\bpolicy\\b[^.!?;\\n]{0,48}(?:\\b(?:is|has\\s+been)\\s+)?" +
+                    "(?<!\\bbe\\s)(?<!\\bnot\\s)(?<!\\bnot\\sbeen\\s)\\brenewed\\b",
+            ),
         )
 
     private val UTILITY_BILLER_MATCHERS =
