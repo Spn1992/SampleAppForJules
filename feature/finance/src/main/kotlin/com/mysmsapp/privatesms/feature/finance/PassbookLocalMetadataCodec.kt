@@ -7,10 +7,8 @@ import com.mysmsapp.privatesms.core.model.PassbookCashWalletOpeningBalanceWireRe
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
 
 internal enum class PassbookMetadataDomain {
     MANUAL_EXPENSES,
@@ -105,36 +103,7 @@ internal object PassbookLocalMetadataCodec {
             appMetadataDao
                 .getByKeys(RoomPassbookLocalMetadataStore.OBSERVED_METADATA_KEYS)
                 .associate { it.metadataKey to it.metadataValue }
-        return PersistedPassbookLocalMetadata(
-            expenses =
-                decodeManualExpenses(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES],
-                ),
-            annotations =
-                decodeAnnotations(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
-                ),
-            hiddenAccountIds =
-                decodeHiddenAccountIds(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS],
-                ),
-            accountNicknames =
-                decodeAccountNicknames(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES],
-                ),
-            refundLinks =
-                decodeRefundLinks(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS],
-                ),
-            financialMonthStartDay =
-                PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY],
-                ),
-            cashWalletOpeningBalance =
-                decodeCashWalletOpeningBalance(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE],
-                ),
-        )
+        return decodeSnapshotFromValues(valuesByKey = valuesByKey, seedAnnotations = false)
     }
 
     fun decodeForBudgetEvaluation(
@@ -168,20 +137,30 @@ internal object PassbookLocalMetadataCodec {
                 },
         )
 
-    fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookLocalMetadata {
-        val valuesByKey = entities.associate { it.metadataKey to it.metadataValue }
+    fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookLocalMetadata =
+        decodeSnapshotFromValues(
+            valuesByKey = entities.associate { it.metadataKey to it.metadataValue },
+            seedAnnotations = true,
+        )
+
+    private fun decodeSnapshotFromValues(
+        valuesByKey: Map<String, String>,
+        seedAnnotations: Boolean,
+    ): PersistedPassbookLocalMetadata {
         val expenses =
             decodeManualExpenses(
                 valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES],
             )
-        val annotations =
-            seedAnnotations(
-                expenses = expenses,
-                annotations =
-                    decodeAnnotations(
-                        valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
-                    ),
+        val rawAnnotations =
+            decodeAnnotations(
+                valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
             )
+        val annotations =
+            if (seedAnnotations) {
+                seedAnnotations(expenses = expenses, annotations = rawAnnotations)
+            } else {
+                rawAnnotations
+            }
         return PersistedPassbookLocalMetadata(
             expenses = expenses,
             annotations = annotations,
@@ -361,29 +340,9 @@ internal object PassbookLocalMetadataCodec {
             )
         }
 
-    fun encodeHiddenAccountIds(accountIds: Set<String>): String {
-        val array = JSONArray()
-        accountIds.sorted().forEach { id ->
-            if (id.isNotBlank()) array.put(id)
-        }
-        return array.toString()
-    }
+    fun encodeHiddenAccountIds(accountIds: Set<String>): String = PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(accountIds)
 
-    fun decodeHiddenAccountIds(rawJson: String?): Set<String> {
-        val raw = rawJson.orEmpty()
-        if (raw.isBlank()) return emptySet()
-        return try {
-            val array = JSONArray(raw)
-            val result = LinkedHashSet<String>(array.length())
-            for (i in 0 until array.length()) {
-                val id = array.optString(i).trim()
-                if (id.isNotEmpty()) result.add(id)
-            }
-            result
-        } catch (_: JSONException) {
-            emptySet()
-        }
-    }
+    fun decodeHiddenAccountIds(rawJson: String?): Set<String> = PassbookLocalMetadataJsonCodec.decodeHiddenAccountIds(rawJson)
 
     fun encodeAnnotations(annotations: Map<String, TransactionAnnotation>): String =
         PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(
@@ -432,80 +391,30 @@ internal object PassbookLocalMetadataCodec {
                     )
             }
 
-    fun encodeAccountNicknames(accountNicknames: Map<String, String>): String {
-        val obj = JSONObject()
-        accountNicknames.entries
-            .sortedBy { it.key }
-            .forEach { (accountId, nickname) ->
-                val trimmedId = accountId.trim()
-                val normalized = normalizeAccountNickname(nickname)
-                if (trimmedId.isNotEmpty() && normalized.isNotEmpty()) {
-                    obj.put(trimmedId, normalized)
-                }
-            }
-        return obj.toString()
-    }
+    fun encodeAccountNicknames(accountNicknames: Map<String, String>): String =
+        PassbookLocalMetadataJsonCodec.encodeAccountNicknames(accountNicknames)
 
-    fun decodeAccountNicknames(rawJson: String?): Map<String, String> {
-        val raw = rawJson.orEmpty()
-        if (raw.isBlank()) return emptyMap()
-        return try {
-            val obj = JSONObject(raw)
-            val result = LinkedHashMap<String, String>(obj.length())
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val accountId = keys.next().trim()
-                val nickname = normalizeAccountNickname(obj.optString(accountId))
-                if (accountId.isNotEmpty() && nickname.isNotEmpty()) {
-                    result[accountId] = nickname
-                }
-            }
-            result
-        } catch (_: JSONException) {
-            emptyMap()
-        }
-    }
+    fun decodeAccountNicknames(rawJson: String?): Map<String, String> = PassbookLocalMetadataJsonCodec.decodeAccountNicknames(rawJson)
 
-    fun encodeRefundLinks(refundLinks: List<RefundLink>): String {
-        val array = JSONArray()
-        normalizeRefundLinks(refundLinks).forEach { link ->
-            val obj = JSONObject()
-            obj.put("refundTransactionId", link.refundTransactionId)
-            obj.put("debitTransactionId", link.debitTransactionId)
-            obj.put("appliedAmountPaise", link.appliedAmountPaise)
-            obj.put("updatedAtEpochMillis", link.updatedAtEpochMillis)
-            array.put(obj)
-        }
-        return array.toString()
-    }
+    fun encodeRefundLinks(refundLinks: List<RefundLink>): String =
+        PassbookLocalMetadataJsonCodec.encodeRefundLinks(
+            refundLinks.map { link ->
+                PassbookRefundLinkWireRecord(
+                    refundTransactionId = link.refundTransactionId,
+                    debitTransactionId = link.debitTransactionId,
+                    appliedAmountPaise = link.appliedAmountPaise,
+                    updatedAtEpochMillis = link.updatedAtEpochMillis,
+                )
+            },
+        )
 
-    fun decodeRefundLinks(rawJson: String?): List<RefundLink> {
-        val raw = rawJson.orEmpty()
-        if (raw.isBlank()) return emptyList()
-        return try {
-            val array = JSONArray(raw)
-            val parsed = ArrayList<RefundLink>(array.length())
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                val refundId = obj.optString("refundTransactionId").trim()
-                val debitId = obj.optString("debitTransactionId").trim()
-                val appliedPaise = obj.optLong("appliedAmountPaise", 0L)
-                val updatedAt = obj.optLong("updatedAtEpochMillis", 0L)
-                val hasValidIds = refundId.isNotEmpty() && debitId.isNotEmpty() && refundId != debitId
-                if (hasValidIds && appliedPaise > 0L) {
-                    parsed.add(
-                        RefundLink(
-                            refundTransactionId = refundId,
-                            debitTransactionId = debitId,
-                            appliedAmountPaise = appliedPaise,
-                            updatedAtEpochMillis = updatedAt,
-                        ),
-                    )
-                }
-            }
-            normalizeRefundLinks(parsed)
-        } catch (_: JSONException) {
-            emptyList()
+    fun decodeRefundLinks(rawJson: String?): List<RefundLink> =
+        PassbookLocalMetadataJsonCodec.decodeRefundLinks(rawJson).map { wire ->
+            RefundLink(
+                refundTransactionId = wire.refundTransactionId,
+                debitTransactionId = wire.debitTransactionId,
+                appliedAmountPaise = wire.appliedAmountPaise,
+                updatedAtEpochMillis = wire.updatedAtEpochMillis,
+            )
         }
-    }
 }
