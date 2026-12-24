@@ -4795,6 +4795,7 @@ private fun ConversationJumpToLatestButton(
         modifier =
             modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics { role = Role.Button }
                 .testTag("conversation_jump_to_latest_button"),
     ) {
         Box(

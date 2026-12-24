@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -107,12 +108,19 @@ class ExportDateRangePickerTest {
             .onNodeWithTag(ExportDateRangePickerTestTags.CUSTOM_START_CHIP)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         composeRule
             .onNodeWithTag(ExportDateRangePickerTestTags.CUSTOM_END_CHIP)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .performClick()
         composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(ExportDateRangePickerTestTags.CUSTOM_END_CHIP)
+            .assertIsNotEnabled()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Role))
 
         composeRule
             .onNodeWithTag(ExportDateRangePickerTestTags.CUSTOM_APPLY_BTN)

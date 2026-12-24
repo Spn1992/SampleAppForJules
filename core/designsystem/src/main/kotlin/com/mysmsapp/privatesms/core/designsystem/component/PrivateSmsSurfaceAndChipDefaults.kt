@@ -11,6 +11,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -64,6 +67,7 @@ object PrivateSmsInteractiveSurfaceDefaults {
  * Light, Dark, AMOLED, and Dynamic Color themes.
  */
 @Composable
+@Suppress("LongParameterList")
 fun PrivateSmsInteractiveRowSurface(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -71,6 +75,7 @@ fun PrivateSmsInteractiveRowSurface(
     shape: Shape = MaterialTheme.shapes.medium,
     color: Color = PrivateSmsInteractiveSurfaceDefaults.containerColor(),
     border: BorderStroke = PrivateSmsInteractiveSurfaceDefaults.border(),
+    role: Role? = Role.Button,
     content: @Composable () -> Unit,
 ) {
     Surface(
@@ -79,7 +84,10 @@ fun PrivateSmsInteractiveRowSurface(
         shape = shape,
         color = color,
         border = border,
-        modifier = modifier.heightIn(min = PrivateSmsInteractiveSurfaceDefaults.MinRowHeight),
+        modifier =
+            modifier
+                .semantics { if (role != null) this.role = role }
+                .heightIn(min = PrivateSmsInteractiveSurfaceDefaults.MinRowHeight),
         content = content,
     )
 }
@@ -99,6 +107,7 @@ fun PrivateSmsInteractiveTonalSurface(
     color: Color = PrivateSmsInteractiveSurfaceDefaults.tonalContainerColor(),
     contentColor: Color = PrivateSmsInteractiveSurfaceDefaults.tonalContentColor(),
     border: BorderStroke = PrivateSmsInteractiveSurfaceDefaults.tonalBorder(),
+    role: Role? = Role.Button,
     content: @Composable () -> Unit,
 ) {
     Surface(
@@ -108,7 +117,10 @@ fun PrivateSmsInteractiveTonalSurface(
         color = color,
         contentColor = contentColor,
         border = border,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier =
+            modifier
+                .semantics { if (role != null) this.role = role }
+                .heightIn(min = 48.dp),
         content = content,
     )
 }

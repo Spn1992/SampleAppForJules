@@ -40,7 +40,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -524,11 +523,11 @@ private fun CustomDateBoundChip(
         color = containerColor,
         contentColor = contentColor,
         border = border,
+        role = if (isClearable) Role.Button else null,
         modifier =
             modifier
                 .semantics {
                     if (isClearable) {
-                        role = Role.Button
                         contentDescription = "$label. $clearContentDescription"
                     }
                 },

@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -73,6 +74,42 @@ class WaveD4SchedulerA11yAndContrastTest {
             .onNodeWithTag("scheduled_edit_presets_row")
             .performScrollTo()
             .assert(hasSelectableGroup)
+    }
+
+    @Test
+    fun actionSheetRowCards_exposeButtonRoleForTalkBack() {
+        val futureEpochMillis = System.currentTimeMillis() + 3_600_000L
+        val target =
+            ScheduledMessageActionSheetTarget(
+                scheduleUuid = "22222222-2222-4222-8222-222222222222",
+                recipientTitle = "Asha",
+                bodyText = "See you soon",
+                scheduledForEpochMillis = futureEpochMillis,
+                scheduleSubtitle = "In 1 hour",
+                subId = 1,
+                simLabel = "SIM 1",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduledMessageActionSheet(
+                    target = target,
+                    onDismiss = {},
+                    onConfirmCancel = {},
+                    onSaveEdit = { _, _, _ -> },
+                    openDirectlyInEditMode = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val expectButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW)
+            .assert(expectButton)
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW)
+            .assert(expectButton)
     }
 
     @Test
