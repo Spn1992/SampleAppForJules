@@ -4,8 +4,10 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.Application
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -627,10 +629,60 @@ class RecurringReminderSchedulingTest {
             val startedIntent = shadowOf(context as Application).nextStartedActivity
             assertNotNull(startedIntent)
             assertEquals(Intent.ACTION_VIEW, startedIntent.action)
-            assertTrue(
-                startedIntent.dataString == NotificationActionContract.BILL_PAY_UPI_URI ||
-                    startedIntent.dataString == NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL,
+            assertEquals(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL, startedIntent.dataString)
+        }
+
+    @Test
+    fun `NotificationActionReceiver routes ACTION_PAY_BILL to UPI handler with CATEGORY_DEFAULT and falls back otherwise`() =
+        runTest {
+            val utc = ZoneId.of("UTC")
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val coordinator = createCoordinator(dispatcher, zoneId = utc)
+            val receiver = createNotificationActionReceiver(dispatcher, coordinator)
+            val shadowPm = shadowOf(context.packageManager)
+
+            val nonDefaultUpiComponent = ComponentName("com.example.upi.nondefault", "com.example.upi.NonDefaultActivity")
+            shadowPm.addActivityIfNotPresent(nonDefaultUpiComponent)
+            shadowPm.addIntentFilterForActivity(
+                nonDefaultUpiComponent,
+                IntentFilter(Intent.ACTION_VIEW).apply {
+                    addDataScheme("upi")
+                },
             )
+
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_PAY_BILL).apply {
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 78)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+            val fallbackIntent = shadowOf(context as Application).nextStartedActivity
+            assertNotNull(fallbackIntent)
+            assertEquals(Intent.ACTION_VIEW, fallbackIntent.action)
+            assertEquals(NotificationActionContract.BILL_PAY_WEB_FALLBACK_URL, fallbackIntent.dataString)
+
+            val defaultUpiComponent = ComponentName("com.example.upi.defaultapp", "com.example.upi.UpiPayActivity")
+            shadowPm.addActivityIfNotPresent(defaultUpiComponent)
+            shadowPm.addIntentFilterForActivity(
+                defaultUpiComponent,
+                IntentFilter(Intent.ACTION_VIEW).apply {
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                    addDataScheme("upi")
+                },
+            )
+
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_PAY_BILL).apply {
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 79)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+            val upiIntent = shadowOf(context as Application).nextStartedActivity
+            assertNotNull(upiIntent)
+            assertEquals(Intent.ACTION_VIEW, upiIntent.action)
+            assertEquals(NotificationActionContract.BILL_PAY_UPI_URI, upiIntent.dataString)
         }
 
     private fun createNotificationActionReceiver(

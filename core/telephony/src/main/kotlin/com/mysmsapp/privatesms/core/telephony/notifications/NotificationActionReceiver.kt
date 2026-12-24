@@ -1113,7 +1113,7 @@ private fun launchSafeBillPaymentIntent(context: Context) {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
     val launchedUpi =
-        if (runCatching { context.packageManager.resolveActivity(upiIntent, 0) }.getOrNull() != null) {
+        if (runCatching { upiIntent.resolveActivity(context.packageManager) }.getOrNull() != null) {
             runCatching { context.startActivity(upiIntent) }.isSuccess
         } else {
             false
