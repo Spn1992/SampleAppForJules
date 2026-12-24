@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.extractPlaintextSha256
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
@@ -329,8 +330,7 @@ class WaveN128ScheduledMmsBackupRoundTripTest {
             assertTrue(
                 "Scheduled MMS blob must be retained by mark-and-sweep GC",
                 blobIndexAfterGc.listBlobs().any {
-                    com.mysmsapp.privatesms.core.security.SidecarBlobCipher
-                        .extractPlaintextSha256(it) == expectedSha
+                    extractPlaintextSha256(it) == expectedSha
                 },
             )
             assertFalse(

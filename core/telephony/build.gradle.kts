@@ -21,6 +21,7 @@ dependencies {
     api(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.core)
 
+    testImplementation(testFixtures(project(":core:security")))
     testImplementation(project(":intelligence:extractors"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.work.testing)

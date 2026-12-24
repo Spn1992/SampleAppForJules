@@ -60,6 +60,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(testFixtures(project(":core:designsystem")))
+    testImplementation(testFixtures(project(":core:security")))
     testImplementation(project(":intelligence:scam"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)

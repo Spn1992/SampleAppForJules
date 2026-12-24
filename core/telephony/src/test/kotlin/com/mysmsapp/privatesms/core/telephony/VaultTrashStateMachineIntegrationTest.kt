@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.model.VaultTrashTransition
 import com.mysmsapp.privatesms.core.security.AttachmentDiskFlushHook
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.listStoredCiphertextFiles
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -169,7 +170,7 @@ class VaultTrashStateMachineIntegrationTest {
             assertEquals(0, provider.currentMmsAddrTotalCount())
             assertEquals(0, provider.currentMmsPartTotalCount())
             assertTrue(provider.currentProviderMediaFilesOnDisk().isEmpty())
-            assertEquals(2, crypto.listStoredCiphertextFiles().size)
+            assertEquals(2, listStoredCiphertextFiles(appFilesDir).size)
 
             val vaultedSms = dao.getMessageMetaById(smsMeta.messageMetaId)!!
             val vaultedMms = dao.getMessageMetaById(mmsMeta.messageMetaId)!!
@@ -188,7 +189,7 @@ class VaultTrashStateMachineIntegrationTest {
             assertEquals(4, provider.currentMmsAddrTotalCount())
             assertEquals(4, provider.currentMmsPartTotalCount())
             assertEquals(2, provider.currentProviderMediaFilesOnDisk().size)
-            assertTrue(crypto.listStoredCiphertextFiles().isEmpty())
+            assertTrue(listStoredCiphertextFiles(appFilesDir).isEmpty())
 
             val unvaultedMmsMeta = dao.getMessageMetaById(mmsMeta.messageMetaId)!!
             assertEquals(MessageStorageState.PROVIDER_BACKED, unvaultedMmsMeta.storageState)
@@ -210,7 +211,7 @@ class VaultTrashStateMachineIntegrationTest {
             assertEquals(0, provider.currentMmsAddrTotalCount())
             assertEquals(0, provider.currentMmsPartTotalCount())
             assertTrue(provider.currentProviderMediaFilesOnDisk().isEmpty())
-            assertEquals(2, crypto.listStoredCiphertextFiles().size)
+            assertEquals(2, listStoredCiphertextFiles(appFilesDir).size)
 
             val trashedMms = dao.getMessageMetaById(mmsMeta.messageMetaId)!!
             assertEquals(MessageStorageState.TRASH_OWNED, trashedMms.storageState)
@@ -223,7 +224,7 @@ class VaultTrashStateMachineIntegrationTest {
             stateMachine.restoreFromTrash(listOf(smsMeta.messageMetaId, mmsMeta.messageMetaId))
             assertEquals(1, provider.currentSmsCount())
             assertEquals(1, provider.currentMmsPduCount())
-            assertTrue(crypto.listStoredCiphertextFiles().isEmpty())
+            assertTrue(listStoredCiphertextFiles(appFilesDir).isEmpty())
 
             val restoredAfterTrashMms =
                 provider.readMmsRecord(
@@ -249,7 +250,7 @@ class VaultTrashStateMachineIntegrationTest {
             val mmsRestoredToVault = dao.getMessageMetaById(mmsMeta.messageMetaId)!!
             assertEquals(MessageStorageState.VAULT_OWNED, mmsRestoredToVault.storageState)
             assertEquals(interactionsBeforeInternalMoves, provider.totalInteractionsCount)
-            assertEquals(2, crypto.listStoredCiphertextFiles().size)
+            assertEquals(2, listStoredCiphertextFiles(appFilesDir).size)
 
             // --- Transition 7: TRASH_OWNED -> PURGED after 30 days via WorkManager ---
             stateMachine.moveToTrash(listOf(mmsMeta.messageMetaId))
@@ -267,7 +268,7 @@ class VaultTrashStateMachineIntegrationTest {
             val workerEarly = TestListenableWorkerBuilder<TrashPurgeWorker>(context).build()
             assertEquals(ListenableWorker.Result.success(), workerEarly.doWork())
             assertNotNull(dao.getMessageMetaById(mmsMeta.messageMetaId))
-            assertEquals(2, crypto.listStoredCiphertextFiles().size)
+            assertEquals(2, listStoredCiphertextFiles(appFilesDir).size)
 
             // Advance past 30 days -> expired TRASH_OWNED item + Tink ciphertext files are purged!
             currentClockMillis += 2L * 24L * 60L * 60L * 1000L
@@ -275,7 +276,7 @@ class VaultTrashStateMachineIntegrationTest {
             assertEquals(ListenableWorker.Result.success(), workerExpired.doWork())
 
             assertNull(dao.getMessageMetaById(mmsMeta.messageMetaId))
-            assertTrue("Tink ciphertext files must be unlinked after 30-day purge", crypto.listStoredCiphertextFiles().isEmpty())
+            assertTrue("Tink ciphertext files must be unlinked after 30-day purge", listStoredCiphertextFiles(appFilesDir).isEmpty())
             assertEquals(
                 "30-day WorkManager purge must NEVER touch TelephonyProvider",
                 interactionsBeforeWorkerPurge,
@@ -362,7 +363,7 @@ class VaultTrashStateMachineIntegrationTest {
             assertArrayEquals(imageTwoBytes, provider.readPartBytes(survivingRecord.parts[1].partId))
             assertEquals(MessageStorageState.PROVIDER_BACKED, dao.getMessageMetaById(mmsMeta.messageMetaId)!!.storageState)
             assertNull(dao.getTombstoneForMessage(mmsMeta.messageMetaId))
-            assertTrue("Staged 1st attachment ciphertext must be rolled back", faultyCrypto.listStoredCiphertextFiles().isEmpty())
+            assertTrue("Staged 1st attachment ciphertext must be rolled back", listStoredCiphertextFiles(appFilesDir).isEmpty())
 
             // Now also test SQLCipher transaction failure AFTER all attachments encrypt cleanly
             val machineWithFaultyDb =
@@ -386,7 +387,7 @@ class VaultTrashStateMachineIntegrationTest {
             assertEquals(1, provider.currentMmsPduCount())
             assertEquals(2, provider.currentProviderMediaFilesOnDisk().size)
             assertEquals(MessageStorageState.PROVIDER_BACKED, dao.getMessageMetaById(mmsMeta.messageMetaId)!!.storageState)
-            assertTrue(crypto.listStoredCiphertextFiles().isEmpty())
+            assertTrue(listStoredCiphertextFiles(appFilesDir).isEmpty())
         }
 
     @Test
