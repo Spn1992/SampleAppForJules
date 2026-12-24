@@ -913,16 +913,65 @@ class OfflinePassbookRepositoryTest {
             assertEquals(2, countingDao.getSmsByIdsChunkCalls.get())
         }
 
+    @Test
+    fun `getAccountsByIds skips DAO for empty or blank inputs and chunks queries over DEFAULT_QUERY_CHUNK_SIZE`() =
+        runTest {
+            val now = 1_763_200_000_000L
+            val countingDao = CountingPassbookDao(database.passbookDao())
+            val countingRepo = OfflinePassbookRepository(countingDao)
+
+            assertEquals(emptyList<FinancialAccountRef>(), countingRepo.getAccountsByIds(emptyList()))
+            assertEquals(emptyList<FinancialAccountRef>(), countingRepo.getAccountsByIds(listOf("", "  ")))
+            assertEquals(0, countingDao.getAccountsByIdsCalls.get())
+
+            val totalAccounts = OfflinePassbookRepository.DEFAULT_QUERY_CHUNK_SIZE + 10
+            val accounts =
+                (1..totalAccounts).map { index ->
+                    FinancialAccountEntity(
+                        accountId = "cc_acct_$index",
+                        institution = "HDFC Bank",
+                        displayName = "HDFC Card $index",
+                        accountKind = AccountKind.CREDIT_CARD,
+                        last4 = index.toString().padStart(4, '0'),
+                        reportedBalancePaise = null,
+                        availableCreditLimitPaise = 10_000_000L,
+                        cycleUpiSpendPaise = 0L,
+                        lastSmsTimestampMillis = now + index,
+                        lastSmsId = "sms:$index",
+                        createdAt = now,
+                        updatedAt = now,
+                        totalCreditLimitPaise = 20_000_000L,
+                        cycleTotalSpendPaise = 500_000L,
+                        billingCycleDay = 15,
+                    )
+                }
+            database.passbookDao().upsertAccounts(accounts)
+
+            val queryIds = (1..totalAccounts).map { "cc_acct_$it" } + listOf("cc_acct_1", "", " ", "cc_missing")
+            val result = countingRepo.getAccountsByIds(queryIds)
+            assertEquals(totalAccounts, result.size)
+            assertEquals(2, countingDao.getAccountsByIdsCalls.get())
+            val sample = result.single { it.accountId == "cc_acct_$totalAccounts" }
+            assertEquals(20_000_000L, sample.totalCreditLimitPaise)
+            assertEquals(15, sample.billingCycleDay)
+        }
+
     private class CountingPassbookDao(
         private val delegate: PassbookDao,
     ) : PassbookDao by delegate {
         val getSmsByIdsChunkCalls = AtomicInteger(0)
+        val getAccountsByIdsCalls = AtomicInteger(0)
 
         override suspend fun getSmsByIds(smsIds: List<String>): List<SmsMessageMetaEntity> = super.getSmsByIds(smsIds)
 
         override suspend fun getSmsByIdsChunk(smsIds: List<String>): List<SmsMessageMetaEntity> {
             getSmsByIdsChunkCalls.incrementAndGet()
             return delegate.getSmsByIdsChunk(smsIds)
+        }
+
+        override suspend fun getAccountsByIds(accountIds: List<String>): List<FinancialAccountEntity> {
+            getAccountsByIdsCalls.incrementAndGet()
+            return delegate.getAccountsByIds(accountIds)
         }
     }
 }

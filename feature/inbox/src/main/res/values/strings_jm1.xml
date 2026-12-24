@@ -11,6 +11,7 @@
     <string name="inbox_gallery_tab_starred_count">Starred (%1$d)</string>
     <string name="inbox_gallery_empty_starred">No starred messages in this conversation yet.</string>
     <string name="inbox_gallery_unstar_cd">Remove star from message</string>
+    <string name="inbox_gallery_unstar_from_sender_cd">Remove star from message by %1$s</string>
     <string name="inbox_banner_block_sender">Block sender</string>
     <string name="inbox_banner_not_spam">Not spam</string>
     <string name="inbox_banner_empty_spam">Empty spam</string>

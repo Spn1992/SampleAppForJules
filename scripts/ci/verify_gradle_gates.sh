@@ -61,7 +61,7 @@ Stages:
                  `:app:testStandardReleaseUnitTest` in --pr mode, full root `test` otherwise),
                  and verify committed Roborazzi golden screenshots (unless --skip-roborazzi is
                  passed). When --shard / UNIT_TEST_SHARD is set, runs only that shard's module
-                 test tasks (and `:build-logic:convention:check` only on `app-and-core`).
+                 test tasks (and `:build-logic:convention:check` only on `telephony-and-messaging`).
   roborazzi      Verify committed Roborazzi golden screenshots only (scoped with -ProborazziOnly=true).
   static         Run release Android Lint (lintRelease and lintStandardRelease in --pr mode;
                  all 3 lint tasks otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM
@@ -263,7 +263,7 @@ PR_UNIT_TEST_TASKS=(
 # Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
 # Heavy modules (:app, :feature:backup with bounded fork batching split across standard/offline flavor shards,
 # :feature:settings, :core:telephony) are isolated on distinct runners; :build-logic:convention:check
-# runs only on app-and-core.
+# runs only on telephony-and-messaging.
 UNIT_TEST_SHARD_NAMES=(
   app-and-core
   backup-standard
@@ -274,18 +274,14 @@ UNIT_TEST_SHARD_NAMES=(
 
 UNIT_TEST_SHARD_APP_AND_CORE_MODULES=(
   :app
-  :core:designsystem
   :core:common
   :core:logging
   :core:model
   :domain
-  :feature:onboarding
-  :feature:applock
 )
 
 UNIT_TEST_SHARD_BACKUP_STANDARD_MODULES=(
   :feature:backup
-  :feature:inbox
   :feature:reminders
 )
 
@@ -304,6 +300,9 @@ UNIT_TEST_SHARD_BACKUP_OFFLINE_AND_SECURITY_MODULES=(
 UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES=(
   :feature:settings
   :feature:finance
+  :core:designsystem
+  :feature:onboarding
+  :feature:applock
 )
 
 UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
@@ -311,6 +310,7 @@ UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
   :core:database
   :feature:compose
   :core:notifications
+  :feature:inbox
 )
 
 ROBORAZZI_VERIFY_TASKS=(
@@ -418,7 +418,7 @@ run_sharded_test_stage() {
   local shard="$1"
   resolve_shard_unit_test_tasks "$shard"
 
-  if [[ "$shard" == "app-and-core" ]]; then
+  if [[ "$shard" == "telephony-and-messaging" ]]; then
     run_gradle \
       :build-logic:convention:check
   fi

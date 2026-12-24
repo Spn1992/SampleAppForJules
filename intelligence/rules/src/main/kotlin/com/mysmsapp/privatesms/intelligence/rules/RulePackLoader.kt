@@ -15,6 +15,10 @@ data class RulePackConfig(
     val promotionThreshold: Double = 0.50,
     val suffixPriors: Map<TraiSuffix, SuffixPriorRule>,
     val failedTransactionGuardPattern: String,
+    val completedRefundReversalCreditPattern: String =
+        FailedTransactionGuardPolicy.DEFAULT_COMPLETED_REFUND_REVERSAL_CREDIT_PATTERN,
+    val negatedRefundReversalPattern: String =
+        FailedTransactionGuardPolicy.DEFAULT_NEGATED_REFUND_REVERSAL_PATTERN,
     val conditionalOfferExclusionPattern: String,
     val positiveAnchors: List<PositiveAnchorRule>,
     val serviceUpdateRules: List<ServiceUpdateRule> = emptyList(),
@@ -114,8 +118,26 @@ class CompiledRulePack private constructor(
     val compiledGeneralPromoRules: List<CompiledPromoRule>,
     val compiledPhishingRules: List<CompiledPhishingRule>,
 ) {
+    val completedRefundReversalCreditRegex: Regex =
+        Regex(config.completedRefundReversalCreditPattern, REGEX_OPTS)
+
+    val negatedRefundReversalRegex: Regex =
+        Regex(config.negatedRefundReversalPattern, REGEX_OPTS)
+
     internal val failedTxnMatcher: CompiledPatternMatcher =
         CompiledPatternMatcher.compile(config.failedTransactionGuardPattern, failedTxnRegex)
+
+    internal val completedRefundReversalCreditMatcher: CompiledPatternMatcher =
+        CompiledPatternMatcher.compile(
+            config.completedRefundReversalCreditPattern,
+            completedRefundReversalCreditRegex,
+        )
+
+    internal val negatedRefundReversalMatcher: CompiledPatternMatcher =
+        CompiledPatternMatcher.compile(
+            config.negatedRefundReversalPattern,
+            negatedRefundReversalRegex,
+        )
 
     internal val conditionalOfferExclusionMatcher: CompiledPatternMatcher =
         CompiledPatternMatcher.compile(config.conditionalOfferExclusionPattern, conditionalOfferExclusionRegex)

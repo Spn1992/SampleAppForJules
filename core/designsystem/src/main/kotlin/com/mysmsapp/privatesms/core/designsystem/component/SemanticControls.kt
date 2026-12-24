@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
@@ -44,7 +46,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -108,6 +112,20 @@ fun Modifier.accessibleLabelWithContext(
         contentDescription = resolvedDescription
     }
 }
+
+/**
+ * Hides purely decorative UI (such as contact avatars, fallback initials, or ornament containers)
+ * from assistive technologies (WCAG 2.2 SC 1.1.1) by clearing descendant semantics and marking the
+ * node hidden from accessibility.
+ */
+fun Modifier.decorativeSemantics(): Modifier = clearAndSetSemantics { hideFromAccessibility() }
+
+/**
+ * Merges descendant semantics into a single focusable TalkBack stop so logically paired elements
+ * (such as metric labels with currency values, or filter titles with summaries) are announced
+ * together (WCAG 2.2 SC 1.3.1).
+ */
+fun Modifier.mergedSemanticGroup(): Modifier = semantics(mergeDescendants = true) {}
 
 /**
  * Shared accessible radio row intended to be placed inside a `Modifier.selectableGroup()` container.

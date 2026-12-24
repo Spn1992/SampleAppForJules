@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -357,4 +358,66 @@ class CreditCardLimitsAndBillingCyclesTest {
         assertEquals(15_000_000L, defaultVisa.totalCreditLimitPaise)
         assertEquals(300_000L, defaultVisa.cycleTotalSpendPaise) // April-only spend
     }
+
+    @Test
+    fun `recomputeAccountsFromPersistedRows preserves card config, rolls back anchors without maxOf, and applies overrides`() {
+        val march18 = SamplePassbookCorpus.istEpochMillis(2026, 3, 18, 10, 0)
+        val april05 = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 11, 0)
+        val april06 = SamplePassbookCorpus.istEpochMillis(2026, 4, 6, 12, 0)
+        val messages =
+            listOf(
+                hdfcVisaSms("CC-REC-1", "5,000.00", "Amazon", "1,45,000.00", march18),
+                hdfcVisaSms("CC-REC-2", "3,000.00", "Flipkart", "1,42,000.00", april05),
+                hdfcVisaSms("CC-REC-3", "2,000.00", "Swiggy", "1,40,000.00", april06),
+            )
+        val initialSummary = ledgerEngine.processCorpus(messages = messages, referenceTimeEpochMillis = april06, alreadyGated = true)
+        val persistedCard =
+            initialSummary.accounts.single().copy(
+                totalCreditLimitPaise = 20_000_000L,
+                billingCycleDay = 15,
+                cycleTotalSpendPaise = 1_000_000L,
+            )
+        val remainingTxns = initialSummary.allTransactions.filter { it.sourceSmsId != "CC-REC-3" }
+        val marchTxn = remainingTxns.single { it.sourceSmsId == "CC-REC-1" }
+        val amountOverride =
+            UserTransactionOverride(
+                transactionId = marchTxn.id,
+                overriddenState = null,
+                overriddenMerchantName = null,
+                updatedAtEpochMillis = april06 + 1_000L,
+                overriddenAmountPaise = 450_000L,
+            )
+
+        val recomputed =
+            ledgerEngine.recomputeAccountsFromPersistedRows(
+                transactions = remainingTxns,
+                persistedAccounts = listOf(persistedCard),
+                userOverrides = mapOf(marchTxn.id to amountOverride),
+                referenceTimeEpochMillis = april06 + 2_000L,
+            )
+
+        val card = recomputed.single()
+        assertEquals(20_000_000L, card.totalCreditLimitPaise)
+        assertEquals(15, card.billingCycleDay)
+        // 4,500 (overridden March) + 3,000 (April) = 7,500; pruned 2,000 not retained via maxOf
+        assertEquals(750_000L, card.cycleTotalSpendPaise)
+        assertEquals("CC-REC-2", card.lastSmsId)
+        assertEquals(april05, card.lastSmsTimestampMillis)
+        assertEquals(14_200_000L, card.availableCreditLimitPaise)
+        assertTrue(ledgerEngine.recomputeAccountsFromPersistedRows(emptyList(), listOf(persistedCard)).isEmpty())
+    }
+
+    private fun hdfcVisaSms(
+        smsId: String,
+        amount: String,
+        merchant: String,
+        avlLimit: String,
+        timestampEpochMillis: Long,
+    ): PassbookSmsRecord =
+        PassbookSmsRecord(
+            smsId = smsId,
+            senderAddress = "AX-HDFCBK-T",
+            body = "INR $amount spent on HDFC Visa Credit Card XX4821 at $merchant. Avl Limit: INR $avlLimit.",
+            timestampEpochMillis = timestampEpochMillis,
+        )
 }

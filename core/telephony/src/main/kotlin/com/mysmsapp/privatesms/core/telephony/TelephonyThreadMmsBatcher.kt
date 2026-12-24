@@ -162,7 +162,7 @@ internal class TelephonyThreadMmsBatcher(
     fun resolveMmsDownloadState(
         messageType: Int,
         status: Int,
-    ): MmsDownloadState = resolveMmsDownloadStateModel(messageType, status)
+    ): MmsDownloadState = MmsDownloadStateResolver.resolve(messageType, status)
 
     private fun tryQueryMmsAddressesBatchChunk(
         chunk: List<Long>,

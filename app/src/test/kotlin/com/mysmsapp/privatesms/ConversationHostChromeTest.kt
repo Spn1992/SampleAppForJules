@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Button
 import androidx.compose.material3.SnackbarDuration
@@ -109,6 +110,12 @@ class ConversationHostChromeTest {
         roleController.held = true
         composeRule.runOnIdle {
             lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            shadowOf(Looper.getMainLooper()).idle()
+            refreshRoleCalls >= 1 &&
+                sorter.syncCalls >= 1 &&
+                composeRule.onAllNodesWithTag(SettingsTestTags.LOST_ROLE_BANNER).fetchSemanticsNodes().isEmpty()
         }
         composeRule.waitForIdle()
 

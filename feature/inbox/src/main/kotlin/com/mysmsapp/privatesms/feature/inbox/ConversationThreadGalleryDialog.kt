@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -979,8 +980,19 @@ private fun ThreadGalleryMediaTile(
     }
     val resolvedThumbnail = cachedThumbnail ?: thumbnail
 
+    val mediaLabel =
+        item.part.filename
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: stringResource(
+                if (item.isVideo) {
+                    R.string.inbox_gallery_video_attachment_cd
+                } else {
+                    R.string.inbox_gallery_shared_photo_cd
+                },
+            )
     val openMediaLabel =
-        item.part.filename ?: stringResource(
+        stringResource(
             if (item.isVideo) R.string.inbox_gallery_open_video_action else R.string.inbox_gallery_open_photo_action,
         )
     Surface(
@@ -997,6 +1009,7 @@ private fun ThreadGalleryMediaTile(
                 .aspectRatio(1f)
                 .clip(MaterialTheme.shapes.medium)
                 .semantics {
+                    contentDescription = mediaLabel
                     if (isSelectionMode) {
                         selected = isSelected
                         stateDescription = if (isSelected) selectedStateLabel else notSelectedStateLabel
@@ -1012,6 +1025,7 @@ private fun ThreadGalleryMediaTile(
             ThreadGalleryMediaTileContent(
                 thumbnail = resolvedThumbnail,
                 item = item,
+                mediaLabel = mediaLabel,
                 index = index,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
@@ -1027,6 +1041,7 @@ private fun ThreadGalleryMediaTile(
 private fun androidx.compose.foundation.layout.BoxScope.ThreadGalleryMediaTileContent(
     thumbnail: ImageBitmap?,
     item: ThreadGalleryMediaItem,
+    mediaLabel: String,
     index: Int,
     isSelectionMode: Boolean,
     isSelected: Boolean,
@@ -1037,7 +1052,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ThreadGalleryMediaTileCo
     if (thumbnail != null) {
         Image(
             bitmap = thumbnail,
-            contentDescription = item.part.filename ?: stringResource(R.string.inbox_gallery_shared_photo_cd),
+            contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
@@ -1120,7 +1135,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ThreadGalleryMediaTileCo
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ChatBubbleOutline,
-                    contentDescription = stringResource(R.string.inbox_gallery_show_in_chat),
+                    contentDescription = stringResource(R.string.inbox_gallery_show_item_in_chat_cd, mediaLabel),
                     tint = Color.White,
                     modifier = Modifier.size(18.dp),
                 )
@@ -1389,6 +1404,18 @@ private fun ThreadGalleryStarredTab(
             items = items,
             key = { _, item -> ThreadGalleryItemKeys.starredKey(item) },
         ) { index, item ->
+            val senderDisplayName =
+                if (item.isOutbound) {
+                    stringResource(R.string.inbox_group_participants_you)
+                } else {
+                    item.senderLabel.trim()
+                }
+            val unstarContentDescription =
+                if (senderDisplayName.isNotEmpty()) {
+                    stringResource(R.string.inbox_gallery_unstar_from_sender_cd, senderDisplayName)
+                } else {
+                    stringResource(R.string.inbox_gallery_unstar_cd)
+                }
             SelectableActionCard(
                 isSelected = false,
                 isSelectionMode = false,
@@ -1418,7 +1445,7 @@ private fun ThreadGalleryStarredTab(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.StarOutline,
-                                    contentDescription = stringResource(R.string.inbox_gallery_unstar_cd),
+                                    contentDescription = unstarContentDescription,
                                     tint = colors.onSurfaceVariant,
                                 )
                             }
@@ -1452,12 +1479,7 @@ private fun ThreadGalleryStarredTab(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text =
-                                if (item.isOutbound) {
-                                    stringResource(R.string.inbox_group_participants_you)
-                                } else {
-                                    item.senderLabel
-                                },
+                            text = senderDisplayName,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.onSurface,
                             maxLines = 1,

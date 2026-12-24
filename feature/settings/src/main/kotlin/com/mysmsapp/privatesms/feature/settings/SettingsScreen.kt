@@ -92,6 +92,8 @@ import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
@@ -126,6 +128,8 @@ object SettingsTestTags {
     const val SETTINGS_NOTIFICATIONS_CARD = "settings_notifications_card"
     const val SETTINGS_NOTIFICATIONS_SYSTEM_BUTTON = "settings_notifications_system_button"
     const val SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON = "settings_notifications_all_channels_button"
+    const val SETTINGS_NOTIFICATION_ACTIONS_SECTION = "settings_notification_actions_section"
+    const val SETTINGS_NOTIFICATION_ACTIONS_RESET_BUTTON = "settings_notification_actions_reset_button"
     const val SETTINGS_CONTACTS_CARD = "settings_contacts_card"
     const val SETTINGS_CONTACTS_GRANT_BUTTON = "settings_contacts_grant_button"
     const val SETTINGS_CONTACTS_APP_INFO_BUTTON = "settings_contacts_app_info_button"
@@ -233,6 +237,14 @@ object SettingsTestTags {
 
     fun repeatUnreadMaxCountOption(count: Int): String = "settings_repeat_unread_max_count_$count"
 
+    fun notificationActionSlotOption(
+        slotIndex: Int,
+        option: NotificationActionSlotOption,
+    ): String = "settings_notification_action_slot_${slotIndex + 1}_${option.name.lowercase()}"
+
+    fun notificationShadeMuteDurationOption(duration: NotificationShadeMuteDuration): String =
+        "settings_notification_shade_mute_duration_${duration.storageValue.lowercase()}"
+
     fun otpRetentionOption(window: OtpRetentionWindow): String = "settings_otp_retention_${window.name.lowercase()}"
 
     fun folderRetentionOption(
@@ -322,6 +334,7 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     onOpenSpamAndBlockedClick: (() -> Unit)? = null,
     onWholeAppFlagSecureChanged: ((Boolean) -> Unit)? = null,
+    onIncognitoKeyboardChanged: ((Boolean) -> Unit)? = null,
     onOtpClipboardAutoClearSecondsChanged: ((Int) -> Unit)? = null,
     authSessionManager: VaultAuthSessionManager? = null,
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
@@ -661,6 +674,10 @@ fun SettingsRoute(
                 viewModel.onToggleWholeAppFlagSecure(enabled)
                 onWholeAppFlagSecureChanged?.invoke(enabled)
             },
+            onToggleIncognitoKeyboard = { enabled ->
+                viewModel.onToggleIncognitoKeyboard(enabled)
+                onIncognitoKeyboardChanged?.invoke(enabled)
+            },
             onDismissRootWarning = viewModel::onDismissRootWarning,
             onRefreshStorageUsage = viewModel::onRefreshStorageUsage,
             onRunDatabaseIntegrityCheck = viewModel::onRunDatabaseIntegrityCheck,
@@ -693,6 +710,9 @@ fun SettingsRoute(
             onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
             onSelectRepeatUnreadIntervalMinutes = viewModel::onSelectRepeatUnreadIntervalMinutes,
             onSelectRepeatUnreadMaxCount = viewModel::onSelectRepeatUnreadMaxCount,
+            onSelectNotificationActionSlot = viewModel::onSelectNotificationActionSlot,
+            onSelectNotificationShadeMuteDuration = viewModel::onSelectNotificationShadeMuteDuration,
+            onResetNotificationActionSlots = viewModel::onResetNotificationActionSlots,
             onTogglePerSimNotificationChannels = viewModel::onTogglePerSimNotificationChannels,
             onUpdateQuietHours = viewModel::onUpdateQuietHours,
             onToggleAskSimEveryTime = viewModel::onToggleAskSimEveryTime,
@@ -813,6 +833,7 @@ fun SettingsScreen(
     onToggleSmsDeliveryReports: (Boolean) -> Unit = {},
     onOpenSpamAndBlockedClick: (() -> Unit)? = null,
     onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
+    onToggleIncognitoKeyboard: (Boolean) -> Unit = {},
     onDismissRootWarning: () -> Unit = {},
     onRefreshStorageUsage: () -> Unit = {},
     onRunDatabaseIntegrityCheck: () -> Unit = {},
@@ -848,6 +869,9 @@ fun SettingsScreen(
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
+    onSelectNotificationActionSlot: (Int, NotificationActionSlotOption) -> Unit = { _, _ -> },
+    onSelectNotificationShadeMuteDuration: (NotificationShadeMuteDuration) -> Unit = {},
+    onResetNotificationActionSlots: () -> Unit = {},
     onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
     onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
     onToggleAskSimEveryTime: (Boolean) -> Unit = {},
@@ -1324,6 +1348,9 @@ fun SettingsScreen(
                         onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
                         onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
                         onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
+                        onSelectNotificationActionSlot = onSelectNotificationActionSlot,
+                        onSelectNotificationShadeMuteDuration = onSelectNotificationShadeMuteDuration,
+                        onResetNotificationActionSlots = onResetNotificationActionSlots,
                         onTogglePerSimNotificationChannels = onTogglePerSimNotificationChannels,
                         onUpdateQuietHours = onUpdateQuietHours,
                         onSelectOemSkin = onSelectOemSkin,
@@ -1332,6 +1359,7 @@ fun SettingsScreen(
                         onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
                         onDismissRootWarning = onDismissRootWarning,
                         onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
+                        onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
                         onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
                         onOpenAppLockClick = onOpenAppLockClick,
                         onOpenVaultAndRecycleBinClick = effectiveVaultAndBinClick,

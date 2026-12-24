@@ -53,6 +53,8 @@
     <string name="notification_action_copy_otp">Copy OTP</string>
     <string name="notification_action_copy_and_delete">Copy &amp; Delete</string>
     <string name="notification_action_block_sender">Block sender</string>
+    <string name="notification_action_mute">Mute</string>
+    <string name="notification_action_archive">Archive</string>
     <string name="notification_action_snooze">Snooze</string>
     <string name="notification_action_mark_done">Mark done</string>
     <string name="notification_action_mark_paid">Mark as paid</string>

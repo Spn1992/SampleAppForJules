@@ -272,12 +272,15 @@ class ScopedInboxRepository(
     ) {
         val remainingTransactions = passbookRepository.getTransactionsByAccountIds(affectedAccountIds)
         if (remainingTransactions.isEmpty()) return
+        val persistedAccounts = passbookRepository.getAccountsByIds(affectedAccountIds)
+        val userOverrides = passbookRepository.getUserOverridesSnapshot()
         val recomputedAccounts =
-            passbookLedgerEngine
-                .buildSummaryFromPersistedRows(
-                    transactions = remainingTransactions,
-                    referenceTimeEpochMillis = nowEpochMs,
-                ).accounts
+            passbookLedgerEngine.recomputeAccountsFromPersistedRows(
+                transactions = remainingTransactions,
+                persistedAccounts = persistedAccounts,
+                userOverrides = userOverrides,
+                referenceTimeEpochMillis = nowEpochMs,
+            )
         if (recomputedAccounts.isNotEmpty()) {
             passbookRepository.persistDerivedLedgerDelta(
                 accounts = recomputedAccounts,

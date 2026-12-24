@@ -2818,7 +2818,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun hydrateMmsHeadersBatch(headers: List<RawMmsHeader>): List<RawProviderMessage> {
         if (headers.isEmpty()) return emptyList()
 
-        val downloadStates = headers.map { resolveMmsDownloadState(it.mmsType, it.status) }
+        val downloadStates = headers.map { MmsDownloadStateResolver.resolve(it.mmsType, it.status) }
         val cacheKeys =
             headers.mapIndexed { idx, hdr ->
                 MessageCacheKey(
@@ -3435,20 +3435,6 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return MmsPartsPreview(mediaLabel = mediaLabel, captionText = captionText)
     }
 
-    private fun resolveMmsDownloadState(
-        messageType: Int,
-        status: Int,
-    ): MmsDownloadState =
-        when {
-            status == MMS_STATUS_TRANSIENT_FAILURE || status == MMS_STATUS_PERMANENT_FAILURE ->
-                MmsDownloadState.RETRYABLE_FAILURE
-            messageType == MMS_MESSAGE_TYPE_NOTIFICATION_IND && status == MMS_STATUS_DOWNLOADING ->
-                MmsDownloadState.DOWNLOADING
-            messageType == MMS_MESSAGE_TYPE_NOTIFICATION_IND ->
-                MmsDownloadState.DOWNLOADING
-            else -> MmsDownloadState.DOWNLOADED
-        }
-
     private fun buildMmsSnippet(
         subject: String,
         partPreview: MmsPartsPreview,
@@ -3543,10 +3529,6 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         private val AVATAR_WORD_SPLIT_REGEX = Regex("[\\s\\-_]+")
         private val TIME_ONLY_FORMATTERS_BY_LOCALE = ConcurrentHashMap<Locale, DateTimeFormatter>()
         private val DAY_MONTH_FORMATTERS_BY_LOCALE = ConcurrentHashMap<Locale, DateTimeFormatter>()
-        private const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
-        private const val MMS_STATUS_DOWNLOADING = 129 // 0x81
-        private const val MMS_STATUS_TRANSIENT_FAILURE = 130 // 0x82
-        private const val MMS_STATUS_PERMANENT_FAILURE = 135 // 0x87
 
         internal fun isOutboundSmsType(smsType: Int): Boolean =
             smsType == Telephony.Sms.MESSAGE_TYPE_SENT ||
@@ -3780,9 +3762,9 @@ class DefaultBackgroundInboxSorter(
         if (_sortingState.value is InboxSortingState.BlockedUntilOnboardingComplete ||
             _sortingState.value is InboxSortingState.PausedDefaultSmsRoleLost
         ) {
-            startInitialSortIfAuthorized()
+            startInitialSortAlreadyAuthorized()
         } else {
-            refreshInboxIfAuthorized()
+            refreshInboxAlreadyAuthorized()
         }
     }
 
@@ -3791,6 +3773,18 @@ class DefaultBackgroundInboxSorter(
             syncAuthorizationState()
             return
         }
+        startInitialSortAlreadyAuthorized()
+    }
+
+    private fun startInitialSortAlreadyAuthorized() {
+        launchSortOrRefreshAlreadyAuthorized(runInitialFirst = true)
+    }
+
+    private fun refreshInboxAlreadyAuthorized() {
+        launchSortOrRefreshAlreadyAuthorized(runInitialFirst = false)
+    }
+
+    private fun launchSortOrRefreshAlreadyAuthorized(runInitialFirst: Boolean) {
         if (dynamicObserversStarted.compareAndSet(false, true)) {
             launchDynamicQuarantineAndContactsObservers(
                 scope = scope,
@@ -3809,7 +3803,7 @@ class DefaultBackgroundInboxSorter(
             }
             activeSortJob =
                 scope.launch {
-                    runSortLoopAndDrainPending(runInitialFirst = true)
+                    runSortLoopAndDrainPending(runInitialFirst = runInitialFirst)
                 }
         }
     }
@@ -3918,27 +3912,7 @@ class DefaultBackgroundInboxSorter(
         if (!accessGuard.canReadHistoricalTelephony()) {
             return
         }
-        if (dynamicObserversStarted.compareAndSet(false, true)) {
-            launchDynamicQuarantineAndContactsObservers(
-                scope = scope,
-                appMetadataDaoLazy = appMetadataDaoLazy,
-                contactsResolver = contactsResolver,
-                onQuarantinePreferenceChanged = ::refreshInboxIfAuthorized,
-                onContactsChanged = ::requestDebouncedRefreshIfAuthorized,
-            )
-        }
-        synchronized(refreshLock) {
-            debounceJob?.cancel()
-            debounceJob = null
-            if (activeSortJob?.isActive == true) {
-                pendingRefresh.set(true)
-                return
-            }
-            activeSortJob =
-                scope.launch {
-                    runSortLoopAndDrainPending(runInitialFirst = false)
-                }
-        }
+        refreshInboxAlreadyAuthorized()
     }
 
     private suspend fun runSortLoopAndDrainPending(runInitialFirst: Boolean) {

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.database
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -925,6 +926,130 @@ class ScopedInboxRepositoryTest {
             assertEquals(20_000_000L, afterNoOp.totalCreditLimitPaise)
             assertEquals(15, afterNoOp.billingCycleDay)
         }
+
+    @Test
+    fun `pruning latest credit card message preserves card config, recalculates custom cycle spend, and rolls back anchors`() =
+        runTest {
+            val april05 = 1_775_374_200_000L // 2026-04-05 13:00 IST
+            val april06 = 1_775_460_600_000L // 2026-04-06 13:00 IST
+            val (hdfcCard, messages) = seedConfiguredHdfcCardMessages(prefix = "cc-prune", april05 = april05, april06 = april06)
+            val cardSmsAprilEarly = messages[1]
+            val cardSmsAprilLatest = messages[2]
+
+            pruneMessageViaPromotionsOverride(cardSmsAprilLatest, nowEpochMs = april06 + 2_000L)
+
+            val survivingHdfc = db.passbookDao().getAccountsSnapshot().single { it.accountId == hdfcCard.accountId }
+            assertEquals(20_000_000L, survivingHdfc.totalCreditLimitPaise)
+            assertEquals(15, survivingHdfc.billingCycleDay)
+            // Custom cycle 15 Mar - 14 Apr includes March (5,000) + April early (3,000) = 8,000, excluding pruned 2,000
+            assertEquals(800_000L, survivingHdfc.cycleTotalSpendPaise)
+            // Latest anchor rolls back from april-latest to april-early
+            assertEquals(cardSmsAprilEarly.messageId, survivingHdfc.lastSmsId)
+            assertEquals(april05, survivingHdfc.lastSmsTimestampMillis)
+            assertEquals(14_200_000L, survivingHdfc.availableCreditLimitPaise)
+        }
+
+    @Test
+    fun `post-prune account recomputation respects user transaction overrides alongside persisted card config`() =
+        runTest {
+            val april05 = 1_775_374_200_000L // 2026-04-05 13:00 IST
+            val april06 = 1_775_460_600_000L // 2026-04-06 13:00 IST
+            val (hdfcCard, messages) = seedConfiguredHdfcCardMessages(prefix = "cc-override", april05 = april05, april06 = april06)
+            val cardSmsMarch = messages[0]
+            val cardSmsAprilEarly = messages[1]
+            val cardSmsAprilLatest = messages[2]
+
+            val txns = db.passbookDao().getTransactionsSnapshot()
+            val marchTxn = txns.single { it.sourceSmsId == cardSmsMarch.messageId }
+            val aprilEarlyTxn = txns.single { it.sourceSmsId == cardSmsAprilEarly.messageId }
+            val passbookRepo = OfflinePassbookRepository(db.passbookDao())
+            // Override March amount to 4,500 INR and reclassify April early as INTERNAL_TRANSFER
+            passbookRepo.saveUserOverride(
+                transactionId = marchTxn.id,
+                newState = null,
+                newMerchantName = null,
+                nowMillis = april06 + 1_500L,
+                overriddenAmountPaise = 450_000L,
+            )
+            passbookRepo.saveUserOverride(
+                transactionId = aprilEarlyTxn.id,
+                newState = FinancialTransactionState.INTERNAL_TRANSFER,
+                newMerchantName = null,
+                nowMillis = april06 + 1_600L,
+            )
+
+            pruneMessageViaPromotionsOverride(cardSmsAprilLatest, nowEpochMs = april06 + 2_000L)
+
+            val survivingHdfc = db.passbookDao().getAccountsSnapshot().single { it.accountId == hdfcCard.accountId }
+            assertEquals(20_000_000L, survivingHdfc.totalCreditLimitPaise)
+            assertEquals(15, survivingHdfc.billingCycleDay)
+            // Only overridden March amount (4,500) counts; April early is INTERNAL_TRANSFER and latest is pruned
+            assertEquals(450_000L, survivingHdfc.cycleTotalSpendPaise)
+            assertEquals(cardSmsAprilEarly.messageId, survivingHdfc.lastSmsId)
+            assertEquals(april05, survivingHdfc.lastSmsTimestampMillis)
+            assertEquals(14_200_000L, survivingHdfc.availableCreditLimitPaise)
+        }
+
+    private suspend fun seedConfiguredHdfcCardMessages(
+        prefix: String,
+        april05: Long,
+        april06: Long,
+    ): Pair<FinancialAccountEntity, List<IncomingSms>> {
+        val march18 = 1_773_819_000_000L // 2026-03-18 13:00 IST
+        val messages =
+            listOf(
+                IncomingSms(
+                    messageId = "sms:$prefix-march",
+                    sender = "AX-HDFCBK-T",
+                    body = "INR 5,000.00 spent on HDFC Visa Credit Card XX4821 at Amazon. Avl Limit: INR 1,45,000.00.",
+                    timestampEpochMs = march18,
+                ),
+                IncomingSms(
+                    messageId = "sms:$prefix-april-early",
+                    sender = "AX-HDFCBK-T",
+                    body = "INR 3,000.00 spent on HDFC Visa Credit Card XX4821 at Flipkart. Avl Limit: INR 1,42,000.00.",
+                    timestampEpochMs = april05,
+                ),
+                IncomingSms(
+                    messageId = "sms:$prefix-april-latest",
+                    sender = "AX-HDFCBK-T",
+                    body = "INR 2,000.00 spent on HDFC Visa Credit Card XX4821 at Swiggy. Avl Limit: INR 1,40,000.00.",
+                    timestampEpochMs = april06,
+                ),
+            )
+        repository.evaluateAndPersistBatch(
+            messages = messages,
+            nowEpochMs = april06,
+            persistDerivedLedger = true,
+        )
+        val hdfcCard = db.passbookDao().getAccountsSnapshot().single { it.last4 == "4821" }
+        OfflinePassbookRepository(db.passbookDao()).updateAccountCreditCardConfig(
+            accountId = hdfcCard.accountId,
+            totalCreditLimitPaise = 20_000_000L,
+            billingCycleDay = 15,
+            nowMillis = april06 + 1_000L,
+        )
+        return hdfcCard to messages
+    }
+
+    private suspend fun pruneMessageViaPromotionsOverride(
+        sms: IncomingSms,
+        nowEpochMs: Long,
+    ) {
+        db.singleMessageOverrideDao().upsertOverride(
+            SingleMessageOverrideEntity(
+                messageId = sms.messageId,
+                targetCategory = SmsCategory.PROMOTIONS.name,
+                customFolderName = null,
+                updatedAtEpochMs = nowEpochMs,
+            ),
+        )
+        repository.evaluateAndPersistBatch(
+            messages = listOf(sms),
+            nowEpochMs = nowEpochMs + 1_000L,
+            persistDerivedLedger = true,
+        )
+    }
 }
 
 private suspend fun seedProviderSmsForParity(

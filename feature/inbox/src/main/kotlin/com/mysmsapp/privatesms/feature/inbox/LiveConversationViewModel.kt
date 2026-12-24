@@ -71,6 +71,7 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.DefaultSystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.OutboundDeliveryState
@@ -78,6 +79,7 @@ import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWaterma
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
+import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
@@ -230,6 +232,7 @@ class LiveConversationViewModel(
     private val pinnedMessageDao: PinnedMessageDao? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
     private val threadAutoDeleteDao: ThreadAutoDeleteDao? = null,
+    private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -265,6 +268,7 @@ class LiveConversationViewModel(
         pinnedMessageDao: PinnedMessageDao,
         vaultTrashDao: VaultTrashDao,
         threadAutoDeleteDao: ThreadAutoDeleteDao,
+        systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -299,7 +303,17 @@ class LiveConversationViewModel(
         pinnedMessageDao = pinnedMessageDao,
         vaultTrashDao = vaultTrashDao,
         threadAutoDeleteDao = threadAutoDeleteDao,
+        systemCapabilityCoordinator = systemCapabilityCoordinator,
     )
+
+    private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
+        systemCapabilityCoordinator
+            ?: DefaultSystemCapabilitySnapshotCoordinator(
+                activeSimProvider = activeSimProvider,
+                smsRoleController = smsRoleController,
+                exactAlarmCapability = exactAlarmCapability,
+                ioDispatcher = ioDispatcher,
+            )
 
     private var observeJob: Job? = null
     private var smsChangesJob: Job? = null
@@ -1346,8 +1360,8 @@ class LiveConversationViewModel(
                 if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
                     return@launch
                 }
-                isLoadingOlderMessages = false
                 if (olderPage.records.isEmpty()) {
+                    isLoadingOlderMessages = false
                     hasMoreOlderMessages = false
                     _uiState.update {
                         it.copy(
@@ -1359,7 +1373,15 @@ class LiveConversationViewModel(
                     return@launch
                 }
 
-                val mergedRecords = mergeRecordsChronologically(olderPage.records, loadedThreadRecords)
+                val currentLoadedRecords = loadedThreadRecords
+                val mergedRecords =
+                    withContext(ioDispatcher) {
+                        mergeRecordsChronologically(olderPage.records, currentLoadedRecords)
+                    }
+                if (bindGeneration.get() != expectedGeneration || boundThreadId != targetThreadId) {
+                    return@launch
+                }
+                isLoadingOlderMessages = false
                 loadedThreadRecords = mergedRecords
                 hasMoreOlderMessages = olderPage.hasMoreOlder
                 applyLoadedThreadRecords(
@@ -1547,14 +1569,20 @@ class LiveConversationViewModel(
             return false
         }
 
+        val existingLoadedRecords = loadedThreadRecords
         val nextRecords =
-            if (preserveOlderPages && loadedThreadRecords.size > initialPageSize) {
-                val newestWindowStartCursor = page.records.first().toCursor()
-                val preservedOlder = loadedThreadRecords.filter { newestWindowStartCursor.isStrictlyAfter(it) }
-                mergeRecordsChronologically(preservedOlder, page.records)
+            if (preserveOlderPages && existingLoadedRecords.size > initialPageSize) {
+                withContext(ioDispatcher) {
+                    val newestWindowStartCursor = page.records.first().toCursor()
+                    val preservedOlder = existingLoadedRecords.filter { newestWindowStartCursor.isStrictlyAfter(it) }
+                    mergeRecordsChronologically(preservedOlder, page.records)
+                }
             } else {
                 page.records
             }
+        if (bindGeneration.get() != expectedGeneration) {
+            return false
+        }
         loadedThreadRecords = nextRecords
         hasMoreOlderMessages =
             if (preserveOlderPages && loadedThreadRecords.size > initialPageSize) {
@@ -2126,18 +2154,7 @@ class LiveConversationViewModel(
         newer: List<ThreadSmsRecord>,
     ): List<ThreadSmsRecord> {
         chronologicalMergeCallCountForTest++
-        val byId = LinkedHashMap<String, ThreadSmsRecord>(older.size + newer.size)
-        for (rec in older) {
-            byId[rec.stableMessageId] = rec
-        }
-        for (rec in newer) {
-            byId[rec.stableMessageId] = rec
-        }
-        return byId.values.sortedWith(
-            compareBy<ThreadSmsRecord> { it.timestampEpochMs }
-                .thenBy { it.providerId }
-                .thenBy { if (it.isMms) 1 else 0 },
-        )
+        return mergeThreadRecordsChronologically(older, newer)
     }
 
     private suspend fun resolveAndApplyContactHeader(senderAddress: String) {
@@ -2726,7 +2743,14 @@ class LiveConversationViewModel(
                 !snapshot.isSendingReply &&
                 (activeDraft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || hasSubject)
         if (!canSchedule) return
-        val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
+        val currentSnapshot = effectiveCapabilityCoordinator.snapshot.value
+        val canExact =
+            if (currentSnapshot.hasLoaded) {
+                currentSnapshot.canScheduleExactAlarms
+            } else {
+                directBootScheduleCoordinator?.canScheduleExactAlarms?.value
+                    ?: currentSnapshot.canScheduleExactAlarms
+            }
         val defaultCustom =
             snapshot.customScheduledEpochMillis
                 ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
@@ -2741,6 +2765,16 @@ class LiveConversationViewModel(
                 scheduleValidationError = null,
                 scheduleConfirmationMessage = null,
             )
+        }
+        viewModelScope.launch {
+            val refreshedCanExact = effectiveCapabilityCoordinator.refreshExactAlarmCapability()
+            _uiState.update { current ->
+                if (current.canScheduleExactAlarms == refreshedCanExact) {
+                    current
+                } else {
+                    current.copy(canScheduleExactAlarms = refreshedCanExact)
+                }
+            }
         }
     }
 
@@ -7659,9 +7693,18 @@ class LiveConversationViewModel(
             }
         }
 
-        internal const val MAX_SEARCH_JUMP_PAGES = 25
         internal const val MAX_IN_MEMORY_SEARCH_RECORDS = 1_500
         const val DEFAULT_THREAD_SEARCH_DEBOUNCE_MS = 250L
+
+        internal val CHRONOLOGICAL_RECORD_COMPARATOR: Comparator<ThreadSmsRecord> =
+            compareBy<ThreadSmsRecord> { it.timestampEpochMs }
+                .thenBy { it.providerId }
+                .thenBy { if (it.isMms) 1 else 0 }
+
+        internal fun mergeThreadRecordsChronologically(
+            older: List<ThreadSmsRecord>,
+            newer: List<ThreadSmsRecord>,
+        ): List<ThreadSmsRecord> = ChronologicalRecordMerger.merge(older, newer)
 
         internal fun mapOutboundSmsFailureMessage(
             rawReason: String?,
@@ -7714,5 +7757,89 @@ internal object ThreadGalleryImageCacheErasureHook {
                 ConversationMediaPreviewCache.evictAll()
             }
         }
+    }
+}
+
+private object ChronologicalRecordMerger {
+    fun merge(
+        older: List<ThreadSmsRecord>,
+        newer: List<ThreadSmsRecord>,
+    ): List<ThreadSmsRecord> {
+        if (older.isEmpty() && newer.isEmpty()) return emptyList()
+        if (isNonDecreasing(older) && isNonDecreasing(newer)) {
+            val newerIds = collectUniqueIdsOrNull(newer)
+            if (newerIds != null) {
+                return mergeOrdered(older, newer, newerIds)
+            }
+        }
+        return mergeFallback(older, newer)
+    }
+
+    private fun isNonDecreasing(records: List<ThreadSmsRecord>): Boolean {
+        val comparator = LiveConversationViewModel.CHRONOLOGICAL_RECORD_COMPARATOR
+        for (i in 1 until records.size) {
+            if (comparator.compare(records[i - 1], records[i]) > 0) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun collectUniqueIdsOrNull(records: List<ThreadSmsRecord>): HashSet<String>? {
+        val ids = HashSet<String>((records.size * 4) / 3 + 1)
+        for (rec in records) {
+            if (!ids.add(rec.stableMessageId)) {
+                return null
+            }
+        }
+        return ids
+    }
+
+    private fun mergeOrdered(
+        older: List<ThreadSmsRecord>,
+        newer: List<ThreadSmsRecord>,
+        seenIds: HashSet<String>,
+    ): List<ThreadSmsRecord> {
+        val comparator = LiveConversationViewModel.CHRONOLOGICAL_RECORD_COMPARATOR
+        val merged = ArrayList<ThreadSmsRecord>(older.size + newer.size)
+        var olderIdx = 0
+        var newerIdx = 0
+        while (olderIdx < older.size && newerIdx < newer.size) {
+            val olderRec = older[olderIdx]
+            if (olderRec.stableMessageId in seenIds) {
+                olderIdx++
+            } else if (comparator.compare(olderRec, newer[newerIdx]) <= 0) {
+                seenIds.add(olderRec.stableMessageId)
+                merged.add(olderRec)
+                olderIdx++
+            } else {
+                merged.add(newer[newerIdx])
+                newerIdx++
+            }
+        }
+        while (olderIdx < older.size) {
+            val olderRec = older[olderIdx++]
+            if (seenIds.add(olderRec.stableMessageId)) {
+                merged.add(olderRec)
+            }
+        }
+        while (newerIdx < newer.size) {
+            merged.add(newer[newerIdx++])
+        }
+        return merged
+    }
+
+    private fun mergeFallback(
+        older: List<ThreadSmsRecord>,
+        newer: List<ThreadSmsRecord>,
+    ): List<ThreadSmsRecord> {
+        val byId = LinkedHashMap<String, ThreadSmsRecord>(older.size + newer.size)
+        for (rec in older) {
+            byId[rec.stableMessageId] = rec
+        }
+        for (rec in newer) {
+            byId[rec.stableMessageId] = rec
+        }
+        return byId.values.sortedWith(LiveConversationViewModel.CHRONOLOGICAL_RECORD_COMPARATOR)
     }
 }

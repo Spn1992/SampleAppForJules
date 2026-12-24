@@ -30,10 +30,6 @@ internal class BatchAddrAccumulators(
     val fallbackById: MutableMap<Long, String> = HashMap(initialCapacity)
 }
 
-internal const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
-internal const val MMS_STATUS_DOWNLOADING = 129 // 0x81
-internal const val MMS_STATUS_TRANSIENT_FAILURE = 130 // 0x82
-internal const val MMS_STATUS_PERMANENT_FAILURE = 135 // 0x87
 private const val MILLIS_PER_SECOND = 1_000L
 private val OUTBOUND_MMS_BOXES =
     intArrayOf(
@@ -101,7 +97,7 @@ internal fun readMmsHeaderRow(
     val contentLocation = cursor.getStringOrEmpty(Telephony.Mms.CONTENT_LOCATION).trim().takeIf { it.isNotEmpty() }
 
     if (pendingOnly) {
-        val state = resolveMmsDownloadStateModel(mmsType, status)
+        val state = MmsDownloadStateResolver.resolve(mmsType, status)
         val isPending =
             !isOutboundBox &&
                 !contentLocation.isNullOrBlank() &&
@@ -136,7 +132,7 @@ internal fun buildHydratedMmsRecord(
         if (header.isOutboundBox) {
             MmsDownloadState.NOT_APPLICABLE
         } else {
-            resolveMmsDownloadStateModel(header.mmsType, header.status)
+            MmsDownloadStateResolver.resolve(header.mmsType, header.status)
         }
     val bodyText =
         when {
@@ -287,18 +283,4 @@ internal fun mapMmsMessageBoxToSmsType(messageBox: Int): Int =
         Telephony.Mms.MESSAGE_BOX_FAILED -> Telephony.Sms.MESSAGE_TYPE_FAILED
         Telephony.Mms.MESSAGE_BOX_DRAFTS -> Telephony.Sms.MESSAGE_TYPE_DRAFT
         else -> Telephony.Sms.MESSAGE_TYPE_INBOX
-    }
-
-internal fun resolveMmsDownloadStateModel(
-    messageType: Int,
-    status: Int,
-): MmsDownloadState =
-    when {
-        status == MMS_STATUS_TRANSIENT_FAILURE || status == MMS_STATUS_PERMANENT_FAILURE ->
-            MmsDownloadState.RETRYABLE_FAILURE
-        messageType == MMS_MESSAGE_TYPE_NOTIFICATION_IND && status == MMS_STATUS_DOWNLOADING ->
-            MmsDownloadState.DOWNLOADING
-        messageType == MMS_MESSAGE_TYPE_NOTIFICATION_IND ->
-            MmsDownloadState.RETRYABLE_FAILURE
-        else -> MmsDownloadState.DOWNLOADED
     }

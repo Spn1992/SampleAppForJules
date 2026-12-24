@@ -8,7 +8,8 @@ import java.util.Locale
 /**
  * Deterministic parser for Indian TRAI TCCCPR DLT headers (e.g. AX-HDFCBK-S, VM-SBIINB-T,
  * GJ-MEESHO-P, AD-UIDAIG-G), legacy alphanumeric headers, 140xxxx telemarketing numbers,
- * carrier shortcodes, personal Indian mobile/landline numbers, and international E.164 numbers.
+ * 160xxxx transactional/service numbers, carrier shortcodes, personal Indian mobile/landline
+ * numbers, and international E.164 numbers.
  */
 object TraiHeaderParser {
     // Plain alpha/alphanumeric brand header without operator prefix (e.g. HDFCBK, INDIGO)
@@ -18,6 +19,10 @@ object TraiHeaderParser {
     // TRAI 140-series promotional / telemarketing numbering
     private val PROMO_140_REGEX =
         Regex("^(?:\\+?91[-\\s]?)?(140\\d{7})$")
+
+    // TRAI 160-series transactional / service numbering
+    private val SERVICE_160_REGEX =
+        Regex("^(?:\\+?91[-\\s]?)?(160\\d{7})$")
 
     // Indian 10-digit mobile numbers (starting 6-9, with optional +91/91/0 prefix)
     private val PERSONAL_PHONE_REGEX =
@@ -50,15 +55,7 @@ object TraiHeaderParser {
 
         val compactPhone = trimmed.replace(PHONE_STRIP_REGEX, "")
 
-        PROMO_140_REGEX.matchEntire(compactPhone)?.let { match ->
-            return TraiHeaderInfo(
-                rawSender = trimmed,
-                normalizedSender = match.groupValues[1],
-                suffix = TraiSuffix.P,
-                senderKind = SenderKind.PROMO_NUMERIC_140,
-                displaySubtitle = TraiSuffix.P.subtitle,
-            )
-        }
+        parseNumericTraiSeries(trimmed, compactPhone)?.let { return it }
 
         PERSONAL_PHONE_REGEX.matchEntire(compactPhone)?.let { match ->
             return TraiHeaderInfo(
@@ -102,6 +99,33 @@ object TraiHeaderParser {
             senderKind = SenderKind.UNKNOWN,
             displaySubtitle = TraiSuffix.NONE.subtitle,
         )
+    }
+
+    private fun parseNumericTraiSeries(
+        trimmed: String,
+        compactPhone: String,
+    ): TraiHeaderInfo? {
+        PROMO_140_REGEX.matchEntire(compactPhone)?.let { match ->
+            return TraiHeaderInfo(
+                rawSender = trimmed,
+                normalizedSender = match.groupValues[1],
+                suffix = TraiSuffix.P,
+                senderKind = SenderKind.PROMO_NUMERIC_140,
+                displaySubtitle = TraiSuffix.P.subtitle,
+            )
+        }
+
+        SERVICE_160_REGEX.matchEntire(compactPhone)?.let { match ->
+            return TraiHeaderInfo(
+                rawSender = trimmed,
+                normalizedSender = match.groupValues[1],
+                suffix = TraiSuffix.S,
+                senderKind = SenderKind.SERVICE_NUMERIC_160,
+                displaySubtitle = TraiSuffix.S.subtitle,
+            )
+        }
+
+        return null
     }
 
     private fun parseDltWithSuffixFast(
