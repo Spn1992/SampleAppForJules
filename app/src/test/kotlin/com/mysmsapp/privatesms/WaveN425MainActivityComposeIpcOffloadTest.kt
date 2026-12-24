@@ -82,6 +82,7 @@ class WaveN425MainActivityComposeIpcOffloadTest {
             controller.newIntent(newShareIntent)
             assertFalse(newShareIntent.hasExtra(ComposeDestination.EXTRA_OPEN_COMPOSE))
             assertFalse(newShareIntent.hasExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS))
+            assertFalse(newShareIntent.hasExtra(BubbleMainActivityHandoff.EXTRA_HANDOFF_TOKEN))
 
             awaitPendingDraft(activity) { it?.body == "Warm share" }
             val warmDraft = requireNotNull(activity.pendingComposeDraftState.value)
@@ -127,23 +128,15 @@ class WaveN425MainActivityComposeIpcOffloadTest {
             controller.create()
 
             val slowIntent =
-                Intent(context, MainActivity::class.java).apply {
-                    putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
-                    putExtra(ComposeDestination.EXTRA_BODY, "Stale slow draft")
-                    putStringArrayListExtra(
-                        ComposeDestination.EXTRA_ATTACHMENT_URIS,
-                        arrayListOf("content://com.example.slow/media/1.jpg"),
-                    )
-                }
+                createComposeShareIntent(
+                    body = "Stale slow draft",
+                    attachmentUris = listOf("content://com.example.slow/media/1.jpg"),
+                )
             val fastIntent =
-                Intent(context, MainActivity::class.java).apply {
-                    putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
-                    putExtra(ComposeDestination.EXTRA_BODY, "Latest fast draft")
-                    putStringArrayListExtra(
-                        ComposeDestination.EXTRA_ATTACHMENT_URIS,
-                        arrayListOf("content://com.example.fast/media/2.jpg"),
-                    )
-                }
+                createComposeShareIntent(
+                    body = "Latest fast draft",
+                    attachmentUris = listOf("content://com.example.fast/media/2.jpg"),
+                )
 
             controller.newIntent(slowIntent)
             assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
@@ -168,22 +161,28 @@ class WaveN425MainActivityComposeIpcOffloadTest {
         val simulatedIpcLatencyMs = 45L
         val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-main-compose-bench-io") }
         val slowPm = createDelayedPackageManager(simulatedIpcLatencyMs)
-        val shareIntent =
+        val benchmarkAttachments =
+            listOf(
+                "content://com.example.gallery/media/1.jpg",
+                "content://com.example.camera/media/2.jpg",
+                "content://com.example.downloads/media/3.jpg",
+            )
+        val baselineShareIntent =
             createComposeShareIntent(
                 body = "Benchmark multi-URI share",
-                attachmentUris =
-                    listOf(
-                        "content://com.example.gallery/media/1.jpg",
-                        "content://com.example.camera/media/2.jpg",
-                        "content://com.example.downloads/media/3.jpg",
-                    ),
+                attachmentUris = benchmarkAttachments,
+            )
+        val asyncShareIntent =
+            createComposeShareIntent(
+                body = "Benchmark multi-URI share",
+                attachmentUris = benchmarkAttachments,
             )
 
         // Baseline synchronous extraction cost for 3 URIs (~135ms)
         val syncBaselineMs =
             TimeUnit.NANOSECONDS.toMillis(
                 measureNanoTime {
-                    val draft = extractComposeDraftFromActivityIntent(shareIntent, context.packageName, slowPm)
+                    val draft = extractComposeDraftFromActivityIntent(baselineShareIntent, context.packageName, slowPm)
                     assertNotNull(draft)
                 },
             )
@@ -200,7 +199,7 @@ class WaveN425MainActivityComposeIpcOffloadTest {
             controller.create()
 
             val mainThreadDispatchMs =
-                TimeUnit.NANOSECONDS.toMillis(measureNanoTime { controller.newIntent(shareIntent) })
+                TimeUnit.NANOSECONDS.toMillis(measureNanoTime { controller.newIntent(asyncShareIntent) })
 
             assertTrue(
                 "Main-thread newIntent dispatch (${mainThreadDispatchMs}ms) must stay far below sync IPC baseline (${syncBaselineMs}ms)",
@@ -286,6 +285,7 @@ class WaveN425MainActivityComposeIpcOffloadTest {
             if (body != null) putExtra(ComposeDestination.EXTRA_BODY, body)
             if (attachmentUris.isNotEmpty()) {
                 putStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS, ArrayList(attachmentUris))
+                ComposeAttachmentHandoff.attachToken(this)
             }
         }
 

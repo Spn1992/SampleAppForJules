@@ -3234,6 +3234,9 @@ class MainActivity : FragmentActivity() {
         target?.removeExtra(ComposeDestination.EXTRA_RECIPIENTS)
         target?.removeExtra(ComposeDestination.EXTRA_BODY)
         target?.removeExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS)
+        target?.removeExtra(Intent.EXTRA_STREAM)
+        target?.clipData = null
+        ComposeAttachmentHandoff.clearToken(target)
     }
 
     private fun extractConversationDeepLinkFromActivityIntent(source: Intent?): ConversationDeepLinkPayload? {
@@ -3446,11 +3449,23 @@ internal fun snapshotComposeIntentForValidation(source: Intent?): RawComposeInte
             emptyList()
         }
     val parsedIntentAttachments = ComposeSmsUriParser.parseComposeAttachmentUris(source)
-    val rawAttachmentUris =
+    val candidateAttachmentUris =
         (extraAttachmentList + extraAttachmentEncoded + parsedIntentAttachments)
             .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    val hasAuthorizedAttachments =
+        candidateAttachmentUris.isNotEmpty() &&
+            ComposeAttachmentHandoff.consumeToken(source)
+    val rawAttachmentUris =
+        if (hasAuthorizedAttachments) {
+            candidateAttachmentUris
+        } else {
+            emptyList()
+        }
     val shouldPersistGrants =
-        (source.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 &&
+        hasAuthorizedAttachments &&
+            (source.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0 &&
             (source.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
     return RawComposeIntentSnapshot(
         recipients = source.getStringExtra(ComposeDestination.EXTRA_RECIPIENTS).orEmpty(),

@@ -22,6 +22,7 @@ internal data class PendingVaultLockPinSetupHandoff(
 private enum class HandoffTokenKind {
     BLOCKING,
     VAULT_LOCK_PIN_SETUP,
+    COMPOSE_ATTACHMENTS,
 }
 
 private data class IssuedHandoffToken(
@@ -92,6 +93,28 @@ private class SingleUseHandoffTokenStore(
     }
 }
 
+private val sharedHandoffTokenStore = SingleUseHandoffTokenStore()
+
+/**
+ * Single-use in-process handoff token helpers for authorized internal compose attachment handoffs
+ * ([ComposeSmsEntryActivity] and [BubbleMainActivityHandoff.createForwardIntent]) into [MainActivity].
+ */
+internal object ComposeAttachmentHandoff {
+    const val EXTRA_HANDOFF_TOKEN = BubbleMainActivityHandoff.EXTRA_HANDOFF_TOKEN
+
+    fun attachToken(target: Intent): Intent =
+        target.apply {
+            putExtra(EXTRA_HANDOFF_TOKEN, sharedHandoffTokenStore.issue(HandoffTokenKind.COMPOSE_ATTACHMENTS))
+        }
+
+    fun consumeToken(source: Intent?): Boolean =
+        sharedHandoffTokenStore.consume(source?.getStringExtra(EXTRA_HANDOFF_TOKEN), HandoffTokenKind.COMPOSE_ATTACHMENTS)
+
+    fun clearToken(target: Intent?) {
+        target?.removeExtra(EXTRA_HANDOFF_TOKEN)
+    }
+}
+
 /**
  * Explicit [MainActivity] intent handoff builders and extractors used by
  * [BubbleConversationActivity] for cross-screen flows (Forward, Compose to participant, Open
@@ -107,12 +130,12 @@ internal object BubbleMainActivityHandoff {
     const val EXTRA_VAULT_LOCK_SENDER = "com.mysmsapp.privatesms.extra.VAULT_LOCK_SENDER"
     const val EXTRA_VAULT_LOCK_THREAD_ID = "com.mysmsapp.privatesms.extra.VAULT_LOCK_THREAD_ID"
 
-    private const val EXTRA_HANDOFF_TOKEN = "com.mysmsapp.privatesms.extra.HANDOFF_TOKEN"
+    internal const val EXTRA_HANDOFF_TOKEN = "com.mysmsapp.privatesms.extra.HANDOFF_TOKEN"
 
     private const val HANDOFF_FLAGS =
         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
 
-    private val tokenStore = SingleUseHandoffTokenStore()
+    private val tokenStore = sharedHandoffTokenStore
 
     internal var nowMillisProvider: () -> Long
         get() = tokenStore.nowMillisProvider
@@ -131,6 +154,7 @@ internal object BubbleMainActivityHandoff {
             putExtra(ComposeDestination.EXTRA_BODY, body)
             if (attachmentUris.isNotEmpty()) {
                 putStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS, ArrayList(attachmentUris))
+                ComposeAttachmentHandoff.attachToken(this)
             }
         }
 
