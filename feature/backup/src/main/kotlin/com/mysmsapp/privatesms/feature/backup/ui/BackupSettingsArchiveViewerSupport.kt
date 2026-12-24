@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
@@ -70,6 +71,15 @@ internal class ActiveArchiveViewerSession(
 internal const val ARCHIVE_VIEWER_CONVERSATION_PAGE_SIZE = 30
 internal const val ARCHIVE_VIEWER_MESSAGE_PAGE_SIZE = 60
 internal const val ARCHIVE_VIEWER_SEARCH_PAGE_SIZE = 30
+
+internal fun needsUnlockedPreviewHydration(
+    preview: RestoreArchivePreview,
+    conversationKey: String,
+    includeProtectedVault: Boolean,
+): Boolean =
+    includeProtectedVault &&
+        !preview.includesProtectedVault &&
+        (preview.protectedVaultCount > 0 || preview.conversations.none { it.conversationKey == conversationKey })
 
 internal fun buildSingleConversationRestorePreview(
     template: PendingRestorePreview,

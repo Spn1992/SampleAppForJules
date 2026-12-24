@@ -6,7 +6,9 @@ import android.database.sqlite.SQLiteException
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import com.mysmsapp.privatesms.core.security.SecretMemory
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummary
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -143,6 +145,94 @@ class EphemeralArchiveViewerStore private constructor(
             totalConversations = totalConversations,
             totalMessages = totalMessages,
             protectedMessageCount = protectedCount,
+        )
+    }
+
+    fun buildUnlockedRestorePreview(basePreview: RestoreArchivePreview): RestoreArchivePreview {
+        checkNotClosed()
+        val db = helper.readableDatabase
+        val messageAggregates = queryUnlockedMessageAggregates(db)
+        val attachmentCount = queryTotalAttachmentCount(db)
+        val conversations = queryUnlockedConversationSummaries(db)
+        return basePreview.copy(
+            smsCount = messageAggregates.smsCount,
+            mmsCount = messageAggregates.mmsCount,
+            attachmentCount = attachmentCount,
+            vaultAndTrashCount = messageAggregates.protectedCount,
+            protectedVaultCount = messageAggregates.protectedCount,
+            includesProtectedVault = messageAggregates.protectedCount > 0,
+            conversations = conversations,
+            earliestTimestampEpochMs = messageAggregates.earliestTimestampEpochMs,
+            latestTimestampEpochMs = messageAggregates.latestTimestampEpochMs,
+        )
+    }
+
+    private data class UnlockedMessageAggregates(
+        val smsCount: Int,
+        val mmsCount: Int,
+        val protectedCount: Int,
+        val earliestTimestampEpochMs: Long?,
+        val latestTimestampEpochMs: Long?,
+    )
+
+    private fun queryUnlockedMessageAggregates(db: SupportSQLiteDatabase): UnlockedMessageAggregates =
+        db.query(UNLOCKED_PREVIEW_AGGREGATES_SQL).use { cursor ->
+            if (!cursor.moveToFirst()) {
+                UnlockedMessageAggregates(
+                    smsCount = 0,
+                    mmsCount = 0,
+                    protectedCount = 0,
+                    earliestTimestampEpochMs = null,
+                    latestTimestampEpochMs = null,
+                )
+            } else {
+                UnlockedMessageAggregates(
+                    smsCount = cursor.getInt(0),
+                    mmsCount = cursor.getInt(1),
+                    protectedCount = cursor.getInt(2),
+                    earliestTimestampEpochMs = if (cursor.isNull(3)) null else cursor.getLong(3),
+                    latestTimestampEpochMs = if (cursor.isNull(4)) null else cursor.getLong(4),
+                )
+            }
+        }
+
+    private fun queryTotalAttachmentCount(db: SupportSQLiteDatabase): Int {
+        var totalAttachments = 0
+        db.query(NON_EMPTY_ATTACHMENTS_SQL).use { cursor ->
+            while (cursor.moveToNext()) {
+                totalAttachments += decodeAttachments(cursor.getString(0)).size
+            }
+        }
+        return totalAttachments
+    }
+
+    private fun queryUnlockedConversationSummaries(db: SupportSQLiteDatabase): List<RestoreConversationSummary> {
+        val summaries = mutableListOf<RestoreConversationSummary>()
+        db
+            .query(
+                UNLOCKED_PREVIEW_CONVERSATIONS_SQL,
+                arrayOf(RestoreConversationKeyNormalizer.MAX_CONVERSATION_SUMMARIES),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    summaries += readRestoreConversationSummaryRow(cursor)
+                }
+            }
+        return summaries
+    }
+
+    private fun readRestoreConversationSummaryRow(cursor: Cursor): RestoreConversationSummary {
+        val convKey = cursor.getString(0)
+        val senderLabel = cursor.getString(1)
+        val body = cursor.getString(5)
+        val subject = if (cursor.isNull(6)) null else cursor.getString(6)
+        return RestoreConversationSummary(
+            conversationKey = convKey,
+            displayLabel = senderLabel.ifBlank { convKey },
+            messageCount = cursor.getInt(2),
+            earliestTimestampEpochMs = cursor.getLong(3),
+            latestTimestampEpochMs = cursor.getLong(4),
+            latestSnippet = RestoreConversationKeyNormalizer.truncateSnippet(body.ifBlank { subject.orEmpty() }),
+            isProtected = cursor.getInt(7) == 1,
         )
     }
 
@@ -566,6 +656,59 @@ class EphemeralArchiveViewerStore private constructor(
             SET storage_scope = 'VAULT'
             WHERE conversation_key = ?
               AND storage_scope = 'INBOX'
+            """
+
+        private const val UNLOCKED_PREVIEW_AGGREGATES_SQL =
+            """
+            SELECT
+                COALESCE(SUM(CASE WHEN storage_scope = 'INBOX' AND protocol = 'SMS' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN storage_scope = 'INBOX' AND protocol = 'MMS' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN storage_scope != 'INBOX' THEN 1 ELSE 0 END), 0),
+                MIN(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END),
+                MAX(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END)
+            FROM viewer_messages
+            """
+
+        private const val NON_EMPTY_ATTACHMENTS_SQL =
+            """
+            SELECT attachments_json
+            FROM viewer_messages
+            WHERE attachments_json != '[]'
+              AND attachments_json != ''
+            """
+
+        private const val UNLOCKED_PREVIEW_CONVERSATIONS_SQL =
+            """
+            SELECT
+                m.conversation_key,
+                m.sender_label,
+                agg.msg_count,
+                agg.earliest_ts,
+                agg.latest_ts,
+                m.body,
+                m.subject,
+                agg.has_protected
+            FROM (
+                SELECT
+                    conversation_key,
+                    COUNT(*) AS msg_count,
+                    COALESCE(MIN(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END), MIN(timestamp_ms), 0) AS earliest_ts,
+                    COALESCE(MAX(timestamp_ms), 0) AS latest_ts,
+                    MAX(CASE WHEN storage_scope != 'INBOX' THEN 1 ELSE 0 END) AS has_protected
+                FROM viewer_messages
+                GROUP BY conversation_key
+                ORDER BY latest_ts DESC, conversation_key ASC
+                LIMIT ?
+            ) agg
+            INNER JOIN viewer_messages m
+                ON m.id = (
+                    SELECT id
+                    FROM viewer_messages
+                    WHERE conversation_key = agg.conversation_key
+                    ORDER BY timestamp_ms DESC, id DESC
+                    LIMIT 1
+                )
+            ORDER BY agg.latest_ts DESC, LOWER(m.sender_label) ASC, agg.conversation_key ASC
             """
 
         private val SEARCH_WHITESPACE_REGEX = Regex("\\s+")
