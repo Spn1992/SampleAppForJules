@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndTo
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -266,7 +267,60 @@ class ComposeSemanticsAndControlsTest {
         }
     }
 
-    private fun assertHiddenAvatarNodeHasNoTextOrDescription() {
+    @Test
+    fun contactSuggestionAvatar_hidesFallbackInitialsFromAccessibility() {
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeScreen(
+                    uiState =
+                        ComposeUiState(
+                            hasReadContactsPermission = true,
+                            recipients = "Aditi",
+                            contactSuggestions =
+                                listOf(
+                                    ContactSummary(
+                                        displayName = "Aditi Sharma",
+                                        phoneNumber = "+919876543210",
+                                        phoneTypeLabel = "Mobile",
+                                    ),
+                                ),
+                        ),
+                    onRecipientsChanged = {},
+                    onBodyChanged = {},
+                    onSendClick = {},
+                    onBackClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val suggestionRow = composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0))
+        suggestionRow.assertIsDisplayed()
+
+        // Fallback initials "AS" must not appear in the accessibility tree or row merged text
+        composeRule.onAllNodesWithText("AS", useUnmergedTree = false).assertCountEquals(0)
+        val mergedTexts =
+            suggestionRow
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        assertTrue("Expected contact display name in merged row text, got $mergedTexts", mergedTexts.contains("Aditi Sharma"))
+        assertTrue("Expected fallback initials 'AS' to be excluded from merged row text, got $mergedTexts", !mergedTexts.contains("AS"))
+        // Contact name appears once and is not duplicated as an avatar contentDescription
+        composeRule.onNodeWithText("Aditi Sharma").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("Aditi Sharma", useUnmergedTree = false).assertCountEquals(0)
+        assertHiddenAvatarNodeHasNoTextOrDescription(
+            rootTag = ComposeTestTags.contactSuggestionRow(0),
+            useUnmergedTree = true,
+        )
+    }
+
+    private fun assertHiddenAvatarNodeHasNoTextOrDescription(
+        rootTag: String? = null,
+        useUnmergedTree: Boolean = false,
+    ) {
         val hiddenNodes = mutableListOf<SemanticsNode>()
 
         fun walk(node: SemanticsNode) {
@@ -276,8 +330,14 @@ class ComposeSemanticsAndControlsTest {
             node.children.forEach { walk(it) }
         }
 
-        composeRule.onAllNodes(isRoot(), useUnmergedTree = false).fetchSemanticsNodes().forEach { walk(it) }
-        assertTrue("Expected RecipientChipAvatar to expose HideFromAccessibility", hiddenNodes.isNotEmpty())
+        val roots =
+            if (rootTag != null) {
+                listOf(composeRule.onNodeWithTag(rootTag, useUnmergedTree = useUnmergedTree).fetchSemanticsNode())
+            } else {
+                composeRule.onAllNodes(isRoot(), useUnmergedTree = useUnmergedTree).fetchSemanticsNodes()
+            }
+        roots.forEach { walk(it) }
+        assertTrue("Expected ComposeContactAvatar to expose HideFromAccessibility", hiddenNodes.isNotEmpty())
         hiddenNodes.forEach { node ->
             assertNull(node.config.getOrNull(SemanticsProperties.Text))
             assertNull(node.config.getOrNull(SemanticsProperties.ContentDescription))
