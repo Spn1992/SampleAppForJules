@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -29,10 +28,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -41,7 +38,9 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectFlowGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheetStrings
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -201,20 +200,19 @@ private fun AppIconDisguiseSelectorSection(
                 .testTag(VaultStealthTestTags.ICON_DISGUISE_SECTION),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = stringResource(R.string.vault_icon_disguise_title),
+        SectionHeader(
+            title = stringResource(R.string.vault_icon_disguise_title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() },
         )
         Text(
             text = stringResource(R.string.vault_icon_disguise_subtitle),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        PrivateSmsSingleSelectFlowGroup(
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
         ) {
             LauncherIconPreset.entries.forEach { preset ->
                 val isSelected = preset == selectedPreset
@@ -247,14 +245,11 @@ private fun AppIconDisguiseSelectorSection(
                         Modifier
                             .widthIn(min = 136.dp)
                             .heightIn(min = 56.dp)
-                            .clickable(
-                                role = Role.RadioButton,
+                            .selectableRadioOption(
+                                selected = isSelected,
                                 onClick = { onRequestSelectPreset(preset) },
-                            ).semantics(mergeDescendants = true) {
-                                role = Role.RadioButton
-                                selected = isSelected
-                                contentDescription = optionContentDescription
-                            }.testTag(VaultStealthTestTags.iconDisguiseOption(preset)),
+                                contentDescription = optionContentDescription,
+                            ).testTag(VaultStealthTestTags.iconDisguiseOption(preset)),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),

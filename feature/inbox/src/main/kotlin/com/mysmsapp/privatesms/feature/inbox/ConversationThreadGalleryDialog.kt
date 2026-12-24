@@ -6,7 +6,6 @@ import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,7 +69,6 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -88,6 +86,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
+import com.mysmsapp.privatesms.core.designsystem.component.selectableActionItem
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
@@ -1002,17 +1001,8 @@ private fun ThreadGalleryMediaTileSelectionSlot(
 ) {
     val uriKey = item.part.partUri.toString()
     val isSelected = selectionState.isSelected(uriKey)
-    val onClick =
-        remember(item, uriKey, isSelectionMode, onToggleSelect, onMediaClick) {
-            {
-                if (isSelectionMode) {
-                    onToggleSelect(uriKey)
-                } else {
-                    onMediaClick(item)
-                }
-            }
-        }
-    val onLongClick = remember(uriKey, onToggleSelect) { { onToggleSelect(uriKey) } }
+    val onToggle = remember(uriKey, onToggleSelect) { { onToggleSelect(uriKey) } }
+    val onOpenMedia = remember(item, onMediaClick) { { onMediaClick(item) } }
     val onShowItemInChat = remember(item.messageId, onShowInChat) { { onShowInChat(item.messageId) } }
     onThreadGalleryMediaTileComposedForTest?.invoke(uriKey)
     ThreadGalleryMediaTile(
@@ -1020,8 +1010,8 @@ private fun ThreadGalleryMediaTileSelectionSlot(
         index = index,
         isSelectionMode = isSelectionMode,
         isSelected = isSelected,
-        onClick = onClick,
-        onLongClick = onLongClick,
+        onToggleSelect = onToggle,
+        onOpenMedia = onOpenMedia,
         onShowInChat = onShowItemInChat,
     )
 }
@@ -1033,8 +1023,8 @@ private fun ThreadGalleryMediaTile(
     index: Int,
     isSelectionMode: Boolean,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onToggleSelect: () -> Unit,
+    onOpenMedia: () -> Unit,
     onShowInChat: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1094,6 +1084,16 @@ private fun ThreadGalleryMediaTile(
         stringResource(
             if (item.isVideo) R.string.inbox_gallery_open_video_action else R.string.inbox_gallery_open_photo_action,
         )
+    val selectionClickLabel =
+        stringResource(
+            if (isSelected) {
+                R.string.inbox_gallery_deselect_file_action
+            } else {
+                R.string.inbox_gallery_select_file_action
+            },
+            mediaLabel,
+        )
+    val selectionStateDesc = if (isSelected) selectedStateLabel else notSelectedStateLabel
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainerHigh,
@@ -1109,15 +1109,15 @@ private fun ThreadGalleryMediaTile(
                 .clip(MaterialTheme.shapes.medium)
                 .semantics {
                     contentDescription = mediaLabel
-                    if (isSelectionMode) {
-                        selected = isSelected
-                        stateDescription = if (isSelected) selectedStateLabel else notSelectedStateLabel
-                    }
-                }.combinedClickable(
-                    role = Role.Button,
-                    onClickLabel = openMediaLabel,
-                    onClick = onClick,
-                    onLongClick = onLongClick,
+                }.selectableActionItem(
+                    isSelected = isSelected,
+                    isSelectionMode = isSelectionMode,
+                    onToggleSelect = onToggleSelect,
+                    onPrimaryClick = onOpenMedia,
+                    onLongClick = onToggleSelect,
+                    primaryClickLabel = openMediaLabel,
+                    selectionClickLabel = selectionClickLabel,
+                    stateDescription = if (isSelectionMode) selectionStateDesc else null,
                 ).testTag("thread_gallery_media_item_$index"),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
