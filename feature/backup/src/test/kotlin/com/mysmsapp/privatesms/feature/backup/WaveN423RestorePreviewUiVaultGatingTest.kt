@@ -1,7 +1,22 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -10,13 +25,23 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummary
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestorePreview
+import com.mysmsapp.privatesms.feature.backup.ui.RESTORE_PREVIEW_AUTH_ERROR_BANNER_TAG
+import com.mysmsapp.privatesms.feature.backup.ui.RESTORE_PREVIEW_AUTH_ERROR_DISMISS_BTN_TAG
+import com.mysmsapp.privatesms.feature.backup.ui.RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG
+import com.mysmsapp.privatesms.feature.backup.ui.RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG
 import com.mysmsapp.privatesms.feature.backup.ui.RestoreArchiveSource
 import com.mysmsapp.privatesms.feature.backup.ui.RestorePreviewBottomSheet
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,6 +105,7 @@ class WaveN423RestorePreviewUiVaultGatingTest {
                     onConflictPolicyChange = {},
                     onConfirmRestore = {},
                     onDismiss = {},
+                    onRequestUnlockVault = {},
                     isVaultUnlocked = false,
                     showProtectedVaultNotice = false,
                 )
@@ -88,7 +114,8 @@ class WaveN423RestorePreviewUiVaultGatingTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("1 in backup").assertIsDisplayed()
-        composeRule.onAllNodesWithTag("restore_preview_protected_vault_notice").assertCountEquals(0)
+        composeRule.onAllNodesWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG).assertCountEquals(0)
+        composeRule.onAllNodesWithTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG).assertCountEquals(0)
 
         composeRule.onNodeWithTag("restore_preview_conversations_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -110,6 +137,7 @@ class WaveN423RestorePreviewUiVaultGatingTest {
                     onConflictPolicyChange = {},
                     onConfirmRestore = {},
                     onDismiss = {},
+                    onRequestUnlockVault = {},
                     isVaultUnlocked = true,
                     showProtectedVaultNotice = true,
                 )
@@ -118,13 +146,184 @@ class WaveN423RestorePreviewUiVaultGatingTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("2 in backup").assertIsDisplayed()
-        composeRule.onAllNodesWithTag("restore_preview_protected_vault_notice").assertCountEquals(0)
+        composeRule.onAllNodesWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG).assertCountEquals(0)
+        composeRule.onAllNodesWithTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG).assertCountEquals(0)
 
         composeRule.onNodeWithTag("restore_preview_conversations_btn").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Public Contact").assertIsDisplayed()
         composeRule.onNodeWithText("VaultMarkerContact").assertIsDisplayed()
+    }
+
+    @Test
+    fun restorePreviewSheet_lockedMode_rendersInlineUnlockButtonWithAccessibilityAndRefreshesOnUnlock() {
+        val pending = buildPreviewWithProtectedConversation()
+        var isVaultUnlocked by mutableStateOf(false)
+        var unlockRequested = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                RestorePreviewBottomSheet(
+                    pending = pending,
+                    isRestoring = false,
+                    onSelectionChange = {},
+                    onConflictPolicyChange = {},
+                    onConfirmRestore = {},
+                    onDismiss = {},
+                    onRequestUnlockVault = {
+                        unlockRequested = true
+                        isVaultUnlocked = true
+                    },
+                    isVaultUnlocked = isVaultUnlocked,
+                    showProtectedVaultNotice = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bannerNode =
+            composeRule
+                .onNodeWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+        assertNull(
+            "Outer locked-vault banner must not absorb Unlock Vault button click semantics",
+            bannerNode.config.getOrNull(SemanticsActions.OnClick),
+        )
+
+        composeRule
+            .onNode(
+                hasTestTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG) and
+                    hasAnyAncestor(hasTestTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG)),
+            ).performScrollTo()
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue("Inline Unlock Vault button must invoke onRequestUnlockVault", unlockRequested)
+        composeRule.onAllNodesWithTag(RESTORE_PREVIEW_PROTECTED_VAULT_NOTICE_TAG).assertCountEquals(0)
+        composeRule.onAllNodesWithTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG).assertCountEquals(0)
+        composeRule.onNodeWithText("2 in backup").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("restore_preview_conversations_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("VaultMarkerContact").assertIsDisplayed()
+    }
+
+    @Test
+    fun restorePreviewSheet_whileRestoring_disablesInlineUnlockButton() {
+        val pending = buildPreviewWithProtectedConversation()
+        var unlockRequested = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                RestorePreviewBottomSheet(
+                    pending = pending,
+                    isRestoring = true,
+                    onSelectionChange = {},
+                    onConflictPolicyChange = {},
+                    onConfirmRestore = {},
+                    onDismiss = {},
+                    onRequestUnlockVault = { unlockRequested = true },
+                    isVaultUnlocked = false,
+                    showProtectedVaultNotice = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertFalse("Unlock Vault button must not fire while restoring", unlockRequested)
+    }
+
+    @Test
+    fun restorePreviewSheet_nonPinVaultAuthError_rendersInsideSheetAndDismisses() {
+        val pending = buildPreviewWithProtectedConversation()
+        var authError by mutableStateOf<String?>("Biometric authentication failed. Please try again.")
+
+        composeRule.setContent {
+            MySmsTheme {
+                RestorePreviewBottomSheet(
+                    pending = pending,
+                    isRestoring = false,
+                    onSelectionChange = {},
+                    onConflictPolicyChange = {},
+                    onConfirmRestore = {},
+                    onDismiss = {},
+                    onRequestUnlockVault = {},
+                    isVaultUnlocked = false,
+                    showProtectedVaultNotice = true,
+                    vaultAuthError = authError,
+                    onDismissVaultAuthError = { authError = null },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RESTORE_PREVIEW_AUTH_ERROR_BANNER_TAG)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Biometric authentication failed. Please try again.").assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(RESTORE_PREVIEW_AUTH_ERROR_DISMISS_BTN_TAG)
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertNull(authError)
+        composeRule.onAllNodesWithTag(RESTORE_PREVIEW_AUTH_ERROR_BANNER_TAG).assertCountEquals(0)
+    }
+
+    @Test
+    fun backupSettingsScreen_suspendRestorePreviewSheet_unmountsAndRemountsWithoutClearingState() {
+        val pending = buildPreviewWithProtectedConversation()
+        var suspendSheet by mutableStateOf(false)
+        var unlockClicked = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState(pendingRestorePreview = pending),
+                    canExportRealVault = false,
+                    showVaultPlaintextExportOption = true,
+                    onRequestRestorePreviewUnlockVault = { unlockClicked = true },
+                    suspendRestorePreviewSheet = suspendSheet,
+                    recoveryAuthError = "Vault authentication unavailable.",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("restore_preview_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag(RESTORE_PREVIEW_AUTH_ERROR_BANNER_TAG).performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithTag("recovery_auth_error_banner").assertCountEquals(0)
+
+        composeRule.onNodeWithTag(RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG).performScrollTo().performClick()
+        assertTrue(unlockClicked)
+
+        suspendSheet = true
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("restore_preview_sheet").assertCountEquals(0)
+
+        suspendSheet = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("restore_preview_sheet").assertIsDisplayed()
     }
 
     private fun buildPreviewWithProtectedConversation(): PendingRestorePreview =
