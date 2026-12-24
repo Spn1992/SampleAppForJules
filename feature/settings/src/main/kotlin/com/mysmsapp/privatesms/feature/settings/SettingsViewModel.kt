@@ -1979,13 +1979,26 @@ class SettingsViewModel private constructor(
         if (slotIndex !in NotificationActionSlotsConfig.SLOT_INDEX_1..NotificationActionSlotsConfig.SLOT_INDEX_3) {
             return
         }
-        val updated = _uiState.value.notificationActionSlots.withSlot(slotIndex, action)
+        val assignment = _uiState.value.notificationActionSlots.assignSlot(slotIndex, action)
+        val updated = assignment.config
+        val swappedSlotIndex = assignment.swappedSlotIndex
+        val displacedAction = assignment.displacedAction
         val statusMessage =
-            context.getString(
-                R.string.settings_status_notification_action_slot_set_format,
-                slotIndex + 1,
-                context.getString(action.labelRes()),
-            )
+            if (swappedSlotIndex != null && displacedAction != null) {
+                context.getString(
+                    R.string.settings_status_notification_action_slot_swapped_format,
+                    slotIndex + 1,
+                    context.getString(action.labelRes()),
+                    swappedSlotIndex + 1,
+                    context.getString(displacedAction.labelRes()),
+                )
+            } else {
+                context.getString(
+                    R.string.settings_status_notification_action_slot_set_format,
+                    slotIndex + 1,
+                    context.getString(action.labelRes()),
+                )
+            }
         _uiState.update {
             it.copy(
                 notificationActionSlots = updated,

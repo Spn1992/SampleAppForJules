@@ -130,6 +130,9 @@ object SettingsTestTags {
     const val SETTINGS_NOTIFICATIONS_SYSTEM_BUTTON = "settings_notifications_system_button"
     const val SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON = "settings_notifications_all_channels_button"
     const val SETTINGS_NOTIFICATION_ACTIONS_SECTION = "settings_notification_actions_section"
+    const val SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD = "settings_notification_actions_preview_card"
+    const val SETTINGS_NOTIFICATION_ACTIONS_PICKER_SHEET = "settings_notification_actions_picker_sheet"
+    const val SETTINGS_NOTIFICATION_ACTIONS_MUTE_DURATION_SECTION = "settings_notification_actions_mute_duration_section"
     const val SETTINGS_NOTIFICATION_ACTIONS_RESET_BUTTON = "settings_notification_actions_reset_button"
     const val SETTINGS_CONTACTS_CARD = "settings_contacts_card"
     const val SETTINGS_CONTACTS_GRANT_BUTTON = "settings_contacts_grant_button"
@@ -238,10 +241,20 @@ object SettingsTestTags {
 
     fun repeatUnreadMaxCountOption(count: Int): String = "settings_repeat_unread_max_count_$count"
 
+    fun notificationActionSlotRow(slotIndex: Int): String = "settings_notification_action_slot_row_${slotIndex + 1}"
+
+    fun notificationActionPreviewButton(
+        slotIndex: Int,
+        option: NotificationActionSlotOption,
+    ): String = "settings_notification_action_preview_${slotIndex + 1}_${option.name.lowercase()}"
+
     fun notificationActionSlotOption(
         slotIndex: Int,
         option: NotificationActionSlotOption,
     ): String = "settings_notification_action_slot_${slotIndex + 1}_${option.name.lowercase()}"
+
+    fun notificationActionSlotSwapIndicator(option: NotificationActionSlotOption): String =
+        "settings_notification_action_swap_indicator_${option.name.lowercase()}"
 
     fun notificationShadeMuteDurationOption(duration: NotificationShadeMuteDuration): String =
         "settings_notification_shade_mute_duration_${duration.storageValue.lowercase()}"
