@@ -121,6 +121,10 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
         assertTrue(appPlugin.contains("signingConfigs.create(\"release\")"))
         assertTrue(appPlugin.contains("ORG_GRADLE_PROJECT_"))
+        assertTrue(appPlugin.contains("enableV1Signing = false"))
+        assertTrue(appPlugin.contains("enableV2Signing = true"))
+        assertTrue(appPlugin.contains("enableV3Signing = true"))
+        assertFalse(appPlugin.contains("enableV1Signing = true"))
         assertTrue(appPlugin.contains("includeInApk = false"))
         assertTrue(appPlugin.contains("includeInBundle = false"))
         assertTrue(appPlugin.contains("vcsInfo"))
