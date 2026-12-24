@@ -586,8 +586,123 @@ private fun formatGroupParticipantTitle(
     }
 }
 
+@Suppress("LongParameterList")
+private class ConversationMoveRuleScreenParams(
+    val state: ConversationMoveUiState,
+    val onBackClick: () -> Unit,
+    val onSelectMessage: (String) -> Unit,
+    val onSelectDestination: (SmsCategory) -> Unit,
+    val onSelectScope: (RuleScope) -> Unit,
+    val onApplyScopedMove: () -> Unit,
+    val onJustThisMessageClick: () -> Unit,
+    val onOpenWhyIsThisHere: () -> Unit,
+    val onEditRuleFromWhySheet: () -> Unit,
+    val onDeleteActiveRule: (String) -> Unit,
+    val onDismissSheet: () -> Unit,
+    val onReplyDraftChanged: (String) -> Unit,
+    val onSendReply: () -> Unit,
+    val onOpenScheduleSheet: () -> Unit,
+    val onDismissScheduleSheet: () -> Unit,
+    val onSelectSchedulePreset: (ScheduleSendPreset) -> Unit,
+    val onAdjustCustomSchedule: (Long, Long) -> Unit,
+    val onConfirmScheduleReply: () -> Unit,
+    val onDismissScheduleConfirmation: () -> Unit,
+    val onOpenSchedulerClick: () -> Unit,
+    val onRetryFailedMessage: (String) -> Unit,
+    val onRetryMmsDownload: (Long) -> Unit,
+    val onAttachClick: () -> Unit,
+    val onAttachVisualMediaClick: (() -> Unit)?,
+    val onAttachContactClick: (() -> Unit)?,
+    val onInsertContactTextClick: (() -> Unit)?,
+    val onAttachDocumentClick: (() -> Unit)?,
+    val onAddAttachments: ((List<Uri>) -> Unit)?,
+    val onRemoveAttachment: (String) -> Unit,
+    val onDismissMmsStatus: () -> Unit,
+    val onReportMmsStatus: (String) -> Unit,
+    val onLaunchMmsMedia: ((ThreadMmsPart, MmsMediaAction) -> Unit)?,
+    val onSelectSim: (Int) -> Unit,
+    val onRequestSimPermissionRationale: () -> Unit,
+    val onConfirmSimPermissionRequest: () -> Unit,
+    val onDismissSimPermissionRationale: () -> Unit,
+    val onLockConversationToVault: () -> Unit,
+    val onMoveConversationToTrash: () -> Unit,
+    val onLongPressMessage: (String) -> Unit,
+    val onCopyOtp: (String) -> Unit,
+    val onCopyMessage: (String) -> Unit,
+    val onForwardMessage: (EvaluatedSmsMessage) -> Unit,
+    val onToggleStarMessage: (String) -> Unit,
+    val onDeleteMessage: (EvaluatedSmsMessage) -> Unit,
+    val onMoveSelectedMessage: () -> Unit,
+    val onOpenMoveAndSetRuleFromActions: () -> Unit,
+    val onBlockSender: () -> Unit,
+    val onReportSpam1909: () -> Unit,
+    val onSelectCustomFolder: (String) -> Unit,
+    val onDismissCustomFolderDialog: () -> Unit,
+    val onDismissActionFeedback: () -> Unit,
+    val onLoadOlderMessages: () -> Unit,
+    val onOpenGroupParticipants: (() -> Unit)?,
+    val onMessageParticipant: ((GroupParticipantUiModel) -> Unit)?,
+    val replyDraftStateFlow: StateFlow<ConversationReplyDraftState>?,
+    val onCallSender: ((String) -> Unit)?,
+    val onOpenOrAddContact: ((String, String?) -> Unit)?,
+    val onOpenUrl: ((String) -> Unit)?,
+    val onDialPhone: ((String) -> Unit)?,
+    val onSendEmail: ((String) -> Unit)?,
+    val onShowActionFeedback: ((String) -> Unit)?,
+    val onOpenThreadSearch: (() -> Unit)?,
+    val onCloseThreadSearch: (() -> Unit)?,
+    val onThreadSearchQueryChange: ((String) -> Unit)?,
+    val onNavigateToPreviousThreadMatch: (() -> Unit)?,
+    val onNavigateToNextThreadMatch: (() -> Unit)?,
+    val onUndoDeleteMessage: ((EvaluatedSmsMessage) -> Unit)?,
+    val onBlockSenderAddress: ((String) -> Unit)?,
+    val onReportSpam1909Address: ((String) -> Unit)?,
+    val onToggleMessageSelection: ((String) -> Unit)?,
+    val onSelectAllMessages: (() -> Unit)?,
+    val onClearMessageSelection: (() -> Unit)?,
+    val onBatchToggleStarSelected: (() -> Unit)?,
+    val onBatchDeleteSelected: (() -> Unit)?,
+    val onUndoLastAction: (() -> Unit)?,
+    val onDismissPendingUndo: (() -> Unit)?,
+    val onInsertQuickReplyTemplate: ((String) -> Unit)?,
+    val onVoiceTypingClick: (() -> Unit)?,
+    val onVoiceTypingResult: ((String) -> Unit)?,
+    val onToggleSignatureEnabled: ((Boolean) -> Unit)?,
+    val onForwardMessageWithAttachments: ((EvaluatedSmsMessage, List<String>) -> Unit)?,
+    val onLockConversationToVaultResult: (suspend () -> Result<Unit>)?,
+    val onEnterSelectionMode: (() -> Unit)?,
+    val smartRepliesEnabled: Boolean,
+    val smartReplyProvider: ((List<EvaluatedSmsMessage>) -> List<String>)?,
+    val onOpenMessageDetails: (() -> Unit)?,
+    val onOpenThreadGallery: (() -> Unit)?,
+    val onCloseThreadGallery: (() -> Unit)?,
+    val onJumpToMessageFromGallery: ((String) -> Unit)?,
+    val onToggleSimpleCharacters: ((Boolean) -> Unit)?,
+    val chatFontScale: Float,
+    val pinchToZoomEnabled: Boolean,
+    val onChatFontScaleChanged: ((Float) -> Unit)?,
+    val onReportNotSpam: (() -> Unit)?,
+    val onSnoozeChat: ((ChatSnoozePreset) -> Unit)?,
+    val onClearChatSnooze: (() -> Unit)?,
+    val onScheduleRemindMe: ((EvaluatedSmsMessage?, RemindMeScheduleRequest) -> Unit)?,
+    val onEmptySpam: (() -> Unit)?,
+    val onSetCustomScheduleEpochMillis: ((Long) -> Unit)?,
+    val onSelectScheduleRecurrenceRule: ((String?) -> Unit)?,
+    val onEditScheduledMessage: ((String, String, Long) -> Unit)?,
+    val onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)?,
+    val onSendScheduledMessageNow: ((String) -> Unit)?,
+    val onCancelScheduledMessage: ((String) -> Unit)?,
+    val onToggleMuteChat: ((Boolean) -> Unit)?,
+    val onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)?,
+    val onSelectNotificationMode: ((ChatNotificationMode) -> Unit)?,
+    val onOpenSystemNotificationSettings: (() -> Unit)?,
+    val onExportChat: (() -> Unit)?,
+    val onSelectChatThemeColor: ((ChatThemeColor) -> Unit)?,
+    val onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)?,
+    val modifier: Modifier,
+)
+
 @Composable
-@Suppress("CyclomaticComplexMethod")
 fun ConversationMoveRuleScreen(
     state: ConversationMoveUiState,
     onBackClick: () -> Unit = {},
@@ -702,6 +817,125 @@ fun ConversationMoveRuleScreen(
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    ConversationMoveRuleScreenParams(
+        state = state,
+        onBackClick = onBackClick,
+        onSelectMessage = onSelectMessage,
+        onSelectDestination = onSelectDestination,
+        onSelectScope = onSelectScope,
+        onApplyScopedMove = onApplyScopedMove,
+        onJustThisMessageClick = onJustThisMessageClick,
+        onOpenWhyIsThisHere = onOpenWhyIsThisHere,
+        onEditRuleFromWhySheet = onEditRuleFromWhySheet,
+        onDeleteActiveRule = onDeleteActiveRule,
+        onDismissSheet = onDismissSheet,
+        onReplyDraftChanged = onReplyDraftChanged,
+        onSendReply = onSendReply,
+        onOpenScheduleSheet = onOpenScheduleSheet,
+        onDismissScheduleSheet = onDismissScheduleSheet,
+        onSelectSchedulePreset = onSelectSchedulePreset,
+        onAdjustCustomSchedule = onAdjustCustomSchedule,
+        onConfirmScheduleReply = onConfirmScheduleReply,
+        onDismissScheduleConfirmation = onDismissScheduleConfirmation,
+        onOpenSchedulerClick = onOpenSchedulerClick,
+        onRetryFailedMessage = onRetryFailedMessage,
+        onRetryMmsDownload = onRetryMmsDownload,
+        onAttachClick = onAttachClick,
+        onAttachVisualMediaClick = onAttachVisualMediaClick,
+        onAttachContactClick = onAttachContactClick,
+        onInsertContactTextClick = onInsertContactTextClick,
+        onAttachDocumentClick = onAttachDocumentClick,
+        onAddAttachments = onAddAttachments,
+        onRemoveAttachment = onRemoveAttachment,
+        onDismissMmsStatus = onDismissMmsStatus,
+        onReportMmsStatus = onReportMmsStatus,
+        onLaunchMmsMedia = onLaunchMmsMedia,
+        onSelectSim = onSelectSim,
+        onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+        onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
+        onDismissSimPermissionRationale = onDismissSimPermissionRationale,
+        onLockConversationToVault = onLockConversationToVault,
+        onMoveConversationToTrash = onMoveConversationToTrash,
+        onLongPressMessage = onLongPressMessage,
+        onCopyOtp = onCopyOtp,
+        onCopyMessage = onCopyMessage,
+        onForwardMessage = onForwardMessage,
+        onToggleStarMessage = onToggleStarMessage,
+        onDeleteMessage = onDeleteMessage,
+        onMoveSelectedMessage = onMoveSelectedMessage,
+        onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
+        onBlockSender = onBlockSender,
+        onReportSpam1909 = onReportSpam1909,
+        onSelectCustomFolder = onSelectCustomFolder,
+        onDismissCustomFolderDialog = onDismissCustomFolderDialog,
+        onDismissActionFeedback = onDismissActionFeedback,
+        onLoadOlderMessages = onLoadOlderMessages,
+        onOpenGroupParticipants = onOpenGroupParticipants,
+        onMessageParticipant = onMessageParticipant,
+        replyDraftStateFlow = replyDraftStateFlow,
+        onCallSender = onCallSender,
+        onOpenOrAddContact = onOpenOrAddContact,
+        onOpenUrl = onOpenUrl,
+        onDialPhone = onDialPhone,
+        onSendEmail = onSendEmail,
+        onShowActionFeedback = onShowActionFeedback,
+        onOpenThreadSearch = onOpenThreadSearch,
+        onCloseThreadSearch = onCloseThreadSearch,
+        onThreadSearchQueryChange = onThreadSearchQueryChange,
+        onNavigateToPreviousThreadMatch = onNavigateToPreviousThreadMatch,
+        onNavigateToNextThreadMatch = onNavigateToNextThreadMatch,
+        onUndoDeleteMessage = onUndoDeleteMessage,
+        onBlockSenderAddress = onBlockSenderAddress,
+        onReportSpam1909Address = onReportSpam1909Address,
+        onToggleMessageSelection = onToggleMessageSelection,
+        onSelectAllMessages = onSelectAllMessages,
+        onClearMessageSelection = onClearMessageSelection,
+        onBatchToggleStarSelected = onBatchToggleStarSelected,
+        onBatchDeleteSelected = onBatchDeleteSelected,
+        onUndoLastAction = onUndoLastAction,
+        onDismissPendingUndo = onDismissPendingUndo,
+        onInsertQuickReplyTemplate = onInsertQuickReplyTemplate,
+        onVoiceTypingClick = onVoiceTypingClick,
+        onVoiceTypingResult = onVoiceTypingResult,
+        onToggleSignatureEnabled = onToggleSignatureEnabled,
+        onForwardMessageWithAttachments = onForwardMessageWithAttachments,
+        onLockConversationToVaultResult = onLockConversationToVaultResult,
+        onEnterSelectionMode = onEnterSelectionMode,
+        smartRepliesEnabled = smartRepliesEnabled,
+        smartReplyProvider = smartReplyProvider,
+        onOpenMessageDetails = onOpenMessageDetails,
+        onOpenThreadGallery = onOpenThreadGallery,
+        onCloseThreadGallery = onCloseThreadGallery,
+        onJumpToMessageFromGallery = onJumpToMessageFromGallery,
+        onToggleSimpleCharacters = onToggleSimpleCharacters,
+        chatFontScale = chatFontScale,
+        pinchToZoomEnabled = pinchToZoomEnabled,
+        onChatFontScaleChanged = onChatFontScaleChanged,
+        onReportNotSpam = onReportNotSpam,
+        onSnoozeChat = onSnoozeChat,
+        onClearChatSnooze = onClearChatSnooze,
+        onScheduleRemindMe = onScheduleRemindMe,
+        onEmptySpam = onEmptySpam,
+        onSetCustomScheduleEpochMillis = onSetCustomScheduleEpochMillis,
+        onSelectScheduleRecurrenceRule = onSelectScheduleRecurrenceRule,
+        onEditScheduledMessage = onEditScheduledMessage,
+        onEditScheduledMessageWithRecurrence = onEditScheduledMessageWithRecurrence,
+        onSendScheduledMessageNow = onSendScheduledMessageNow,
+        onCancelScheduledMessage = onCancelScheduledMessage,
+        onToggleMuteChat = onToggleMuteChat,
+        onSelectTimedMuteDuration = onSelectTimedMuteDuration,
+        onSelectNotificationMode = onSelectNotificationMode,
+        onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
+        onExportChat = onExportChat,
+        onSelectChatThemeColor = onSelectChatThemeColor,
+        onRequestNotificationPermission = onRequestNotificationPermission,
+        modifier = modifier,
+    ).ConversationMoveRuleScreenImpl()
+}
+
+@Composable
+@Suppress("CyclomaticComplexMethod")
+private fun ConversationMoveRuleScreenParams.ConversationMoveRuleScreenImpl() {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -2236,142 +2470,88 @@ fun ConversationMoveRuleScreen(
             )
         }
 
-    if (showBatchDeleteDialog && effectiveMultiSelectActive) {
-        ConversationBatchDeleteDialog(
-            selectedCount = effectiveSelectedIds.size,
-            onConfirmDelete = handleBatchDeleteConfirm,
-            onDismiss = { showBatchDeleteDialog = false },
-        )
-    }
+    val hasPhishingBanner = activePhishingBanner != null && !state.isMarkedNotSpam && !localDismissedPhishingBanner
+    val canEmptySpam = hasPhishingBanner || state.isSpamThread
 
-    if (showLockToVaultDialog) {
-        ConversationVaultLockConfirmDialog(
-            onConfirmLock = {
-                showLockToVaultDialog = false
-                if (onLockConversationToVaultResult != null) {
-                    coroutineScope.launch {
-                        val result =
-                            runCatching { onLockConversationToVaultResult() }
-                                .onFailure { if (it is CancellationException) throw it }
-                                .getOrElse { Result.failure(it) }
-                        if (result.isFailure) {
-                            reportActionFeedback(vaultLockErrorFallback)
-                        }
-                    }
-                } else {
-                    runCatching { onLockConversationToVault() }.onFailure { err ->
-                        if (err is CancellationException) throw err
+    ConversationTopLevelDialogsAndSheets(
+        showBatchDeleteDialog = showBatchDeleteDialog && effectiveMultiSelectActive,
+        selectedCount = effectiveSelectedIds.size,
+        onConfirmBatchDelete = handleBatchDeleteConfirm,
+        onDismissBatchDelete = { showBatchDeleteDialog = false },
+        showLockToVaultDialog = showLockToVaultDialog,
+        onConfirmLockToVault = {
+            showLockToVaultDialog = false
+            if (onLockConversationToVaultResult != null) {
+                coroutineScope.launch {
+                    val result =
+                        runCatching { onLockConversationToVaultResult() }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrElse { Result.failure(it) }
+                    if (result.isFailure) {
                         reportActionFeedback(vaultLockErrorFallback)
                     }
                 }
-            },
-            onDismiss = { showLockToVaultDialog = false },
-        )
-    }
-
-    if (state.showSimPermissionRationale) {
-        SimPermissionRationaleDialog(
-            onConfirm = onConfirmSimPermissionRequest,
-            onDismiss = onDismissSimPermissionRationale,
-            dialogTestTag = "conversation_sim_permission_dialog",
-        )
-    }
-
-    if (showChatSnoozeSheet) {
-        ChatSnoozeBottomSheet(
-            isCurrentlySnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
-            onSelectPreset = handleSnoozeChat,
-            onClearSnooze = handleClearChatSnooze,
-            onDismiss = { showChatSnoozeSheet = false },
-        )
-    }
-
-    if (showNotificationSettingsSheet) {
-        ChatNotificationSettingsSheet(
-            isMuted = effectiveChatMuted,
-            isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
-            mutedUntilEpochMillis = effectiveSnoozedUntil,
-            notificationMode = effectiveChatNotificationMode,
-            onToggleMute = handleToggleMuteChat,
-            onSelectTimedMuteDuration = handleSelectTimedMuteDuration,
-            onSelectNotificationMode = handleSelectNotificationMode,
-            onOpenSnoozeSheet = {
-                showNotificationSettingsSheet = false
-                showChatSnoozeSheet = true
-            },
-            onOpenSystemNotificationSettings = resolvedOnOpenSystemNotificationSettings,
-            onDismiss = { showNotificationSettingsSheet = false },
-            threadId = state.threadId.takeIf { it > 0L },
-            senderAddress = state.threadHeader.rawSender,
-            onShowActionFeedback = reportActionFeedback,
-        )
-    }
-
-    if (showChatThemePickerSheet) {
-        ChatThemeColorPickerSheet(
-            selectedThemeColor = effectiveChatThemeColor,
-            onSelectThemeColor = handleSelectChatThemeColor,
-            onDismiss = { showChatThemePickerSheet = false },
-        )
-    }
-
-    editingScheduledMessage?.let { targetScheduled ->
-        ConversationEditScheduledMessageOverlay(
-            scheduled = targetScheduled,
-            onEditScheduledMessage = resolvedOnEditScheduledMessage,
-            onEditScheduledMessageWithRecurrence = resolvedOnEditScheduledMessageWithRecurrence,
-            onEditScheduledMessageWithRecurrenceEndRules = resolvedOnEditScheduledMessageWithRecurrenceEndRules,
-            onDismiss = { editingScheduledMessage = null },
-        )
-    }
-
-    if (showRemindMeSheet) {
-        val defaultSender = state.threadHeader.rawSender.trim()
-        val defaultSnippet =
-            remindMeTargetMessage
-                ?.sms
-                ?.body
-                ?.trim()
-                ?.take(80)
-                .orEmpty()
-        val defaultNotePlaceholder =
-            if (defaultSnippet.isNotEmpty()) {
-                stringResource(
-                    R.string.inbox_reminder_follow_up_with_snippet_format,
-                    defaultSender,
-                    defaultSnippet,
-                )
-            } else if (defaultSender.isNotEmpty()) {
-                stringResource(R.string.inbox_reminder_follow_up_format, defaultSender)
             } else {
-                stringResource(R.string.inbox_remind_me_note_placeholder_fallback)
+                runCatching { onLockConversationToVault() }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    reportActionFeedback(vaultLockErrorFallback)
+                }
             }
-        RemindMeBottomSheet(
-            previewText = remindMeTargetMessage?.sms?.body,
-            defaultNotePlaceholder = defaultNotePlaceholder,
-            onSchedule = handleScheduleRemindMe,
-            onDismiss = {
-                showRemindMeSheet = false
-                remindMeTargetMessage = null
+        },
+        onDismissLockToVault = { showLockToVaultDialog = false },
+        showSimPermissionRationale = state.showSimPermissionRationale,
+        onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
+        onDismissSimPermissionRationale = onDismissSimPermissionRationale,
+        showChatSnoozeSheet = showChatSnoozeSheet,
+        effectiveSnoozedUntil = effectiveSnoozedUntil,
+        onSelectSnoozePreset = handleSnoozeChat,
+        onClearChatSnooze = handleClearChatSnooze,
+        onDismissChatSnoozeSheet = { showChatSnoozeSheet = false },
+        showNotificationSettingsSheet = showNotificationSettingsSheet,
+        effectiveChatMuted = effectiveChatMuted,
+        effectiveChatNotificationMode = effectiveChatNotificationMode,
+        onToggleMuteChat = handleToggleMuteChat,
+        onSelectTimedMuteDuration = handleSelectTimedMuteDuration,
+        onSelectNotificationMode = handleSelectNotificationMode,
+        onOpenSnoozeSheetFromNotificationSettings = {
+            showNotificationSettingsSheet = false
+            showChatSnoozeSheet = true
+        },
+        onOpenSystemNotificationSettings = resolvedOnOpenSystemNotificationSettings,
+        onDismissNotificationSettingsSheet = { showNotificationSettingsSheet = false },
+        threadId = state.threadId.takeIf { it > 0L },
+        senderAddress = state.threadHeader.rawSender,
+        onShowActionFeedback = reportActionFeedback,
+        showChatThemePickerSheet = showChatThemePickerSheet,
+        effectiveChatThemeColor = effectiveChatThemeColor,
+        onSelectChatThemeColor = handleSelectChatThemeColor,
+        onDismissChatThemePickerSheet = { showChatThemePickerSheet = false },
+        editingScheduledMessage = editingScheduledMessage,
+        onEditScheduledMessage = resolvedOnEditScheduledMessage,
+        onEditScheduledMessageWithRecurrence = resolvedOnEditScheduledMessageWithRecurrence,
+        onEditScheduledMessageWithRecurrenceEndRules = resolvedOnEditScheduledMessageWithRecurrenceEndRules,
+        onDismissEditScheduledMessage = { editingScheduledMessage = null },
+        showRemindMeSheet = showRemindMeSheet,
+        remindMeTargetMessage = remindMeTargetMessage,
+        onScheduleRemindMe = handleScheduleRemindMe,
+        onDismissRemindMeSheet = {
+            showRemindMeSheet = false
+            remindMeTargetMessage = null
+        },
+        canPostNotifications = notificationPermissionGuard.canPostNotifications,
+        onOpenNotificationSettings = notificationPermissionGuard::openSettings,
+        showEmptySpamDialog = showEmptySpamDialog,
+        spamMessageCount =
+            if (showEmptySpamDialog) {
+                state.messages
+                    .count { it.decision.phishingBanner != null || state.isSpamThread }
+                    .coerceAtLeast(1)
+            } else {
+                0
             },
-            showNotificationPermissionBlockedBanner = !notificationPermissionGuard.canPostNotifications,
-            onOpenNotificationSettings = notificationPermissionGuard::openSettings,
-        )
-    }
-
-    val hasPhishingBanner = activePhishingBanner != null && !state.isMarkedNotSpam && !localDismissedPhishingBanner
-    val canEmptySpam = hasPhishingBanner || state.isSpamThread
-    if (showEmptySpamDialog) {
-        val spamMessageCount =
-            state.messages
-                .count { it.decision.phishingBanner != null || state.isSpamThread }
-                .coerceAtLeast(1)
-        EmptySpamConfirmationDialog(
-            spamCount = spamMessageCount,
-            onConfirm = handleConfirmEmptySpam,
-            onDismiss = { showEmptySpamDialog = false },
-        )
-    }
+        onConfirmEmptySpam = handleConfirmEmptySpam,
+        onDismissEmptySpamDialog = { showEmptySpamDialog = false },
+    )
 
     var localChatFontScale by remember {
         mutableFloatStateOf(sanitizeChatFontScale(chatFontScale))
@@ -3387,6 +3567,165 @@ private data class PendingChatExportRequest(
     val delivery: ChatExportDelivery,
     val dateRangeFilter: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
 )
+
+@Composable
+private fun ConversationTopLevelDialogsAndSheets(
+    showBatchDeleteDialog: Boolean,
+    selectedCount: Int,
+    onConfirmBatchDelete: () -> Unit,
+    onDismissBatchDelete: () -> Unit,
+    showLockToVaultDialog: Boolean,
+    onConfirmLockToVault: () -> Unit,
+    onDismissLockToVault: () -> Unit,
+    showSimPermissionRationale: Boolean,
+    onConfirmSimPermissionRequest: () -> Unit,
+    onDismissSimPermissionRationale: () -> Unit,
+    showChatSnoozeSheet: Boolean,
+    effectiveSnoozedUntil: Long?,
+    onSelectSnoozePreset: (ChatSnoozePreset) -> Unit,
+    onClearChatSnooze: () -> Unit,
+    onDismissChatSnoozeSheet: () -> Unit,
+    showNotificationSettingsSheet: Boolean,
+    effectiveChatMuted: Boolean,
+    effectiveChatNotificationMode: ChatNotificationMode,
+    onToggleMuteChat: (Boolean) -> Unit,
+    onSelectTimedMuteDuration: (TimedMuteDurationOption, Long?) -> Unit,
+    onSelectNotificationMode: (ChatNotificationMode) -> Unit,
+    onOpenSnoozeSheetFromNotificationSettings: () -> Unit,
+    onOpenSystemNotificationSettings: (() -> Unit)?,
+    onDismissNotificationSettingsSheet: () -> Unit,
+    threadId: Long?,
+    senderAddress: String,
+    onShowActionFeedback: (String) -> Unit,
+    showChatThemePickerSheet: Boolean,
+    effectiveChatThemeColor: ChatThemeColor,
+    onSelectChatThemeColor: (ChatThemeColor) -> Unit,
+    onDismissChatThemePickerSheet: () -> Unit,
+    editingScheduledMessage: InlineScheduledMessageUiModel?,
+    onEditScheduledMessage: ((String, String, Long) -> Unit)?,
+    onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)?,
+    onEditScheduledMessageWithRecurrenceEndRules: (
+        (String, String, Long, String?, Boolean, Long?, Int?, Boolean) -> Unit
+    )?,
+    onDismissEditScheduledMessage: () -> Unit,
+    showRemindMeSheet: Boolean,
+    remindMeTargetMessage: EvaluatedSmsMessage?,
+    onScheduleRemindMe: (RemindMeScheduleRequest) -> Unit,
+    onDismissRemindMeSheet: () -> Unit,
+    canPostNotifications: Boolean,
+    onOpenNotificationSettings: () -> Unit,
+    showEmptySpamDialog: Boolean,
+    spamMessageCount: Int,
+    onConfirmEmptySpam: () -> Unit,
+    onDismissEmptySpamDialog: () -> Unit,
+) {
+    if (showBatchDeleteDialog) {
+        ConversationBatchDeleteDialog(
+            selectedCount = selectedCount,
+            onConfirmDelete = onConfirmBatchDelete,
+            onDismiss = onDismissBatchDelete,
+        )
+    }
+
+    if (showLockToVaultDialog) {
+        ConversationVaultLockConfirmDialog(
+            onConfirmLock = onConfirmLockToVault,
+            onDismiss = onDismissLockToVault,
+        )
+    }
+
+    if (showSimPermissionRationale) {
+        SimPermissionRationaleDialog(
+            onConfirm = onConfirmSimPermissionRequest,
+            onDismiss = onDismissSimPermissionRationale,
+            dialogTestTag = "conversation_sim_permission_dialog",
+        )
+    }
+
+    if (showChatSnoozeSheet) {
+        ChatSnoozeBottomSheet(
+            isCurrentlySnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+            onSelectPreset = onSelectSnoozePreset,
+            onClearSnooze = onClearChatSnooze,
+            onDismiss = onDismissChatSnoozeSheet,
+        )
+    }
+
+    if (showNotificationSettingsSheet) {
+        ChatNotificationSettingsSheet(
+            isMuted = effectiveChatMuted,
+            isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+            mutedUntilEpochMillis = effectiveSnoozedUntil,
+            notificationMode = effectiveChatNotificationMode,
+            onToggleMute = onToggleMuteChat,
+            onSelectTimedMuteDuration = onSelectTimedMuteDuration,
+            onSelectNotificationMode = onSelectNotificationMode,
+            onOpenSnoozeSheet = onOpenSnoozeSheetFromNotificationSettings,
+            onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
+            onDismiss = onDismissNotificationSettingsSheet,
+            threadId = threadId,
+            senderAddress = senderAddress,
+            onShowActionFeedback = onShowActionFeedback,
+        )
+    }
+
+    if (showChatThemePickerSheet) {
+        ChatThemeColorPickerSheet(
+            selectedThemeColor = effectiveChatThemeColor,
+            onSelectThemeColor = onSelectChatThemeColor,
+            onDismiss = onDismissChatThemePickerSheet,
+        )
+    }
+
+    editingScheduledMessage?.let { targetScheduled ->
+        ConversationEditScheduledMessageOverlay(
+            scheduled = targetScheduled,
+            onEditScheduledMessage = onEditScheduledMessage,
+            onEditScheduledMessageWithRecurrence = onEditScheduledMessageWithRecurrence,
+            onEditScheduledMessageWithRecurrenceEndRules = onEditScheduledMessageWithRecurrenceEndRules,
+            onDismiss = onDismissEditScheduledMessage,
+        )
+    }
+
+    if (showRemindMeSheet) {
+        val defaultSender = senderAddress.trim()
+        val defaultSnippet =
+            remindMeTargetMessage
+                ?.sms
+                ?.body
+                ?.trim()
+                ?.take(80)
+                .orEmpty()
+        val defaultNotePlaceholder =
+            if (defaultSnippet.isNotEmpty()) {
+                stringResource(
+                    R.string.inbox_reminder_follow_up_with_snippet_format,
+                    defaultSender,
+                    defaultSnippet,
+                )
+            } else if (defaultSender.isNotEmpty()) {
+                stringResource(R.string.inbox_reminder_follow_up_format, defaultSender)
+            } else {
+                stringResource(R.string.inbox_remind_me_note_placeholder_fallback)
+            }
+        RemindMeBottomSheet(
+            previewText = remindMeTargetMessage?.sms?.body,
+            defaultNotePlaceholder = defaultNotePlaceholder,
+            onSchedule = onScheduleRemindMe,
+            onDismiss = onDismissRemindMeSheet,
+            showNotificationPermissionBlockedBanner = !canPostNotifications,
+            onOpenNotificationSettings = onOpenNotificationSettings,
+        )
+    }
+
+    if (showEmptySpamDialog) {
+        EmptySpamConfirmationDialog(
+            spamCount = spamMessageCount,
+            onConfirm = onConfirmEmptySpam,
+            onDismiss = onDismissEmptySpamDialog,
+        )
+    }
+}
 
 @Composable
 private fun ConversationEditScheduledMessageOverlay(
