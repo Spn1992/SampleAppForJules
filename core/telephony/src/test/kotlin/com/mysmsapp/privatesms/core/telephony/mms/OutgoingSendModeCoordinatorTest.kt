@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.telephony.mms
 
+import android.app.Activity
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
@@ -7,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.UserManager
+import android.telephony.SmsManager
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -23,7 +25,10 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
@@ -261,10 +266,13 @@ class OutgoingSendModeCoordinatorTest {
                     sendModeCoordinator = createThresholdSendModeCoordinator(threshold = 2),
                     mmsSubmissions = mmsSubmissions,
                     smsSends = smsSends,
-                    mmsRetries = mmsRetries,
-                    onBeforeMmsSend = {
-                        snapshotBeforeSend = runBlocking { ledgerDao.getWithParts(scheduleUuid) }
-                    },
+                    options =
+                        DispatcherTestOptions(
+                            mmsRetries = mmsRetries,
+                            onBeforeMmsSend = {
+                                snapshotBeforeSend = runBlocking { ledgerDao.getWithParts(scheduleUuid) }
+                            },
+                        ),
                 )
 
             val now = 1_750_000_000_000L
@@ -481,6 +489,170 @@ class OutgoingSendModeCoordinatorTest {
             assertTrue(nextLegacyOccurrence.orderedParts.all { it.state == ScheduledMessagePartState.QUEUED.name })
         }
 
+    @Test
+    fun retryFailedParts_convertsLongSmsToMmsAfterInactiveSimPreDispatchFailure() =
+        runBlocking {
+            val ledgerDao = database.scheduledMessageLedgerDao()
+            val mmsSubmissions = mutableListOf<OutboundMmsRequest>()
+            val smsSends = mutableListOf<String>()
+            var activeSims: List<ActiveSimSlot> = emptyList()
+            val simProvider =
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean = true
+
+                    override fun getActiveSims(): List<ActiveSimSlot> = activeSims
+
+                    override fun getDefaultSmsSubscriptionId(): Int = 1
+                }
+            val dispatcher =
+                createDispatcher(
+                    sendModeCoordinator = createThresholdSendModeCoordinator(threshold = 2),
+                    mmsSubmissions = mmsSubmissions,
+                    smsSends = smsSends,
+                    options = DispatcherTestOptions(activeSimProvider = simProvider),
+                )
+
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+            val longBody = "Inactive SIM pre-dispatch scheduled message text. ".repeat(10)
+            val scheduleUuid = scheduleLongSms(dispatcher, longBody, due, now).message.scheduleUuid
+
+            assertFalse(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = due))
+            assertPreDispatchFailed(ledgerDao.getWithParts(scheduleUuid)!!, mmsSubmissions, smsSends)
+
+            activeSims =
+                listOf(
+                    ActiveSimSlot(
+                        subscriptionId = 1,
+                        simSlotIndex = 0,
+                        carrierName = "Carrier",
+                        displayName = "SIM 1",
+                        isDefaultSms = true,
+                    ),
+                )
+            assertEquals(1, dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = due + 10_000L))
+            assertConvertedToMmsRetry(ledgerDao.getWithParts(scheduleUuid)!!, longBody, mmsSubmissions, smsSends)
+        }
+
+    @Test
+    fun retryFailedParts_convertsLongSmsToMmsAfterMissingSmsRolePreDispatchFailure() =
+        runBlocking {
+            val ledgerDao = database.scheduledMessageLedgerDao()
+            val mmsSubmissions = mutableListOf<OutboundMmsRequest>()
+            val smsSends = mutableListOf<String>()
+            var roleHeld = false
+            val dispatcher =
+                createDispatcher(
+                    sendModeCoordinator = createThresholdSendModeCoordinator(threshold = 2),
+                    mmsSubmissions = mmsSubmissions,
+                    smsSends = smsSends,
+                    options = DispatcherTestOptions(smsRoleHeld = { roleHeld }),
+                )
+
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+            val longBody = "Missing SMS role pre-dispatch scheduled message text. ".repeat(10)
+            val scheduleUuid = scheduleLongSms(dispatcher, longBody, due, now).message.scheduleUuid
+
+            assertFalse(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = due))
+            assertPreDispatchFailed(ledgerDao.getWithParts(scheduleUuid)!!, mmsSubmissions, smsSends)
+
+            roleHeld = true
+            assertEquals(1, dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = due + 10_000L))
+            assertConvertedToMmsRetry(ledgerDao.getWithParts(scheduleUuid)!!, longBody, mmsSubmissions, smsSends)
+        }
+
+    @Test
+    fun retryFailedParts_keepsSmsRetryAfterPostRadioAllPartsFailure() =
+        runBlocking {
+            val metadataDao = database.appMetadataDao()
+            val ledgerDao = database.scheduledMessageLedgerDao()
+            val mmsSubmissions = mutableListOf<OutboundMmsRequest>()
+            val smsSends = mutableListOf<String>()
+            val dispatcher =
+                createDispatcher(
+                    sendModeCoordinator = createThresholdSendModeCoordinator(threshold = 2),
+                    mmsSubmissions = mmsSubmissions,
+                    smsSends = smsSends,
+                )
+
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+            val longBody = "Post-radio failed scheduled message text content. ".repeat(10)
+            metadataDao.upsertValue(OutgoingSendModeContract.KEY_LONG_SMS_TO_MMS_MODE, "ALWAYS_SMS", 1L)
+            val scheduled = scheduleLongSms(dispatcher, body = longBody, dueEpochMillis = due, nowEpochMillis = now)
+            val scheduleUuid = scheduled.message.scheduleUuid
+            val partCount = scheduled.orderedParts.size
+            assertTrue(partCount > 1)
+
+            assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = due))
+            assertEquals(1, smsSends.size)
+            scheduled.orderedParts.forEach { part ->
+                dispatcher.onSegmentRadioResult(
+                    scheduleUuid = scheduleUuid,
+                    partIndex = part.partIndex,
+                    resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                    nowEpochMillis = due + 1_000L,
+                )
+            }
+
+            metadataDao.upsertValue(OutgoingSendModeContract.KEY_LONG_SMS_TO_MMS_MODE, "CARRIER_DEFAULT", 2L)
+            assertEquals(partCount, dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = due + 10_000L))
+            assertTrue("Post-radio failure must not convert to MMS on retry", mmsSubmissions.isEmpty())
+            assertEquals(2, smsSends.size)
+            val afterRetry = ledgerDao.getWithParts(scheduleUuid)!!
+            assertFalse(afterRetry.message.isMms)
+            assertEquals(partCount, afterRetry.orderedParts.size)
+        }
+
+    @Test
+    fun retryFailedParts_keepsSmsRetryAfterPartialMultipartFailure() =
+        runBlocking {
+            val metadataDao = database.appMetadataDao()
+            val ledgerDao = database.scheduledMessageLedgerDao()
+            val mmsSubmissions = mutableListOf<OutboundMmsRequest>()
+            val smsSends = mutableListOf<String>()
+            val dispatcher =
+                createDispatcher(
+                    sendModeCoordinator = createThresholdSendModeCoordinator(threshold = 2),
+                    mmsSubmissions = mmsSubmissions,
+                    smsSends = smsSends,
+                )
+
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+            val longBody = "Partially sent multipart scheduled message content. ".repeat(10)
+            metadataDao.upsertValue(OutgoingSendModeContract.KEY_LONG_SMS_TO_MMS_MODE, "ALWAYS_SMS", 1L)
+            val scheduled = scheduleLongSms(dispatcher, body = longBody, dueEpochMillis = due, nowEpochMillis = now)
+            val scheduleUuid = scheduled.message.scheduleUuid
+            assertTrue(scheduled.orderedParts.size > 1)
+
+            assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = due))
+            dispatcher.onSegmentRadioResult(
+                scheduleUuid = scheduleUuid,
+                partIndex = 0,
+                resultCode = Activity.RESULT_OK,
+                nowEpochMillis = due + 1_000L,
+            )
+            scheduled.orderedParts.drop(1).forEach { part ->
+                dispatcher.onSegmentRadioResult(
+                    scheduleUuid = scheduleUuid,
+                    partIndex = part.partIndex,
+                    resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                    nowEpochMillis = due + 1_500L,
+                )
+            }
+
+            metadataDao.upsertValue(OutgoingSendModeContract.KEY_LONG_SMS_TO_MMS_MODE, "CARRIER_DEFAULT", 2L)
+            val failedCount = scheduled.orderedParts.size - 1
+            assertEquals(failedCount, dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = due + 10_000L))
+            assertTrue("Partial failure must stay on SMS retry path", mmsSubmissions.isEmpty())
+            assertEquals(1 + failedCount, smsSends.size)
+            val afterRetry = ledgerDao.getWithParts(scheduleUuid)!!
+            assertFalse(afterRetry.message.isMms)
+            assertEquals(ScheduledMessagePartState.SENT.name, afterRetry.orderedParts.first().state)
+        }
+
     private fun createThresholdSendModeCoordinator(threshold: Int): OutgoingSendModeCoordinator {
         val resolver =
             object : MmsCarrierConfigResolver {
@@ -490,278 +662,354 @@ class OutgoingSendModeCoordinatorTest {
         return OutgoingSendModeCoordinator(database.appMetadataDao(), resolver, context)
     }
 
-    private fun assertSingleCanonicalPart(
-        parts: List<ScheduledMessagePartEntity>,
-        expectedLength: Int,
-        expectedState: ScheduledMessagePartState,
-    ) {
-        assertEquals(1, parts.size)
-        val part = parts.single()
-        assertEquals(0, part.partIndex)
-        assertEquals(1, part.totalParts)
-        assertEquals(0, part.charStartOffset)
-        assertEquals(expectedLength, part.charEndOffset)
-        assertEquals(expectedState.name, part.state)
-    }
-
     private suspend fun insertLegacyInFlightMultiPartRow(
         scheduleUuid: String,
         body: String,
         providerMmsId: Long,
         dueEpochMillis: Long,
         recurrenceRule: String?,
-    ) {
-        val partLength = body.length / 3
-        val parts =
-            (0 until 3).map { index ->
-                val start = index * partLength
-                val end = if (index == 2) body.length else (index + 1) * partLength
-                ScheduledMessagePartEntity(
-                    scheduleUuid = scheduleUuid,
-                    partIndex = index,
-                    totalParts = 3,
-                    charStartOffset = start,
-                    charEndOffset = end,
-                    state = ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
-                    requestCode = scheduleUuid.hashCode() + index,
-                    attemptCount = 1,
-                    dispatchedAtEpochMillis = dueEpochMillis,
-                    createdAtEpochMillis = dueEpochMillis - 10_000L,
-                    updatedAtEpochMillis = dueEpochMillis,
-                )
-            }
-        database.scheduledMessageLedgerDao().insertScheduledMessageWithParts(
-            message =
-                ScheduledMessageEntity(
-                    scheduleUuid = scheduleUuid,
-                    conversationId = 204L,
-                    recipientAddress = "+15550005555",
-                    recipientDisplayName = "Morgan",
-                    bodyText = body,
-                    subId = 1,
-                    scheduledForEpochMillis = dueEpochMillis,
-                    exactAlarmGranted = true,
-                    state = ScheduledMessageState.SENDING.name,
-                    attemptCount = 1,
-                    createdAtEpochMillis = dueEpochMillis - 10_000L,
-                    updatedAtEpochMillis = dueEpochMillis,
-                    recurrenceRule = recurrenceRule,
-                    isMms = false,
-                    mmsTransferId = "legacy-tx-$providerMmsId",
-                    providerMmsId = providerMmsId,
-                ),
-            parts = parts,
-        )
-    }
+    ) = database.insertLegacyInFlightMultiPartRowForTest(
+        scheduleUuid = scheduleUuid,
+        body = body,
+        providerMmsId = providerMmsId,
+        dueEpochMillis = dueEpochMillis,
+        recurrenceRule = recurrenceRule,
+    )
 
     private suspend fun insertDueScheduledSms(
         id: String,
         body: String,
-    ) {
-        val now = System.currentTimeMillis()
-        database.scheduledMessageLedgerDao().insertScheduledMessageWithParts(
-            message =
-                ScheduledMessageEntity(
-                    scheduleUuid = id,
-                    conversationId = 101L,
-                    recipientAddress = "+15550001111",
-                    recipientDisplayName = "Alex",
-                    bodyText = body,
-                    subId = 1,
-                    scheduledForEpochMillis = now - 5_000L,
-                    exactAlarmGranted = true,
-                    state = ScheduledMessageState.SCHEDULED.name,
-                    attemptCount = 0,
-                    createdAtEpochMillis = now - 10_000L,
-                    updatedAtEpochMillis = now - 10_000L,
-                ),
-            parts =
-                listOf(
-                    ScheduledMessagePartEntity(
-                        scheduleUuid = id,
-                        partIndex = 0,
-                        totalParts = 1,
-                        charStartOffset = 0,
-                        charEndOffset = body.length,
-                        state = ScheduledMessagePartState.QUEUED.name,
-                        requestCode = id.hashCode(),
-                        attemptCount = 0,
-                        createdAtEpochMillis = now - 10_000L,
-                        updatedAtEpochMillis = now - 10_000L,
-                    ),
-                ),
-        )
-    }
+    ) = database.insertDueScheduledSmsForTest(id = id, body = body)
 
     private fun createDispatcher(
         sendModeCoordinator: OutgoingSendModeCoordinator,
         mmsSubmissions: MutableList<OutboundMmsRequest>,
         smsSends: MutableList<String>,
-        mmsRetries: MutableList<Long> = mutableListOf(),
-        onBeforeMmsSend: ((OutboundMmsRequest) -> Unit)? = null,
-    ): ScheduledSmsRadioDispatcher {
-        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val indexStore =
-            DirectBootTriggerIndexStore(
-                context = context,
-                wrappingKeyProvider =
-                    object : DirectBootWrappingKeyProvider {
-                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
-                    },
-            )
-        val exactAlarm =
-            object : ExactAlarmCapability {
-                override fun canScheduleExactAlarms(): Boolean = true
+        options: DispatcherTestOptions = DispatcherTestOptions(),
+    ): ScheduledSmsRadioDispatcher =
+        buildTestDispatcher(
+            context = context,
+            database = database,
+            sendModeCoordinator = sendModeCoordinator,
+            transports = DispatcherTestTransports(mmsSubmissions = mmsSubmissions, smsSends = smsSends),
+            options = options,
+        )
+}
 
-                override fun createRequestExactAlarmIntent(): Intent = Intent()
-            }
-        lateinit var dispatcher: ScheduledSmsRadioDispatcher
-        val scheduleCoordinator =
-            DirectBootScheduleCoordinator(
-                context = context,
-                directBootIndexStore = indexStore,
-                notificationHelper = ScheduleNotificationHelper(context),
-                exactAlarmCapability = exactAlarm,
-                userUnlockedChecker =
-                    object : UserUnlockedChecker {
-                        override fun isUserUnlocked(): Boolean = true
-                    },
-                fallbackWorkScheduler =
-                    object : FallbackWorkScheduler {
-                        override fun scheduleInexactFallbackWork(
-                            uniqueKey: String,
-                            delayMillis: Long,
-                        ) = Unit
+private fun assertPreDispatchFailed(
+    failedBeforeRetry: ScheduledMessageWithParts,
+    mmsSubmissions: List<OutboundMmsRequest>,
+    smsSends: List<String>,
+) {
+    assertFalse(failedBeforeRetry.message.isMms)
+    assertEquals(ScheduledMessageState.FAILED.name, failedBeforeRetry.message.state)
+    assertEquals(0, failedBeforeRetry.message.attemptCount)
+    assertTrue(failedBeforeRetry.orderedParts.all { it.state == ScheduledMessagePartState.FAILED.name })
+    assertTrue(failedBeforeRetry.orderedParts.all { it.attemptCount == 0 && it.dispatchedAtEpochMillis == null })
+    assertTrue(mmsSubmissions.isEmpty())
+    assertTrue(smsSends.isEmpty())
+}
 
-                        override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
-                    },
-                reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
-                ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
-                radioDispatcherProvider = Provider { dispatcher },
-                ioDispatcher = Dispatchers.Unconfined,
+private fun assertConvertedToMmsRetry(
+    afterRetry: ScheduledMessageWithParts,
+    expectedBody: String,
+    mmsSubmissions: List<OutboundMmsRequest>,
+    smsSends: List<String>,
+) {
+    assertEquals(listOf(expectedBody), mmsSubmissions.map { it.textBody })
+    assertTrue("Converted retry must not dispatch over SMS", smsSends.isEmpty())
+    assertTrue(afterRetry.message.isMms)
+    assertEquals(ScheduledMessageState.SENDING.name, afterRetry.message.state)
+    assertSingleCanonicalPart(afterRetry.orderedParts, expectedBody.length, ScheduledMessagePartState.DISPATCHED_TO_RADIO)
+}
+
+private suspend fun PrivateSmsDatabase.insertLegacyInFlightMultiPartRowForTest(
+    scheduleUuid: String,
+    body: String,
+    providerMmsId: Long,
+    dueEpochMillis: Long,
+    recurrenceRule: String?,
+) {
+    val partLength = body.length / 3
+    val parts =
+        (0 until 3).map { index ->
+            val start = index * partLength
+            val end = if (index == 2) body.length else (index + 1) * partLength
+            ScheduledMessagePartEntity(
+                scheduleUuid = scheduleUuid,
+                partIndex = index,
+                totalParts = 3,
+                charStartOffset = start,
+                charEndOffset = end,
+                state = ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
+                requestCode = scheduleUuid.hashCode() + index,
+                attemptCount = 1,
+                dispatchedAtEpochMillis = dueEpochMillis,
+                createdAtEpochMillis = dueEpochMillis - 10_000L,
+                updatedAtEpochMillis = dueEpochMillis,
             )
-        dispatcher =
-            ScheduledSmsRadioDispatcher(
-                context = context,
-                ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
-                directBootIndexStore = indexStore,
-                notificationHelper = ScheduleNotificationHelper(context),
-                exactAlarmCapability = exactAlarm,
-                smsRadioTransport = fakeSmsTransport(smsSends),
-                providerStore = TelephonySmsProviderStore(context, fakeInboxSorter()),
-                smsRoleController = fakeRoleController(),
-                coordinatorProvider = Provider { scheduleCoordinator },
-                ioDispatcher = Dispatchers.Unconfined,
-                mmsTransportCoordinatorProvider =
-                    Provider {
-                        fakeMmsTransport(
-                            mmsSubmissions = mmsSubmissions,
-                            mmsRetries = mmsRetries,
-                            onBeforeMmsSend = onBeforeMmsSend,
-                        )
-                    },
-                outgoingSendModeCoordinator = sendModeCoordinator,
-            )
-        return dispatcher
+        }
+    scheduledMessageLedgerDao().insertScheduledMessageWithParts(
+        message =
+            ScheduledMessageEntity(
+                scheduleUuid = scheduleUuid,
+                conversationId = 204L,
+                recipientAddress = "+15550005555",
+                recipientDisplayName = "Morgan",
+                bodyText = body,
+                subId = 1,
+                scheduledForEpochMillis = dueEpochMillis,
+                exactAlarmGranted = true,
+                state = ScheduledMessageState.SENDING.name,
+                attemptCount = 1,
+                createdAtEpochMillis = dueEpochMillis - 10_000L,
+                updatedAtEpochMillis = dueEpochMillis,
+                recurrenceRule = recurrenceRule,
+                isMms = false,
+                mmsTransferId = "legacy-tx-$providerMmsId",
+                providerMmsId = providerMmsId,
+            ),
+        parts = parts,
+    )
+}
+
+private suspend fun PrivateSmsDatabase.insertDueScheduledSmsForTest(
+    id: String,
+    body: String,
+) {
+    val now = System.currentTimeMillis()
+    scheduledMessageLedgerDao().insertScheduledMessageWithParts(
+        message =
+            ScheduledMessageEntity(
+                scheduleUuid = id,
+                conversationId = 101L,
+                recipientAddress = "+15550001111",
+                recipientDisplayName = "Alex",
+                bodyText = body,
+                subId = 1,
+                scheduledForEpochMillis = now - 5_000L,
+                exactAlarmGranted = true,
+                state = ScheduledMessageState.SCHEDULED.name,
+                attemptCount = 0,
+                createdAtEpochMillis = now - 10_000L,
+                updatedAtEpochMillis = now - 10_000L,
+            ),
+        parts =
+            listOf(
+                ScheduledMessagePartEntity(
+                    scheduleUuid = id,
+                    partIndex = 0,
+                    totalParts = 1,
+                    charStartOffset = 0,
+                    charEndOffset = body.length,
+                    state = ScheduledMessagePartState.QUEUED.name,
+                    requestCode = id.hashCode(),
+                    attemptCount = 0,
+                    createdAtEpochMillis = now - 10_000L,
+                    updatedAtEpochMillis = now - 10_000L,
+                ),
+            ),
+    )
+}
+
+private data class DispatcherTestTransports(
+    val mmsSubmissions: MutableList<OutboundMmsRequest>,
+    val smsSends: MutableList<String>,
+)
+
+private data class DispatcherTestOptions(
+    val smsRoleHeld: () -> Boolean = { true },
+    val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+    val mmsRetries: MutableList<Long> = mutableListOf(),
+    val onBeforeMmsSend: ((OutboundMmsRequest) -> Unit)? = null,
+)
+
+private fun assertSingleCanonicalPart(
+    parts: List<ScheduledMessagePartEntity>,
+    expectedLength: Int,
+    expectedState: ScheduledMessagePartState,
+) {
+    assertEquals(1, parts.size)
+    val part = parts.single()
+    assertEquals(0, part.partIndex)
+    assertEquals(1, part.totalParts)
+    assertEquals(0, part.charStartOffset)
+    assertEquals(expectedLength, part.charEndOffset)
+    assertEquals(expectedState.name, part.state)
+}
+
+private fun buildTestDispatcher(
+    context: Context,
+    database: PrivateSmsDatabase,
+    sendModeCoordinator: OutgoingSendModeCoordinator,
+    transports: DispatcherTestTransports,
+    options: DispatcherTestOptions,
+): ScheduledSmsRadioDispatcher {
+    val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    val indexStore =
+        DirectBootTriggerIndexStore(
+            context = context,
+            wrappingKeyProvider =
+                object : DirectBootWrappingKeyProvider {
+                    override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                },
+        )
+    val exactAlarm =
+        object : ExactAlarmCapability {
+            override fun canScheduleExactAlarms(): Boolean = true
+
+            override fun createRequestExactAlarmIntent(): Intent = Intent()
+        }
+    lateinit var dispatcher: ScheduledSmsRadioDispatcher
+    val scheduleCoordinator =
+        DirectBootScheduleCoordinator(
+            context = context,
+            directBootIndexStore = indexStore,
+            notificationHelper = ScheduleNotificationHelper(context),
+            exactAlarmCapability = exactAlarm,
+            userUnlockedChecker =
+                object : UserUnlockedChecker {
+                    override fun isUserUnlocked(): Boolean = true
+                },
+            fallbackWorkScheduler =
+                object : FallbackWorkScheduler {
+                    override fun scheduleInexactFallbackWork(
+                        uniqueKey: String,
+                        delayMillis: Long,
+                    ) = Unit
+
+                    override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+                },
+            reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
+            ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+            radioDispatcherProvider = Provider { dispatcher },
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+    dispatcher =
+        ScheduledSmsRadioDispatcher(
+            context = context,
+            ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+            directBootIndexStore = indexStore,
+            notificationHelper = ScheduleNotificationHelper(context),
+            exactAlarmCapability = exactAlarm,
+            smsRadioTransport = fakeSmsTransport(transports.smsSends),
+            providerStore = TelephonySmsProviderStore(context, fakeInboxSorter()),
+            smsRoleController = fakeRoleController(context, options.smsRoleHeld),
+            coordinatorProvider = Provider { scheduleCoordinator },
+            ioDispatcher = Dispatchers.Unconfined,
+            activeSimProvider = options.activeSimProvider,
+            mmsTransportCoordinatorProvider =
+                Provider {
+                    fakeMmsTransport(
+                        mmsSubmissions = transports.mmsSubmissions,
+                        mmsRetries = options.mmsRetries,
+                        onBeforeMmsSend = options.onBeforeMmsSend,
+                    )
+                },
+            outgoingSendModeCoordinator = sendModeCoordinator,
+        )
+    return dispatcher
+}
+
+private fun fakeRoleController(
+    context: Context,
+    isHeld: () -> Boolean = { true },
+): SmsRoleController =
+    object : SmsRoleController {
+        override val packageName: String = context.packageName
+        override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+        override fun isSmsRoleAvailable(): Boolean = true
+
+        override fun isSmsRoleHeld(): Boolean = isHeld()
+
+        override fun isNotificationsPermissionGranted(): Boolean = true
+
+        override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+        override fun createAppInfoSettingsIntent(): Intent = Intent()
     }
 
-    private fun fakeRoleController(): SmsRoleController =
-        object : SmsRoleController {
-            override val packageName: String = context.packageName
-            override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+private fun fakeInboxSorter(): BackgroundInboxSorter =
+    object : BackgroundInboxSorter {
+        override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
 
-            override fun isSmsRoleAvailable(): Boolean = true
+        override fun syncAuthorizationState() = Unit
 
-            override fun isSmsRoleHeld(): Boolean = true
+        override fun startInitialSortIfAuthorized() = Unit
+    }
 
-            override fun isNotificationsPermissionGranted(): Boolean = true
-
-            override fun createRequestSmsRoleIntent(): Intent = Intent()
-
-            override fun createAppInfoSettingsIntent(): Intent = Intent()
+private fun fakeSmsTransport(smsSends: MutableList<String>): SmsRadioTransport =
+    object : SmsRadioTransport {
+        override fun sendSinglePart(
+            subId: Int?,
+            recipientAddress: String,
+            text: String,
+            sentIntent: PendingIntent,
+        ) {
+            smsSends += text
         }
 
-    private fun fakeInboxSorter(): BackgroundInboxSorter =
-        object : BackgroundInboxSorter {
-            override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+        override fun sendMultipart(
+            subId: Int?,
+            recipientAddress: String,
+            parts: List<String>,
+            sentIntents: List<PendingIntent>,
+        ) {
+            smsSends += parts.joinToString(separator = "")
+        }
+    }
 
-            override fun syncAuthorizationState() = Unit
+private fun fakeMmsTransport(
+    mmsSubmissions: MutableList<OutboundMmsRequest>,
+    mmsRetries: MutableList<Long> = mutableListOf(),
+    onBeforeMmsSend: ((OutboundMmsRequest) -> Unit)? = null,
+): MmsTransportCoordinator =
+    object : MmsTransportCoordinator {
+        override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
 
-            override fun startInitialSortIfAuthorized() = Unit
+        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+            onBeforeMmsSend?.invoke(request)
+            mmsSubmissions += request
+            val assignedMmsId = 98L + mmsSubmissions.size
+            return MmsSubmissionResult.InFlight(
+                transferId = "tx-${mmsSubmissions.size}",
+                mmsId = assignedMmsId,
+                stagedContentUri = Uri.parse("content://mms/staged/$assignedMmsId"),
+                slotId = "slot-1",
+            )
         }
 
-    private fun fakeSmsTransport(smsSends: MutableList<String>): SmsRadioTransport =
-        object : SmsRadioTransport {
-            override fun sendSinglePart(
-                subId: Int?,
-                recipientAddress: String,
-                text: String,
-                sentIntent: PendingIntent,
-            ) {
-                smsSends += text
-            }
+        override fun handleInboundWapPush(
+            rawPduBytes: ByteArray,
+            subscriptionId: Int,
+            autoDownload: Boolean,
+        ): InboundWapPushOutcome = error("Not used")
 
-            override fun sendMultipart(
-                subId: Int?,
-                recipientAddress: String,
-                parts: List<String>,
-                sentIntents: List<PendingIntent>,
-            ) {
-                smsSends += parts.joinToString(separator = "")
-            }
+        override fun retryDownloadNotification(
+            notificationMmsId: Long,
+            contentLocation: String,
+            transactionId: String,
+            subscriptionId: Int,
+        ): MmsSubmissionResult = error("Not used")
+
+        override fun retryFailedOutboundMms(
+            mmsId: Long,
+            subscriptionIdOverride: Int?,
+        ): MmsSubmissionResult {
+            mmsRetries += mmsId
+            return MmsSubmissionResult.InFlight(
+                transferId = "retry-tx-${mmsRetries.size}",
+                mmsId = mmsId,
+                stagedContentUri = Uri.parse("content://mms/staged/$mmsId"),
+                slotId = "slot-1",
+            )
         }
 
-    private fun fakeMmsTransport(
-        mmsSubmissions: MutableList<OutboundMmsRequest>,
-        mmsRetries: MutableList<Long> = mutableListOf(),
-        onBeforeMmsSend: ((OutboundMmsRequest) -> Unit)? = null,
-    ): MmsTransportCoordinator =
-        object : MmsTransportCoordinator {
-            override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
-
-            override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
-                onBeforeMmsSend?.invoke(request)
-                mmsSubmissions += request
-                val assignedMmsId = 98L + mmsSubmissions.size
-                return MmsSubmissionResult.InFlight(
-                    transferId = "tx-${mmsSubmissions.size}",
-                    mmsId = assignedMmsId,
-                    stagedContentUri = Uri.parse("content://mms/staged/$assignedMmsId"),
-                    slotId = "slot-1",
-                )
-            }
-
-            override fun handleInboundWapPush(
-                rawPduBytes: ByteArray,
-                subscriptionId: Int,
-                autoDownload: Boolean,
-            ): InboundWapPushOutcome = error("Not used")
-
-            override fun retryDownloadNotification(
-                notificationMmsId: Long,
-                contentLocation: String,
-                transactionId: String,
-                subscriptionId: Int,
-            ): MmsSubmissionResult = error("Not used")
-
-            override fun retryFailedOutboundMms(
-                mmsId: Long,
-                subscriptionIdOverride: Int?,
-            ): MmsSubmissionResult {
-                mmsRetries += mmsId
-                return MmsSubmissionResult.InFlight(
-                    transferId = "retry-tx-${mmsRetries.size}",
-                    mmsId = mmsId,
-                    stagedContentUri = Uri.parse("content://mms/staged/$mmsId"),
-                    slotId = "slot-1",
-                )
-            }
-
-            override fun onPendingIntentResult(
-                transferId: String,
-                resultCode: Int,
-                responseData: ByteArray?,
-                httpStatusCode: Int,
-            ) = Unit
-        }
-}
+        override fun onPendingIntentResult(
+            transferId: String,
+            resultCode: Int,
+            responseData: ByteArray?,
+            httpStatusCode: Int,
+        ) = Unit
+    }
