@@ -48,7 +48,7 @@ object AccessibleActionSnackbarScanner {
             return emptyList()
         }
 
-        val stripped = stripKotlinCommentsPreservingLines(content)
+        val stripped = KotlinCommentStripper.strip(content)
         val violations = mutableListOf<String>()
 
         showSnackbarCallRegex.findAll(stripped).forEach { match ->
@@ -109,9 +109,9 @@ object AccessibleActionSnackbarScanner {
         var start = 0
         var i = 0
         while (i < argumentList.length) {
-            val stringEnd = skipStringLiteralIfAt(argumentList, i)
-            if (stringEnd > i) {
-                i = stringEnd
+            val literalEnd = KotlinCommentStripper.skipLiteralIfAt(argumentList, i)
+            if (literalEnd > i) {
+                i = literalEnd
                 continue
             }
             val c = argumentList[i]
@@ -137,9 +137,9 @@ object AccessibleActionSnackbarScanner {
         var depth = 0
         var i = openParenIndex
         while (i < source.length) {
-            val stringEnd = skipStringLiteralIfAt(source, i)
-            if (stringEnd > i) {
-                i = stringEnd
+            val literalEnd = KotlinCommentStripper.skipLiteralIfAt(source, i)
+            if (literalEnd > i) {
+                i = literalEnd
                 continue
             }
             val c = source[i]
@@ -152,93 +152,6 @@ object AccessibleActionSnackbarScanner {
             i++
         }
         return -1
-    }
-
-    private fun stripKotlinCommentsPreservingLines(source: String): String {
-        val out = StringBuilder(source.length)
-        var i = 0
-        while (i < source.length) {
-            val stringEnd = skipStringLiteralIfAt(source, i)
-            if (stringEnd > i) {
-                out.append(source, i, stringEnd)
-                i = stringEnd
-            } else if (source.startsWith("//", i)) {
-                i = skipLineComment(source, i, out)
-            } else if (source.startsWith("/*", i)) {
-                i = skipBlockComment(source, i, out)
-            } else {
-                out.append(source[i])
-                i++
-            }
-        }
-        return out.toString()
-    }
-
-    private fun skipLineComment(
-        source: String,
-        start: Int,
-        out: StringBuilder,
-    ): Int {
-        var i = start + 2
-        while (i < source.length && source[i] != '\n') {
-            i++
-        }
-        if (i < source.length) {
-            out.append('\n')
-            i++
-        }
-        return i
-    }
-
-    private fun skipBlockComment(
-        source: String,
-        start: Int,
-        out: StringBuilder,
-    ): Int {
-        var depth = 1
-        var i = start + 2
-        while (i < source.length && depth > 0) {
-            when {
-                source.startsWith("/*", i) -> {
-                    depth++
-                    i += 2
-                }
-                source.startsWith("*/", i) -> {
-                    depth--
-                    i += 2
-                }
-                source[i] == '\n' -> {
-                    out.append('\n')
-                    i++
-                }
-                else -> i++
-            }
-        }
-        return i
-    }
-
-    private fun skipStringLiteralIfAt(
-        source: String,
-        index: Int,
-    ): Int {
-        if (source.startsWith("\"\"\"", index)) {
-            val end = source.indexOf("\"\"\"", index + 3)
-            return if (end == -1) source.length else end + 3
-        }
-        if (source[index] == '"') {
-            var i = index + 1
-            while (i < source.length) {
-                if (source[i] == '\\') {
-                    i += 2
-                } else if (source[i] == '"') {
-                    return i + 1
-                } else {
-                    i++
-                }
-            }
-            return source.length
-        }
-        return index
     }
 
     private fun countLineNumber(

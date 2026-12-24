@@ -136,6 +136,38 @@ class VerifyAccessibleActionSnackbarTaskTest {
     }
 
     @Test
+    fun `handles single-quoted character literals without desynchronizing scanning and preserves line numbers`() {
+        val source =
+            """
+            suspend fun tricky(host: SnackbarHostState) {
+                val quote = '"'
+                val comma = ','
+                host.showSnackbar("Items" + ',' + '"', null)
+                /*
+                 * Multiline block comment
+                 * with /* nested comment */ inside
+                 */
+                host.showSnackbar(
+                    message = "Delim " + ',' + '"',
+                    actionLabel = "Undo",
+                )
+            }
+            """.trimIndent()
+
+        val violations =
+            AccessibleActionSnackbarScanner.scanSource(
+                relativePath = "feature/sample/src/main/kotlin/TrickyScreen.kt",
+                content = source,
+            )
+
+        assertEquals(1, violations.size, "Expected exactly 1 violation, got: $violations")
+        assertTrue(
+            violations.single().contains("TrickyScreen.kt:9"),
+            "Expected line 9 in violation, got: ${violations.single()}",
+        )
+    }
+
+    @Test
     fun `root build gradle wires verifyAccessibleActionSnackbars into check`() {
         val rootGradle = File(repoRoot, "build.gradle.kts").readText()
         assertTrue(
