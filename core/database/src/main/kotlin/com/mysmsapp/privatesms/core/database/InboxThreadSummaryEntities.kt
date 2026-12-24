@@ -24,6 +24,9 @@ import kotlinx.coroutines.flow.flow
         Index(value = ["category"]),
         Index(value = ["custom_folder_name"]),
         Index(value = ["unread_count", "timestamp_epoch_ms"]),
+        Index(value = ["sender_address", "timestamp_epoch_ms"], orders = [Index.Order.ASC, Index.Order.DESC]),
+        Index(value = ["has_outbound_message", "sender_address"]),
+        Index(value = ["latest_message_is_outbound", "sender_address"]),
     ],
 )
 data class InboxThreadSummaryEntity(
@@ -36,7 +39,7 @@ data class InboxThreadSummaryEntity(
     val latestMessageRowId: Long,
     @ColumnInfo(name = "latest_message_is_mms")
     val latestMessageIsMms: Boolean,
-    @ColumnInfo(name = "sender_address")
+    @ColumnInfo(name = "sender_address", collate = ColumnInfo.NOCASE)
     val senderAddress: String,
     @ColumnInfo(name = "snippet")
     val snippet: String,
@@ -306,7 +309,7 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
         FROM inbox_thread_summaries
         WHERE unread_count > 0
           AND TRIM(sender_address) != ''
-        ORDER BY timestamp_epoch_ms DESC
+        ORDER BY +timestamp_epoch_ms DESC
         """,
     )
     abstract override suspend fun getUnreadSummaries(): List<UnreadInboxThreadSummaryProjection>
@@ -335,9 +338,14 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
 
     @Query(
         """
-        SELECT DISTINCT sender_address
+        SELECT sender_address
         FROM inbox_thread_summaries
-        WHERE (has_outbound_message = 1 OR latest_message_is_outbound = 1)
+        WHERE has_outbound_message = 1
+          AND TRIM(sender_address) != ''
+        UNION
+        SELECT sender_address
+        FROM inbox_thread_summaries
+        WHERE latest_message_is_outbound = 1
           AND TRIM(sender_address) != ''
         """,
     )
@@ -345,9 +353,14 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
 
     @Query(
         """
-        SELECT DISTINCT sender_address
+        SELECT sender_address
         FROM inbox_thread_summaries
-        WHERE (has_outbound_message = 1 OR latest_message_is_outbound = 1)
+        WHERE has_outbound_message = 1
+          AND TRIM(sender_address) != ''
+        UNION
+        SELECT sender_address
+        FROM inbox_thread_summaries
+        WHERE latest_message_is_outbound = 1
           AND TRIM(sender_address) != ''
         """,
     )

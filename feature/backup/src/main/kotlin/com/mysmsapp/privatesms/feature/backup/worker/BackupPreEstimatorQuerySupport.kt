@@ -10,6 +10,8 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsBatchQueryHelper
 import com.mysmsapp.privatesms.core.telephony.MmsUris
+import com.mysmsapp.privatesms.core.telephony.getLongOrNull
+import com.mysmsapp.privatesms.core.telephony.getStringOrNull
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -281,10 +283,10 @@ internal suspend fun collectTelephonySmsConversations(
         val dateSentCol = c.getColumnIndex(Telephony.Sms.DATE_SENT)
         while (c.moveToNext()) {
             currentCoroutineContext().ensureActive()
-            val threadId = c.longOrNull(threadIdCol)?.takeIf { it > 0L } ?: continue
-            val address = c.stringOrNull(addressCol).orEmpty().trim()
-            val date = c.longOrNull(dateCol) ?: 0L
-            val effectiveDate = if (date > 0L) date else (c.longOrNull(dateSentCol) ?: 0L)
+            val threadId = c.getLongOrNull(threadIdCol)?.takeIf { it > 0L } ?: continue
+            val address = c.getStringOrNull(addressCol).orEmpty().trim()
+            val date = c.getLongOrNull(dateCol) ?: 0L
+            val effectiveDate = if (date > 0L) date else (c.getLongOrNull(dateSentCol) ?: 0L)
             byThread
                 .getOrPut(threadId) { MutableConversationSummary(threadId, address, address) }
                 .recordMessage(address, address, effectiveDate)
@@ -302,8 +304,8 @@ internal suspend fun collectTelephonyMmsConversations(
         val dateCol = c.getColumnIndex(Telephony.Mms.DATE)
         while (c.moveToNext()) {
             currentCoroutineContext().ensureActive()
-            val threadId = c.longOrNull(threadIdCol)?.takeIf { it > 0L } ?: continue
-            val timestampMs = EpochMillis.fromMmsProvider(c.longOrNull(dateCol) ?: 0L).value
+            val threadId = c.getLongOrNull(threadIdCol)?.takeIf { it > 0L } ?: continue
+            val timestampMs = EpochMillis.fromMmsProvider(c.getLongOrNull(dateCol) ?: 0L).value
             byThread
                 .getOrPut(threadId) { MutableConversationSummary(threadId, "", "") }
                 .recordMessage("", "", timestampMs)
@@ -367,7 +369,3 @@ private fun querySafe(
     } catch (_: SecurityException) {
         null
     }
-
-private fun Cursor.longOrNull(idx: Int): Long? = if (idx < 0 || isNull(idx)) null else getLong(idx)
-
-private fun Cursor.stringOrNull(idx: Int): String? = if (idx < 0 || isNull(idx)) null else getString(idx)

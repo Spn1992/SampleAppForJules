@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -39,7 +40,9 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -805,5 +808,92 @@ class PrivateSmsNavigationCardAndSectionHeaderTest {
             fail("Unexpected Heading semantics on clickable navigation card node: ${node.config}")
         }
         node.children.forEach { child -> assertNoHeadingInSubtree(child) }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class SemanticModifierHelpersTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun decorativeSemantics_clearsDescendantTextAndDescriptionsAndHidesFromAccessibility() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    Box(
+                        modifier =
+                            Modifier
+                                .testTag("decorative_initials")
+                                .decorativeSemantics(),
+                    ) {
+                        Text("AS")
+                    }
+                    Box(
+                        modifier =
+                            Modifier
+                                .testTag("decorative_icon")
+                                .decorativeSemantics(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = "Decorative star",
+                        )
+                    }
+                    Text("Aarav Sharma")
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val hiddenMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.HideFromAccessibility)
+        listOf("decorative_initials", "decorative_icon").forEach { tag ->
+            val node = composeRule.onNodeWithTag(tag, useUnmergedTree = false)
+            node.assert(hiddenMatcher)
+            val config = node.fetchSemanticsNode().config
+            assertNull(config.getOrNull(SemanticsProperties.Text))
+            assertNull(config.getOrNull(SemanticsProperties.ContentDescription))
+        }
+
+        composeRule.onAllNodesWithText("AS").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("Decorative star").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Aarav Sharma").assertCountEquals(1)
+    }
+
+    @Test
+    fun mergedSemanticGroup_mergesDescendantTextIntoSingleSemanticsNode() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column(
+                    modifier =
+                        Modifier
+                            .mergedSemanticGroup()
+                            .testTag("merged_metric_group"),
+                ) {
+                    Text(
+                        text = "Net Liquid Position",
+                        modifier = Modifier.testTag("metric_label"),
+                    )
+                    Text(
+                        text = "₹33,000",
+                        modifier = Modifier.testTag("metric_value"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val mergedNode = composeRule.onNodeWithTag("merged_metric_group", useUnmergedTree = false).fetchSemanticsNode()
+        val mergedTexts =
+            mergedNode.config
+                .getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .map { it.text }
+        assertEquals(listOf("Net Liquid Position", "₹33,000"), mergedTexts)
+
+        // Child tags remain queryable in the unmerged tree
+        composeRule.onNodeWithTag("metric_label", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("metric_value", useUnmergedTree = true).assertIsDisplayed()
     }
 }
