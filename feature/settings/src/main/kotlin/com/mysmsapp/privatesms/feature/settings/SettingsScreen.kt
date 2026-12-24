@@ -334,6 +334,7 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     onOpenSpamAndBlockedClick: (() -> Unit)? = null,
     onWholeAppFlagSecureChanged: ((Boolean) -> Unit)? = null,
+    onIncognitoKeyboardChanged: ((Boolean) -> Unit)? = null,
     onOtpClipboardAutoClearSecondsChanged: ((Int) -> Unit)? = null,
     authSessionManager: VaultAuthSessionManager? = null,
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
@@ -673,6 +674,10 @@ fun SettingsRoute(
                 viewModel.onToggleWholeAppFlagSecure(enabled)
                 onWholeAppFlagSecureChanged?.invoke(enabled)
             },
+            onToggleIncognitoKeyboard = { enabled ->
+                viewModel.onToggleIncognitoKeyboard(enabled)
+                onIncognitoKeyboardChanged?.invoke(enabled)
+            },
             onDismissRootWarning = viewModel::onDismissRootWarning,
             onRefreshStorageUsage = viewModel::onRefreshStorageUsage,
             onRunDatabaseIntegrityCheck = viewModel::onRunDatabaseIntegrityCheck,
@@ -828,6 +833,7 @@ fun SettingsScreen(
     onToggleSmsDeliveryReports: (Boolean) -> Unit = {},
     onOpenSpamAndBlockedClick: (() -> Unit)? = null,
     onToggleWholeAppFlagSecure: (Boolean) -> Unit = {},
+    onToggleIncognitoKeyboard: (Boolean) -> Unit = {},
     onDismissRootWarning: () -> Unit = {},
     onRefreshStorageUsage: () -> Unit = {},
     onRunDatabaseIntegrityCheck: () -> Unit = {},
@@ -1353,6 +1359,7 @@ fun SettingsScreen(
                         onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
                         onDismissRootWarning = onDismissRootWarning,
                         onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
+                        onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
                         onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
                         onOpenAppLockClick = onOpenAppLockClick,
                         onOpenVaultAndRecycleBinClick = effectiveVaultAndBinClick,

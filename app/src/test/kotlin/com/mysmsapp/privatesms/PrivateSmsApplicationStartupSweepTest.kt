@@ -24,6 +24,9 @@ class PrivateSmsApplicationStartupSweepTest {
     fun `onCreate sweeps legacy verified-restore and ciphertext-cache tmp files off the main thread`() {
         val app = ApplicationProvider.getApplicationContext<PrivateSmsApplication>()
         val cacheLegacyRestore = File(app.cacheDir, "verified-restore-1234.tmp").apply { writeText("stale plaintext") }
+        val viewerDir = File(app.cacheDir, "archive_viewer").apply { mkdirs() }
+        val staleViewerDb = File(viewerDir, "backup-viewer-stale.db").apply { writeText("stale db") }
+        val staleViewerWal = File(app.cacheDir, "backup-viewer-stray.db-wal").apply { writeText("stale wal") }
         val nestedDir = File(app.filesDir, "backup_staging").apply { mkdirs() }
         val nestedCipherCache = File(nestedDir, "ciphertext-cache-5678.tmp").apply { writeText("stale ciphertext") }
         val keepUserFile = File(app.filesDir, "keep-me.psmsbak").apply { writeText("valid snapshot") }
@@ -44,6 +47,9 @@ class PrivateSmsApplicationStartupSweepTest {
         assertTrue("Startup cleanup must complete promptly", latch.await(5, TimeUnit.SECONDS))
         assertTrue("Startup cleanup must run off the main thread", ranOffMainThread.get())
         assertFalse("Legacy verified-restore-*.tmp must be deleted", cacheLegacyRestore.exists())
+        assertFalse("Stale archive_viewer DB must be deleted", staleViewerDb.exists())
+        assertFalse("Stale archive_viewer directory must be deleted", viewerDir.exists())
+        assertFalse("Stale backup-viewer-* file must be deleted", staleViewerWal.exists())
         assertFalse("Legacy ciphertext-cache-*.tmp must be deleted", nestedCipherCache.exists())
         assertTrue("Unrelated .psmsbak files must not be deleted", keepUserFile.exists())
         keepUserFile.delete()

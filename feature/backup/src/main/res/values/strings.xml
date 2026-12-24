@@ -382,6 +382,7 @@
     <string name="backup_plaintext_format_json">JSON (.json)</string>
     <string name="backup_plaintext_format_pdf">Paginated PDF (.pdf)</string>
     <string name="backup_plaintext_format_xml">SMS Backup &amp; Restore XML (.xml)</string>
+    <string name="backup_plaintext_format_html">Web Page (.html)</string>
     <string name="backup_saf_not_configured">Backup folder storage is not set up</string>
     <string name="backup_saf_unable_to_read">Unable to read selected backup folder</string>
     <string name="backup_saf_no_encrypted_backups">No encrypted backups found in the selected folder</string>
@@ -587,4 +588,36 @@
     <string name="backup_history_outcome_success">Success</string>
     <string name="backup_history_outcome_partial">Partial</string>
     <string name="backup_history_outcome_failed">Failed</string>
+
+    <!-- Read-only Backup Archive Viewer -->
+    <string name="backup_view_backup_btn">View backup</string>
+    <string name="backup_viewer_title">Backup viewer</string>
+    <string name="backup_viewer_read_only_badge">Read-only</string>
+    <string name="backup_viewer_loading">Opening encrypted archive…</string>
+    <string name="backup_viewer_loading_cd">Opening backup archive in read-only viewer</string>
+    <string name="backup_viewer_search_placeholder">Search sender, number, or message…</string>
+    <string name="backup_viewer_search_clear_cd">Clear search</string>
+    <string name="backup_viewer_empty_conversations">No conversations found in this backup.</string>
+    <string name="backup_viewer_empty_search">No messages match your search.</string>
+    <string name="backup_viewer_empty_thread">No messages in this conversation.</string>
+    <string name="backup_viewer_restore_conversation_btn">Restore this conversation</string>
+    <string name="backup_viewer_back_to_conversations_cd">Back to archive conversations</string>
+    <string name="backup_viewer_vault_locked_banner">Private Vault &amp; Recycle Bin messages are hidden until you unlock Vault.</string>
+    <string name="backup_viewer_unlock_vault_btn">Unlock Vault</string>
+    <string name="backup_viewer_badge_vault">Vault</string>
+    <string name="backup_viewer_badge_trash">Recycle Bin</string>
+    <string name="backup_viewer_badge_mms">MMS</string>
+    <string name="backup_viewer_attachment_metadata">%1$s · %2$s</string>
+    <string name="backup_viewer_load_error">Backup archive could not be opened for viewing. Please try again.</string>
+    <string name="backup_auth_unlock_vault_viewer_title">Unlock Private Vault</string>
+    <string name="backup_auth_unlock_vault_viewer_subtitle">Authenticate to view archived Private Vault and Recycle Bin threads.</string>
+    <string name="backup_auth_unlock_vault_viewer_action">view archived Private Vault messages</string>
+    <plurals name="backup_viewer_conversation_summary">
+        <item quantity="one">%1$d conversation</item>
+        <item quantity="other">%1$d conversations</item>
+    </plurals>
+    <plurals name="backup_viewer_search_results_count">
+        <item quantity="one">%1$d match</item>
+        <item quantity="other">%1$d matches</item>
+    </plurals>
 </resources>

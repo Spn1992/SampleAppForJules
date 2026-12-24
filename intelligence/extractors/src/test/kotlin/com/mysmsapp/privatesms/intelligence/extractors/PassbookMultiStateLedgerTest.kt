@@ -1069,4 +1069,56 @@ class PassbookMultiStateLedgerTest {
         assertEquals(listOf("NOV30-NOTICE-DEC01"), novFallback.openUpcomingMandates.map { it.sourceSmsId })
         assertTrue(decFallback.openUpcomingMandates.isEmpty())
     }
+
+    @Test
+    fun `ledger records failed-txn reversal as CREDIT without inflating spend while excluding failed debits and refunds`() {
+        val baseTime = SamplePassbookCorpus.istEpochMillis(2026, 12, 10, 10, 0)
+        val messages =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "SETTLED-DEBIT",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "INR 1,200.00 debited from HDFC Bank A/c XX1234 to Swiggy via UPI. " +
+                            "UPI Ref 641000000001. Avl Bal: INR 38,800.00.",
+                    timestampEpochMillis = baseTime,
+                ),
+                PassbookSmsRecord(
+                    smsId = "FAILED-TXN-REVERSAL",
+                    senderAddress = "AD-HDFCBK-T",
+                    body =
+                        "Amount of INR 750.00 debited for failed UPI txn has been reversed to HDFC Bank A/c XX1234. " +
+                            "UPI Ref 641000000002. Avl Bal: INR 39,550.00.",
+                    timestampEpochMillis = baseTime + 5 * 60_000L,
+                ),
+                PassbookSmsRecord(
+                    smsId = "DECLINED-SWIPE",
+                    senderAddress = "AD-HDFCBK-T",
+                    body = "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to incorrect PIN.",
+                    timestampEpochMillis = baseTime + 10 * 60_000L,
+                ),
+                PassbookSmsRecord(
+                    smsId = "FAILED-REFUND",
+                    senderAddress = "AD-HDFCBK-T",
+                    body = "Refund of Rs. 900.00 to HDFC Bank A/c XX1234 has failed.",
+                    timestampEpochMillis = baseTime + 15 * 60_000L,
+                ),
+            )
+
+        val summary =
+            engine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = baseTime + 60 * 60_000L,
+                monthLabelOverride = "Dec 2026",
+            )
+
+        assertEquals(2, summary.allTransactions.size)
+        assertEquals(120_000L, summary.netSpendPaise)
+        assertEquals(1, summary.settledExpenseCount)
+
+        val reversalTxn = summary.allTransactions.first { it.sourceSmsId == "FAILED-TXN-REVERSAL" }
+        assertEquals(TransactionDirection.CREDIT, reversalTxn.direction)
+        assertEquals(75_000L, reversalTxn.amountPaise)
+        assertFalse(reversalTxn.countsTowardMonthlySpend)
+    }
 }

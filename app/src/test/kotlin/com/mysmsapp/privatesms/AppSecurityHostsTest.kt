@@ -4,18 +4,27 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.os.Build
+import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -23,6 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -39,6 +49,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -262,6 +273,88 @@ class AppSecurityHostsTest {
         assertFalse(FlagSecureWindowController.isFlagSecureActive(window))
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun `AppLockSecurityGateHost sets IME_FLAG_NO_PERSONALIZED_LEARNING only when incognito keyboard is enabled and preserves draft`() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val securityStore =
+            InMemoryAppSecurityPreferencesStore(
+                initialWholeAppFlagSecureEnabled = false,
+                initialIncognitoKeyboardEnabled = false,
+            )
+        var draftText by mutableStateOf("")
+        val capturedRequests = mutableListOf<PlatformTextInputMethodRequest>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                InterceptPlatformTextInput(
+                    interceptor =
+                        PlatformTextInputInterceptor { request, _ ->
+                            capturedRequests += request
+                            awaitCancellation()
+                        },
+                ) {
+                    AppLockSecurityGateHost(
+                        authSessionManager = authSession,
+                        securityPreferencesStore = securityStore,
+                        biometricAuthenticator = fakeBiometricAuthenticator(),
+                        appName = "PrivateSMS",
+                        presentation = AppLockGatePresentation.OVERLAY,
+                    ) {
+                        PrivateSmsLabeledTextField(
+                            value = draftText,
+                            onValueChange = { draftText = it },
+                            label = "Draft",
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            modifier = Modifier.testTag(TEST_INPUT_TAG),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Focus text input and type draft text while incognito keyboard is disabled.
+        composeRule.onNodeWithTag(TEST_INPUT_TAG).performClick()
+        composeRule.onNodeWithTag(TEST_INPUT_TAG).performTextInput("Private draft")
+        composeRule.waitForIdle()
+
+        assertTrue("Expected text input session request to be intercepted", capturedRequests.isNotEmpty())
+        val initialRequest = capturedRequests.last()
+        assertIncognitoImeOptions(initialRequest, expectedIncognito = false)
+
+        // Toggle incognito keyboard ON while text input is active: draft stays intact and session does not restart.
+        val requestCountBeforeToggle = capturedRequests.size
+        securityStore.setIncognitoKeyboardEnabled(true)
+        composeRule.waitForIdle()
+        assertEquals("Private draft", draftText)
+        assertEquals(requestCountBeforeToggle, capturedRequests.size)
+        assertIncognitoImeOptions(initialRequest, expectedIncognito = true)
+
+        // Toggle incognito keyboard OFF again: flag is omitted on subsequent createInputConnection.
+        securityStore.setIncognitoKeyboardEnabled(false)
+        composeRule.waitForIdle()
+        assertIncognitoImeOptions(initialRequest, expectedIncognito = false)
+        assertEquals("Private draft", draftText)
+    }
+
+    private fun assertIncognitoImeOptions(
+        request: PlatformTextInputMethodRequest,
+        expectedIncognito: Boolean,
+    ) {
+        val attributes = EditorInfo()
+        request.createInputConnection(attributes)
+        val expectedFlag = if (expectedIncognito) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
+        assertEquals(
+            expectedFlag,
+            attributes.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+        )
+        assertEquals(
+            EditorInfo.IME_ACTION_SEARCH,
+            attributes.imeOptions and EditorInfo.IME_MASK_ACTION,
+        )
+    }
+
     private fun sampleMessage(
         id: String,
         body: String,
@@ -341,5 +434,6 @@ class AppSecurityHostsTest {
 
     companion object {
         private const val HOST_CONTENT_TAG = "app_security_host_test_content"
+        private const val TEST_INPUT_TAG = "app_security_host_test_input"
     }
 }

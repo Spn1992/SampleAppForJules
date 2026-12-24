@@ -193,4 +193,56 @@ class OtpCodeExtractorTest {
             OtpCodeExtractor.extractOtpCode("> Your HDFC Bank OTP is 482915. Valid for 5 mins."),
         )
     }
+
+    @Test
+    fun `rejects bank disclaimers with do not share, shortcodes, BLOCK, AWB, UMN, and postal PIN codes`() {
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Alert: Card ending 4829 was used. If not you, SMS BLOCK 4829 to 567676. Do not share PIN/CVV.",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Do not share your debit card details with anyone. Call 1800123456 or SMS BLOCKCARD 4829 to 567676.",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Security alert: Do not share OTP. If unrecognized, SMS BLOCK 4829 to 567676 immediately.",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Delivery update: Your verification code was not requested. Track AWB 98451234 for PIN code 560001.",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Mandate notice: Never share your OTP with anyone. UMN AB123456 registered for AutoPay.",
+            ),
+        )
+        assertNull(
+            OtpCodeExtractor.extractOtpCode(
+                "Never share your passcode. Package arriving at postal PIN: 400001 via AWB No: 778899.",
+            ),
+        )
+        assertEquals(
+            "482915",
+            OtpCodeExtractor.extractOtpCode("Your one-time PIN: 482915 for NetBanking login."),
+        )
+        assertEquals(
+            "739104",
+            OtpCodeExtractor.extractOtpCode("Your OTP for delivery to PIN 560001 is 739104."),
+        )
+    }
+
+    @Test
+    fun `rejects candidate tokens beyond maximum keyword proximity distance`() {
+        val distantTokenSms =
+            "Never share your OTP with anyone. " +
+                "Your bank account security reminder is active for all domestic and international card channels. " +
+                "Branch code 849201 confirmed."
+        assertNull(OtpCodeExtractor.extractOtpCode(distantTokenSms))
+        assertFalse(OtpCodeExtractor.isOtpMessage(distantTokenSms))
+    }
 }

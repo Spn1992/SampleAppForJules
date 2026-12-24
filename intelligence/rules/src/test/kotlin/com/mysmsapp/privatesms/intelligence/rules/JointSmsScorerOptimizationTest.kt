@@ -384,6 +384,12 @@ class JointSmsScorerOptimizationTest {
                     "HDFC Bank Credit Card XX4821 used for INR 18,450.00 at AMAZON. Convert to EMI *T&C",
                     "Rs. 1,250.00 debited from A/c XX4821 at SWIGGY on 05-Dec-2026.",
                     "Plain personal message with no keywords at all.",
+                    "UPI payment of INR 650.00 from A/c XX4321 timed out and could not be processed.",
+                    "Rs. 500.00 credited to A/c XX1234 as reversal for failed UPI txn Ref 634011223344.",
+                    "Amount of INR 750.00 debited for failed UPI txn has been reversed to A/c XX1234.",
+                    "Refund of Rs. 1,499.00 from MYNTRA to Card XX4821 has failed.",
+                    "Reversal of Rs. 750.00 to A/c XX1234 was unsuccessful.",
+                    "UPI txn of Rs. 500.00 failed. Any amount debited will be refunded within 3 working days.",
                 )
 
         for (body in testBodies) {
@@ -397,6 +403,14 @@ class JointSmsScorerOptimizationTest {
     ) {
         val lower = body.lowercase(Locale.ROOT)
         assertEquals(rulePack.failedTxnRegex.containsMatchIn(body), rulePack.failedTxnMatcher.matchesLower(lower))
+        assertEquals(
+            rulePack.completedRefundReversalCreditRegex.containsMatchIn(body),
+            rulePack.completedRefundReversalCreditMatcher.matchesLower(lower),
+        )
+        assertEquals(
+            rulePack.negatedRefundReversalRegex.containsMatchIn(body),
+            rulePack.negatedRefundReversalMatcher.matchesLower(lower),
+        )
         assertEquals(
             rulePack.conditionalOfferExclusionRegex.containsMatchIn(body),
             rulePack.conditionalOfferExclusionMatcher.matchesLower(lower),

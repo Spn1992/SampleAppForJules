@@ -1,0 +1,377 @@
+@file:Suppress("TooManyFunctions")
+
+package com.mysmsapp.privatesms.feature.backup.ui
+
+import android.content.Context
+import android.content.res.Resources
+import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
+import com.mysmsapp.privatesms.feature.backup.R
+import com.mysmsapp.privatesms.feature.backup.SuspendRestoreTransactionRunner
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
+import com.mysmsapp.privatesms.feature.backup.viewer.BackupArchiveViewerIndexer
+import com.mysmsapp.privatesms.feature.backup.viewer.IndexedArchiveViewerResult
+import com.mysmsapp.privatesms.feature.backup.viewer.SqlCipherArchiveViewerFactoryProvider
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+/**
+ * Runtime dependencies for opening an ephemeral archive viewer database.
+ * Injectable in tests so JVM Robolectric suites can supply a framework SQLite factory
+ * while production uses SQLCipher with a random 256-bit in-memory key.
+ */
+class ArchiveViewerEnvironment(
+    val context: Context,
+    val cacheRoot: File = context.cacheDir,
+    val factoryProvider: ArchiveViewerOpenHelperFactoryProvider = SqlCipherArchiveViewerFactoryProvider,
+) {
+    companion object {
+        fun fromContext(context: Context): ArchiveViewerEnvironment {
+            val appContext = context.applicationContext ?: context
+            return ArchiveViewerEnvironment(
+                context = appContext,
+                cacheRoot = appContext.cacheDir,
+                factoryProvider = SqlCipherArchiveViewerFactoryProvider,
+            )
+        }
+    }
+}
+
+internal class ActiveArchiveViewerSession(
+    val indexed: IndexedArchiveViewerResult,
+    val handoffPreviewTemplate: PendingRestorePreview?,
+    val displayName: String,
+) {
+    @Volatile
+    private var closed: Boolean = false
+
+    fun close(preserveHandoff: Boolean) {
+        if (closed) return
+        closed = true
+        try {
+            indexed.close()
+        } finally {
+            if (!preserveHandoff) {
+                clearPendingRestorePreview(handoffPreviewTemplate)
+            }
+        }
+    }
+}
+
+internal const val ARCHIVE_VIEWER_CONVERSATION_PAGE_SIZE = 30
+internal const val ARCHIVE_VIEWER_MESSAGE_PAGE_SIZE = 60
+internal const val ARCHIVE_VIEWER_SEARCH_PAGE_SIZE = 30
+
+internal fun buildSingleConversationRestorePreview(
+    template: PendingRestorePreview,
+    conversationKey: String,
+): PendingRestorePreview {
+    val preview = template.preview
+    val selection =
+        RestoreContentSelection(
+            includeSms = true,
+            includeMmsAttachments = preview.attachmentCount > 0,
+            includeRules = false,
+            includeReminders = false,
+            includeFinance = false,
+            includeSettings = false,
+            selectedConversationKeys = setOf(conversationKey),
+        )
+    return template.copy(selection = selection)
+}
+
+internal fun buildArchiveViewerOverviewState(
+    session: ActiveArchiveViewerSession,
+    isVaultUnlocked: Boolean,
+    showVaultUnlockBanner: Boolean,
+    existingSearchQuery: String = "",
+): BackupArchiveViewerUiState {
+    val store = session.indexed.store
+    val conversationsPage =
+        store.getConversationsPage(
+            includeProtected = isVaultUnlocked,
+            offset = 0,
+            limit = ARCHIVE_VIEWER_CONVERSATION_PAGE_SIZE,
+        )
+    val stats = store.getStats(includeProtected = isVaultUnlocked)
+    val hiddenCount = if (isVaultUnlocked) 0 else stats.protectedMessageCount
+    val totalMessages = stats.totalMessages
+    val searchPage =
+        if (existingSearchQuery.isNotBlank()) {
+            store.searchMessages(
+                query = existingSearchQuery,
+                includeProtected = isVaultUnlocked,
+                offset = 0,
+                limit = ARCHIVE_VIEWER_SEARCH_PAGE_SIZE,
+            )
+        } else {
+            null
+        }
+    return BackupArchiveViewerUiState(
+        archiveDisplayName = session.displayName,
+        isIndexing = false,
+        errorMessage = null,
+        isVaultUnlocked = isVaultUnlocked,
+        showVaultUnlockBanner = showVaultUnlockBanner && !isVaultUnlocked && hiddenCount > 0,
+        hiddenProtectedMessageCount = hiddenCount,
+        totalConversations = conversationsPage.totalCount,
+        totalMessages = totalMessages,
+        conversations = conversationsPage.items,
+        hasMoreConversations = conversationsPage.hasMore,
+        isLoadingMoreConversations = false,
+        searchQuery = existingSearchQuery,
+        searchHits = searchPage?.items.orEmpty(),
+        searchTotalCount = searchPage?.totalCount ?: 0,
+        hasMoreSearchHits = searchPage?.hasMore ?: false,
+        isSearching = false,
+        selectedConversationKey = null,
+        selectedConversationLabel = "",
+        threadHighlightQuery = "",
+        threadMessages = emptyList(),
+        threadTotalMessageCount = 0,
+        hasMoreThreadMessages = false,
+        isLoadingMoreMessages = false,
+        canRestoreConversation = session.handoffPreviewTemplate != null,
+    )
+}
+
+@Suppress("LongParameterList")
+internal suspend fun indexArchiveForViewerFromUnlock(
+    environment: ArchiveViewerEnvironment,
+    pendingUnlock: PendingRestoreUnlock,
+    credential: BackupUnlockCredential,
+    archiveStreamOpener: BackupArchiveStreamOpener,
+    restoreStagingDirectoryProvider: RestoreStagingDirectoryProvider,
+    ioDispatcher: CoroutineDispatcher,
+    safStorage: SafBackupStorage? = null,
+    configuredSafTreeUri: String? = null,
+    driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
+    driveOAuthClient: DriveOAuthClient = NoOpDriveOAuthClient,
+    configRepository: BackupConfigRepository? = null,
+    clockEpochMs: () -> Long = { System.currentTimeMillis() },
+    resources: Resources? = null,
+): ActiveArchiveViewerSession {
+    val resolvedSource =
+        pendingUnlock.toArchiveSource()
+            ?: throw IOException(
+                resources?.getString(R.string.backup_restore_no_archive_source) ?: "No archive source available",
+            )
+    val (indexed, resolvedBlobTreeUri) =
+        indexPsmsbakArchiveForViewer(
+            environment = environment,
+            archiveSource = resolvedSource,
+            explicitBlobTreeUri = pendingUnlock.blobTreeUri,
+            credential = credential,
+            archiveStreamOpener = archiveStreamOpener,
+            restoreStagingDirectoryProvider = restoreStagingDirectoryProvider,
+            ioDispatcher = ioDispatcher,
+            safStorage = safStorage,
+            configuredSafTreeUri = configuredSafTreeUri,
+            driveSyncClient = driveSyncClient,
+            driveOAuthClient = driveOAuthClient,
+            configRepository = configRepository,
+            clockEpochMs = clockEpochMs,
+            resources = resources,
+        )
+    val handoffTemplate =
+        PendingRestorePreview(
+            archiveSource = resolvedSource,
+            displayName = pendingUnlock.displayName,
+            verifiedPayloadSha256 = indexed.verifiedPayloadSha256,
+            preview = indexed.preview,
+            selection = indexed.preview.defaultSelection(),
+            credential = credential,
+            restoreSession = null,
+            blobTreeUri = resolvedBlobTreeUri,
+        )
+    return ActiveArchiveViewerSession(
+        indexed = indexed,
+        handoffPreviewTemplate = handoffTemplate,
+        displayName = pendingUnlock.displayName,
+    )
+}
+
+@Suppress("LongParameterList")
+internal suspend fun indexArchiveForViewerFromPreview(
+    environment: ArchiveViewerEnvironment,
+    pendingPreview: PendingRestorePreview,
+    archiveStreamOpener: BackupArchiveStreamOpener,
+    restoreStagingDirectoryProvider: RestoreStagingDirectoryProvider,
+    ioDispatcher: CoroutineDispatcher,
+    safStorage: SafBackupStorage? = null,
+    configuredSafTreeUri: String? = null,
+    driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
+    driveOAuthClient: DriveOAuthClient = NoOpDriveOAuthClient,
+    configRepository: BackupConfigRepository? = null,
+    clockEpochMs: () -> Long = { System.currentTimeMillis() },
+    resources: Resources? = null,
+): ActiveArchiveViewerSession {
+    val indexer = BackupArchiveViewerIndexer(factoryProvider = environment.factoryProvider)
+    val indexed =
+        when {
+            pendingPreview.archiveSource is RestoreArchiveSource.XmlStream ->
+                indexXmlPreviewForViewer(
+                    environment = environment,
+                    indexer = indexer,
+                    xmlSource = pendingPreview.archiveSource,
+                    ioDispatcher = ioDispatcher,
+                    resources = resources,
+                )
+
+            pendingPreview.restoreSession != null ->
+                indexPreparedSessionForViewer(
+                    environment = environment,
+                    indexer = indexer,
+                    pendingPreview = pendingPreview,
+                    ioDispatcher = ioDispatcher,
+                )
+
+            else -> {
+                val credential =
+                    pendingPreview.credential
+                        ?: throw IOException(
+                            resources?.getString(R.string.backup_viewer_load_error)
+                                ?: "Could not open this backup archive for viewing.",
+                        )
+                indexPsmsbakArchiveForViewer(
+                    environment = environment,
+                    archiveSource = pendingPreview.archiveSource,
+                    explicitBlobTreeUri = pendingPreview.blobTreeUri,
+                    credential = credential,
+                    archiveStreamOpener = archiveStreamOpener,
+                    restoreStagingDirectoryProvider = restoreStagingDirectoryProvider,
+                    ioDispatcher = ioDispatcher,
+                    safStorage = safStorage,
+                    configuredSafTreeUri = configuredSafTreeUri,
+                    driveSyncClient = driveSyncClient,
+                    driveOAuthClient = driveOAuthClient,
+                    configRepository = configRepository,
+                    clockEpochMs = clockEpochMs,
+                    resources = resources,
+                ).first
+            }
+        }
+    return ActiveArchiveViewerSession(
+        indexed = indexed,
+        handoffPreviewTemplate = pendingPreview,
+        displayName = pendingPreview.displayName,
+    )
+}
+
+private suspend fun indexXmlPreviewForViewer(
+    environment: ArchiveViewerEnvironment,
+    indexer: BackupArchiveViewerIndexer,
+    xmlSource: RestoreArchiveSource.XmlStream,
+    ioDispatcher: CoroutineDispatcher,
+    resources: Resources?,
+): IndexedArchiveViewerResult =
+    withContext(ioDispatcher) {
+        val stream =
+            xmlSource.openInputStream()
+                ?: throw IOException(
+                    resources?.getString(R.string.backup_xml_open_file_error)
+                        ?: "Could not open selected XML file",
+                )
+        stream.use { input ->
+            indexer.indexSyncTechXmlStream(
+                context = environment.context,
+                cacheRoot = environment.cacheRoot,
+                xmlInputStream = input,
+            )
+        }
+    }
+
+private suspend fun indexPreparedSessionForViewer(
+    environment: ArchiveViewerEnvironment,
+    indexer: BackupArchiveViewerIndexer,
+    pendingPreview: PendingRestorePreview,
+    ioDispatcher: CoroutineDispatcher,
+): IndexedArchiveViewerResult =
+    withContext(ioDispatcher) {
+        val activeSession = checkNotNull(pendingPreview.restoreSession)
+        activeSession.preparedRestore.executePass2Suspend(SuspendRestoreTransactionRunner.NO_OP) { ndjsonStream, _ ->
+            indexer.indexNdjsonStream(
+                context = environment.context,
+                cacheRoot = environment.cacheRoot,
+                ndjsonInputStream = ndjsonStream,
+                existingPreview = pendingPreview.preview,
+                verifiedPayloadSha256 = pendingPreview.verifiedPayloadSha256,
+            )
+        }
+    }
+
+@Suppress("LongParameterList")
+private suspend fun indexPsmsbakArchiveForViewer(
+    environment: ArchiveViewerEnvironment,
+    archiveSource: RestoreArchiveSource,
+    explicitBlobTreeUri: String?,
+    credential: BackupUnlockCredential,
+    archiveStreamOpener: BackupArchiveStreamOpener,
+    restoreStagingDirectoryProvider: RestoreStagingDirectoryProvider,
+    ioDispatcher: CoroutineDispatcher,
+    safStorage: SafBackupStorage?,
+    configuredSafTreeUri: String?,
+    driveSyncClient: DriveSyncClient,
+    driveOAuthClient: DriveOAuthClient,
+    configRepository: BackupConfigRepository?,
+    clockEpochMs: () -> Long,
+    resources: Resources?,
+): Pair<IndexedArchiveViewerResult, String?> {
+    val driveAccessToken =
+        (archiveSource as? RestoreArchiveSource.DriveFile)?.let {
+            resolveDriveAccessTokenForRestore(
+                configRepository = configRepository,
+                driveOAuthClient = driveOAuthClient,
+                scopeMode = it.scopeMode,
+                clockEpochMs = clockEpochMs,
+                ioDispatcher = ioDispatcher,
+                resources = resources,
+            )
+        }
+    val resolvedBlobTreeUri =
+        resolveEffectiveBlobTreeUri(
+            explicitTreeUri = explicitBlobTreeUri,
+            archiveSource = archiveSource,
+            safStorage = safStorage,
+            configuredSafTreeUri = configuredSafTreeUri,
+            ioDispatcher = ioDispatcher,
+        )
+    val openStream =
+        buildArchiveStreamOpener(
+            archiveSource = archiveSource,
+            streamOpener = archiveStreamOpener,
+            safStorage = safStorage,
+            blobTreeUri = resolvedBlobTreeUri,
+            driveSyncClient = driveSyncClient,
+            driveAccessToken = driveAccessToken,
+            resources = resources,
+        )
+    val storageKind =
+        if (archiveSource is RestoreArchiveSource.DriveFile) {
+            BackupStorageKind.GOOGLE_DRIVE_APPDATA
+        } else {
+            BackupStorageKind.LOCAL_SAF
+        }
+    val indexer = BackupArchiveViewerIndexer(factoryProvider = environment.factoryProvider)
+    val indexed =
+        withContext(ioDispatcher) {
+            indexer.indexPsmsbakArchive(
+                context = environment.context,
+                cacheRoot = environment.cacheRoot,
+                openArchiveStream = openStream,
+                credential = credential,
+                storageKind = storageKind,
+                stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
+            )
+        }
+    return indexed to resolvedBlobTreeUri
+}

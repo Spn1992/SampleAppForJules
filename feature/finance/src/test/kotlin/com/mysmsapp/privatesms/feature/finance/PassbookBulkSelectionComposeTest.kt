@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -12,6 +13,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -43,6 +45,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -107,7 +110,21 @@ class PassbookBulkSelectionComposeTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.CATEGORY_SHEET).assertIsDisplayed()
 
+        // Bulk category chips must expose Role.Button with no ToggleableState (WCAG 2.2 SC 4.1.2)
         val travelKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+        listOf(
+            PassbookBulkSelectionTestTags.CATEGORY_AUTO_OPTION,
+            PassbookBulkSelectionTestTags.categoryOptionTag(travelKey),
+        ).forEach { chipTag ->
+            composeRule
+                .onNodeWithTag(chipTag)
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+        }
+
         composeRule
             .onNodeWithTag(PassbookBulkSelectionTestTags.categoryOptionTag(travelKey))
             .performScrollTo()
@@ -225,6 +242,44 @@ class PassbookBulkSelectionComposeTest {
     }
 
     @Test
+    fun bulkSelectionHeaderAndSheets_exposeAccessibleLabelInNameAndChipRoleSemantics() {
+        val viewModel = createSeededViewModel()
+        val firstTxn = viewModel.uiState.value.visibleActivityTransactions[0]
+        viewModel.setTransactionAnnotation(
+            transactionId = firstTxn.id,
+            note = "",
+            tags = listOf("existing"),
+            excludedFromSpend = false,
+            personalSharePaise = null,
+        )
+        mountPassbookScreen(viewModel)
+
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("Select")
+            .assertContentDescriptionEquals("Select, enter multi-select mode")
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_TOGGLE_BUTTON)
+            .assertTextContains("Done")
+            .assertContentDescriptionEquals("Done, exit multi-select mode")
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECT_ALL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.ADD_TAG_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // Quick-pick tag chips toggle selection state, so they retain FilterChip Checkbox/Selected semantics
+        composeRule
+            .onNodeWithTag(PassbookBulkSelectionTestTags.quickTagChipTag("existing"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
+    }
+
+    @Test
     fun bulkTagSheet_quickPickHeaderExposesHeadingSemantics() {
         composeRule.setContent {
             MySmsTheme {
@@ -242,6 +297,85 @@ class PassbookBulkSelectionComposeTest {
             .onNodeWithText("Existing tags")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    @Test
+    fun togglingSelectionWithMandateCaps_recomposesOnlyToggledRowAndSkipsUnselectedRows() {
+        val viewModel = createSeededViewModel()
+        val uiState = viewModel.uiState.value
+        assertTrue("Expected multiple settled transactions", uiState.filteredSettledActivity.size >= 3)
+        assertTrue("Expected mandate caps to exercise memoization", uiState.filteredMandateCaps.isNotEmpty())
+
+        val firstTxn = uiState.visibleActivityTransactions[0]
+        val secondTxn = uiState.visibleActivityTransactions[1]
+        val compositionCounts = ConcurrentHashMap<String, AtomicInteger>()
+
+        mountPassbookScreen(
+            viewModel = viewModel,
+            onRowComposed = { txnId ->
+                compositionCounts.computeIfAbsent(txnId) { AtomicInteger(0) }.incrementAndGet()
+            },
+        )
+
+        // Enter selection mode via long-press on the first row
+        composeRule.onNodeWithTag("txn_row_${firstTxn.sourceSmsId}").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT).assertTextContains("1 selected")
+
+        val composedRowIds = compositionCounts.keys.toSet()
+        assertTrue(
+            "Expected at least one unselected visible row to be composed, got: $composedRowIds",
+            composedRowIds.any { it != firstTxn.id && it != secondTxn.id },
+        )
+
+        val beforeSelectCounts = composedRowIds.associateWith { compositionCounts[it]!!.get() }
+        composeRule.onNodeWithTag("txn_row_${secondTxn.sourceSmsId}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT).assertTextContains("2 selected")
+
+        val afterSelectCounts = composedRowIds.associateWith { compositionCounts[it]!!.get() }
+        assertOnlyToggledRowRecomposed(
+            composedRowIds = composedRowIds,
+            toggledRowId = secondTxn.id,
+            beforeCounts = beforeSelectCounts,
+            afterCounts = afterSelectCounts,
+            actionLabel = "select",
+        )
+
+        composeRule.onNodeWithTag("txn_row_${secondTxn.sourceSmsId}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.SELECTED_COUNT).assertTextContains("1 selected")
+
+        val afterDeselectCounts = composedRowIds.associateWith { compositionCounts[it]!!.get() }
+        assertOnlyToggledRowRecomposed(
+            composedRowIds = composedRowIds,
+            toggledRowId = secondTxn.id,
+            beforeCounts = afterSelectCounts,
+            afterCounts = afterDeselectCounts,
+            actionLabel = "deselect",
+        )
+    }
+
+    private fun assertOnlyToggledRowRecomposed(
+        composedRowIds: Set<String>,
+        toggledRowId: String,
+        beforeCounts: Map<String, Int>,
+        afterCounts: Map<String, Int>,
+        actionLabel: String,
+    ) {
+        assertTrue(
+            "Expected toggled row $toggledRowId to recompose on $actionLabel",
+            afterCounts.getValue(toggledRowId) > beforeCounts.getValue(toggledRowId),
+        )
+        for (txnId in composedRowIds) {
+            if (txnId != toggledRowId) {
+                assertEquals(
+                    "Row $txnId should record zero extra recompositions on $actionLabel of $toggledRowId",
+                    beforeCounts.getValue(txnId),
+                    afterCounts.getValue(txnId),
+                )
+            }
+        }
     }
 
     private fun createSeededViewModel(): PassbookViewModel =
@@ -263,36 +397,41 @@ class PassbookBulkSelectionComposeTest {
     private fun mountPassbookScreen(
         viewModel: PassbookViewModel,
         onParentBack: (() -> Unit)? = null,
+        onRowComposed: ((String) -> Unit)? = null,
     ) {
         composeRule.setContent {
-            MySmsTheme {
-                if (onParentBack != null) {
-                    BackHandler(onBack = onParentBack)
+            CompositionLocalProvider(
+                LocalSettledActivityRowCompositionObserver provides onRowComposed,
+            ) {
+                MySmsTheme {
+                    if (onParentBack != null) {
+                        BackHandler(onBack = onParentBack)
+                    }
+                    val uiState by viewModel.uiState.collectAsState()
+                    PassbookScreen(
+                        state = uiState,
+                        onToggleHideBalances = viewModel::toggleHideBalances,
+                        onHeaderLockClick = {},
+                        onUnlockWithBiometrics = {},
+                        onUnlockWithPin = {},
+                        onSelectTransaction = viewModel::selectTransaction,
+                        onApplyOverride = viewModel::applyTransactionOverride,
+                        onOpenSourceSms = {},
+                        onSearchQueryChange = viewModel::setSearchQuery,
+                        onClearAllFilters = viewModel::clearActivityFilters,
+                        selectedTab = uiState.selectedTab,
+                        onSelectTab = viewModel::selectTab,
+                        onToggleActivitySelectionMode = viewModel::toggleActivitySelectionMode,
+                        onToggleTransactionSelection = viewModel::toggleTransactionSelection,
+                        onSelectAllVisibleActivity = viewModel::selectAllVisibleActivityTransactions,
+                        onClearTransactionSelection = viewModel::clearTransactionSelection,
+                        onBulkSetCategoryKeyOverride = viewModel::bulkSetCategoryKeyOverride,
+                        onBulkAddTags = viewModel::bulkAddTags,
+                        onBulkSetExcludedFromSpend = viewModel::bulkSetExcludedFromSpend,
+                        onUndoBulkAction = viewModel::undoBulkAction,
+                        onDismissBulkActionFeedback = viewModel::dismissBulkActionFeedback,
+                    )
                 }
-                val uiState by viewModel.uiState.collectAsState()
-                PassbookScreen(
-                    state = uiState,
-                    onToggleHideBalances = viewModel::toggleHideBalances,
-                    onHeaderLockClick = {},
-                    onUnlockWithBiometrics = {},
-                    onUnlockWithPin = {},
-                    onSelectTransaction = viewModel::selectTransaction,
-                    onApplyOverride = viewModel::applyTransactionOverride,
-                    onOpenSourceSms = {},
-                    onSearchQueryChange = viewModel::setSearchQuery,
-                    onClearAllFilters = viewModel::clearActivityFilters,
-                    selectedTab = uiState.selectedTab,
-                    onSelectTab = viewModel::selectTab,
-                    onToggleActivitySelectionMode = viewModel::toggleActivitySelectionMode,
-                    onToggleTransactionSelection = viewModel::toggleTransactionSelection,
-                    onSelectAllVisibleActivity = viewModel::selectAllVisibleActivityTransactions,
-                    onClearTransactionSelection = viewModel::clearTransactionSelection,
-                    onBulkSetCategoryKeyOverride = viewModel::bulkSetCategoryKeyOverride,
-                    onBulkAddTags = viewModel::bulkAddTags,
-                    onBulkSetExcludedFromSpend = viewModel::bulkSetExcludedFromSpend,
-                    onUndoBulkAction = viewModel::undoBulkAction,
-                    onDismissBulkActionFeedback = viewModel::dismissBulkActionFeedback,
-                )
             }
         }
         composeRule.waitForIdle()

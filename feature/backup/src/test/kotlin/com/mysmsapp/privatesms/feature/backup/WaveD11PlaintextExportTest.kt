@@ -307,6 +307,11 @@ class WaveD11PlaintextExportTest {
                         assertFalse(emptyText.contains("<sms "))
                         assertFalse(emptyText.contains("<mms "))
                     }
+                    PlaintextExportFormat.HTML -> {
+                        assertTrue(emptyText.startsWith("<!DOCTYPE html>"))
+                        assertTrue(emptyText.contains("Total messages: 0"))
+                        assertFalse(emptyText.contains("Primary chat msg"))
+                    }
                 }
             }
 

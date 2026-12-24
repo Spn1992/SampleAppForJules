@@ -25,9 +25,11 @@ private val SAF_RESTORE_PICKER_TAGS =
         archiveListTag = "saf_restore_archive_list",
         continueBtnTag = "saf_restore_continue_btn",
         secondaryActionBtnTag = "saf_restore_choose_other_folder_btn",
+        viewBackupBtnTag = "saf_restore_view_backup_btn",
     )
 
 @Composable
+@Suppress("LongParameterList")
 internal fun SafRestorePickerBottomSheet(
     archives: List<SafArchiveEntry>,
     isLoading: Boolean,
@@ -36,6 +38,7 @@ internal fun SafRestorePickerBottomSheet(
     onContinueWithArchive: (SafArchiveEntry) -> Unit,
     onRetry: () -> Unit,
     onChooseAnotherFolder: () -> Unit,
+    onViewArchive: ((SafArchiveEntry) -> Unit)? = null,
 ) {
     var selectedUriString by remember(archives) {
         mutableStateOf(archives.firstOrNull()?.uriString)
@@ -56,6 +59,7 @@ internal fun SafRestorePickerBottomSheet(
                 continueLabel = stringResource(R.string.backup_restore_picker_continue),
                 refreshLabel = stringResource(R.string.backup_restore_picker_refresh),
                 secondaryActionLabel = stringResource(R.string.backup_saf_restore_choose_other_folder_btn),
+                viewBackupLabel = stringResource(R.string.backup_view_backup_btn),
             ),
         isLoading = isLoading,
         errorMessage = errorMessage,
@@ -69,6 +73,14 @@ internal fun SafRestorePickerBottomSheet(
             }
         },
         onSecondaryAction = onChooseAnotherFolder,
+        onViewBackup =
+            onViewArchive?.let { callback ->
+                {
+                    if (selectedArchive != null) {
+                        callback(selectedArchive)
+                    }
+                }
+            },
     ) {
         archives.forEachIndexed { index, archive ->
             BackupRestoreArchiveRow(

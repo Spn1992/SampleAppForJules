@@ -116,3 +116,23 @@ Plain `adb install app-offline-debug.apk` whitelists restricted permissions in A
 
 - **RCS / Jibe Chat**: Google/GSMA provide **no public Android API** for third-party default SMS apps to send/receive RCS messages. Users switching from Google Messages should **turn off RCS chats** in Google Messages before switching so contacts fall back to standard SMS/MMS (`docs/TROUBLESHOOTING.md`).
 - **Clipboard Auto-Clear on Android 13+**: Android 13+ automatically clears clipboard after ~1 hour and restricts background clipboard modification; our opt-in timer clears clipboard while foregrounded and relies on `EXTRA_IS_SENSITIVE` + OS auto-expiry in background.
+
+---
+
+## 7. App Icon Disguise (`<activity-alias>`) & OEM Launcher Refresh Behavior
+
+MySMSApp provides an **App Icon Disguise** selector in **Private Vault → Stealth & Decoy** (with a quick shortcut in **App Lock**) backed by four manifest `<activity-alias>` entries targeting `.MainActivity` (`Default`, `Calculator`, `Notes`, and `Weather`).
+
+### Platform Guarantees
+- `MainActivity` remains `android:enabled="true"` at all times so notifications, conversation bubbles (`BubbleConversationActivity`), pinned shortcuts, and internal intents always resolve cleanly.
+- All four `RoleManager.ROLE_SMS` components (`ComposeSmsEntryActivity`, `SmsDeliverReceiver`, `WapPushDeliverReceiver`, `HeadlessSmsSendService`) remain untouched and always enabled, so switching icons never drops the Default SMS role or interrupts SMS/MMS delivery.
+- `LauncherAliasManager` always enables the target `<activity-alias>` **before** disabling all other aliases using `PackageManager.DONT_KILL_APP`, guaranteeing Android never observes zero enabled launcher entries.
+- The selected preset key is persisted in encrypted preferences (`KeystoreLauncherAliasPreferencesStore`) and reconciled on app startup if an OEM restore or package update left multiple aliases enabled or none enabled.
+
+### Observed OEM Launcher Quirks
+| OEM / Launcher | Expected Refresh Behavior | User Guidance |
+|---|---|---|
+| **Google Pixel (Pixel Launcher)** | The app drawer updates within 1–3 seconds. Existing pinned home-screen shortcuts pointing to the previous alias are automatically removed by the launcher. | Re-drag the newly labeled icon from the app drawer to your home screen if desired. |
+| **Samsung (One UI Home)** | Launcher may briefly flicker or reload widgets when component state changes; icon cache updates can take 3–10 seconds, and older home-screen shortcuts may disappear or require re-pinning. | Wait a few seconds for One UI Home to refresh; re-add the icon from the Apps screen if removed. |
+| **Xiaomi / Redmi / POCO (MIUI / HyperOS Launcher)** | Aggressive launcher icon caching may show the previous icon or label for several seconds (or until returning to the home screen); pinned shortcuts for the disabled alias are pruned. | Return to the home screen to trigger a launcher redraw, and re-pin the new icon from the app drawer if needed. |
+

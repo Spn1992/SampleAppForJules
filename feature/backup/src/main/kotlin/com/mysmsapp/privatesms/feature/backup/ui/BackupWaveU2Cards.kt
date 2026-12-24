@@ -41,9 +41,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.ExportDateRangeSelector
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -335,13 +337,18 @@ internal fun BackupImportAndPlaintextExportCard(
 @Composable
 internal fun PlaintextExportConfirmationDialog(
     onDismiss: () -> Unit,
-    onConfirm: (format: PlaintextExportFormat, includeVaultAndTrash: Boolean) -> Unit,
+    onConfirm: (
+        format: PlaintextExportFormat,
+        includeVaultAndTrash: Boolean,
+        dateRange: ExportDateRangeFilter,
+    ) -> Unit,
     canExportRealVault: Boolean = false,
     showVaultExportControls: Boolean = true,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
     var includeVaultAndTrash by remember { mutableStateOf(false) }
+    var selectedDateRange by remember { mutableStateOf(ExportDateRangeFilter.allMessages()) }
 
     LaunchedEffect(canExportRealVault, showVaultExportControls) {
         if (!canExportRealVault || !showVaultExportControls) {
@@ -356,7 +363,7 @@ internal fun PlaintextExportConfirmationDialog(
         impactSummary = stringResource(R.string.backup_export_plaintext_dialog_warning),
         confirmLabel = stringResource(R.string.backup_export_plaintext_confirm_btn),
         cancelLabel = stringResource(R.string.backup_cancel),
-        onConfirm = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash) },
+        onConfirm = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) },
         onDismiss = onDismiss,
         dialogTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_DIALOG,
         confirmTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN,
@@ -455,6 +462,13 @@ internal fun PlaintextExportConfirmationDialog(
                         )
                     }
                 }
+
+                HorizontalDivider()
+
+                ExportDateRangeSelector(
+                    selectedFilter = selectedDateRange,
+                    onFilterChange = { selectedDateRange = it },
+                )
             }
         },
     )

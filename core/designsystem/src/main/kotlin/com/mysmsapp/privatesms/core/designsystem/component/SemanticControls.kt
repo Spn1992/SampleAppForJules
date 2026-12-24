@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -43,11 +44,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -110,6 +120,25 @@ fun Modifier.accessibleLabelWithContext(
         )
     return semantics(mergeDescendants = mergeDescendants) {
         contentDescription = resolvedDescription
+    }
+}
+
+/**
+ * Exposes localized disclosure state (`Expanded` / `Collapsed`) via `stateDescription`
+ * to satisfy WCAG 2.2 SC 4.1.2 (Technique G135) on expandable/collapsible controls.
+ */
+@Composable
+fun Modifier.disclosureState(expanded: Boolean): Modifier {
+    val description =
+        stringResource(
+            if (expanded) {
+                R.string.unlock_state_expanded
+            } else {
+                R.string.unlock_state_collapsed
+            },
+        )
+    return semantics {
+        stateDescription = description
     }
 }
 
@@ -421,31 +450,113 @@ private fun buildSelectableActionPrimaryModifier(
                 }.then(contentModifier)
         }
 
-        onPrimaryClick != null -> {
-            Modifier
-                .combinedClickable(
-                    role = Role.Button,
-                    onClickLabel = primaryClickLabel,
-                    onLongClickLabel = onLongClick?.let { longClickLabel },
-                    onClick = onPrimaryClick,
-                    onLongClick = onLongClick,
-                ).then(contentModifier)
-        }
+        onPrimaryClick != null ->
+            SelectableCardModifiers.primaryWithOptionalLongClick(
+                onPrimaryClick = onPrimaryClick,
+                onLongClick = onLongClick,
+                primaryClickLabel = primaryClickLabel,
+                longClickLabel = longClickLabel,
+                contentModifier = contentModifier,
+            )
 
-        onLongClick != null -> {
-            Modifier
-                .pointerInput(onLongClick) {
-                    detectTapGestures(onLongPress = { onLongClick() })
-                }.semantics(mergeDescendants = true) {
-                    onLongClick(label = longClickLabel) {
-                        onLongClick()
-                        true
-                    }
-                }.then(contentModifier)
-        }
+        onLongClick != null ->
+            SelectableCardModifiers.longClickOnly(
+                onLongClick = onLongClick,
+                longClickLabel = longClickLabel,
+                contentModifier = contentModifier,
+            )
 
         else -> contentModifier
     }
+
+private object SelectableCardModifiers {
+    fun primaryWithOptionalLongClick(
+        onPrimaryClick: () -> Unit,
+        onLongClick: (() -> Unit)?,
+        primaryClickLabel: String?,
+        longClickLabel: String,
+        contentModifier: Modifier,
+    ): Modifier {
+        val baseModifier =
+            if (onLongClick != null) {
+                Modifier.onKeyEvent { event ->
+                    if (isContextMenuKey(event)) {
+                        onLongClick()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            } else {
+                Modifier
+            }
+        return baseModifier
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = primaryClickLabel,
+                onLongClickLabel = onLongClick?.let { longClickLabel },
+                onClick = onPrimaryClick,
+                onLongClick = onLongClick,
+            ).let { clickableModifier ->
+                if (onLongClick != null) {
+                    clickableModifier.semantics {
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction(label = longClickLabel) {
+                                    onLongClick()
+                                    true
+                                },
+                            )
+                    }
+                } else {
+                    clickableModifier
+                }
+            }.then(contentModifier)
+    }
+
+    fun longClickOnly(
+        onLongClick: () -> Unit,
+        longClickLabel: String,
+        contentModifier: Modifier,
+    ): Modifier =
+        Modifier
+            .onKeyEvent { event ->
+                if (isLongClickOnlyActivationKey(event)) {
+                    onLongClick()
+                    true
+                } else {
+                    false
+                }
+            }.focusable()
+            .pointerInput(onLongClick) {
+                detectTapGestures(onLongPress = { onLongClick() })
+            }.semantics(mergeDescendants = true) {
+                onLongClick(label = longClickLabel) {
+                    onLongClick()
+                    true
+                }
+                customActions =
+                    listOf(
+                        CustomAccessibilityAction(label = longClickLabel) {
+                            onLongClick()
+                            true
+                        },
+                    )
+            }.then(contentModifier)
+
+    fun isContextMenuKey(event: KeyEvent): Boolean =
+        event.type == KeyEventType.KeyUp &&
+            (event.key == Key.Menu || (event.isShiftPressed && event.key == Key.F10))
+
+    fun isLongClickOnlyActivationKey(event: KeyEvent): Boolean =
+        event.type == KeyEventType.KeyUp &&
+            (
+                event.key == Key.Spacebar ||
+                    event.key == Key.Enter ||
+                    event.key == Key.DirectionCenter ||
+                    isContextMenuKey(event)
+            )
+}
 
 /**
  * Layout mode for [PrivateSmsSingleSelectChipGroup].

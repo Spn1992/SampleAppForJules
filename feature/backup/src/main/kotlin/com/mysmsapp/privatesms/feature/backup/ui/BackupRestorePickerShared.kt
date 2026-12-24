@@ -75,6 +75,7 @@ internal data class BackupRestorePickerTags(
     val archiveListTag: String,
     val continueBtnTag: String,
     val secondaryActionBtnTag: String,
+    val viewBackupBtnTag: String? = null,
 )
 
 internal data class BackupRestorePickerCopy(
@@ -87,6 +88,7 @@ internal data class BackupRestorePickerCopy(
     val continueLabel: String,
     val refreshLabel: String,
     val secondaryActionLabel: String,
+    val viewBackupLabel: String? = null,
 )
 
 internal const val RECOVERY_KEY_CLIPBOARD_AUTO_CLEAR_SECONDS = 60
@@ -130,6 +132,7 @@ internal fun BackupRestorePickerSheetShell(
     onRetry: () -> Unit,
     onContinue: () -> Unit,
     onSecondaryAction: () -> Unit,
+    onViewBackup: (() -> Unit)? = null,
     archiveListContent: @Composable () -> Unit,
 ) {
     MySmsModalBottomSheet(
@@ -188,9 +191,12 @@ internal fun BackupRestorePickerSheetShell(
                 canContinue = canContinue,
                 continueLabel = copy.continueLabel,
                 continueBtnTag = tags.continueBtnTag,
+                viewBackupLabel = copy.viewBackupLabel,
+                viewBackupBtnTag = tags.viewBackupBtnTag,
                 secondaryActionLabel = copy.secondaryActionLabel,
                 secondaryActionBtnTag = tags.secondaryActionBtnTag,
                 onContinue = onContinue,
+                onViewBackup = onViewBackup,
                 onSecondaryAction = onSecondaryAction,
             )
         }
@@ -313,18 +319,23 @@ private fun BackupRestorePickerEmptyState(
 }
 
 @Composable
+@Suppress("LongParameterList")
 private fun BackupRestorePickerActions(
     canContinue: Boolean,
     continueLabel: String,
     continueBtnTag: String,
+    viewBackupLabel: String?,
+    viewBackupBtnTag: String?,
     secondaryActionLabel: String,
     secondaryActionBtnTag: String,
     onContinue: () -> Unit,
+    onViewBackup: (() -> Unit)?,
     onSecondaryAction: () -> Unit,
 ) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Button(
             onClick = onContinue,
@@ -332,8 +343,8 @@ private fun BackupRestorePickerActions(
             shape = CircleShape,
             colors =
                 ButtonDefaults.buttonColors(
-                    containerColor = LocalPrivateSmsExtendedColors.current.primaryAction.container,
-                    contentColor = LocalPrivateSmsExtendedColors.current.primaryAction.content,
+                    containerColor = extendedColors.primaryAction.container,
+                    contentColor = extendedColors.primaryAction.content,
                 ),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
             modifier =
@@ -346,6 +357,27 @@ private fun BackupRestorePickerActions(
                 text = continueLabel,
                 style = MaterialTheme.typography.labelLarge,
             )
+        }
+
+        if (onViewBackup != null && !viewBackupLabel.isNullOrBlank()) {
+            OutlinedButton(
+                onClick = onViewBackup,
+                enabled = canContinue,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, extendedColors.controlBorder),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .let { mod -> if (viewBackupBtnTag != null) mod.testTag(viewBackupBtnTag) else mod },
+            ) {
+                Text(
+                    text = viewBackupLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
 
         TextButton(

@@ -29,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,18 +44,20 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerModalTestTags
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerModals
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerSection
+import com.mysmsapp.privatesms.core.designsystem.component.CustomDateTimePickerSectionTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimeDeltaAdjusterControls
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimeDeltaAdjusterTestTags
-import com.mysmsapp.privatesms.core.designsystem.component.DateTimePickerMath
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuardState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.rememberCustomDateTimePickerState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ReminderType
 import java.time.Instant
@@ -79,6 +80,22 @@ private val ReminderDateTimeDeltaAdjusterTestTags =
         plus15MinButton = "reminder_custom_plus_15m",
         minus1MinButton = "reminder_custom_minus_1m",
         plus1MinButton = "reminder_custom_plus_1m",
+    )
+
+private val ReminderCustomDateTimePickerModalTestTags =
+    CustomDateTimePickerModalTestTags(
+        dateConfirm = "reminder_date_picker_confirm",
+        timeModal = "reminder_time_picker_modal",
+        timeConfirm = "reminder_time_picker_confirm",
+    )
+
+private val SnoozeCustomDateTimePickerSectionTestTags =
+    CustomDateTimePickerSectionTestTags(
+        deltaAdjuster = ReminderDateTimeDeltaAdjusterTestTags,
+        modals = ReminderCustomDateTimePickerModalTestTags,
+        previewText = "snooze_custom_preview",
+        pastTimeErrorText = "snooze_custom_past_error",
+        confirmButton = "snooze_custom_confirm_button",
     )
 
 internal enum class ReminderTimePreset(
@@ -124,7 +141,6 @@ internal fun formatReminderTriggerTimestamp(
 
 private const val ONE_HOUR_MILLIS = 3_600_000L
 private const val ONE_MINUTE_MILLIS = 60_000L
-private const val FIFTEEN_MINUTES_MILLIS = 15L * 60_000L
 
 @Composable
 internal fun ReminderEditorBottomSheet(
@@ -199,15 +215,17 @@ internal fun ReminderEditorBottomSheet(
     val initialNowMillis = remember { nowProvider() }
     var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
     val zone = remember { ZoneId.systemDefault() }
+    val initialCustomSeedMillis =
+        remember(initialEventEpochMillis, initialNowMillis, zone) {
+            if (hasExistingTimestamp) {
+                initialEventEpochMillis!!
+            } else {
+                ReminderScheduleMath.computeTomorrowNineAmMillis(initialNowMillis, zone)
+            }
+        }
     val initialCustomZoned =
-        remember(initialEventEpochMillis, initialNowMillis) {
-            val seedMillis =
-                if (hasExistingTimestamp) {
-                    initialEventEpochMillis!!
-                } else {
-                    ReminderScheduleMath.computeTomorrowNineAmMillis(initialNowMillis, zone)
-                }
-            Instant.ofEpochMilli(seedMillis).atZone(zone)
+        remember(initialCustomSeedMillis, zone) {
+            Instant.ofEpochMilli(initialCustomSeedMillis).atZone(zone)
         }
 
     var titleInput by rememberSaveable(initialTitle, initialEventEpochMillis) { mutableStateOf(initialTitle) }
@@ -225,13 +243,13 @@ internal fun ReminderEditorBottomSheet(
     var serializedAlertOffsets by rememberSaveable(normalizedInitialAlertsKey, initialEventEpochMillis) {
         mutableStateOf(normalizedInitialAlertsKey)
     }
-    var customEpochDay by rememberSaveable(initialEventEpochMillis) {
-        mutableLongStateOf(initialCustomZoned.toLocalDate().toEpochDay())
-    }
-    var customHour by rememberSaveable(initialEventEpochMillis) { mutableIntStateOf(initialCustomZoned.hour) }
-    var customMinute by rememberSaveable(initialEventEpochMillis) { mutableIntStateOf(initialCustomZoned.minute) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
+    val customPickerState =
+        rememberCustomDateTimePickerState(
+            key = initialEventEpochMillis,
+            initialSeedEpochMillis = initialCustomSeedMillis,
+            nowProvider = nowProvider,
+            zone = zone,
+        )
     var showDiscardConfirmDialog by remember { mutableStateOf(false) }
 
     val initialPresetName =
@@ -273,9 +291,9 @@ internal fun ReminderEditorBottomSheet(
         ReminderScheduleMath.computeEditorTriggerMillis(
             selectedPreset = selectedPreset,
             initialEventEpochMillis = initialEventEpochMillis,
-            customEpochDay = customEpochDay,
-            customHour = customHour,
-            customMinute = customMinute,
+            customEpochDay = customPickerState.epochDay,
+            customHour = customPickerState.hour,
+            customMinute = customPickerState.minute,
             nowMillis = effectiveNowMillis,
             zone = zone,
         )
@@ -303,13 +321,13 @@ internal fun ReminderEditorBottomSheet(
             (
                 selectedPreset == ReminderTimePreset.CUSTOM &&
                     (
-                        customEpochDay != initialCustomEpochDay ||
-                            customHour != initialCustomHour ||
-                            customMinute != initialCustomMinute
+                        customPickerState.epochDay != initialCustomEpochDay ||
+                            customPickerState.hour != initialCustomHour ||
+                            customPickerState.minute != initialCustomMinute
                     )
             )
     val latestHasUnsavedChanges by rememberUpdatedState(hasUnsavedChanges)
-    val latestHasInnerModal by rememberUpdatedState(showDatePicker || showTimePicker)
+    val latestHasInnerModal by rememberUpdatedState(customPickerState.hasOpenModal)
     val requestDismiss: () -> Unit = {
         if (!latestHasInnerModal) {
             if (latestHasUnsavedChanges) {
@@ -398,23 +416,10 @@ internal fun ReminderEditorBottomSheet(
 
             if (selectedPreset == ReminderTimePreset.CUSTOM) {
                 DateTimeDeltaAdjusterControls(
-                    onOpenDatePicker = { showDatePicker = true },
-                    onOpenTimePicker = { showTimePicker = true },
+                    onOpenDatePicker = { customPickerState.showDatePicker = true },
+                    onOpenTimePicker = { customPickerState.showTimePicker = true },
                     onAdjustDelta = { deltaDays, deltaMinutes ->
-                        if (deltaDays != 0L) {
-                            customEpochDay += deltaDays
-                        } else {
-                            val adjusted =
-                                DateTimePickerMath.adjustMinutes(
-                                    epochDay = customEpochDay,
-                                    hour = customHour,
-                                    minute = customMinute,
-                                    deltaMinutes = deltaMinutes.toInt(),
-                                )
-                            customEpochDay = adjusted.epochDay
-                            customHour = adjusted.hour
-                            customMinute = adjusted.minute
-                        }
+                        customPickerState.adjustDelta(deltaDays = deltaDays, deltaMinutes = deltaMinutes, zone = zone)
                     },
                     testTags = ReminderDateTimeDeltaAdjusterTestTags,
                 )
@@ -503,9 +508,9 @@ internal fun ReminderEditorBottomSheet(
                         ReminderScheduleMath.computeEditorTriggerMillis(
                             selectedPreset = selectedPreset,
                             initialEventEpochMillis = initialEventEpochMillis,
-                            customEpochDay = customEpochDay,
-                            customHour = customHour,
-                            customMinute = customMinute,
+                            customEpochDay = customPickerState.epochDay,
+                            customHour = customPickerState.hour,
+                            customMinute = customPickerState.minute,
                             nowMillis = saveNowMillis,
                             zone = zone,
                         )
@@ -550,32 +555,10 @@ internal fun ReminderEditorBottomSheet(
         }
     }
 
-    if (showDatePicker) {
-        MySmsDatePickerModal(
-            initialEpochDay = customEpochDay,
-            onDismiss = { showDatePicker = false },
-            onConfirmEpochDay = { newDay ->
-                customEpochDay = newDay
-                showDatePicker = false
-            },
-            confirmTestTag = "reminder_date_picker_confirm",
-        )
-    }
-
-    if (showTimePicker) {
-        MySmsTimePickerModal(
-            initialHour = customHour,
-            initialMinute = customMinute,
-            onDismiss = { showTimePicker = false },
-            onConfirmTime = { hour, minute ->
-                customHour = hour
-                customMinute = minute
-                showTimePicker = false
-            },
-            modalTestTag = "reminder_time_picker_modal",
-            confirmTestTag = "reminder_time_picker_confirm",
-        )
-    }
+    CustomDateTimePickerModals(
+        state = customPickerState,
+        testTags = ReminderCustomDateTimePickerModalTestTags,
+    )
 
     if (showDiscardConfirmDialog) {
         DestructiveActionConfirmDialog(
@@ -603,34 +586,13 @@ internal fun SnoozeDurationBottomSheet(
     onDismiss: () -> Unit,
     onSelectSnooze: (durationMillis: Long, summaryLabel: String) -> Unit,
 ) {
-    val initialNowMillis = remember { nowProvider() }
-    var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
     val zone = remember { ZoneId.systemDefault() }
-    val initialCustomZoned =
-        remember(initialNowMillis) {
-            Instant.ofEpochMilli(initialNowMillis + FIFTEEN_MINUTES_MILLIS).atZone(zone)
-        }
-
     var showCustomPicker by rememberSaveable { mutableStateOf(false) }
-    var customEpochDay by rememberSaveable { mutableLongStateOf(initialCustomZoned.toLocalDate().toEpochDay()) }
-    var customHour by rememberSaveable { mutableIntStateOf(initialCustomZoned.hour) }
-    var customMinute by rememberSaveable { mutableIntStateOf(initialCustomZoned.minute) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-
-    val effectiveNowMillis = maxOf(validationNowMillis, nowProvider())
-    val customTargetMillis =
-        LocalDate
-            .ofEpochDay(customEpochDay)
-            .atTime(LocalTime.of(customHour.coerceIn(0, 23), customMinute.coerceIn(0, 59)))
-            .atZone(zone)
-            .toInstant()
-            .toEpochMilli()
-    val isCustomValid = customTargetMillis > effectiveNowMillis
-    val formattedCustom =
-        remember(customTargetMillis, zone) {
-            formatReminderTriggerTimestamp(customTargetMillis, zone)
-        }
+    val customPickerState =
+        rememberCustomDateTimePickerState(
+            nowProvider = nowProvider,
+            zone = zone,
+        )
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -687,92 +649,25 @@ internal fun SnoozeDurationBottomSheet(
             }
 
             if (showCustomPicker) {
-                DateTimeDeltaAdjusterControls(
-                    onOpenDatePicker = { showDatePicker = true },
-                    onOpenTimePicker = { showTimePicker = true },
-                    onAdjustDelta = { deltaDays, deltaMinutes ->
-                        if (deltaDays != 0L) {
-                            customEpochDay += deltaDays
-                        } else {
-                            val adjusted =
-                                DateTimePickerMath.adjustMinutes(
-                                    epochDay = customEpochDay,
-                                    hour = customHour,
-                                    minute = customMinute,
-                                    deltaMinutes = deltaMinutes.toInt(),
-                                )
-                            customEpochDay = adjusted.epochDay
-                            customHour = adjusted.hour
-                            customMinute = adjusted.minute
-                        }
+                CustomDateTimePickerSection(
+                    formatTargetTime = ::formatReminderTriggerTimestamp,
+                    previewText = { formattedCustom ->
+                        stringResource(R.string.reminder_snooze_until_format, formattedCustom)
                     },
-                    testTags = ReminderDateTimeDeltaAdjusterTestTags,
-                )
-                Text(
-                    text = stringResource(R.string.reminder_snooze_until_format, formattedCustom),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("snooze_custom_preview"),
-                )
-                if (!isCustomValid) {
-                    Text(
-                        text = stringResource(R.string.reminder_snooze_past_error),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier =
-                            Modifier
-                                .semantics { liveRegion = LiveRegionMode.Assertive }
-                                .testTag("snooze_custom_past_error"),
-                    )
-                }
-                Button(
-                    onClick = {
-                        val nowMillis = nowProvider()
-                        validationNowMillis = nowMillis
-                        if (customTargetMillis > nowMillis) {
-                            val duration = (customTargetMillis - nowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
-                            onSelectSnooze(duration, formattedCustom)
-                        }
+                    pastTimeErrorText = stringResource(R.string.reminder_snooze_past_error),
+                    confirmButtonLabel = stringResource(R.string.reminder_snooze_custom_confirm),
+                    onConfirm = { targetEpochMillis, confirmNowMillis ->
+                        val duration = (targetEpochMillis - confirmNowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
+                        onSelectSnooze(duration, formatReminderTriggerTimestamp(targetEpochMillis, zone))
                     },
-                    enabled = isCustomValid,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("snooze_custom_confirm_button"),
-                ) {
-                    Text(stringResource(R.string.reminder_snooze_custom_confirm))
-                }
+                    nowProvider = nowProvider,
+                    zone = zone,
+                    state = customPickerState,
+                    verticalSpacing = 10.dp,
+                    testTags = SnoozeCustomDateTimePickerSectionTestTags,
+                )
             }
         }
-    }
-
-    if (showDatePicker) {
-        MySmsDatePickerModal(
-            initialEpochDay = customEpochDay,
-            onDismiss = { showDatePicker = false },
-            onConfirmEpochDay = { newDay ->
-                customEpochDay = newDay
-                showDatePicker = false
-            },
-            confirmTestTag = "reminder_date_picker_confirm",
-        )
-    }
-
-    if (showTimePicker) {
-        MySmsTimePickerModal(
-            initialHour = customHour,
-            initialMinute = customMinute,
-            onDismiss = { showTimePicker = false },
-            onConfirmTime = { hour, minute ->
-                customHour = hour
-                customMinute = minute
-                showTimePicker = false
-            },
-            modalTestTag = "reminder_time_picker_modal",
-            confirmTestTag = "reminder_time_picker_confirm",
-        )
     }
 }
 

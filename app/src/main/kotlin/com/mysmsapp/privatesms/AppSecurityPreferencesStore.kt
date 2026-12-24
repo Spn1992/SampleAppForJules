@@ -32,11 +32,22 @@ interface AppSecurityPreferencesStore {
     val otpClipboardAutoClearSeconds: StateFlow<Int>
         get() = MutableStateFlow(0)
 
+    /**
+     * Optional incognito keyboard preference requesting IMEs not to learn typed text via
+     * `EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING`. Defaults to `false`.
+     */
+    val incognitoKeyboardEnabled: StateFlow<Boolean>
+        get() = MutableStateFlow(false)
+
     fun isWholeAppFlagSecureEnabled(): Boolean = wholeAppFlagSecureEnabled.value
+
+    fun isIncognitoKeyboardEnabled(): Boolean = incognitoKeyboardEnabled.value
 
     fun setWholeAppFlagSecureEnabled(enabled: Boolean)
 
     fun setOtpClipboardAutoClearSeconds(seconds: Int) = Unit
+
+    fun setIncognitoKeyboardEnabled(enabled: Boolean) = Unit
 
     fun clearAll() = Unit
 }
@@ -54,11 +65,18 @@ class SharedPreferencesAppSecurityPreferencesStore(
         ioDispatcher = Dispatchers.IO,
     )
 
+    private data class PersistedSecurityPreferences(
+        val wholeAppFlagSecureEnabled: Boolean,
+        val otpClipboardAutoClearSeconds: Int,
+        val incognitoKeyboardEnabled: Boolean,
+    )
+
     private val appContext: Context = context.applicationContext ?: context
     private val stateLock = Any()
     private var hydrated: Boolean = false
     private var flagSecureWrittenBeforeHydration: Boolean = false
     private var otpAutoClearWrittenBeforeHydration: Boolean = false
+    private var incognitoKeyboardWrittenBeforeHydration: Boolean = false
 
     private val storeScope =
         CoroutineScope(
@@ -67,9 +85,11 @@ class SharedPreferencesAppSecurityPreferencesStore(
 
     private val wholeAppFlagSecureState = MutableStateFlow(DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED)
     private val otpClipboardAutoClearState = MutableStateFlow(DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+    private val incognitoKeyboardState = MutableStateFlow(DEFAULT_INCOGNITO_KEYBOARD_ENABLED)
 
     override val wholeAppFlagSecureEnabled: StateFlow<Boolean> = wholeAppFlagSecureState.asStateFlow()
     override val otpClipboardAutoClearSeconds: StateFlow<Int> = otpClipboardAutoClearState.asStateFlow()
+    override val incognitoKeyboardEnabled: StateFlow<Boolean> = incognitoKeyboardState.asStateFlow()
 
     private val erasureListener: () -> Unit = { clearAll() }
 
@@ -79,21 +99,36 @@ class SharedPreferencesAppSecurityPreferencesStore(
             val persisted =
                 runCatching {
                     val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    Pair(
-                        prefs.getBoolean(KEY_WHOLE_APP_FLAG_SECURE_ENABLED, DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED),
-                        prefs
-                            .getInt(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS, DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
-                            .coerceAtLeast(0),
+                    PersistedSecurityPreferences(
+                        wholeAppFlagSecureEnabled =
+                            prefs.getBoolean(
+                                KEY_WHOLE_APP_FLAG_SECURE_ENABLED,
+                                DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED,
+                            ),
+                        otpClipboardAutoClearSeconds =
+                            prefs
+                                .getInt(
+                                    KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                                    DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                                ).coerceAtLeast(0),
+                        incognitoKeyboardEnabled =
+                            prefs.getBoolean(
+                                KEY_INCOGNITO_KEYBOARD_ENABLED,
+                                DEFAULT_INCOGNITO_KEYBOARD_ENABLED,
+                            ),
                     )
                 }.getOrNull()
             synchronized(stateLock) {
                 hydrated = true
                 if (persisted != null) {
                     if (!flagSecureWrittenBeforeHydration) {
-                        wholeAppFlagSecureState.value = persisted.first
+                        wholeAppFlagSecureState.value = persisted.wholeAppFlagSecureEnabled
                     }
                     if (!otpAutoClearWrittenBeforeHydration) {
-                        otpClipboardAutoClearState.value = persisted.second
+                        otpClipboardAutoClearState.value = persisted.otpClipboardAutoClearSeconds
+                    }
+                    if (!incognitoKeyboardWrittenBeforeHydration) {
+                        incognitoKeyboardState.value = persisted.incognitoKeyboardEnabled
                     }
                 }
             }
@@ -139,14 +174,35 @@ class SharedPreferencesAppSecurityPreferencesStore(
         }
     }
 
+    override fun setIncognitoKeyboardEnabled(enabled: Boolean) {
+        synchronized(stateLock) {
+            if (!hydrated) {
+                incognitoKeyboardWrittenBeforeHydration = true
+            }
+            incognitoKeyboardState.value = enabled
+        }
+        storeScope.launch {
+            val latest = synchronized(stateLock) { incognitoKeyboardState.value }
+            runCatching {
+                appContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit {
+                        putBoolean(KEY_INCOGNITO_KEYBOARD_ENABLED, latest)
+                    }
+            }
+        }
+    }
+
     override fun clearAll() {
         synchronized(stateLock) {
             if (!hydrated) {
                 flagSecureWrittenBeforeHydration = true
                 otpAutoClearWrittenBeforeHydration = true
+                incognitoKeyboardWrittenBeforeHydration = true
             }
             wholeAppFlagSecureState.value = DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED
             otpClipboardAutoClearState.value = DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS
+            incognitoKeyboardState.value = DEFAULT_INCOGNITO_KEYBOARD_ENABLED
         }
         runCatching {
             appContext
@@ -163,5 +219,7 @@ class SharedPreferencesAppSecurityPreferencesStore(
         internal const val DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED = false
         internal const val KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
         internal const val DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = 0
+        internal const val KEY_INCOGNITO_KEYBOARD_ENABLED = "incognito_keyboard_enabled"
+        internal const val DEFAULT_INCOGNITO_KEYBOARD_ENABLED = false
     }
 }

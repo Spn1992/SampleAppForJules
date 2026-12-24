@@ -2569,6 +2569,22 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v42 -> v43: Add non-destructive index on `passbook_category_overrides(category_name)` so
+     * deleting a custom category via `deleteByCategoryName` uses an index lookup instead of a
+     * full table scan.
+     */
+    val MIGRATION_42_43: Migration =
+        object : Migration(42, 43) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_passbook_category_overrides_category_name` " +
+                        "ON `passbook_category_overrides` (`category_name`)",
+                )
+            }
+        }
+
     private fun rebuildInboxThreadSummariesWithNocaseSender(db: SupportSQLiteDatabase) {
         db.execSQL("DROP TABLE IF EXISTS `inbox_thread_summaries_new`")
         db.execSQL(
@@ -2700,6 +2716,7 @@ object DatabaseMigrations {
             MIGRATION_39_40,
             MIGRATION_40_41,
             MIGRATION_41_42,
+            MIGRATION_42_43,
         )
 }
 
@@ -2743,7 +2760,7 @@ object DatabaseMigrations {
         ConversationNotificationPreferenceEntity::class,
         PinnedMessageEntity::class,
     ],
-    version = 42,
+    version = 43,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

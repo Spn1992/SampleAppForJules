@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -74,17 +75,33 @@ class WaveU1AppSecurityHardeningTest {
         val firstStore = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
         assertFalse(firstStore.isWholeAppFlagSecureEnabled())
         assertFalse(firstStore.wholeAppFlagSecureEnabled.value)
+        assertFalse(firstStore.isIncognitoKeyboardEnabled())
+        assertFalse(firstStore.incognitoKeyboardEnabled.value)
 
         firstStore.setWholeAppFlagSecureEnabled(true)
+        firstStore.setIncognitoKeyboardEnabled(true)
         assertTrue(firstStore.isWholeAppFlagSecureEnabled())
         assertTrue(firstStore.wholeAppFlagSecureEnabled.value)
+        assertTrue(firstStore.isIncognitoKeyboardEnabled())
+        assertTrue(firstStore.incognitoKeyboardEnabled.value)
 
         val reloadedStore = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
         assertTrue(reloadedStore.isWholeAppFlagSecureEnabled())
+        assertTrue(reloadedStore.isIncognitoKeyboardEnabled())
 
         reloadedStore.setWholeAppFlagSecureEnabled(false)
+        reloadedStore.setIncognitoKeyboardEnabled(false)
+        val afterDisable = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
+        assertFalse(afterDisable.isWholeAppFlagSecureEnabled())
+        assertFalse(afterDisable.isIncognitoKeyboardEnabled())
+
+        // Database erasure must reset incognitoKeyboardEnabled back to false and clear SharedPreferences.
+        afterDisable.setIncognitoKeyboardEnabled(true)
+        assertTrue(afterDisable.isIncognitoKeyboardEnabled())
+        DatabaseDataErasureNotifier.notifyAllAppDataErased()
+        assertFalse(afterDisable.isIncognitoKeyboardEnabled())
         assertFalse(
-            SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined).isWholeAppFlagSecureEnabled(),
+            SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined).isIncognitoKeyboardEnabled(),
         )
     }
 
@@ -255,6 +272,18 @@ class WaveU1AppSecurityHardeningTest {
         assertTrue(
             "AppLockSecurityGateHost must wire wholeAppFlagSecureEnabled into FlagSecureScreenEffect",
             appSecurityHostsSource.contains("FlagSecureScreenEffect(enabled = securityState.wholeAppFlagSecureEnabled)"),
+        )
+        assertTrue(
+            "MainActivity must hydrate incognitoKeyboardEnabled from WholeAppFlagSecurePreferencesStore",
+            mainActivitySource.contains("getExplicitIncognitoKeyboardEnabled()"),
+        )
+        assertTrue(
+            "MainActivity SettingsRoute must pass onIncognitoKeyboardChanged",
+            mainActivitySource.contains("onIncognitoKeyboardChanged ="),
+        )
+        assertTrue(
+            "AppLockSecurityGateHost must wrap subtree with IncognitoKeyboardTextInputInterceptor",
+            appSecurityHostsSource.contains("IncognitoKeyboardTextInputInterceptor(enabled = securityState.incognitoKeyboardEnabled)"),
         )
     }
 
