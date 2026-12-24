@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.telephony.OutboundSimResolver
 import com.mysmsapp.privatesms.core.telephony.R
 import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
@@ -81,14 +82,7 @@ object SmsSegmentSplitter {
     private const val UCS2_SINGLE_LIMIT = 70
     private const val UCS2_MULTIPART_LIMIT = 67
 
-    fun isUnicodeUcs2(text: String): Boolean {
-        for (ch in text) {
-            val code = ch.code
-            val isBasicAsciiGsm = code in 0x20..0x7E || ch == '\n' || ch == '\r'
-            if (!isBasicAsciiGsm) return true
-        }
-        return false
-    }
+    fun isUnicodeUcs2(text: String): Boolean = SmsSegmentCounter.requiresUcs2(text)
 
     fun split(
         bodyText: String,
@@ -109,6 +103,7 @@ object SmsSegmentSplitter {
         val unicode = isUnicodeUcs2(bodyText)
         val singleLimit = if (unicode) UCS2_SINGLE_LIMIT else GSM7_SINGLE_LIMIT
         val multiLimit = if (unicode) UCS2_MULTIPART_LIMIT else GSM7_MULTIPART_LIMIT
+        val totalUnits = if (unicode) bodyText.length else SmsSegmentCounter.gsm7SeptetCount(bodyText)
 
         val platformParts =
             runCatching {
@@ -118,15 +113,16 @@ object SmsSegmentSplitter {
         // Use SmsManager's division if it split a multi-segment message into contiguous substrings
         // that reconstruct bodyText; otherwise use deterministic standard GSM-7 / UCS-2 boundaries.
         val rawSegments =
-            if (
-                platformParts != null &&
-                platformParts.isNotEmpty() &&
-                (bodyText.length <= singleLimit || platformParts.size > 1) &&
-                platformParts.joinToString(separator = "") == bodyText
-            ) {
+            if (platformParts != null && isValidPlatformDivision(platformParts, bodyText, totalUnits, singleLimit)) {
                 platformParts
             } else {
-                deterministicChunk(bodyText, singleLimit, multiLimit)
+                deterministicChunk(
+                    text = bodyText,
+                    unicode = unicode,
+                    totalUnits = totalUnits,
+                    singleLimit = singleLimit,
+                    multiLimit = multiLimit,
+                )
             }
 
         val total = rawSegments.size
@@ -145,14 +141,38 @@ object SmsSegmentSplitter {
         }
     }
 
+    private fun isValidPlatformDivision(
+        platformParts: List<String>,
+        bodyText: String,
+        totalUnits: Int,
+        singleLimit: Int,
+    ): Boolean {
+        if (platformParts.isEmpty()) return false
+        val fitsSingleOrSplit = totalUnits <= singleLimit || platformParts.size > 1
+        return fitsSingleOrSplit && platformParts.joinToString(separator = "") == bodyText
+    }
+
     private fun deterministicChunk(
         text: String,
+        unicode: Boolean,
+        totalUnits: Int,
         singleLimit: Int,
         multiLimit: Int,
     ): List<String> {
-        if (text.length <= singleLimit) {
+        if (totalUnits <= singleLimit) {
             return listOf(text)
         }
+        return if (unicode) {
+            chunkUcs2(text, multiLimit)
+        } else {
+            chunkGsm7(text, multiLimit)
+        }
+    }
+
+    private fun chunkUcs2(
+        text: String,
+        multiLimit: Int,
+    ): List<String> {
         val chunks = mutableListOf<String>()
         var index = 0
         while (index < text.length) {
@@ -163,6 +183,29 @@ object SmsSegmentSplitter {
                 Character.isLowSurrogate(text[nextEnd])
             ) {
                 nextEnd -= 1
+            }
+            chunks += text.substring(index, nextEnd)
+            index = nextEnd
+        }
+        return chunks
+    }
+
+    private fun chunkGsm7(
+        text: String,
+        multiLimit: Int,
+    ): List<String> {
+        val chunks = mutableListOf<String>()
+        var index = 0
+        while (index < text.length) {
+            var septets = 0
+            var nextEnd = index
+            while (nextEnd < text.length) {
+                val weight = SmsSegmentCounter.gsm7SeptetWeight(text[nextEnd])
+                if (septets + weight > multiLimit && nextEnd > index) {
+                    break
+                }
+                septets += weight
+                nextEnd += 1
             }
             chunks += text.substring(index, nextEnd)
             index = nextEnd
