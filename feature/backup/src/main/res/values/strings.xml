@@ -605,6 +605,8 @@
     <string name="backup_viewer_empty_conversations">No conversations found in this backup.</string>
     <string name="backup_viewer_empty_search">No messages match your search.</string>
     <string name="backup_viewer_empty_thread">No messages in this conversation.</string>
+    <string name="backup_viewer_open_conversation_action">Open conversation with %1$s</string>
+    <string name="backup_viewer_open_search_hit_action">Open matching message from %1$s</string>
     <string name="backup_viewer_restore_conversation_btn">Restore this conversation</string>
     <string name="backup_viewer_back_to_conversations_cd">Back to archive conversations</string>
     <string name="backup_viewer_vault_locked_banner">Private Vault &amp; Recycle Bin messages are hidden until you unlock Vault.</string>

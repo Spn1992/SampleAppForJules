@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -51,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
@@ -146,6 +149,7 @@ private fun ArchiveViewerIndexingState(archiveDisplayName: String) {
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
         )
         AccessibleProgressIndicator(
             contentDescription = stringResource(R.string.backup_viewer_loading_cd),
@@ -290,37 +294,19 @@ private fun ArchiveViewerConversationListContent(
 
 @Composable
 private fun ArchiveViewerVaultLockedBanner(onRequestUnlockVault: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        shape = MaterialTheme.shapes.medium,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag(BackupArchiveViewerTestTags.VAULT_LOCKED_BANNER),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.backup_viewer_vault_locked_banner),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-            }
+    AccessibleStatusBanner(
+        message = stringResource(R.string.backup_viewer_vault_locked_banner),
+        severity = AccessibleStatusBannerSeverity.Info,
+        leadingIcon = Icons.Filled.Lock,
+        modifier = Modifier.testTag(BackupArchiveViewerTestTags.VAULT_LOCKED_BANNER),
+        actionsContent = {
             OutlinedButton(
                 onClick = onRequestUnlockVault,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onTertiaryContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondaryContainer),
+                colors =
+                    ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -329,11 +315,11 @@ private fun ArchiveViewerVaultLockedBanner(onRequestUnlockVault: () -> Unit) {
             ) {
                 Text(
                     text = stringResource(R.string.backup_viewer_unlock_vault_btn),
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -344,19 +330,12 @@ private fun ArchiveViewerPagedConversationList(
     onOpenConversation: (String) -> Unit,
 ) {
     if (state.conversations.isEmpty()) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.backup_viewer_empty_conversations),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        AccessibleStatePlaceholder(
+            kind = AccessibleStatePlaceholderKind.Empty,
+            message = stringResource(R.string.backup_viewer_empty_conversations),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+        )
         return
     }
 
@@ -395,6 +374,11 @@ private fun ArchiveViewerConversationRow(
     locale: Locale,
     onClick: () -> Unit,
 ) {
+    val openConversationLabel =
+        stringResource(
+            R.string.backup_viewer_open_conversation_action,
+            conversation.displayLabel.ifBlank { conversation.conversationKey },
+        )
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
@@ -403,8 +387,11 @@ private fun ArchiveViewerConversationRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(onClick = onClick)
-                .testTag("archive_viewer_conv_row_${conversation.conversationKey}"),
+                .clickable(
+                    onClickLabel = openConversationLabel,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).testTag("archive_viewer_conv_row_${conversation.conversationKey}"),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -504,19 +491,12 @@ private fun ArchiveViewerSearchResultsList(
             )
         }
         if (state.searchHits.isEmpty() && !state.isSearching) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.backup_viewer_empty_search),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            AccessibleStatePlaceholder(
+                kind = AccessibleStatePlaceholderKind.Empty,
+                message = stringResource(R.string.backup_viewer_empty_search),
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
             return
         }
         LazyColumn(
@@ -559,6 +539,11 @@ private fun ArchiveViewerSearchHitCard(
     highlightTextColor: Color,
     onClick: () -> Unit,
 ) {
+    val openSearchHitLabel =
+        stringResource(
+            R.string.backup_viewer_open_search_hit_action,
+            hit.senderLabel.ifBlank { hit.senderAddress },
+        )
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
@@ -567,8 +552,11 @@ private fun ArchiveViewerSearchHitCard(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(onClick = onClick)
-                .testTag("archive_viewer_search_hit_${hit.messageId}"),
+                .clickable(
+                    onClickLabel = openSearchHitLabel,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).testTag("archive_viewer_search_hit_${hit.messageId}"),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -719,19 +707,12 @@ private fun ArchiveViewerThreadReaderContent(
         HorizontalDivider(color = extendedColors.cardBorder)
 
         if (state.threadMessages.isEmpty()) {
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.backup_viewer_empty_thread),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            AccessibleStatePlaceholder(
+                kind = AccessibleStatePlaceholderKind.Empty,
+                message = stringResource(R.string.backup_viewer_empty_thread),
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
         } else {
             LazyColumn(
                 modifier =
