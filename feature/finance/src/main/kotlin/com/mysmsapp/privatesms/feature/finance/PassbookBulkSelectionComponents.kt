@@ -282,8 +282,8 @@ internal fun PassbookBulkTagSheet(
                         .testTag(PassbookBulkSelectionTestTags.TAG_INPUT),
             )
             if (availableTags.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.passbook_bulk_tag_quick_pick_header),
+                SectionHeader(
+                    title = stringResource(R.string.passbook_bulk_tag_quick_pick_header),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

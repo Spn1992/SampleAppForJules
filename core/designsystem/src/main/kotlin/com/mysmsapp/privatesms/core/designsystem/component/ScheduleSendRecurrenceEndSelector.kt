@@ -320,7 +320,7 @@ private fun RecurrenceEndCountStepper(
                 style = MaterialTheme.typography.labelLarge,
             )
         }
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.schedule_send_ends_count_summary_format, count),
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurface,

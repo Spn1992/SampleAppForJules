@@ -466,6 +466,7 @@ jobs:
       - unit-tests
       - roborazzi-tests
       - static-analysis-and-sbom
+      - instrumented-sideload-matrix
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -478,6 +479,7 @@ jobs:
           UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
           ROBORAZZI_TESTS_RESULT: ${{ needs.roborazzi-tests.result }}
           STATIC_ANALYSIS_AND_SBOM_RESULT: ${{ needs.static-analysis-and-sbom.result }}
+          INSTRUMENTED_SIDELOAD_MATRIX_RESULT: ${{ needs.instrumented-sideload-matrix.result }}
         run: |
           echo "quick-checks: $QUICK_CHECKS_RESULT"
           echo "build-debug-apks: $BUILD_DEBUG_APKS_RESULT"
@@ -486,11 +488,18 @@ jobs:
           echo "unit-tests: $UNIT_TESTS_RESULT"
           echo "roborazzi-tests: $ROBORAZZI_TESTS_RESULT"
           echo "static-analysis-and-sbom: $STATIC_ANALYSIS_AND_SBOM_RESULT"
+          echo "instrumented-sideload-matrix: $INSTRUMENTED_SIDELOAD_MATRIX_RESULT"
           OFFLINE_RELEASE_OK="false"
           if [ "$BUILD_OFFLINE_RELEASE_APK_RESULT" = "success" ]; then
             OFFLINE_RELEASE_OK="true"
           elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ "$BUILD_OFFLINE_RELEASE_APK_RESULT" = "skipped" ]; then
             OFFLINE_RELEASE_OK="true"
+          fi
+          SIDELOAD_MATRIX_OK="false"
+          if [ "$INSTRUMENTED_SIDELOAD_MATRIX_RESULT" = "success" ]; then
+            SIDELOAD_MATRIX_OK="true"
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ "$INSTRUMENTED_SIDELOAD_MATRIX_RESULT" = "skipped" ]; then
+            SIDELOAD_MATRIX_OK="true"
           fi
           if [ "$QUICK_CHECKS_RESULT" != "success" ] || \
              [ "$BUILD_DEBUG_APKS_RESULT" != "success" ] || \
@@ -498,7 +507,8 @@ jobs:
              [ "$OFFLINE_RELEASE_OK" != "true" ] || \
              [ "$UNIT_TESTS_RESULT" != "success" ] || \
              [ "$ROBORAZZI_TESTS_RESULT" != "success" ] || \
-             [ "$STATIC_ANALYSIS_AND_SBOM_RESULT" != "success" ]; then
+             [ "$STATIC_ANALYSIS_AND_SBOM_RESULT" != "success" ] || \
+             [ "$SIDELOAD_MATRIX_OK" != "true" ]; then
             echo "One or more parallel CI jobs did not succeed." >&2
             exit 1
           fi
