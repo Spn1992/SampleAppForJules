@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.SendReqPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.Wap209Headers
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceHelper.putMmsExpiry
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceHelper.putMmsSubjectIfPresent
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceHelper.putRetrieveConfCommonMetadata
 import com.mysmsapp.privatesms.core.telephony.putMmsDate
@@ -237,7 +238,7 @@ class AndroidMmsProviderPersistenceAdapter
                     put(Telephony.Mms.CONTENT_TYPE, pdu.contentType.normalizedMimeType)
                     put(Telephony.Mms.MESSAGE_SIZE, encodedSizeBytes)
                     put(Telephony.Mms.PRIORITY, pdu.priority.wireOctet)
-                    put(Telephony.Mms.EXPIRY, pdu.expirySeconds)
+                    putMmsExpiry(pdu.expirySeconds, pdu.expiryIsRelative, now)
                     put(
                         Telephony.Mms.DELIVERY_REPORT,
                         if (pdu.deliveryReport) Wap209Headers.BOOL_YES else Wap209Headers.BOOL_NO,
@@ -418,7 +419,7 @@ class AndroidMmsProviderPersistenceAdapter
                     put(Telephony.Mms.TRANSACTION_ID, pdu.transactionId)
                     put(Telephony.Mms.CONTENT_LOCATION, pdu.contentLocation)
                     put(Telephony.Mms.MESSAGE_SIZE, pdu.messageSizeBytes)
-                    put(Telephony.Mms.EXPIRY, pdu.expirySeconds)
+                    putMmsExpiry(pdu.expirySeconds, pdu.expiryIsRelative, receivedAt)
                     put(Telephony.Mms.MESSAGE_CLASS, pdu.messageClass.tokenName)
                     put(Telephony.Mms.READ, 0)
                     put(Telephony.Mms.SEEN, 0)

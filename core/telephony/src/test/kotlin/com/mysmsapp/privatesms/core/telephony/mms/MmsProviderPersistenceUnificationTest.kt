@@ -30,7 +30,9 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsRetrieveStatus
+import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.SendReqPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentType
 import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentTypeCodec
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.AndroidMmsProviderPersistenceAdapter
@@ -156,6 +158,187 @@ class MmsProviderPersistenceUnificationTest {
             assertEquals(1, provider.insertedMmsValues.size)
             assertEquals(1, provider.updatedMmsValues.size)
         }
+
+    @Test
+    fun `persistOutboundSendReq converts relative expiry to epoch seconds and preserves absolute expiry`() {
+        val accessGuard = TelephonyAccessGuard(CompletedOnboardingStore(), HeldSmsRoleController())
+        val adapter = AndroidMmsProviderPersistenceAdapter(context, accessGuard)
+        val now = EpochMillis(1_750_000_123_456L)
+        val nowSeconds = now.toMmsProviderSeconds()
+
+        adapter.persistOutboundSendReq(
+            pdu =
+                SendReqPdu(
+                    transactionId = "tx-send-rel",
+                    to = listOf(MmsAddress("+15553334444")),
+                    expirySeconds = SendReqPdu.DEFAULT_EXPIRY_RELATIVE_SECONDS,
+                    expiryIsRelative = true,
+                    parts = listOf(MmsPart(contentType = "text/plain", payload = "Hi".toByteArray())),
+                ),
+            encodedSizeBytes = 128,
+            subscriptionId = 1,
+            now = now,
+        )
+        assertEquals(
+            nowSeconds + SendReqPdu.DEFAULT_EXPIRY_RELATIVE_SECONDS,
+            provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY),
+        )
+
+        val absoluteExpiry = 1_800_000_000L
+        adapter.persistOutboundSendReq(
+            pdu =
+                SendReqPdu(
+                    transactionId = "tx-send-abs",
+                    to = listOf(MmsAddress("+15553334444")),
+                    expirySeconds = absoluteExpiry,
+                    expiryIsRelative = false,
+                    parts = listOf(MmsPart(contentType = "text/plain", payload = "Hi".toByteArray())),
+                ),
+            encodedSizeBytes = 128,
+            subscriptionId = 1,
+            now = now,
+        )
+        assertEquals(
+            absoluteExpiry,
+            provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY),
+        )
+    }
+
+    @Test
+    fun `persistNotificationInd converts relative expiry to epoch seconds and preserves absolute expiry`() {
+        val accessGuard = TelephonyAccessGuard(CompletedOnboardingStore(), HeldSmsRoleController())
+        val adapter = AndroidMmsProviderPersistenceAdapter(context, accessGuard)
+        val receivedAt = EpochMillis(1_750_000_500_999L)
+        val receivedAtSeconds = receivedAt.toMmsProviderSeconds()
+
+        adapter.persistNotificationInd(
+            pdu =
+                NotificationIndPdu(
+                    transactionId = "tx-notif-rel",
+                    from = MmsAddress("+15551112222"),
+                    messageSizeBytes = 4096L,
+                    expirySeconds = 604_800L,
+                    expiryIsRelative = true,
+                    contentLocation = "https://mmsc.example.test/mms/1",
+                ),
+            subscriptionId = 1,
+            receivedAt = receivedAt,
+        )
+        assertEquals(
+            receivedAtSeconds + 604_800L,
+            provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY),
+        )
+
+        val absoluteExpiry = 1_790_000_000L
+        adapter.persistNotificationInd(
+            pdu =
+                NotificationIndPdu(
+                    transactionId = "tx-notif-abs",
+                    from = MmsAddress("+15551112222"),
+                    messageSizeBytes = 4096L,
+                    expirySeconds = absoluteExpiry,
+                    expiryIsRelative = false,
+                    contentLocation = "https://mmsc.example.test/mms/2",
+                ),
+            subscriptionId = 1,
+            receivedAt = receivedAt,
+        )
+        assertEquals(
+            absoluteExpiry,
+            provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY),
+        )
+    }
+
+    @Test
+    fun `relative expiry handles zero and negative boundary offsets safely`() {
+        val accessGuard = TelephonyAccessGuard(CompletedOnboardingStore(), HeldSmsRoleController())
+        val adapter = AndroidMmsProviderPersistenceAdapter(context, accessGuard)
+        val baseTimestamp = EpochMillis(1_750_000_100_500L)
+        val baseSeconds = baseTimestamp.toMmsProviderSeconds()
+
+        adapter.persistOutboundSendReq(
+            pdu =
+                SendReqPdu(
+                    transactionId = "tx-send-zero",
+                    to = listOf(MmsAddress("+15553334444")),
+                    expirySeconds = 0L,
+                    expiryIsRelative = true,
+                    parts = listOf(MmsPart(contentType = "text/plain", payload = "Hi".toByteArray())),
+                ),
+            encodedSizeBytes = 64,
+            subscriptionId = 1,
+            now = baseTimestamp,
+        )
+        assertEquals(baseSeconds, provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY))
+
+        adapter.persistNotificationInd(
+            pdu =
+                NotificationIndPdu(
+                    transactionId = "tx-notif-negative",
+                    from = MmsAddress("+15551112222"),
+                    messageSizeBytes = 1024L,
+                    expirySeconds = -3_600L,
+                    expiryIsRelative = true,
+                    contentLocation = "https://mmsc.example.test/mms/neg",
+                ),
+            subscriptionId = 1,
+            receivedAt = baseTimestamp,
+        )
+        assertEquals(baseSeconds, provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY))
+
+        adapter.persistOutboundSendReq(
+            pdu =
+                SendReqPdu(
+                    transactionId = "tx-send-min-long",
+                    to = listOf(MmsAddress("+15553334444")),
+                    expirySeconds = Long.MIN_VALUE,
+                    expiryIsRelative = true,
+                    parts = listOf(MmsPart(contentType = "text/plain", payload = "Hi".toByteArray())),
+                ),
+            encodedSizeBytes = 64,
+            subscriptionId = 1,
+            now = baseTimestamp,
+        )
+        assertEquals(baseSeconds, provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY))
+    }
+
+    @Test
+    fun `relative expiry saturates overflow boundary offsets at Long MAX_VALUE`() {
+        val accessGuard = TelephonyAccessGuard(CompletedOnboardingStore(), HeldSmsRoleController())
+        val adapter = AndroidMmsProviderPersistenceAdapter(context, accessGuard)
+        val baseTimestamp = EpochMillis(1_750_000_100_500L)
+        val baseSeconds = baseTimestamp.toMmsProviderSeconds()
+
+        adapter.persistNotificationInd(
+            pdu =
+                NotificationIndPdu(
+                    transactionId = "tx-notif-overflow",
+                    from = MmsAddress("+15551112222"),
+                    messageSizeBytes = 1024L,
+                    expirySeconds = Long.MAX_VALUE,
+                    expiryIsRelative = true,
+                    contentLocation = "https://mmsc.example.test/mms/max",
+                ),
+            subscriptionId = 1,
+            receivedAt = baseTimestamp,
+        )
+        assertEquals(Long.MAX_VALUE, provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY))
+
+        adapter.persistOutboundSendReq(
+            pdu =
+                SendReqPdu(
+                    transactionId = "tx-send-overflow-boundary",
+                    to = listOf(MmsAddress("+15553334444")),
+                    expirySeconds = Long.MAX_VALUE - baseSeconds + 1L,
+                    expiryIsRelative = true,
+                    parts = listOf(MmsPart(contentType = "text/plain", payload = "Hi".toByteArray())),
+                ),
+            encodedSizeBytes = 64,
+            subscriptionId = 1,
+            now = baseTimestamp,
+        )
+        assertEquals(Long.MAX_VALUE, provider.insertedMmsValues.last().getAsLong(Telephony.Mms.EXPIRY))
+    }
 
     private class CompletedOnboardingStore : OnboardingStateStore {
         override val completionState: StateFlow<OnboardingCompletionState> =
