@@ -10,6 +10,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
@@ -28,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -47,6 +49,7 @@ import javax.inject.Provider
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class BatchedRestoreUpsertsRegressionTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -450,6 +453,173 @@ class BatchedRestoreUpsertsRegressionTest {
             assertEquals(200, snapshot.size)
             assertEquals(500_000L, snapshot["OVERALL" to "2026-01"]?.limitPaise)
             assertEquals(1_990_000L, snapshot["CATEGORY:Cat199" to "2026-03"]?.limitPaise)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun restorePassbookRecurringCommitmentsBatch_batchesInChunks_andPreservesFilteringDuplicatesAndConflicts() =
+        runBlocking {
+            val dao = database.passbookRecurringCommitmentDao()
+            dao.upsert(
+                PassbookRecurringCommitmentEntity(
+                    merchantKey = "merchant-existing-newer",
+                    lifecycleState = "PAUSED",
+                    remainingInstallments = 12,
+                    cadenceOverride = "MONTHLY",
+                    commitmentKindOverride = "EMI",
+                    updatedAtEpochMillis = 9_000L,
+                ),
+            )
+            dao.upsert(
+                PassbookRecurringCommitmentEntity(
+                    merchantKey = "merchant-existing-older",
+                    lifecycleState = "ACTIVE",
+                    remainingInstallments = 6,
+                    cadenceOverride = "MONTHLY",
+                    commitmentKindOverride = "SUBSCRIPTION",
+                    updatedAtEpochMillis = 1_000L,
+                ),
+            )
+
+            val commitments =
+                buildList {
+                    add(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "merchant-existing-newer",
+                            lifecycleState = "CANCELLED",
+                            remainingInstallments = 1,
+                            updatedAtEpochMillis = 5_000L,
+                        ),
+                    )
+                    add(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "  merchant-existing-older  ",
+                            lifecycleState = "  PAUSED  ",
+                            remainingInstallments = -2,
+                            cadenceOverride = "  ANNUAL  ",
+                            commitmentKindOverride = "   ",
+                            updatedAtEpochMillis = 3_000L,
+                        ),
+                    )
+                    add(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "merchant-dup",
+                            lifecycleState = "ACTIVE",
+                            remainingInstallments = 5,
+                            updatedAtEpochMillis = 2_000L,
+                        ),
+                    )
+                    add(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "merchant-dup",
+                            lifecycleState = "PAUSED",
+                            remainingInstallments = 4,
+                            updatedAtEpochMillis = 4_000L,
+                        ),
+                    )
+                    add(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "merchant-dup",
+                            lifecycleState = "CANCELLED",
+                            remainingInstallments = 0,
+                            cadenceOverride = "QUARTERLY",
+                            commitmentKindOverride = "SUBSCRIPTION",
+                            updatedAtEpochMillis = 4_000L,
+                        ),
+                    )
+                    add(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "merchant-dup",
+                            lifecycleState = "ACTIVE",
+                            remainingInstallments = 99,
+                            updatedAtEpochMillis = 3_000L,
+                        ),
+                    )
+                    add(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "   ",
+                            lifecycleState = "ACTIVE",
+                            updatedAtEpochMillis = 6_000L,
+                        ),
+                    )
+                    add(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "merchant-blank-state",
+                            lifecycleState = "   ",
+                            updatedAtEpochMillis = 6_000L,
+                        ),
+                    )
+                    for (i in 1..197) {
+                        add(
+                            PassbookRecurringCommitmentBackupRecord(
+                                merchantKey = "merchant-$i",
+                                lifecycleState = "ACTIVE",
+                                remainingInstallments = i,
+                                cadenceOverride = "MONTHLY",
+                                commitmentKindOverride = "EMI",
+                                updatedAtEpochMillis = 6_000L + i,
+                            ),
+                        )
+                    }
+                }
+
+            val store = buildStore()
+            counter.reset()
+            val restored = store.restorePassbookRecurringCommitmentsBatch(commitments)
+
+            // 1 existing update + 3 accepted in-batch dups + 197 unique = 201 (1 stale vs DB, 1 stale dup, 2 invalid skipped)
+            assertEquals(201, restored)
+            val txCount = counter.outerTransactions.get()
+            assertTrue(
+                "Recurring commitments batch must commit in 1 batched Room transaction (<= 2 incl. Room invalidation sync), got $txCount",
+                txCount in 1..2,
+            )
+            val snapshot = dao.getAllSnapshot().associateBy { it.merchantKey }
+            assertEquals(200, snapshot.size)
+
+            val keptNewer = snapshot.getValue("merchant-existing-newer")
+            assertEquals("PAUSED", keptNewer.lifecycleState)
+            assertEquals(12, keptNewer.remainingInstallments)
+            assertEquals(9_000L, keptNewer.updatedAtEpochMillis)
+
+            val updatedOlder = snapshot.getValue("merchant-existing-older")
+            assertEquals("PAUSED", updatedOlder.lifecycleState)
+            assertNull(updatedOlder.remainingInstallments)
+            assertEquals("ANNUAL", updatedOlder.cadenceOverride)
+            assertNull(updatedOlder.commitmentKindOverride)
+            assertEquals(3_000L, updatedOlder.updatedAtEpochMillis)
+
+            val mergedDup = snapshot.getValue("merchant-dup")
+            assertEquals("CANCELLED", mergedDup.lifecycleState)
+            assertEquals(0, mergedDup.remainingInstallments)
+            assertEquals("QUARTERLY", mergedDup.cadenceOverride)
+            assertEquals("SUBSCRIPTION", mergedDup.commitmentKindOverride)
+            assertEquals(4_000L, mergedDup.updatedAtEpochMillis)
+
+            assertEquals(197, snapshot.getValue("merchant-197").remainingInstallments)
+
+            counter.reset()
+            val skippedCount =
+                store.restorePassbookRecurringCommitmentsBatch(
+                    listOf(
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "   ",
+                            lifecycleState = "ACTIVE",
+                            updatedAtEpochMillis = 10_000L,
+                        ),
+                        PassbookRecurringCommitmentBackupRecord(
+                            merchantKey = "merchant-existing-newer",
+                            lifecycleState = "ACTIVE",
+                            updatedAtEpochMillis = 8_000L,
+                        ),
+                    ),
+                )
+            assertEquals(0, skippedCount)
+            assertEquals(
+                "All-filtered/all-stale recurring commitments batch must skip dao.upsertAll",
+                0,
+                counter.outerTransactions.get(),
+            )
         }
 
     @Test

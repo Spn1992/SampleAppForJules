@@ -53,6 +53,9 @@ interface PassbookRecurringCommitmentDao {
     @Upsert
     suspend fun upsert(entity: PassbookRecurringCommitmentEntity)
 
+    @Upsert
+    suspend fun upsertAll(entities: List<PassbookRecurringCommitmentEntity>)
+
     @Query("DELETE FROM passbook_recurring_commitments WHERE merchant_key = :merchantKey")
     suspend fun deleteByMerchantKey(merchantKey: String)
 
