@@ -677,6 +677,29 @@ interface PassbookDao {
 
     @Query(
         """
+        SELECT * FROM financial_transactions
+        WHERE occurredAtEpochMillis >= :startInclusiveMillis
+          AND occurredAtEpochMillis < :endExclusiveMillis
+          AND accountKind IN ('CREDIT_CARD', 'RUPAY_CREDIT_CARD')
+          AND UPPER(currencyCode) = 'INR'
+          AND (
+              direction = 'DEBIT'
+              OR EXISTS (
+                  SELECT 1 FROM user_transaction_overrides AS o
+                  WHERE o.transactionId = financial_transactions.id
+                    AND o.overriddenState IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND')
+              )
+          )
+        ORDER BY occurredAtEpochMillis DESC
+        """,
+    )
+    fun observeCreditCardCycleTransactionsInWindow(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): Flow<List<FinancialTransactionEntity>>
+
+    @Query(
+        """
         SELECT
             CASE
                 WHEN o.overriddenMerchantName IS NOT NULL AND TRIM(o.overriddenMerchantName) != ''

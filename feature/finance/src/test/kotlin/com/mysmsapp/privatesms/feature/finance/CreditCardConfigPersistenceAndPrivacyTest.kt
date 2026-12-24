@@ -2,9 +2,12 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.CreditCardUtilizationCalculator
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import kotlinx.coroutines.Dispatchers
@@ -285,5 +288,226 @@ class CreditCardConfigPersistenceAndPrivacyTest {
             assertEquals(24_000_000L, uiCardAfterReingest.totalCreditLimitPaise)
             assertEquals(15, uiCardAfterReingest.billingCycleDay)
             assertEquals(800_000L, uiCardAfterReingest.cycleTotalSpendPaise)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `overriding transaction in historical month keeps live active cycle spend and does not corrupt persisted spend`() =
+        runBlocking {
+            val jan10 = SamplePassbookCorpus.istEpochMillis(2026, 1, 10, 10, 0)
+            val april05 = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 16, 0)
+            val april06 = SamplePassbookCorpus.istEpochMillis(2026, 4, 6, 12, 0)
+            val messages =
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "VM-HIST-JAN",
+                        senderAddress = "AX-HDFCBK-T",
+                        body = "INR 6,000.00 spent on HDFC Visa Credit Card XX4821 at Croma. Avl Limit: INR 1,44,000.00.",
+                        timestampEpochMillis = jan10,
+                    ),
+                    PassbookSmsRecord(
+                        smsId = "VM-HIST-APR",
+                        senderAddress = "AX-HDFCBK-T",
+                        body = "INR 3,500.00 spent on HDFC Visa Credit Card XX4821 at Amazon. Avl Limit: INR 1,46,500.00.",
+                        timestampEpochMillis = april05,
+                    ),
+                )
+            val seededSummary =
+                PassbookLedgerEngine().processCorpus(
+                    messages = messages,
+                    referenceTimeEpochMillis = april06,
+                    alreadyGated = true,
+                )
+            repository.persistComputedLedger(
+                messages = messages,
+                summary = seededSummary,
+                nowMillis = april06,
+                clearExistingDerived = true,
+            )
+            val janTxnId = seededSummary.allTransactions.single { it.sourceSmsId == "VM-HIST-JAN" }.id
+            val cardAccountId = seededSummary.accounts.single { it.last4 == "4821" }.accountId
+
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = april06,
+                    repository = repository,
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                    ledgerDebounceMillis = 0L,
+                )
+
+            withTimeout(5_000L) {
+                viewModel.uiState.first { state ->
+                    state.summary.accounts
+                        .firstOrNull { it.accountId == cardAccountId }
+                        ?.cycleTotalSpendPaise == 350_000L
+                }
+            }
+
+            // Switch to historical month Jan 2026 so the UI window excludes April transactions
+            viewModel.previousMonth()
+            withTimeout(5_000L) {
+                viewModel.uiState.first { state ->
+                    state.summary.monthLabel == "Jan 2026" &&
+                        state.summary.allTransactions.any { it.id == janTxnId }
+                }
+            }
+
+            // Override the January transaction while viewing Jan 2026
+            viewModel.applyTransactionOverride(
+                transactionId = janTxnId,
+                newState = FinancialTransactionState.INTERNAL_TRANSFER,
+                newMerchantName = "Croma Reclassified",
+            )
+
+            val stateAfterOverride =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        state.userOverrides[janTxnId]?.overriddenState == FinancialTransactionState.INTERNAL_TRANSFER &&
+                            state.summary.accounts
+                                .firstOrNull { it.accountId == cardAccountId }
+                                ?.cycleTotalSpendPaise == 350_000L
+                    }
+                }
+            assertEquals(
+                350_000L,
+                stateAfterOverride.summary.accounts
+                    .single { it.accountId == cardAccountId }
+                    .cycleTotalSpendPaise,
+            )
+            // Verify Room persisted account cycle spend was NOT overwritten with 0 from Jan window
+            val persistedAccount = repository.getAccountsSnapshot().single { it.accountId == cardAccountId }
+            assertEquals(350_000L, persistedAccount.cycleTotalSpendPaise)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `setAccountCreditCardConfig billingCycleDay edit and cycle rollover immediately recalculate spend and utilization`() =
+        runBlocking {
+            val march18 = SamplePassbookCorpus.istEpochMillis(2026, 3, 18, 12, 0)
+            val april05 = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 16, 0)
+            val april16 = SamplePassbookCorpus.istEpochMillis(2026, 4, 16, 12, 0)
+            val messages =
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "VM-CYC-1",
+                        senderAddress = "AX-HDFCBK-T",
+                        body = "INR 5,000.00 spent on HDFC Visa Credit Card XX4821 at Amazon.",
+                        timestampEpochMillis = march18,
+                    ),
+                    PassbookSmsRecord(
+                        smsId = "VM-CYC-2",
+                        senderAddress = "AX-HDFCBK-T",
+                        body = "INR 3,000.00 spent on HDFC Visa Credit Card XX4821 at Flipkart.",
+                        timestampEpochMillis = april05,
+                    ),
+                )
+            val seededSummary =
+                PassbookLedgerEngine().processCorpus(
+                    messages = messages,
+                    referenceTimeEpochMillis = april05,
+                    alreadyGated = true,
+                )
+            repository.persistComputedLedger(
+                messages = messages,
+                summary = seededSummary,
+                nowMillis = april05,
+                clearExistingDerived = true,
+            )
+            val cardAccountId = seededSummary.accounts.single { it.last4 == "4821" }.accountId
+
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = april05,
+                    repository = repository,
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                    ledgerDebounceMillis = 0L,
+                )
+
+            // Default calendar month (Apr 2026): only April 5 (3,000 INR) counts
+            val initialCard =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        state.summary.accounts
+                            .firstOrNull { it.accountId == cardAccountId }
+                            ?.cycleTotalSpendPaise == 300_000L
+                    }
+                }.summary.accounts.single { it.accountId == cardAccountId }
+            assertEquals(300_000L, initialCard.cycleTotalSpendPaise)
+
+            // Edit billingCycleDay to 15 and totalCreditLimit to 1,00,000 INR -> active cycle is 15 Mar – 14 Apr (8,000 INR = 8%)
+            viewModel.setAccountCreditCardConfig(
+                accountId = cardAccountId,
+                totalCreditLimitPaise = 10_000_000L,
+                billingCycleDay = 15,
+            )
+            val afterCycle15 =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        val acc = state.summary.accounts.firstOrNull { it.accountId == cardAccountId }
+                        acc?.billingCycleDay == 15 && acc.cycleTotalSpendPaise == 800_000L
+                    }
+                }.summary.accounts.single { it.accountId == cardAccountId }
+            val utilCycle15 =
+                CreditCardUtilizationCalculator.compute(
+                    totalCreditLimitPaise = afterCycle15.totalCreditLimitPaise,
+                    availableCreditLimitPaise = afterCycle15.availableCreditLimitPaise,
+                    cycleTotalSpendPaise = afterCycle15.cycleTotalSpendPaise,
+                )
+            assertNotNull(utilCycle15)
+            assertEquals(8, utilCycle15!!.utilizationPercent)
+
+            // Edit billingCycleDay back to 1 (calendar month) -> spend must decrease cleanly to 3,000 INR (3%)
+            viewModel.setAccountCreditCardConfig(
+                accountId = cardAccountId,
+                totalCreditLimitPaise = 10_000_000L,
+                billingCycleDay = 1,
+            )
+            val afterCycle1 =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        val acc = state.summary.accounts.firstOrNull { it.accountId == cardAccountId }
+                        acc?.billingCycleDay == 1 && acc.cycleTotalSpendPaise == 300_000L
+                    }
+                }.summary.accounts.single { it.accountId == cardAccountId }
+            val utilCycle1 =
+                CreditCardUtilizationCalculator.compute(
+                    totalCreditLimitPaise = afterCycle1.totalCreditLimitPaise,
+                    availableCreditLimitPaise = afterCycle1.availableCreditLimitPaise,
+                    cycleTotalSpendPaise = afterCycle1.cycleTotalSpendPaise,
+                )
+            assertNotNull(utilCycle1)
+            assertEquals(3, utilCycle1!!.utilizationPercent)
+
+            // Now set cycle day 15 and advance reference date to April 16 (new cycle 15 Apr – 14 May with 0 spend)
+            viewModel.setAccountCreditCardConfig(
+                accountId = cardAccountId,
+                totalCreditLimitPaise = 10_000_000L,
+                billingCycleDay = 15,
+            )
+            withTimeout(5_000L) {
+                viewModel.uiState.first { state ->
+                    val acc = state.summary.accounts.firstOrNull { it.accountId == cardAccountId }
+                    acc?.billingCycleDay == 15 && acc.cycleTotalSpendPaise == 800_000L
+                }
+            }
+            val rolledOverViewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = april16,
+                    repository = repository,
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                    ledgerDebounceMillis = 0L,
+                )
+            rolledOverViewModel.setReferenceTime(april16)
+            val rolledOverCard =
+                withTimeout(5_000L) {
+                    rolledOverViewModel.uiState.first { state ->
+                        val acc = state.summary.accounts.firstOrNull { it.accountId == cardAccountId }
+                        acc != null && acc.billingCycleDay == 15 && acc.cycleTotalSpendPaise == 0L
+                    }
+                }.summary.accounts.single { it.accountId == cardAccountId }
+            assertEquals(0L, rolledOverCard.cycleTotalSpendPaise)
         }
 }

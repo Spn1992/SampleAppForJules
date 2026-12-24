@@ -9,6 +9,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony
 import androidx.room.withTransaction
+import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
@@ -45,6 +46,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -3044,67 +3046,106 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             else -> TransactionDirection.DEBIT
         }
 
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     private fun buildRestoredAccountEntities(
         transactions: List<FinancialTransactionEntity>,
         existingAccountsByKey: Map<Triple<String, String, AccountKind>, FinancialAccountEntity>,
         restoredCardConfigsByAccountId: Map<String, Pair<Long?, Int?>> = emptyMap(),
-    ): List<FinancialAccountEntity> =
-        transactions.groupBy { it.accountId }.map { (accountId, txns) ->
-            val ordered = txns.sortedBy { it.occurredAtEpochMillis }
-            val latest = ordered.last()
-            val latestWithBalance = ordered.lastOrNull { it.reportedBalanceAfterPaise != null }
-            val latestWithLimit = ordered.lastOrNull { it.availableLimitAfterPaise != null }
-            val upiSpendPaise =
-                ordered
-                    .filter {
-                        it.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND &&
-                            it.direction == TransactionDirection.DEBIT
-                    }.sumOf { it.amountPaise }
-            val totalSpendPaise =
-                ordered
-                    .filter {
-                        it.direction == TransactionDirection.DEBIT &&
-                            (
-                                it.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND ||
-                                    (
-                                        it.accountKind.isCreditCard &&
-                                            it.state == FinancialTransactionState.POSTED_EXPENSE
-                                    )
-                            )
-                    }.sumOf { it.amountPaise }
-            val anchorTxn =
-                if (latest.accountKind.isCreditCard) {
-                    latestWithLimit ?: latest
-                } else {
-                    latestWithBalance ?: latest
-                }
-            val existing = existingAccountsByKey[Triple(latest.institution, latest.last4, latest.accountKind)]
-            val restoredConfig = restoredCardConfigsByAccountId[accountId]
-            FinancialAccountEntity(
-                accountId = accountId,
-                institution = latest.institution,
-                displayName = existing?.displayName ?: "${latest.institution} ··${latest.last4}",
-                accountKind = latest.accountKind,
-                last4 = latest.last4,
-                reportedBalancePaise = latestWithBalance?.reportedBalanceAfterPaise ?: existing?.reportedBalancePaise,
-                availableCreditLimitPaise =
-                    latestWithLimit?.availableLimitAfterPaise
-                        ?: existing?.availableCreditLimitPaise,
-                totalCreditLimitPaise = restoredConfig?.first ?: existing?.totalCreditLimitPaise,
-                cycleUpiSpendPaise = upiSpendPaise,
-                cycleTotalSpendPaise = totalSpendPaise,
-                billingCycleDay = restoredConfig?.second ?: existing?.billingCycleDay,
-                lastSmsTimestampMillis =
-                    maxOf(
-                        existing?.lastSmsTimestampMillis ?: 0L,
-                        anchorTxn.occurredAtEpochMillis,
-                    ),
-                lastSmsId = anchorTxn.sourceSmsId,
-                createdAt = existing?.createdAt ?: ordered.first().occurredAtEpochMillis,
-                updatedAt = maxOf(existing?.updatedAt ?: 0L, latest.occurredAtEpochMillis),
+    ): List<FinancialAccountEntity> {
+        val referenceTimeEpochMillis =
+            maxOf(
+                existingAccountsByKey.values.maxOfOrNull { it.lastSmsTimestampMillis } ?: 0L,
+                transactions.maxOfOrNull { it.occurredAtEpochMillis } ?: 0L,
             )
-        }
+        val builtFromTransactions =
+            transactions.groupBy { it.accountId }.map { (accountId, txns) ->
+                val ordered = txns.sortedBy { it.occurredAtEpochMillis }
+                val latest = ordered.last()
+                val latestWithBalance = ordered.lastOrNull { it.reportedBalanceAfterPaise != null }
+                val latestWithLimit = ordered.lastOrNull { it.availableLimitAfterPaise != null }
+                val existing = existingAccountsByKey[Triple(latest.institution, latest.last4, latest.accountKind)]
+                val restoredConfig = restoredCardConfigsByAccountId[accountId]
+                val effectiveBillingCycleDay = restoredConfig?.second ?: existing?.billingCycleDay
+                val effectiveRefTime =
+                    if (referenceTimeEpochMillis > 0L) {
+                        referenceTimeEpochMillis
+                    } else {
+                        latest.occurredAtEpochMillis
+                    }
+                val cycleWindow =
+                    CreditCardCycleCalculator.activeCycleWindow(
+                        referenceTimeEpochMillis = effectiveRefTime,
+                        billingCycleDay = effectiveBillingCycleDay,
+                    )
+                var upiSpendPaise = 0L
+                var totalSpendPaise = 0L
+                for (txn in ordered) {
+                    if (txn.direction != TransactionDirection.DEBIT) continue
+                    if (!txn.currencyCode.equals(FinancialTransaction.DEFAULT_CURRENCY_CODE, ignoreCase = true)) {
+                        continue
+                    }
+                    if (txn.occurredAtEpochMillis !in cycleWindow.startInclusiveMillis until cycleWindow.endExclusiveMillis) {
+                        continue
+                    }
+                    if (txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND) {
+                        upiSpendPaise += txn.amountPaise
+                        totalSpendPaise += txn.amountPaise
+                    } else if (txn.accountKind.isCreditCard && txn.state == FinancialTransactionState.POSTED_EXPENSE) {
+                        totalSpendPaise += txn.amountPaise
+                    }
+                }
+                val anchorTxn =
+                    if (latest.accountKind.isCreditCard) {
+                        latestWithLimit ?: latest
+                    } else {
+                        latestWithBalance ?: latest
+                    }
+                FinancialAccountEntity(
+                    accountId = accountId,
+                    institution = latest.institution,
+                    displayName = existing?.displayName ?: "${latest.institution} ··${latest.last4}",
+                    accountKind = latest.accountKind,
+                    last4 = latest.last4,
+                    reportedBalancePaise = latestWithBalance?.reportedBalanceAfterPaise ?: existing?.reportedBalancePaise,
+                    availableCreditLimitPaise =
+                        latestWithLimit?.availableLimitAfterPaise
+                            ?: existing?.availableCreditLimitPaise,
+                    totalCreditLimitPaise = restoredConfig?.first ?: existing?.totalCreditLimitPaise,
+                    cycleUpiSpendPaise = upiSpendPaise,
+                    cycleTotalSpendPaise = totalSpendPaise,
+                    billingCycleDay = effectiveBillingCycleDay,
+                    lastSmsTimestampMillis =
+                        maxOf(
+                            existing?.lastSmsTimestampMillis ?: 0L,
+                            anchorTxn.occurredAtEpochMillis,
+                        ),
+                    lastSmsId = anchorTxn.sourceSmsId,
+                    createdAt = existing?.createdAt ?: ordered.first().occurredAtEpochMillis,
+                    updatedAt = maxOf(existing?.updatedAt ?: 0L, latest.occurredAtEpochMillis),
+                )
+            }
+        if (restoredCardConfigsByAccountId.isEmpty()) return builtFromTransactions
+        val builtIds = builtFromTransactions.mapTo(HashSet()) { it.accountId }
+        val existingById = existingAccountsByKey.values.associateBy { it.accountId }
+        val configOnlyUpdates =
+            restoredCardConfigsByAccountId.mapNotNull { (accountId, restoredConfig) ->
+                if (accountId in builtIds) return@mapNotNull null
+                val existing = existingById[accountId] ?: return@mapNotNull null
+                val updatedLimit = restoredConfig.first ?: existing.totalCreditLimitPaise
+                val updatedCycleDay = restoredConfig.second ?: existing.billingCycleDay
+                if (updatedLimit == existing.totalCreditLimitPaise &&
+                    updatedCycleDay == existing.billingCycleDay
+                ) {
+                    return@mapNotNull null
+                }
+                existing.copy(
+                    totalCreditLimitPaise = updatedLimit,
+                    billingCycleDay = updatedCycleDay,
+                    updatedAt = maxOf(existing.updatedAt, referenceTimeEpochMillis),
+                )
+            }
+        return if (configOnlyUpdates.isEmpty()) builtFromTransactions else builtFromTransactions + configOnlyUpdates
+    }
 
     private fun hasRestorableClassificationMetadata(
         record: SmsMessageRecord,

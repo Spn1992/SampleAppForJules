@@ -407,6 +407,120 @@ class CreditCardLimitsAndBillingCyclesTest {
         assertTrue(ledgerEngine.recomputeAccountsFromPersistedRows(emptyList(), listOf(persistedCard)).isEmpty())
     }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `buildSummaryFromPersistedRows allows cycle spend to decrease on cycle rollover and billing cycle day edit`() {
+        val march18 = SamplePassbookCorpus.istEpochMillis(2026, 3, 18, 10, 0)
+        val april05 = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 11, 0)
+        val april16 = SamplePassbookCorpus.istEpochMillis(2026, 4, 16, 12, 0)
+        val messages =
+            listOf(
+                hdfcVisaSms("CC-ROLL-1", "5,000.00", "Amazon", "1,45,000.00", march18),
+                hdfcVisaSms("CC-ROLL-2", "3,000.00", "Flipkart", "1,42,000.00", april05),
+                hdfcVisaSms("CC-ROLL-3", "1,200.00", "Swiggy", "1,40,800.00", april16),
+            )
+        val fullSummary = ledgerEngine.processCorpus(messages = messages, referenceTimeEpochMillis = april05, alreadyGated = true)
+        val stalePersistedCard =
+            fullSummary.accounts.single().copy(
+                totalCreditLimitPaise = 15_000_000L,
+                billingCycleDay = 15,
+                cycleTotalSpendPaise = 800_000L, // March 18 + April 5
+            )
+
+        // Advance reference date to April 16 (past billingCycleDay 15): active cycle is 15 Apr – 14 May.
+        // Spend must drop cleanly from 8,000 to 1,200 (not locked at 8,000 by maxOf).
+        val rolledOverSummary =
+            ledgerEngine.buildSummaryFromPersistedRows(
+                transactions = fullSummary.allTransactions,
+                accounts = listOf(stalePersistedCard),
+                referenceTimeEpochMillis = april16,
+            )
+        val rolledOverCard = rolledOverSummary.accounts.single()
+        assertEquals(120_000L, rolledOverCard.cycleTotalSpendPaise)
+
+        // Edit billingCycleDay from 15 to 1 (calendar month April) while at April 5:
+        // March 18 (5,000) falls outside 1 Apr – 30 Apr, so spend drops from 8,000 to 3,000.
+        val editedCycleCard = stalePersistedCard.copy(billingCycleDay = 1)
+        val editedCycleSummary =
+            ledgerEngine.buildSummaryFromPersistedRows(
+                transactions = fullSummary.allTransactions.filter { it.sourceSmsId != "CC-ROLL-3" },
+                accounts = listOf(editedCycleCard),
+                referenceTimeEpochMillis = april05,
+            )
+        assertEquals(300_000L, editedCycleSummary.accounts.single().cycleTotalSpendPaise)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `buildSummaryFromPersistedRows uses live activeCycleTransactions over historical UI window and applies overrides`() {
+        val jan10 = SamplePassbookCorpus.istEpochMillis(2026, 1, 10, 10, 0)
+        val april05 = SamplePassbookCorpus.istEpochMillis(2026, 4, 5, 11, 0)
+        val april08 = SamplePassbookCorpus.istEpochMillis(2026, 4, 8, 14, 0)
+        val messages =
+            listOf(
+                hdfcVisaSms("CC-LIVE-JAN", "9,000.00", "Apple", "1,41,000.00", jan10),
+                hdfcVisaSms("CC-LIVE-APR1", "4,000.00", "Amazon", "1,46,000.00", april05),
+                PassbookSmsRecord(
+                    smsId = "CC-LIVE-RUPAY",
+                    senderAddress = "VM-SBICRD-T",
+                    body =
+                        "INR 750.00 spent on SBI RuPay Credit Card XX9012 via UPI at Starbucks. " +
+                            "RRN 640000000088. Avl Limit: INR 99,250.00. Total Limit: INR 1,00,000.00.",
+                    timestampEpochMillis = april08,
+                ),
+            )
+        val fullSummary = ledgerEngine.processCorpus(messages = messages, referenceTimeEpochMillis = april08, alreadyGated = true)
+        val janWindowOnly = fullSummary.allTransactions.filter { it.sourceSmsId == "CC-LIVE-JAN" }
+        val activeCycleTxns = fullSummary.allTransactions.filter { it.sourceSmsId != "CC-LIVE-JAN" }
+        val usdDebitInActiveCycle =
+            activeCycleTxns.first { it.sourceSmsId == "CC-LIVE-APR1" }.copy(
+                id = "txn_usd_active",
+                sourceSmsId = "CC-LIVE-USD",
+                amountPaise = 250_000L,
+                currencyCode = "USD",
+            )
+        val janTxn = janWindowOnly.single()
+        val aprTxn = activeCycleTxns.single { it.sourceSmsId == "CC-LIVE-APR1" }
+        val overrides =
+            mapOf(
+                janTxn.id to
+                    UserTransactionOverride(
+                        transactionId = janTxn.id,
+                        overriddenState = FinancialTransactionState.INTERNAL_TRANSFER,
+                        overriddenMerchantName = null,
+                        updatedAtEpochMillis = april08 + 1_000L,
+                    ),
+                aprTxn.id to
+                    UserTransactionOverride(
+                        transactionId = aprTxn.id,
+                        overriddenState = null,
+                        overriddenMerchantName = null,
+                        updatedAtEpochMillis = april08 + 2_000L,
+                        overriddenAmountPaise = 350_000L,
+                    ),
+            )
+
+        val summary =
+            ledgerEngine.buildSummaryFromPersistedRows(
+                transactions = janWindowOnly,
+                accounts = fullSummary.accounts,
+                reminders = emptyList(),
+                userOverrides = overrides,
+                referenceTimeEpochMillis = april08,
+                monthLabelOverride = "Jan 2026",
+                activeCycleTransactions = activeCycleTxns + usdDebitInActiveCycle,
+            )
+
+        val hdfcCard = summary.accounts.single { it.last4 == "4821" }
+        val sbiRupay = summary.accounts.single { it.last4 == "9012" }
+        // Active cycle HDFC spend reflects overridden 3,500 INR (excluding Jan 9,000 and USD 2,500)
+        assertEquals(350_000L, hdfcCard.cycleTotalSpendPaise)
+        assertEquals(0L, hdfcCard.cycleUpiSpendPaise)
+        // SBI RuPay has no transactions in Jan window, yet live active-cycle spend is 750 INR
+        assertEquals(75_000L, sbiRupay.cycleTotalSpendPaise)
+        assertEquals(75_000L, sbiRupay.cycleUpiSpendPaise)
+    }
+
     private fun hdfcVisaSms(
         smsId: String,
         amount: String,
