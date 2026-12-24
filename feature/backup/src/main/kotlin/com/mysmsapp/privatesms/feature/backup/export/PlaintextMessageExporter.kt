@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
@@ -56,6 +57,7 @@ data class PlaintextExportResult(
     val exportedCount: Int,
     val format: PlaintextExportFormat,
     val includedVaultAndTrash: Boolean,
+    val abortedNoMatches: Boolean = false,
 )
 
 @Serializable
@@ -364,6 +366,38 @@ class PlaintextMessageExporter(
     private val addressNormalizer = SenderAddressNormalizer()
 
     @Suppress("LongParameterList")
+    suspend fun countMatchingMessages(
+        dataSource: StreamingBackupDataSource,
+        format: PlaintextExportFormat = PlaintextExportFormat.TXT,
+        includeVaultAndTrash: Boolean = false,
+        threadId: Long? = null,
+        threadKey: String? = null,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+        isRealVaultExportAuthorized: () -> Boolean = { true },
+    ): Int {
+        val dateRangeFilter = buildOptionalDateRangeFilter(startEpochMs, endEpochMs)
+        val filter =
+            ConversationExportFilter.from(
+                threadId = threadId,
+                threadKey = threadKey,
+                normalizer = addressNormalizer,
+                dateRangeFilter = dateRangeFilter,
+            )
+        val canStreamVaultAndTrash: () -> Boolean = {
+            includeVaultAndTrash && isRealVaultExportAuthorized()
+        }
+        val smsCount = countMatchingSms(dataSource, filter, canStreamVaultAndTrash)
+        val mmsCount =
+            if (format == PlaintextExportFormat.XML) {
+                countMatchingMms(dataSource, filter, canStreamVaultAndTrash)
+            } else {
+                0
+            }
+        return smsCount + mmsCount
+    }
+
+    @Suppress("LongParameterList")
     suspend fun exportStream(
         dataSource: StreamingBackupDataSource,
         format: PlaintextExportFormat,
@@ -376,12 +410,7 @@ class PlaintextMessageExporter(
         isRealVaultExportAuthorized: () -> Boolean = { true },
         onProgress: ((PlaintextExportProgress) -> Unit)? = null,
     ): PlaintextExportResult {
-        val dateRangeFilter =
-            if (startEpochMs != null || endEpochMs != null) {
-                ExportDateRangeFilter.custom(startEpochMs = startEpochMs, endEpochMs = endEpochMs)
-            } else {
-                null
-            }
+        val dateRangeFilter = buildOptionalDateRangeFilter(startEpochMs, endEpochMs)
         val filter =
             ConversationExportFilter.from(
                 threadId = threadId,
@@ -398,21 +427,23 @@ class PlaintextMessageExporter(
             allowed
         }
         val messageFlow = buildMessageFlow(dataSource, filter, canStreamVaultAndTrash)
-
         val count =
             when (format) {
                 PlaintextExportFormat.TXT -> writeTxt(messageFlow, outputStream, onProgress)
                 PlaintextExportFormat.CSV -> writeCsv(messageFlow, outputStream, onProgress)
                 PlaintextExportFormat.JSON -> writeJson(messageFlow, outputStream, onProgress)
-                PlaintextExportFormat.PDF -> writePdf(messageFlow, outputStream, onProgress)
+                PlaintextExportFormat.PDF ->
+                    if (hasAnyMatchingSms(dataSource, filter, canStreamVaultAndTrash)) {
+                        writePdf(messageFlow, outputStream, onProgress)
+                    } else {
+                        0
+                    }
                 PlaintextExportFormat.XML ->
-                    writeXml(
-                        dataSource = dataSource,
-                        filter = filter,
-                        canIncludeVaultAndTrash = canStreamVaultAndTrash,
-                        outputStream = outputStream,
-                        onProgress = onProgress,
-                    )
+                    if (hasAnyMatchingXmlRecord(dataSource, filter, canStreamVaultAndTrash)) {
+                        writeXml(dataSource, filter, canStreamVaultAndTrash, outputStream, onProgress)
+                    } else {
+                        0
+                    }
                 PlaintextExportFormat.HTML ->
                     writeHtml(
                         messages = messageFlow,
@@ -422,177 +453,12 @@ class PlaintextMessageExporter(
                         onProgress = onProgress,
                     )
             }
-
         return PlaintextExportResult(
             exportedCount = count,
             format = format,
-            includedVaultAndTrash = vaultExportAuthorized,
+            includedVaultAndTrash = count > 0 && vaultExportAuthorized,
+            abortedNoMatches = count == 0,
         )
-    }
-
-    private fun buildMessageFlow(
-        dataSource: StreamingBackupDataSource,
-        filter: ConversationExportFilter?,
-        canStreamVaultAndTrash: () -> Boolean,
-    ): Flow<SmsMessageRecord> =
-        flow {
-            dataSource.smsMessages().collect { sms ->
-                currentCoroutineContext().ensureActive()
-                if (filter == null || filter.matchesSms(sms, dataSource)) {
-                    emit(sms)
-                }
-            }
-            if (canStreamVaultAndTrash()) {
-                dataSource.vaultTrashSmsMessages().collect { hidden ->
-                    currentCoroutineContext().ensureActive()
-                    if (canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
-                        emit(
-                            SmsMessageRecord(
-                                address = hidden.address,
-                                body = hidden.body,
-                                timestampEpochMs = hidden.timestampMillis,
-                                isIncoming = hidden.smsType == 1,
-                                simSlot = hidden.simSlot ?: 1,
-                                category = hidden.storageState,
-                                smsType = hidden.smsType,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-
-    private class ConversationExportFilter private constructor(
-        private val targetThreadId: Long?,
-        private val targetNormalizedSender: String?,
-        private val invalidThreadKey: Boolean,
-        private val normalizer: SenderAddressNormalizer,
-        private val dateRangeFilter: ExportDateRangeFilter?,
-    ) {
-        private fun matchesTimestamp(timestampEpochMs: Long): Boolean = dateRangeFilter == null || dateRangeFilter.matches(timestampEpochMs)
-
-        fun matchesSms(
-            sms: SmsMessageRecord,
-            dataSource: StreamingBackupDataSource,
-        ): Boolean {
-            if (invalidThreadKey || !matchesTimestamp(sms.timestampEpochMs)) return false
-            val resolvedThreadId = sms.providerMessageId?.let { dataSource.smsThreadId(it) }
-            if (targetThreadId != null) {
-                if (resolvedThreadId != null) {
-                    return resolvedThreadId == targetThreadId
-                }
-                if (targetNormalizedSender == null) {
-                    return false
-                }
-            }
-            if (targetNormalizedSender != null) {
-                return normalizer.normalize(sms.address) == targetNormalizedSender
-            }
-            return true
-        }
-
-        fun matchesVaultTrashSms(hidden: VaultTrashSmsRecord): Boolean {
-            if (invalidThreadKey || !matchesTimestamp(hidden.timestampMillis)) return false
-            if (targetThreadId != null) {
-                val hasThreadId = hidden.threadId > 0L || hidden.originalThreadId > 0L
-                if (hasThreadId) {
-                    return hidden.threadId == targetThreadId || hidden.originalThreadId == targetThreadId
-                }
-                if (targetNormalizedSender == null) {
-                    return false
-                }
-            }
-            if (targetNormalizedSender != null) {
-                return normalizer.normalize(hidden.address) == targetNormalizedSender
-            }
-            return true
-        }
-
-        fun matchesMms(mms: MmsMessageBackupSource): Boolean {
-            if (invalidThreadKey || !matchesTimestamp(mms.timestampEpochMs)) return false
-            if (targetThreadId != null) {
-                if (mms.threadId != null) {
-                    return mms.threadId == targetThreadId
-                }
-                if (targetNormalizedSender == null) {
-                    return false
-                }
-            }
-            if (targetNormalizedSender != null) {
-                return mms.addresses.any { normalizer.normalize(it.address) == targetNormalizedSender }
-            }
-            return true
-        }
-
-        fun matchesVaultTrashMms(hidden: VaultTrashMmsBackupSource): Boolean {
-            val timestampEpochMs =
-                hidden.timestampMillis.takeIf { it > 0L } ?: (hidden.pdu.dateSeconds * MILLIS_PER_SECOND)
-            if (invalidThreadKey || !matchesTimestamp(timestampEpochMs)) return false
-            if (targetThreadId != null) {
-                val hasThreadId = hidden.threadId > 0L || hidden.pdu.originalThreadId > 0L
-                if (hasThreadId) {
-                    return hidden.threadId == targetThreadId || hidden.pdu.originalThreadId == targetThreadId
-                }
-                if (targetNormalizedSender == null) {
-                    return false
-                }
-            }
-            if (targetNormalizedSender != null) {
-                val matchesPrimary = normalizer.normalize(hidden.address) == targetNormalizedSender
-                val matchesAddr = hidden.addresses.any { normalizer.normalize(it.address) == targetNormalizedSender }
-                return matchesPrimary || matchesAddr
-            }
-            return true
-        }
-
-        companion object {
-            private const val THREAD_KEY_PREFIX = "thread:"
-            private const val SENDER_KEY_PREFIX = "sender:"
-
-            fun from(
-                threadId: Long?,
-                threadKey: String?,
-                normalizer: SenderAddressNormalizer,
-                dateRangeFilter: ExportDateRangeFilter? = null,
-            ): ConversationExportFilter? {
-                val trimmedKey = threadKey?.trim()?.takeIf { it.isNotEmpty() }
-                val effectiveDateRange = dateRangeFilter?.takeUnless { it.isUnfiltered }
-                if (threadId == null && trimmedKey == null && effectiveDateRange == null) return null
-
-                var resolvedThreadId = threadId
-                var resolvedSender: String? = null
-                var invalid = false
-
-                if (trimmedKey != null) {
-                    when {
-                        trimmedKey.startsWith(THREAD_KEY_PREFIX, ignoreCase = true) -> {
-                            val parsedId = trimmedKey.substring(THREAD_KEY_PREFIX.length).trim().toLongOrNull()
-                            if (parsedId == null || (resolvedThreadId != null && resolvedThreadId != parsedId)) {
-                                invalid = true
-                            } else {
-                                resolvedThreadId = parsedId
-                            }
-                        }
-                        trimmedKey.startsWith(SENDER_KEY_PREFIX, ignoreCase = true) -> {
-                            val normalized = normalizer.normalize(trimmedKey.substring(SENDER_KEY_PREFIX.length))
-                            if (normalized.isEmpty()) invalid = true else resolvedSender = normalized
-                        }
-                        else -> {
-                            val normalized = normalizer.normalize(trimmedKey)
-                            if (normalized.isEmpty()) invalid = true else resolvedSender = normalized
-                        }
-                    }
-                }
-
-                return ConversationExportFilter(
-                    targetThreadId = resolvedThreadId,
-                    targetNormalizedSender = resolvedSender,
-                    invalidThreadKey = invalid,
-                    normalizer = normalizer,
-                    dateRangeFilter = effectiveDateRange,
-                )
-            }
-        }
     }
 
     private suspend fun writeTxt(
@@ -601,25 +467,34 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
-            writer.write("MySMSApp Plaintext Message Export (OTPs Redacted)\n")
-            writer.write("=================================================\n\n")
+        var writer: java.io.BufferedWriter? = null
+        try {
             messages.collect { msg ->
                 currentCoroutineContext().ensureActive()
+                val activeWriter =
+                    writer ?: outputStream.bufferedWriter(Charsets.UTF_8).also {
+                        it.write("MySMSApp Plaintext Message Export (OTPs Redacted)\n")
+                        it.write("=================================================\n\n")
+                        writer = it
+                    }
                 val redactedBody = OtpRedactionFilter.redactOtps(msg.body)
                 val timestampIso = formatIsoTimestamp(msg.timestampEpochMs)
                 val smsType = msg.smsType ?: if (msg.isIncoming) 1 else 2
                 val direction = directionLabel(smsType)
-                writer.write("[$timestampIso] [$direction] ${msg.address}\n")
-                writer.write("$redactedBody\n\n")
+                activeWriter.write("[$timestampIso] [$direction] ${msg.address}\n")
+                activeWriter.write("$redactedBody\n\n")
                 count++
                 if (count % PROGRESS_STEP == 0) {
                     onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.TXT))
                 }
             }
-            writer.flush()
+            writer?.flush()
+        } finally {
+            writer?.close()
         }
-        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.TXT))
+        if (count > 0) {
+            onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.TXT))
+        }
         return count
     }
 
@@ -629,10 +504,15 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
-            writer.write("Timestamp,Direction,Sender,Category,Body\r\n")
+        var writer: java.io.BufferedWriter? = null
+        try {
             messages.collect { msg ->
                 currentCoroutineContext().ensureActive()
+                val activeWriter =
+                    writer ?: outputStream.bufferedWriter(Charsets.UTF_8).also {
+                        it.write("Timestamp,Direction,Sender,Category,Body\r\n")
+                        writer = it
+                    }
                 val redactedBody = OtpRedactionFilter.redactOtps(msg.body)
                 val smsType = msg.smsType ?: if (msg.isIncoming) 1 else 2
                 val row =
@@ -643,16 +523,20 @@ class PlaintextMessageExporter(
                         msg.category,
                         redactedBody,
                     )
-                writer.write(row)
-                writer.write("\r\n")
+                activeWriter.write(row)
+                activeWriter.write("\r\n")
                 count++
                 if (count % PROGRESS_STEP == 0) {
                     onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.CSV))
                 }
             }
-            writer.flush()
+            writer?.flush()
+        } finally {
+            writer?.close()
         }
-        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.CSV))
+        if (count > 0) {
+            onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.CSV))
+        }
         return count
     }
 
@@ -662,13 +546,18 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
-            writer.write("{\"format\":\"mysmsapp_plaintext_v1\",\"otpRedacted\":true,\"messages\":[")
+        var writer: java.io.BufferedWriter? = null
+        try {
             var first = true
             messages.collect { msg ->
                 currentCoroutineContext().ensureActive()
+                val activeWriter =
+                    writer ?: outputStream.bufferedWriter(Charsets.UTF_8).also {
+                        it.write("{\"format\":\"mysmsapp_plaintext_v1\",\"otpRedacted\":true,\"messages\":[")
+                        writer = it
+                    }
                 if (!first) {
-                    writer.write(",")
+                    activeWriter.write(",")
                 }
                 first = false
                 val smsType = msg.smsType ?: if (msg.isIncoming) 1 else 2
@@ -681,16 +570,22 @@ class PlaintextMessageExporter(
                         category = msg.category,
                         body = OtpRedactionFilter.redactOtps(msg.body),
                     )
-                writer.write(json.encodeToString(item))
+                activeWriter.write(json.encodeToString(item))
                 count++
                 if (count % PROGRESS_STEP == 0) {
                     onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.JSON))
                 }
             }
-            writer.write("]}")
-            writer.flush()
+            writer?.let {
+                it.write("]}")
+                it.flush()
+            }
+        } finally {
+            writer?.close()
         }
-        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.JSON))
+        if (count > 0) {
+            onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.JSON))
+        }
         return count
     }
 
@@ -731,18 +626,22 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        val htmlWriter = HtmlTranscriptWriter(outputStream)
-        htmlWriter.writeHeader(
-            title = "MySMSApp Plaintext Message Export (OTPs Redacted)",
-            exportedAtLabel = formatIsoTimestamp(exportedAtEpochMs),
-            dateRangeLabel = dateRangeLabel,
-        )
+        var htmlWriter: HtmlTranscriptWriter? = null
         messages.collect { msg ->
             currentCoroutineContext().ensureActive()
+            val activeWriter =
+                htmlWriter ?: HtmlTranscriptWriter(outputStream).also {
+                    it.writeHeader(
+                        title = "MySMSApp Plaintext Message Export (OTPs Redacted)",
+                        exportedAtLabel = formatIsoTimestamp(exportedAtEpochMs),
+                        dateRangeLabel = dateRangeLabel,
+                    )
+                    htmlWriter = it
+                }
             val smsType = msg.smsType ?: if (msg.isIncoming) 1 else 2
             val direction = directionLabel(smsType)
             val redactedBody = OtpRedactionFilter.redactOtps(msg.body)
-            htmlWriter.writeMessage(
+            activeWriter.writeMessage(
                 HtmlTranscriptMessage(
                     sender = msg.address,
                     timestampLabel = formatIsoTimestamp(msg.timestampEpochMs),
@@ -757,8 +656,10 @@ class PlaintextMessageExporter(
                 onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.HTML))
             }
         }
-        htmlWriter.writeFooter(count)
-        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.HTML))
+        htmlWriter?.writeFooter(count)
+        if (count > 0) {
+            onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.HTML))
+        }
         return count
     }
 
@@ -1124,4 +1025,271 @@ class PlaintextMessageExporter(
                 else -> "RECEIVED"
             }
     }
+}
+
+private class ConversationExportFilter private constructor(
+    private val targetThreadId: Long?,
+    private val targetNormalizedSender: String?,
+    private val invalidThreadKey: Boolean,
+    private val normalizer: SenderAddressNormalizer,
+    private val dateRangeFilter: ExportDateRangeFilter?,
+) {
+    private fun matchesTimestamp(timestampEpochMs: Long): Boolean = dateRangeFilter == null || dateRangeFilter.matches(timestampEpochMs)
+
+    fun matchesSms(
+        sms: SmsMessageRecord,
+        dataSource: StreamingBackupDataSource,
+    ): Boolean {
+        if (invalidThreadKey || !matchesTimestamp(sms.timestampEpochMs)) return false
+        val resolvedThreadId = sms.providerMessageId?.let { dataSource.smsThreadId(it) }
+        if (targetThreadId != null) {
+            if (resolvedThreadId != null) {
+                return resolvedThreadId == targetThreadId
+            }
+            if (targetNormalizedSender == null) {
+                return false
+            }
+        }
+        if (targetNormalizedSender != null) {
+            return normalizer.normalize(sms.address) == targetNormalizedSender
+        }
+        return true
+    }
+
+    fun matchesVaultTrashSms(hidden: VaultTrashSmsRecord): Boolean {
+        if (invalidThreadKey || !matchesTimestamp(hidden.timestampMillis)) return false
+        if (targetThreadId != null) {
+            val hasThreadId = hidden.threadId > 0L || hidden.originalThreadId > 0L
+            if (hasThreadId) {
+                return hidden.threadId == targetThreadId || hidden.originalThreadId == targetThreadId
+            }
+            if (targetNormalizedSender == null) {
+                return false
+            }
+        }
+        if (targetNormalizedSender != null) {
+            return normalizer.normalize(hidden.address) == targetNormalizedSender
+        }
+        return true
+    }
+
+    fun matchesMms(mms: MmsMessageBackupSource): Boolean {
+        if (invalidThreadKey || !matchesTimestamp(mms.timestampEpochMs)) return false
+        if (targetThreadId != null) {
+            if (mms.threadId != null) {
+                return mms.threadId == targetThreadId
+            }
+            if (targetNormalizedSender == null) {
+                return false
+            }
+        }
+        if (targetNormalizedSender != null) {
+            return mms.addresses.any { normalizer.normalize(it.address) == targetNormalizedSender }
+        }
+        return true
+    }
+
+    fun matchesVaultTrashMms(hidden: VaultTrashMmsBackupSource): Boolean {
+        val timestampEpochMs =
+            hidden.timestampMillis.takeIf { it > 0L } ?: (hidden.pdu.dateSeconds * FILTER_MILLIS_PER_SECOND)
+        if (invalidThreadKey || !matchesTimestamp(timestampEpochMs)) return false
+        if (targetThreadId != null) {
+            val hasThreadId = hidden.threadId > 0L || hidden.pdu.originalThreadId > 0L
+            if (hasThreadId) {
+                return hidden.threadId == targetThreadId || hidden.pdu.originalThreadId == targetThreadId
+            }
+            if (targetNormalizedSender == null) {
+                return false
+            }
+        }
+        if (targetNormalizedSender != null) {
+            val matchesPrimary = normalizer.normalize(hidden.address) == targetNormalizedSender
+            val matchesAddr = hidden.addresses.any { normalizer.normalize(it.address) == targetNormalizedSender }
+            return matchesPrimary || matchesAddr
+        }
+        return true
+    }
+
+    companion object {
+        private const val FILTER_MILLIS_PER_SECOND = 1_000L
+        private const val THREAD_KEY_PREFIX = "thread:"
+        private const val SENDER_KEY_PREFIX = "sender:"
+
+        fun from(
+            threadId: Long?,
+            threadKey: String?,
+            normalizer: SenderAddressNormalizer,
+            dateRangeFilter: ExportDateRangeFilter? = null,
+        ): ConversationExportFilter? {
+            val trimmedKey = threadKey?.trim()?.takeIf { it.isNotEmpty() }
+            val effectiveDateRange = dateRangeFilter?.takeUnless { it.isUnfiltered }
+            if (threadId == null && trimmedKey == null && effectiveDateRange == null) return null
+
+            var resolvedThreadId = threadId
+            var resolvedSender: String? = null
+            var invalid = false
+
+            if (trimmedKey != null) {
+                when {
+                    trimmedKey.startsWith(THREAD_KEY_PREFIX, ignoreCase = true) -> {
+                        val parsedId = trimmedKey.substring(THREAD_KEY_PREFIX.length).trim().toLongOrNull()
+                        if (parsedId == null || (resolvedThreadId != null && resolvedThreadId != parsedId)) {
+                            invalid = true
+                        } else {
+                            resolvedThreadId = parsedId
+                        }
+                    }
+                    trimmedKey.startsWith(SENDER_KEY_PREFIX, ignoreCase = true) -> {
+                        val normalized = normalizer.normalize(trimmedKey.substring(SENDER_KEY_PREFIX.length))
+                        if (normalized.isEmpty()) invalid = true else resolvedSender = normalized
+                    }
+                    else -> {
+                        val normalized = normalizer.normalize(trimmedKey)
+                        if (normalized.isEmpty()) invalid = true else resolvedSender = normalized
+                    }
+                }
+            }
+
+            return ConversationExportFilter(
+                targetThreadId = resolvedThreadId,
+                targetNormalizedSender = resolvedSender,
+                invalidThreadKey = invalid,
+                normalizer = normalizer,
+                dateRangeFilter = effectiveDateRange,
+            )
+        }
+    }
+}
+
+private fun buildOptionalDateRangeFilter(
+    startEpochMs: Long?,
+    endEpochMs: Long?,
+): ExportDateRangeFilter? =
+    if (startEpochMs != null || endEpochMs != null) {
+        ExportDateRangeFilter.custom(startEpochMs = startEpochMs, endEpochMs = endEpochMs)
+    } else {
+        null
+    }
+
+private fun buildMessageFlow(
+    dataSource: StreamingBackupDataSource,
+    filter: ConversationExportFilter?,
+    canStreamVaultAndTrash: () -> Boolean,
+): Flow<SmsMessageRecord> =
+    flow {
+        dataSource.smsMessages().collect { sms ->
+            currentCoroutineContext().ensureActive()
+            if (filter == null || filter.matchesSms(sms, dataSource)) {
+                emit(sms)
+            }
+        }
+        if (canStreamVaultAndTrash()) {
+            dataSource.vaultTrashSmsMessages().collect { hidden ->
+                currentCoroutineContext().ensureActive()
+                if (canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
+                    emit(
+                        SmsMessageRecord(
+                            address = hidden.address,
+                            body = hidden.body,
+                            timestampEpochMs = hidden.timestampMillis,
+                            isIncoming = hidden.smsType == 1,
+                            simSlot = hidden.simSlot ?: 1,
+                            category = hidden.storageState,
+                            smsType = hidden.smsType,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+private suspend fun countMatchingSms(
+    dataSource: StreamingBackupDataSource,
+    filter: ConversationExportFilter?,
+    canStreamVaultAndTrash: () -> Boolean,
+): Int {
+    var count = 0
+    dataSource.smsMessages().collect { sms ->
+        currentCoroutineContext().ensureActive()
+        if (filter == null || filter.matchesSms(sms, dataSource)) {
+            count++
+        }
+    }
+    if (canStreamVaultAndTrash()) {
+        dataSource.vaultTrashSmsMessages().collect { hidden ->
+            currentCoroutineContext().ensureActive()
+            if (canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
+                count++
+            }
+        }
+    }
+    return count
+}
+
+private suspend fun countMatchingMms(
+    dataSource: StreamingBackupDataSource,
+    filter: ConversationExportFilter?,
+    canStreamVaultAndTrash: () -> Boolean,
+): Int {
+    var count = 0
+    dataSource.mmsMessages().collect { mms ->
+        currentCoroutineContext().ensureActive()
+        if (filter == null || filter.matchesMms(mms)) {
+            count++
+        }
+    }
+    if (canStreamVaultAndTrash()) {
+        dataSource.vaultTrashMmsMessages().collect { hidden ->
+            currentCoroutineContext().ensureActive()
+            if (canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashMms(hidden))) {
+                count++
+            }
+        }
+    }
+    return count
+}
+
+private suspend fun hasAnyMatchingSms(
+    dataSource: StreamingBackupDataSource,
+    filter: ConversationExportFilter?,
+    canStreamVaultAndTrash: () -> Boolean,
+): Boolean {
+    val hasRegular =
+        dataSource
+            .smsMessages()
+            .firstOrNull { sms ->
+                currentCoroutineContext().ensureActive()
+                filter == null || filter.matchesSms(sms, dataSource)
+            } != null
+    if (hasRegular) return true
+    if (!canStreamVaultAndTrash()) return false
+    return dataSource
+        .vaultTrashSmsMessages()
+        .firstOrNull { hidden ->
+            currentCoroutineContext().ensureActive()
+            canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))
+        } != null
+}
+
+private suspend fun hasAnyMatchingXmlRecord(
+    dataSource: StreamingBackupDataSource,
+    filter: ConversationExportFilter?,
+    canStreamVaultAndTrash: () -> Boolean,
+): Boolean {
+    if (hasAnyMatchingSms(dataSource, filter, canStreamVaultAndTrash)) return true
+    val hasRegularMms =
+        dataSource
+            .mmsMessages()
+            .firstOrNull { mms ->
+                currentCoroutineContext().ensureActive()
+                filter == null || filter.matchesMms(mms)
+            } != null
+    if (hasRegularMms) return true
+    if (!canStreamVaultAndTrash()) return false
+    return dataSource
+        .vaultTrashMmsMessages()
+        .firstOrNull { hidden ->
+            currentCoroutineContext().ensureActive()
+            canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashMms(hidden))
+        } != null
 }

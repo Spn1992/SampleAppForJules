@@ -186,6 +186,8 @@ data class BackupSettingsUiState(
     val isExportingPlaintext: Boolean = false,
     val plaintextExportProgressLabel: String? = null,
     val showPlaintextExportDialog: Boolean = false,
+    val plaintextExportPreviewCount: Int? = null,
+    val isCountingPlaintextExportMatches: Boolean = false,
     val pendingRestoreUnlock: PendingRestoreUnlock? = null,
     val pendingRestoreConfirmation: PendingRestoreConfirmation? = null,
     val pendingRestorePreview: PendingRestorePreview? = null,

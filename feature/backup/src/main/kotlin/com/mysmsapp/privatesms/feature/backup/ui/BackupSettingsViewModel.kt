@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -161,6 +162,8 @@ class BackupSettingsViewModel
         private val authGate = BackupSensitiveActionAuthGate()
         private val scheduleMutationMutex = Mutex()
         private var activePlaintextExportJob: Job? = null
+        private var activePlaintextPreviewCountJob: Job? = null
+        private var activePlaintextPrecheckJob: Job? = null
         private var preBackupEstimateJob: Job? = null
         private var conversationPickerJob: Job? = null
         private var restoreArchiveMetadataJob: Job? = null
@@ -1415,23 +1418,219 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(showPlaintextExportDialog = true, failedOperation = null) }
         }
 
+        fun onUpdatePlaintextExportPreview(
+            format: PlaintextExportFormat,
+            includeVaultAndTrash: Boolean,
+            dateRange: ExportDateRangeFilter,
+        ) {
+            activePlaintextPreviewCountJob?.cancel()
+            val effectiveIncludeVault =
+                includeVaultAndTrash && authGate.isRealVaultAuthorizedForPlaintextExport && canAccessRealVault()
+            _uiState.update {
+                it.copy(
+                    isCountingPlaintextExportMatches = true,
+                    plaintextExportPreviewCount = null,
+                )
+            }
+            activePlaintextPreviewCountJob =
+                viewModelScope.launch {
+                    try {
+                        val count =
+                            withContext(effectiveIoDispatcher) {
+                                configRepository.openStreamingBackupSource(clockEpochMs()).use { dataSource ->
+                                    PlaintextMessageExporter().countMatchingMessages(
+                                        dataSource = dataSource,
+                                        format = format,
+                                        includeVaultAndTrash = effectiveIncludeVault,
+                                        startEpochMs = dateRange.startEpochMs,
+                                        endEpochMs = dateRange.endEpochMs,
+                                        isRealVaultExportAuthorized = {
+                                            effectiveIncludeVault && canAccessRealVault()
+                                        },
+                                    )
+                                }
+                            }
+                        _uiState.update {
+                            it.copy(
+                                isCountingPlaintextExportMatches = false,
+                                plaintextExportPreviewCount = count,
+                            )
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        _uiState.update {
+                            it.copy(
+                                isCountingPlaintextExportMatches = false,
+                                plaintextExportPreviewCount = null,
+                            )
+                        }
+                    }
+                }
+        }
+
+        private suspend fun countPlaintextExportMatches(
+            format: PlaintextExportFormat,
+            includeVaultAndTrash: Boolean,
+            dateRange: ExportDateRangeFilter,
+        ): Int =
+            withContext(effectiveIoDispatcher) {
+                configRepository.openStreamingBackupSource(clockEpochMs()).use { dataSource ->
+                    PlaintextMessageExporter().countMatchingMessages(
+                        dataSource = dataSource,
+                        format = format,
+                        includeVaultAndTrash = includeVaultAndTrash,
+                        startEpochMs = dateRange.startEpochMs,
+                        endEpochMs = dateRange.endEpochMs,
+                        isRealVaultExportAuthorized = { includeVaultAndTrash && canAccessRealVault() },
+                    )
+                }
+            }
+
+        private fun applyZeroMatchPlaintextExportNotice(updatePreviewCount: Boolean) {
+            val noMatchesMsg =
+                resources.resolveString(
+                    R.string.backup_plaintext_export_no_matches,
+                    "No messages match the selected date range. Nothing was exported.",
+                )
+            _uiState.update { state ->
+                state.copy(
+                    isExportingPlaintext = false,
+                    plaintextExportProgressLabel = null,
+                    isCountingPlaintextExportMatches = false,
+                    plaintextExportPreviewCount =
+                        if (updatePreviewCount) 0 else state.plaintextExportPreviewCount,
+                    statusMessage = noMatchesMsg,
+                    statusKind = BackupStatusKind.INFO,
+                    failedOperation = null,
+                )
+            }
+        }
+
+        private fun updatePlaintextExportProgress(
+            exportedCount: Int,
+            formatUpper: String,
+        ) {
+            val progressLabel =
+                resources?.getQuantityString(
+                    R.plurals.backup_plaintext_export_progress,
+                    exportedCount,
+                    exportedCount,
+                    formatUpper,
+                ) ?: "Exported $exportedCount " +
+                    "${ChoiceFormat("0#messages|1#message|2#messages").format(exportedCount)} " +
+                    "to $formatUpper…"
+            _uiState.update { it.copy(plaintextExportProgressLabel = progressLabel) }
+        }
+
+        private fun applyPlaintextExportOutcome(
+            result: com.mysmsapp.privatesms.feature.backup.export.PlaintextExportResult,
+            formatUpper: String,
+        ) {
+            if (result.abortedNoMatches || result.exportedCount == 0) {
+                applyZeroMatchPlaintextExportNotice(updatePreviewCount = false)
+                return
+            }
+            val doneMsg =
+                resources?.getQuantityString(
+                    R.plurals.backup_plaintext_export_complete,
+                    result.exportedCount,
+                    result.exportedCount,
+                    formatUpper,
+                ) ?: "Exported ${result.exportedCount} " +
+                    "${ChoiceFormat("0#messages|1#message|2#messages").format(result.exportedCount)} " +
+                    "to unencrypted $formatUpper (OTPs redacted)."
+            _uiState.update {
+                it.copy(
+                    isExportingPlaintext = false,
+                    plaintextExportProgressLabel = doneMsg,
+                    statusMessage = doneMsg,
+                    statusKind = BackupStatusKind.SUCCESS,
+                    failedOperation = null,
+                )
+            }
+        }
+
+        fun onConfirmPlaintextExportWithPrecheck(
+            format: PlaintextExportFormat,
+            includeVaultAndTrash: Boolean,
+            dateRange: ExportDateRangeFilter,
+            onReadyToLaunchPicker: () -> Unit,
+        ) {
+            if (includeVaultAndTrash && (!authGate.isRealVaultAuthorizedForPlaintextExport || !canAccessRealVault())) {
+                rejectPlaintextVaultExport()
+                return
+            }
+            activePlaintextPreviewCountJob?.cancel()
+            activePlaintextPrecheckJob?.cancel()
+            _uiState.update { it.copy(isCountingPlaintextExportMatches = true) }
+            activePlaintextPrecheckJob =
+                viewModelScope.launch {
+                    try {
+                        val count = countPlaintextExportMatches(format, includeVaultAndTrash, dateRange)
+                        if (count == 0) {
+                            applyZeroMatchPlaintextExportNotice(updatePreviewCount = true)
+                        } else if (onConfirmPlaintextExportForPicker(includeVaultAndTrash)) {
+                            _uiState.update {
+                                it.copy(
+                                    isCountingPlaintextExportMatches = false,
+                                    plaintextExportPreviewCount = count,
+                                )
+                            }
+                            onReadyToLaunchPicker()
+                        } else {
+                            _uiState.update { it.copy(isCountingPlaintextExportMatches = false) }
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        _uiState.update { it.copy(isCountingPlaintextExportMatches = false) }
+                        if (onConfirmPlaintextExportForPicker(includeVaultAndTrash)) {
+                            onReadyToLaunchPicker()
+                        }
+                    }
+                }
+        }
+
         fun onConfirmPlaintextExportForPicker(includeVaultAndTrash: Boolean): Boolean {
             if (includeVaultAndTrash && (!authGate.isRealVaultAuthorizedForPlaintextExport || !canAccessRealVault())) {
                 rejectPlaintextVaultExport()
                 return false
             }
-            _uiState.update { it.copy(showPlaintextExportDialog = false) }
+            activePlaintextPreviewCountJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    showPlaintextExportDialog = false,
+                    isCountingPlaintextExportMatches = false,
+                )
+            }
             return true
         }
 
         fun onCancelPlaintextExportAuth() {
+            activePlaintextPreviewCountJob?.cancel()
+            activePlaintextPrecheckJob?.cancel()
             authGate.revokePlaintextExport()
-            _uiState.update { it.copy(showPlaintextExportDialog = false) }
+            _uiState.update {
+                it.copy(
+                    showPlaintextExportDialog = false,
+                    isCountingPlaintextExportMatches = false,
+                    plaintextExportPreviewCount = null,
+                )
+            }
         }
 
         fun onOpenPlaintextExportDialog(show: Boolean) {
             if (!show) {
-                _uiState.update { it.copy(showPlaintextExportDialog = false) }
+                activePlaintextPreviewCountJob?.cancel()
+                activePlaintextPrecheckJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        showPlaintextExportDialog = false,
+                        isCountingPlaintextExportMatches = false,
+                        plaintextExportPreviewCount = null,
+                    )
+                }
                 return
             }
             if (!authGate.isPlaintextExportAuthorized || isFinanceLockBlockingPlaintextExport()) {
@@ -1511,29 +1710,45 @@ class BackupSettingsViewModel
             }
         }
 
-        @Suppress("LongMethod")
+        private fun deleteEmptyPlaintextDestinationIfNeeded(
+            result: com.mysmsapp.privatesms.feature.backup.export.PlaintextExportResult,
+            onDeleteEmptyDestination: (() -> Unit)?,
+        ) {
+            if (result.abortedNoMatches || result.exportedCount == 0) {
+                runCatching { onDeleteEmptyDestination?.invoke() }
+            }
+        }
+
+        private fun rejectPlaintextExportAuthRequired() {
+            authGate.revokePlaintextExport()
+            _uiState.update {
+                it.copy(
+                    showPlaintextExportDialog = false,
+                    statusMessage =
+                        resources.resolveString(
+                            R.string.backup_auth_required_plaintext_export_error,
+                            AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                        ),
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.PlaintextExport,
+                )
+            }
+        }
+
+        @Suppress("LongMethod", "LongParameterList")
         fun onExportPlaintextToStream(
             format: PlaintextExportFormat,
             includeVaultAndTrash: Boolean,
             openOutputStream: () -> OutputStream?,
             startEpochMs: Long? = null,
             endEpochMs: Long? = null,
+            onDeleteEmptyDestination: (() -> Unit)? = null,
         ) {
             if (_uiState.value.isExportingPlaintext) return
+            activePlaintextPreviewCountJob?.cancel()
+            activePlaintextPrecheckJob?.cancel()
             if (isFinanceLockBlockingPlaintextExport() || !authGate.isPlaintextExportAuthorized) {
-                authGate.revokePlaintextExport()
-                _uiState.update {
-                    it.copy(
-                        showPlaintextExportDialog = false,
-                        statusMessage =
-                            resources.resolveString(
-                                R.string.backup_auth_required_plaintext_export_error,
-                                AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
-                            ),
-                        statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.PlaintextExport,
-                    )
-                }
+                rejectPlaintextExportAuthRequired()
                 return
             }
             if (includeVaultAndTrash && !isRealVaultExportAuthorizedForStream()) {
@@ -1542,19 +1757,7 @@ class BackupSettingsViewModel
             }
             val preservedAcrossPicker = authGate.isRealVaultPreservedForPickerStop
             if (!authGate.consumePlaintextExport()) {
-                authGate.revokePlaintextExport()
-                _uiState.update {
-                    it.copy(
-                        showPlaintextExportDialog = false,
-                        statusMessage =
-                            resources.resolveString(
-                                R.string.backup_auth_required_plaintext_export_error,
-                                AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
-                            ),
-                        statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.PlaintextExport,
-                    )
-                }
+                rejectPlaintextExportAuthRequired()
                 return
             }
             val realVaultAuthorizedPredicate =
@@ -1592,54 +1795,28 @@ class BackupSettingsViewModel
                                                 "Could not open destination file",
                                             ),
                                         )
-                                configRepository.openStreamingBackupSource(clockEpochMs()).use { dataSource ->
-                                    output.use { out ->
-                                        PlaintextMessageExporter().exportStream(
-                                            dataSource = dataSource,
-                                            format = format,
-                                            outputStream = out,
-                                            includeVaultAndTrash = includeVaultAndTrash,
-                                            startEpochMs = startEpochMs,
-                                            endEpochMs = endEpochMs,
-                                            isRealVaultExportAuthorized = realVaultAuthorizedPredicate,
-                                            onProgress = { progress ->
-                                                val progressLabel =
-                                                    resources?.getQuantityString(
-                                                        R.plurals.backup_plaintext_export_progress,
-                                                        progress.exportedCount,
-                                                        progress.exportedCount,
-                                                        formatUpper,
-                                                    ) ?: "Exported ${progress.exportedCount} " +
-                                                        "${ChoiceFormat(
-                                                            "0#messages|1#message|2#messages",
-                                                        ).format(progress.exportedCount)} " +
-                                                        "to $formatUpper…"
-                                                _uiState.update {
-                                                    it.copy(plaintextExportProgressLabel = progressLabel)
-                                                }
-                                            },
-                                        )
+                                configRepository
+                                    .openStreamingBackupSource(clockEpochMs())
+                                    .use { dataSource ->
+                                        output.use { out ->
+                                            PlaintextMessageExporter().exportStream(
+                                                dataSource = dataSource,
+                                                format = format,
+                                                outputStream = out,
+                                                includeVaultAndTrash = includeVaultAndTrash,
+                                                startEpochMs = startEpochMs,
+                                                endEpochMs = endEpochMs,
+                                                isRealVaultExportAuthorized = realVaultAuthorizedPredicate,
+                                                onProgress = { progress ->
+                                                    updatePlaintextExportProgress(progress.exportedCount, formatUpper)
+                                                },
+                                            )
+                                        }
+                                    }.also { exportResult ->
+                                        deleteEmptyPlaintextDestinationIfNeeded(exportResult, onDeleteEmptyDestination)
                                     }
-                                }
                             }
-                        val doneMsg =
-                            resources?.getQuantityString(
-                                R.plurals.backup_plaintext_export_complete,
-                                result.exportedCount,
-                                result.exportedCount,
-                                formatUpper,
-                            ) ?: "Exported ${result.exportedCount} " +
-                                "${ChoiceFormat("0#messages|1#message|2#messages").format(result.exportedCount)} " +
-                                "to unencrypted $formatUpper (OTPs redacted)."
-                        _uiState.update {
-                            it.copy(
-                                isExportingPlaintext = false,
-                                plaintextExportProgressLabel = doneMsg,
-                                statusMessage = doneMsg,
-                                statusKind = BackupStatusKind.SUCCESS,
-                                failedOperation = null,
-                            )
-                        }
+                        applyPlaintextExportOutcome(result = result, formatUpper = formatUpper)
                     } catch (_: CancellationException) {
                         val cancelledMsg =
                             resources.resolveString(
@@ -1730,6 +1907,10 @@ class BackupSettingsViewModel
         }
 
         fun onRevokeBackupAuthState(preservePendingPlaintextExport: Boolean = false) {
+            if (!preservePendingPlaintextExport) {
+                activePlaintextPreviewCountJob?.cancel()
+                activePlaintextPrecheckJob?.cancel()
+            }
             authGate.revokeAll(preservePlaintextExport = preservePendingPlaintextExport)
             closeActiveArchiveViewerSession(preserveHandoff = false)
             var revokedConfirmation: PendingRestoreConfirmation? = null
@@ -3048,6 +3229,8 @@ class BackupSettingsViewModel
         }
 
         override fun onCleared() {
+            activePlaintextPreviewCountJob?.cancel()
+            activePlaintextPrecheckJob?.cancel()
             authGate.revokeAll()
             closeActiveArchiveViewerSession(preserveHandoff = false)
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
@@ -3451,6 +3634,8 @@ private fun BackupSettingsUiState.clearSensitiveDialogs(preservePendingPlaintext
         showPassphraseDialog = false,
         passphraseError = null,
         showPlaintextExportDialog = if (preservePendingPlaintextExport) showPlaintextExportDialog else false,
+        plaintextExportPreviewCount = if (preservePendingPlaintextExport) plaintextExportPreviewCount else null,
+        isCountingPlaintextExportMatches = if (preservePendingPlaintextExport) isCountingPlaintextExportMatches else false,
         showDeleteAllDriveDialog = false,
         pendingRestoreConfirmation = null,
         pendingRestorePreview = null,

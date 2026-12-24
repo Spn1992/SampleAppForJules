@@ -49,6 +49,7 @@ fun DestructiveActionConfirmDialog(
     dismissTestTag: String = DestructiveActionDialogTestTags.DISMISS_BUTTON,
     extraContent: (@Composable () -> Unit)? = null,
     impactSummaryContentDescription: String? = null,
+    confirmEnabled: Boolean = true,
 ) {
     val summaryModifier =
         if (impactSummaryContentDescription != null) {
@@ -96,6 +97,7 @@ fun DestructiveActionConfirmDialog(
             val confirmCd = stringResource(R.string.destructive_dialog_confirm_cd_format, confirmLabel, title)
             Button(
                 onClick = onConfirm,
+                enabled = confirmEnabled,
                 shape = MaterialTheme.shapes.medium,
                 colors =
                     ButtonDefaults.buttonColors(

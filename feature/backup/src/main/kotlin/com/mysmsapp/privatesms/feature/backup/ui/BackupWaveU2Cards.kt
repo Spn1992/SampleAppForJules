@@ -9,14 +9,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -34,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -77,6 +82,9 @@ object BackupWaveU2TestTags {
     const val EXPORT_PLAINTEXT_INCLUDE_VAULT_CHECKBOX = "backup_export_plaintext_include_vault_checkbox"
     const val EXPORT_PLAINTEXT_VAULT_LOCKED_HINT = "backup_export_plaintext_vault_locked_hint"
     const val EXPORT_PLAINTEXT_CONFIRM_BTN = "backup_export_plaintext_confirm_btn"
+    const val EXPORT_PLAINTEXT_MATCH_COUNT_LOADING = "backup_export_plaintext_match_count_loading"
+    const val EXPORT_PLAINTEXT_MATCH_COUNT = "backup_export_plaintext_match_count"
+    const val EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE = "backup_export_plaintext_zero_match_notice"
 }
 
 @Composable
@@ -344,6 +352,9 @@ internal fun PlaintextExportConfirmationDialog(
     ) -> Unit,
     canExportRealVault: Boolean = false,
     showVaultExportControls: Boolean = true,
+    matchedMessageCount: Int? = null,
+    isCountingMatches: Boolean = false,
+    onPreviewCriteriaChanged: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     var selectedFormat by remember { mutableStateOf(PlaintextExportFormat.TXT) }
@@ -357,6 +368,11 @@ internal fun PlaintextExportConfirmationDialog(
     }
     val effectiveIncludeVaultAndTrash =
         includeVaultAndTrash && canExportRealVault && showVaultExportControls
+    val canConfirmExport = !isCountingMatches && (matchedMessageCount == null || matchedMessageCount > 0)
+
+    LaunchedEffect(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) {
+        onPreviewCriteriaChanged?.invoke(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange)
+    }
 
     DestructiveActionConfirmDialog(
         title = stringResource(R.string.backup_export_plaintext_dialog_title),
@@ -365,6 +381,7 @@ internal fun PlaintextExportConfirmationDialog(
         cancelLabel = stringResource(R.string.backup_cancel),
         onConfirm = { onConfirm(selectedFormat, effectiveIncludeVaultAndTrash, selectedDateRange) },
         onDismiss = onDismiss,
+        confirmEnabled = canConfirmExport,
         dialogTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_DIALOG,
         confirmTestTag = BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN,
         extraContent = {
@@ -469,9 +486,98 @@ internal fun PlaintextExportConfirmationDialog(
                     selectedFilter = selectedDateRange,
                     onFilterChange = { selectedDateRange = it },
                 )
+
+                if (isCountingMatches || matchedMessageCount != null) {
+                    PlaintextExportMatchCountBanner(
+                        matchedMessageCount = matchedMessageCount,
+                        isCountingMatches = isCountingMatches,
+                    )
+                }
             }
         },
     )
+}
+
+@Composable
+private fun PlaintextExportMatchCountBanner(
+    matchedMessageCount: Int?,
+    isCountingMatches: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    when {
+        isCountingMatches -> {
+            val countingText = stringResource(R.string.backup_export_plaintext_counting_matches)
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT_LOADING),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AccessibleProgressIndicator(
+                    contentDescription = countingText,
+                    variant = AccessibleProgressIndicatorVariant.Circular,
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = countingText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+
+        matchedMessageCount == 0 -> {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = colors.errorContainer,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_ZERO_MATCH_NOTICE),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = colors.onErrorContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.backup_export_plaintext_zero_match_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onErrorContainer,
+                    )
+                }
+            }
+        }
+
+        matchedMessageCount != null -> {
+            Text(
+                text =
+                    pluralStringResource(
+                        R.plurals.backup_export_plaintext_match_count,
+                        matchedMessageCount,
+                        matchedMessageCount,
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MATCH_COUNT),
+            )
+        }
+    }
 }
 
 @Composable

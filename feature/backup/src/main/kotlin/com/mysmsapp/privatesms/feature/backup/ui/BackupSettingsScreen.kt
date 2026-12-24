@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -543,12 +544,16 @@ fun BackupSettingsRoute(
             val request = pendingPlaintextExport
             pendingPlaintextExport = null
             if (targetUri != null && request != null) {
+                val appContentResolver = context.contentResolver
                 viewModel.onExportPlaintextToStream(
                     format = request.format,
                     includeVaultAndTrash = request.includeVaultAndTrash,
                     startEpochMs = request.dateRange.startEpochMs,
                     endEpochMs = request.dateRange.endEpochMs,
-                    openOutputStream = { context.contentResolver.openOutputStream(targetUri) },
+                    openOutputStream = { appContentResolver.openOutputStream(targetUri) },
+                    onDeleteEmptyDestination = {
+                        DocumentsContract.deleteDocument(appContentResolver, targetUri)
+                    },
                 )
             } else {
                 viewModel.onCancelPlaintextExportAuth()
@@ -692,19 +697,25 @@ fun BackupSettingsRoute(
             canExportRealVault = canExportRealVault,
             showVaultPlaintextExportOption = showVaultPlaintextExportOption,
             onDismissPlaintextExportDialog = viewModel::onCancelPlaintextExportAuth,
+            onUpdatePlaintextExportPreview = viewModel::onUpdatePlaintextExportPreview,
             onConfirmPlaintextExportWithDateRange = { format, includeVaultAndTrash, dateRange ->
                 val effectiveIncludeVault =
                     includeVaultAndTrash && canExportRealVault && showVaultPlaintextExportOption
-                if (viewModel.onConfirmPlaintextExportForPicker(effectiveIncludeVault)) {
-                    pendingPlaintextExport =
-                        PendingPlaintextExportRequest(
-                            format = format,
-                            includeVaultAndTrash = effectiveIncludeVault,
-                            dateRange = dateRange,
-                        )
-                    isLaunchingPlaintextExportPicker = true
-                    createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
-                }
+                viewModel.onConfirmPlaintextExportWithPrecheck(
+                    format = format,
+                    includeVaultAndTrash = effectiveIncludeVault,
+                    dateRange = dateRange,
+                    onReadyToLaunchPicker = {
+                        pendingPlaintextExport =
+                            PendingPlaintextExportRequest(
+                                format = format,
+                                includeVaultAndTrash = effectiveIncludeVault,
+                                dateRange = dateRange,
+                            )
+                        isLaunchingPlaintextExportPicker = true
+                        createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
+                    },
+                )
             },
             onCancelPlaintextExport = viewModel::onCancelPlaintextExport,
             onClickRetention = { viewModel.onOpenRetentionDialog(true) },
@@ -1025,6 +1036,7 @@ fun BackupSettingsScreen(
     canExportRealVault: Boolean = false,
     showVaultPlaintextExportOption: Boolean = true,
     onDismissPlaintextExportDialog: () -> Unit = {},
+    onUpdatePlaintextExportPreview: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
     onConfirmPlaintextExport: (PlaintextExportFormat, Boolean) -> Unit = { _, _ -> },
     onConfirmPlaintextExportWithDateRange: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
     onCancelPlaintextExport: () -> Unit = {},
@@ -1785,6 +1797,9 @@ fun BackupSettingsScreen(
             },
             canExportRealVault = canExportRealVault,
             showVaultExportControls = showVaultPlaintextExportOption,
+            matchedMessageCount = state.plaintextExportPreviewCount,
+            isCountingMatches = state.isCountingPlaintextExportMatches,
+            onPreviewCriteriaChanged = onUpdatePlaintextExportPreview,
         )
     }
 }

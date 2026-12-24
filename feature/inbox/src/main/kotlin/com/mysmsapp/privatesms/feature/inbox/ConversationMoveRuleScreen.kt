@@ -773,6 +773,8 @@ fun ConversationMoveRuleScreen(
     }
     var isExportInProgress by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var exportProgressMessage by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var exportPreviewMatchedCount by remember(state.threadHeader.rawSender) { mutableStateOf<Int?>(null) }
+    var isCountingExportMatches by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var lastFailedExportRequest by remember(state.threadHeader.rawSender) {
         mutableStateOf<PendingChatExportRequest?>(null)
     }
@@ -1461,9 +1463,49 @@ fun ConversationMoveRuleScreen(
             )
         }
     val exportEmptyFeedbackText = stringResource(R.string.inbox_export_empty_feedback)
+    val exportDateRangeEmptyFeedbackText = stringResource(R.string.inbox_export_date_range_empty_feedback)
     val exportFailedFeedbackText = stringResource(R.string.inbox_export_failed_feedback)
     val exportShareFailedFeedbackText = stringResource(R.string.inbox_export_share_failed_feedback)
     val exportRetryCtaText = stringResource(R.string.inbox_retry_cta)
+    LaunchedEffect(
+        showExportFormatDialog,
+        selectedExportScope,
+        selectedExportDateRange,
+        state.messages,
+        state.hasMoreOlderMessages,
+    ) {
+        if (!showExportFormatDialog) {
+            isCountingExportMatches = false
+            exportPreviewMatchedCount = null
+            return@LaunchedEffect
+        }
+        val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
+        val useFullHistory =
+            selectedExportScope == ChatExportScope.FULL_CONVERSATION &&
+                state.hasMoreOlderMessages &&
+                loadFullHistory != null
+        if (!useFullHistory) {
+            isCountingExportMatches = false
+            exportPreviewMatchedCount =
+                state.messages.count { item ->
+                    selectedExportDateRange.matches(item.sms.timestampEpochMs)
+                }
+        } else if (selectedExportDateRange.isUnfiltered && state.messages.isNotEmpty()) {
+            isCountingExportMatches = false
+            exportPreviewMatchedCount = null
+        } else {
+            isCountingExportMatches = true
+            exportPreviewMatchedCount = null
+            val loadedResult = runSuspendCatching { loadFullHistory() }
+            exportPreviewMatchedCount =
+                loadedResult.getOrNull()?.let { messages ->
+                    ChatExportScope.FULL_CONVERSATION
+                        .filterMessages(messages, selectedExportDateRange)
+                        .size
+                }
+            isCountingExportMatches = false
+        }
+    }
     lateinit var launchChatExport: (PendingChatExportRequest) -> Unit
     val showExportFailureSnackbar: (String, PendingChatExportRequest) -> Unit = { errorMessage, failedRequest ->
         lastFailedExportRequest = failedRequest
@@ -1532,34 +1574,52 @@ fun ConversationMoveRuleScreen(
                 result
                     .onSuccess { exportResult ->
                         lastFailedExportRequest = null
-                        val feedbackPluralsRes =
-                            if (state.hasMoreOlderMessages && scope == ChatExportScope.LOADED_ONLY) {
-                                R.plurals.inbox_export_success_loaded_feedback
-                            } else {
-                                R.plurals.inbox_export_success_feedback
-                            }
-                        val feedback =
-                            resources.getQuantityString(
-                                feedbackPluralsRes,
-                                exportResult.exportedMessageCount,
-                                exportResult.exportedMessageCount,
-                                exportResult.format.displayName,
-                            )
-                        reportActionFeedback(feedback)
+                        if (exportResult.abortedNoMatches || exportResult.exportedMessageCount == 0) {
+                            val emptyFeedback =
+                                if (dateRangeFilter.isUnfiltered) {
+                                    exportEmptyFeedbackText
+                                } else {
+                                    exportDateRangeEmptyFeedbackText
+                                }
+                            reportActionFeedback(emptyFeedback)
+                        } else {
+                            val feedbackPluralsRes =
+                                if (state.hasMoreOlderMessages && scope == ChatExportScope.LOADED_ONLY) {
+                                    R.plurals.inbox_export_success_loaded_feedback
+                                } else {
+                                    R.plurals.inbox_export_success_feedback
+                                }
+                            val feedback =
+                                resources.getQuantityString(
+                                    feedbackPluralsRes,
+                                    exportResult.exportedMessageCount,
+                                    exportResult.exportedMessageCount,
+                                    exportResult.format.displayName,
+                                )
+                            reportActionFeedback(feedback)
+                        }
                     }.onFailure {
                         showExportFailureSnackbar(exportFailedFeedbackText, request)
                     }
             }
         }
-    launchChatExport = { request ->
-        if (!isExportInProgress) {
-            val allowShare = !state.isVaultOwnedThread
-            val effectiveDelivery =
-                if (allowShare) request.delivery else ChatExportDelivery.SAVE_TO_DEVICE
-            val normalizedRequest = request.copy(delivery = effectiveDelivery)
-            if (state.messages.isEmpty() && !state.hasMoreOlderMessages) {
+    launchChatExport = launch@{ request ->
+        if (isExportInProgress) return@launch
+        val allowShare = !state.isVaultOwnedThread
+        val effectiveDelivery =
+            if (allowShare) request.delivery else ChatExportDelivery.SAVE_TO_DEVICE
+        val normalizedRequest = request.copy(delivery = effectiveDelivery)
+        val emptyRangeFeedback =
+            if (normalizedRequest.dateRangeFilter.isUnfiltered) {
+                exportEmptyFeedbackText
+            } else {
+                exportDateRangeEmptyFeedbackText
+            }
+        when {
+            state.messages.isEmpty() && !state.hasMoreOlderMessages ->
                 reportActionFeedback(exportEmptyFeedbackText)
-            } else if (effectiveDelivery == ChatExportDelivery.SHARE && allowShare) {
+
+            effectiveDelivery == ChatExportDelivery.SHARE && allowShare -> {
                 val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
                 val useFullHistory =
                     normalizedRequest.scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
@@ -1585,42 +1645,54 @@ fun ConversationMoveRuleScreen(
                                     )
                                 }
                             }.getOrNull()
-                        if (exportMessages == null) {
-                            shareFailed = true
-                        } else if (exportMessages.isEmpty()) {
-                            shareOutcomeFeedback = exportEmptyFeedbackText
-                        } else {
-                            when (
-                                val shareResult =
-                                    PerChatExporter.shareTranscript(
-                                        context = context,
-                                        conversationTitle = effectiveHeaderDisplayTitle,
-                                        messages = exportMessages,
-                                        format = normalizedRequest.format,
-                                        dateRangeFilter = normalizedRequest.dateRangeFilter,
-                                    )
-                            ) {
-                                is ChatShareResult.Launched -> {
-                                    lastFailedExportRequest = null
-                                    shareOutcomeFeedback =
-                                        resources.getQuantityString(
-                                            R.plurals.inbox_export_share_success_feedback,
-                                            shareResult.exportResult.exportedMessageCount,
-                                            shareResult.exportResult.exportedMessageCount,
-                                            shareResult.exportResult.format.displayName,
+                        val filteredMessages =
+                            exportMessages?.let {
+                                ChatExportScope.FULL_CONVERSATION.filterMessages(
+                                    messages = it,
+                                    dateRangeFilter = normalizedRequest.dateRangeFilter,
+                                )
+                            }
+                        when {
+                            exportMessages == null || filteredMessages == null -> shareFailed = true
+                            exportMessages.isEmpty() -> shareOutcomeFeedback = exportEmptyFeedbackText
+                            filteredMessages.isEmpty() -> shareOutcomeFeedback = emptyRangeFeedback
+                            else -> {
+                                when (
+                                    val shareResult =
+                                        PerChatExporter.shareTranscript(
+                                            context = context,
+                                            conversationTitle = effectiveHeaderDisplayTitle,
+                                            messages = filteredMessages,
+                                            format = normalizedRequest.format,
+                                            dateRangeFilter = normalizedRequest.dateRangeFilter,
                                         )
-                                }
+                                ) {
+                                    is ChatShareResult.Launched -> {
+                                        lastFailedExportRequest = null
+                                        shareOutcomeFeedback =
+                                            resources.getQuantityString(
+                                                R.plurals.inbox_export_share_success_feedback,
+                                                shareResult.exportResult.exportedMessageCount,
+                                                shareResult.exportResult.exportedMessageCount,
+                                                shareResult.exportResult.format.displayName,
+                                            )
+                                    }
 
-                                ChatShareResult.NoTargetApp -> {
-                                    shareOutcomeFeedback =
-                                        resources.getString(
-                                            R.string.inbox_export_share_no_app_feedback,
-                                            normalizedRequest.format.displayName,
-                                        )
-                                }
+                                    ChatShareResult.NoMatches -> {
+                                        shareOutcomeFeedback = emptyRangeFeedback
+                                    }
 
-                                ChatShareResult.Failed -> {
-                                    shareFailed = true
+                                    ChatShareResult.NoTargetApp -> {
+                                        shareOutcomeFeedback =
+                                            resources.getString(
+                                                R.string.inbox_export_share_no_app_feedback,
+                                                normalizedRequest.format.displayName,
+                                            )
+                                    }
+
+                                    ChatShareResult.Failed -> {
+                                        shareFailed = true
+                                    }
                                 }
                             }
                         }
@@ -1634,25 +1706,68 @@ fun ConversationMoveRuleScreen(
                         shareOutcomeFeedback?.let(reportActionFeedback)
                     }
                 }
-            } else {
-                pendingExportFormat = normalizedRequest.format
-                pendingExportScope = normalizedRequest.scope
-                pendingExportDateRange = normalizedRequest.dateRangeFilter
-                val suggestedName =
-                    buildSanitizedExportFilename(
-                        conversationTitle = effectiveHeaderDisplayTitle,
-                        format = normalizedRequest.format,
-                    )
-                runCatching {
-                    localExportDocumentLauncher.launch(
-                        CreateExportDocumentRequest(
+            }
+
+            else -> {
+                val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
+                val useFullHistory =
+                    normalizedRequest.scope == ChatExportScope.FULL_CONVERSATION &&
+                        state.hasMoreOlderMessages &&
+                        loadFullHistory != null
+                val launchDocumentPicker = {
+                    pendingExportFormat = normalizedRequest.format
+                    pendingExportScope = normalizedRequest.scope
+                    pendingExportDateRange = normalizedRequest.dateRangeFilter
+                    val suggestedName =
+                        buildSanitizedExportFilename(
+                            conversationTitle = effectiveHeaderDisplayTitle,
                             format = normalizedRequest.format,
-                            fileName = suggestedName,
-                        ),
-                    )
-                }.onFailure {
-                    pendingExportFormat = null
-                    showExportFailureSnackbar(exportFailedFeedbackText, normalizedRequest)
+                        )
+                    runCatching {
+                        localExportDocumentLauncher.launch(
+                            CreateExportDocumentRequest(
+                                format = normalizedRequest.format,
+                                fileName = suggestedName,
+                            ),
+                        )
+                    }.onFailure {
+                        pendingExportFormat = null
+                        showExportFailureSnackbar(exportFailedFeedbackText, normalizedRequest)
+                    }
+                }
+                when {
+                    !useFullHistory -> {
+                        val hasMatches =
+                            state.messages.any { item ->
+                                normalizedRequest.dateRangeFilter.matches(item.sms.timestampEpochMs)
+                            }
+                        if (hasMatches) launchDocumentPicker() else reportActionFeedback(emptyRangeFeedback)
+                    }
+
+                    normalizedRequest.dateRangeFilter.isUnfiltered && state.messages.isNotEmpty() -> {
+                        launchDocumentPicker()
+                    }
+
+                    else -> {
+                        isExportInProgress = true
+                        coroutineScope.launch {
+                            val exportMessages =
+                                try {
+                                    runSuspendCatching { loadFullHistory() }.getOrNull()
+                                } finally {
+                                    isExportInProgress = false
+                                }
+                            when {
+                                exportMessages == null ->
+                                    showExportFailureSnackbar(exportFailedFeedbackText, normalizedRequest)
+                                ChatExportScope.FULL_CONVERSATION
+                                    .filterMessages(exportMessages, normalizedRequest.dateRangeFilter)
+                                    .isEmpty() ->
+                                    reportActionFeedback(emptyRangeFeedback)
+                                else -> launchDocumentPicker()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3014,6 +3129,8 @@ fun ConversationMoveRuleScreen(
                 onSelectFormat = { selectedExportFormat = it },
                 selectedDateRange = selectedExportDateRange,
                 onSelectDateRange = { selectedExportDateRange = it },
+                matchedMessageCount = exportPreviewMatchedCount,
+                isCountingMatches = isCountingExportMatches,
                 onConfirmExport = { request ->
                     showExportFormatDialog = false
                     launchChatExport(request)
@@ -3613,6 +3730,8 @@ private fun ConversationChatExportDialogHost(
     onSelectFormat: (ChatExportFormat) -> Unit,
     selectedDateRange: ExportDateRangeFilter,
     onSelectDateRange: (ExportDateRangeFilter) -> Unit,
+    matchedMessageCount: Int? = null,
+    isCountingMatches: Boolean = false,
     onConfirmExport: (PendingChatExportRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -3633,6 +3752,8 @@ private fun ConversationChatExportDialogHost(
         onSelectFormat = onSelectFormat,
         selectedDateRange = selectedDateRange,
         onSelectDateRange = onSelectDateRange,
+        matchedMessageCount = matchedMessageCount,
+        isCountingMatches = isCountingMatches,
         onConfirmExport = {
             onConfirmExport(
                 PendingChatExportRequest(
