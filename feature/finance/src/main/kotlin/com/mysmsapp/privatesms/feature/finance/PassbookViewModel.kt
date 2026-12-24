@@ -1021,6 +1021,8 @@ class PassbookDerivedCache {
         val refundTotals = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
         val linkedRefundCredits = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
         val recurringItems = recurringBillsSummary(state).items
+        val customCategoriesById =
+            if (state.customCategories.isEmpty()) emptyMap() else state.customCategories.associateBy { it.id }
         val computed =
             PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
                 settledTransactions = filteredResult(state).settled,
@@ -1032,6 +1034,8 @@ class PassbookDerivedCache {
                 refundTotalsByDebitId = refundTotals,
                 excludedIncomeSmsIds = key.excludedIncomeSmsIds,
                 linkedRefundCreditIds = linkedRefundCredits,
+                selectedCategoryKey = state.effectiveSelectedCategoryKey,
+                customCategoriesById = customCategoriesById,
             )
         cachedCalendarBaseIndex = CalendarBaseIndexResult(key = key, index = computed)
         return computed
