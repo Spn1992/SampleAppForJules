@@ -205,9 +205,9 @@ private enum class PendingBackupAuthAction(
         actionDescriptionRes = R.string.backup_auth_delete_all_drive_action,
     ),
     UNLOCK_VAULT_FOR_ARCHIVE_VIEWER(
-        promptTitleRes = R.string.backup_viewer_unlock_vault_btn,
-        promptSubtitleRes = R.string.backup_viewer_vault_locked_banner,
-        actionDescriptionRes = R.string.backup_viewer_unlock_vault_btn,
+        promptTitleRes = R.string.backup_auth_unlock_vault_viewer_title,
+        promptSubtitleRes = R.string.backup_auth_unlock_vault_viewer_subtitle,
+        actionDescriptionRes = R.string.backup_auth_unlock_vault_viewer_action,
     ),
 }
 

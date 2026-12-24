@@ -55,6 +55,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
@@ -414,11 +415,10 @@ private fun ArchiveViewerConversationRow(
     locale: Locale,
     onClick: () -> Unit,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, extendedColors.cardBorder),
+        border = PrivateSmsInteractiveSurfaceDefaults.border(),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -570,11 +570,10 @@ private fun ArchiveViewerSearchHitCard(
     highlightTextColor: Color,
     onClick: () -> Unit,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, extendedColors.cardBorder),
+        border = PrivateSmsInteractiveSurfaceDefaults.border(),
         modifier =
             Modifier
                 .fillMaxWidth()
