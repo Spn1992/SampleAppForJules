@@ -11,6 +11,7 @@ import androidx.room.Query
 import androidx.room.Relation
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.mysmsapp.privatesms.core.database.SuppressionSqlPredicates.REMINDER_NOT_SUPPRESSED_SQL
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -508,23 +509,7 @@ interface ReminderScheduleDao {
     @Query(
         """
         SELECT r.* FROM reminders r
-        WHERE (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-        )
+        WHERE $REMINDER_NOT_SUPPRESSED_SQL
         ORDER BY r.event_epoch_millis ASC
         """,
     )
@@ -535,63 +520,15 @@ interface ReminderScheduleDao {
         """
         SELECT r.* FROM reminders r
         WHERE r.status = 'SUGGESTED'
-          AND (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-          )
+          AND $REMINDER_NOT_SUPPRESSED_SQL
         UNION ALL
         SELECT r.* FROM reminders r
         WHERE r.status = 'ACTIVE'
-          AND (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-          )
+          AND $REMINDER_NOT_SUPPRESSED_SQL
         UNION ALL
         SELECT r.* FROM reminders r
         WHERE r.status = 'COMPLETED'
-          AND (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-          )
+          AND $REMINDER_NOT_SUPPRESSED_SQL
         ORDER BY event_epoch_millis ASC
         """,
     )
@@ -602,23 +539,7 @@ interface ReminderScheduleDao {
         """
         SELECT r.* FROM reminders r
         WHERE r.reminder_id = :reminderId
-          AND (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-          )
+          AND $REMINDER_NOT_SUPPRESSED_SQL
         LIMIT 1
         """,
     )
@@ -628,23 +549,7 @@ interface ReminderScheduleDao {
         """
         SELECT r.* FROM reminders r
         WHERE r.reminder_id IN (:reminderIds)
-          AND (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-          )
+          AND $REMINDER_NOT_SUPPRESSED_SQL
         """,
     )
     suspend fun getRemindersByIds(reminderIds: List<String>): List<ReminderEntity>
@@ -707,23 +612,7 @@ interface ReminderScheduleDao {
         INNER JOIN reminders r ON r.reminder_id = rs.reminder_id
         WHERE r.status = 'ACTIVE'
           AND rs.fired_at_epoch_millis IS NULL
-          AND (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-          )
+          AND $REMINDER_NOT_SUPPRESSED_SQL
         """,
     )
     suspend fun getPendingActiveSchedulesWithReminderTypeUnsorted(): List<PendingActiveReminderSchedule>
@@ -784,46 +673,14 @@ interface ReminderScheduleDao {
           AND r.reminder_type = 'BILL'
           AND r.amount_paise IS NOT NULL
           AND r.amount_paise > 0
-          AND (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-          )
+          AND $REMINDER_NOT_SUPPRESSED_SQL
         UNION ALL
         SELECT r.* FROM reminders r
         WHERE r.status = 'SUGGESTED'
           AND r.reminder_type = 'BILL'
           AND r.amount_paise IS NOT NULL
           AND r.amount_paise > 0
-          AND (
-            r.source_message_id IS NULL
-            OR (
-                NOT EXISTS (
-                    SELECT 1 FROM suppression_tombstone st
-                    WHERE st.protocol = 'SMS'
-                      AND st.suppressed_provider_id = r.source_message_id
-                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM message_meta mm
-                    WHERE mm.protocol = 'SMS'
-                      AND mm.provider_message_id = r.source_message_id
-                      AND mm.storage_state != 'PROVIDER_BACKED'
-                )
-            )
-          )
+          AND $REMINDER_NOT_SUPPRESSED_SQL
         ORDER BY event_epoch_millis ASC
         """,
     )

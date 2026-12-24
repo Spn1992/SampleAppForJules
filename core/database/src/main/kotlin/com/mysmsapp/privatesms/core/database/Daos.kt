@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.mysmsapp.privatesms.core.database.SuppressionSqlPredicates.OFFER_NOT_SUPPRESSED_SQL
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.TransactionDirection
@@ -1242,40 +1243,7 @@ interface ExtractedOfferDao {
         SELECT * FROM (
             SELECT eo.* FROM extracted_offers eo
             WHERE eo.expiry_epoch_millis IS NOT NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM suppression_tombstone st
-                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                    AND st.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND st.suppressed_provider_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND (
-                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM message_meta mm
-                  WHERE mm.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND mm.provider_message_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND mm.storage_state != 'PROVIDER_BACKED'
-                    AND (
-                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
-                    )
-              )
+              AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
             LIMIT :limit
         )
@@ -1283,40 +1251,7 @@ interface ExtractedOfferDao {
         SELECT * FROM (
             SELECT eo.* FROM extracted_offers eo
             WHERE eo.expiry_epoch_millis IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM suppression_tombstone st
-                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                    AND st.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND st.suppressed_provider_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND (
-                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM message_meta mm
-                  WHERE mm.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND mm.provider_message_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND mm.storage_state != 'PROVIDER_BACKED'
-                    AND (
-                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
-                    )
-              )
+              AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.received_at_epoch_millis DESC
             LIMIT :limit
         )
@@ -1335,40 +1270,7 @@ interface ExtractedOfferDao {
         SELECT * FROM (
             SELECT eo.* FROM extracted_offers eo
             WHERE eo.expiry_epoch_millis IS NOT NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM suppression_tombstone st
-                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                    AND st.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND st.suppressed_provider_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND (
-                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM message_meta mm
-                  WHERE mm.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND mm.provider_message_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND mm.storage_state != 'PROVIDER_BACKED'
-                    AND (
-                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
-                    )
-              )
+              AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
             LIMIT 500
         )
@@ -1376,40 +1278,7 @@ interface ExtractedOfferDao {
         SELECT * FROM (
             SELECT eo.* FROM extracted_offers eo
             WHERE eo.expiry_epoch_millis IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM suppression_tombstone st
-                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                    AND st.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND st.suppressed_provider_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND (
-                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM message_meta mm
-                  WHERE mm.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND mm.provider_message_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND mm.storage_state != 'PROVIDER_BACKED'
-                    AND (
-                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
-                    )
-              )
+              AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.received_at_epoch_millis DESC
             LIMIT 500
         )
@@ -1424,40 +1293,7 @@ interface ExtractedOfferDao {
         """
         SELECT eo.* FROM extracted_offers eo
         WHERE eo.offer_id = :offerId
-          AND NOT EXISTS (
-              SELECT 1 FROM suppression_tombstone st
-              WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                AND st.protocol = CASE
-                    WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                    ELSE 'SMS'
-                END
-                AND st.suppressed_provider_id = CASE
-                    WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                    WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                    ELSE CAST(eo.source_sms_id AS INTEGER)
-                END
-                AND (
-                    (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                    OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                )
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM message_meta mm
-              WHERE mm.protocol = CASE
-                    WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                    ELSE 'SMS'
-                END
-                AND mm.provider_message_id = CASE
-                    WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                    WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                    ELSE CAST(eo.source_sms_id AS INTEGER)
-                END
-                AND mm.storage_state != 'PROVIDER_BACKED'
-                AND (
-                    (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                    OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
-                )
-          )
+          AND $OFFER_NOT_SUPPRESSED_SQL
         LIMIT 1
         """,
     )
@@ -1602,40 +1438,7 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
             WHERE eo.status != 'DISMISSED'
               AND eo.expiry_epoch_millis IS NOT NULL
               AND (eo.status != 'ACTIVE' OR eo.expiry_epoch_millis > :nowMillis)
-              AND NOT EXISTS (
-                  SELECT 1 FROM suppression_tombstone st
-                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                    AND st.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND st.suppressed_provider_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND (
-                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM message_meta mm
-                  WHERE mm.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND mm.provider_message_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND mm.storage_state != 'PROVIDER_BACKED'
-                    AND (
-                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
-                    )
-              )
+              AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
             LIMIT :limit
         )
@@ -1645,40 +1448,7 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
             WHERE eo.status = 'ACTIVE'
               AND eo.expiry_epoch_millis IS NOT NULL
               AND eo.expiry_epoch_millis <= :nowMillis
-              AND NOT EXISTS (
-                  SELECT 1 FROM suppression_tombstone st
-                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                    AND st.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND st.suppressed_provider_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND (
-                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM message_meta mm
-                  WHERE mm.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND mm.provider_message_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND mm.storage_state != 'PROVIDER_BACKED'
-                    AND (
-                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
-                    )
-              )
+              AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.expiry_epoch_millis ASC, eo.received_at_epoch_millis DESC
             LIMIT :limit
         )
@@ -1687,40 +1457,7 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
             SELECT eo.* FROM extracted_offers eo
             WHERE eo.status != 'DISMISSED'
               AND eo.expiry_epoch_millis IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM suppression_tombstone st
-                  WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                    AND st.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND st.suppressed_provider_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND (
-                        (st.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || st.suppressed_provider_id OR eo.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                        OR (st.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM message_meta mm
-                  WHERE mm.protocol = CASE
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                        ELSE 'SMS'
-                    END
-                    AND mm.provider_message_id = CASE
-                        WHEN eo.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        WHEN eo.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(eo.source_sms_id, 5) AS INTEGER)
-                        ELSE CAST(eo.source_sms_id AS INTEGER)
-                    END
-                    AND mm.storage_state != 'PROVIDER_BACKED'
-                    AND (
-                        (mm.protocol = 'SMS' AND (eo.source_sms_id = 'sms:' || mm.provider_message_id OR eo.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                        OR (mm.protocol = 'MMS' AND eo.source_sms_id = 'mms:' || mm.provider_message_id)
-                    )
-              )
+              AND $OFFER_NOT_SUPPRESSED_SQL
             ORDER BY eo.received_at_epoch_millis DESC
             LIMIT :limit
         )
@@ -1859,46 +1596,13 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
 
     @Query(
         """
-        SELECT * FROM extracted_offers
-        WHERE is_saved = 1
-          AND NOT EXISTS (
-              SELECT 1 FROM suppression_tombstone st
-              WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-                AND st.protocol = CASE
-                    WHEN extracted_offers.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                    ELSE 'SMS'
-                END
-                AND st.suppressed_provider_id = CASE
-                    WHEN extracted_offers.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(extracted_offers.source_sms_id, 5) AS INTEGER)
-                    WHEN extracted_offers.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(extracted_offers.source_sms_id, 5) AS INTEGER)
-                    ELSE CAST(extracted_offers.source_sms_id AS INTEGER)
-                END
-                AND (
-                    (st.protocol = 'SMS' AND (extracted_offers.source_sms_id = 'sms:' || st.suppressed_provider_id OR extracted_offers.source_sms_id = CAST(st.suppressed_provider_id AS TEXT)))
-                    OR (st.protocol = 'MMS' AND extracted_offers.source_sms_id = 'mms:' || st.suppressed_provider_id)
-                )
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM message_meta mm
-              WHERE mm.protocol = CASE
-                    WHEN extracted_offers.source_sms_id LIKE 'mms:%' THEN 'MMS'
-                    ELSE 'SMS'
-                END
-                AND mm.provider_message_id = CASE
-                    WHEN extracted_offers.source_sms_id LIKE 'sms:%' THEN CAST(SUBSTR(extracted_offers.source_sms_id, 5) AS INTEGER)
-                    WHEN extracted_offers.source_sms_id LIKE 'mms:%' THEN CAST(SUBSTR(extracted_offers.source_sms_id, 5) AS INTEGER)
-                    ELSE CAST(extracted_offers.source_sms_id AS INTEGER)
-                END
-                AND mm.storage_state != 'PROVIDER_BACKED'
-                AND (
-                    (mm.protocol = 'SMS' AND (extracted_offers.source_sms_id = 'sms:' || mm.provider_message_id OR extracted_offers.source_sms_id = CAST(mm.provider_message_id AS TEXT)))
-                    OR (mm.protocol = 'MMS' AND extracted_offers.source_sms_id = 'mms:' || mm.provider_message_id)
-                )
-          )
+        SELECT eo.* FROM extracted_offers eo
+        WHERE eo.is_saved = 1
+          AND $OFFER_NOT_SUPPRESSED_SQL
         ORDER BY
-            CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
-            expiry_epoch_millis ASC,
-            received_at_epoch_millis DESC
+            CASE WHEN eo.expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
+            eo.expiry_epoch_millis ASC,
+            eo.received_at_epoch_millis DESC
         """,
     )
     abstract override suspend fun getSavedOffersSnapshot(): List<ExtractedOfferEntity>
