@@ -257,13 +257,13 @@ class StandardDriveDeleteTest {
                         val path = request.path.orEmpty()
                         return when {
                             request.method == "DELETE" && path.contains("/blob-") -> {
-                                blobDeleteAttempts.incrementAndGet()
-                                if (path.endsWith("/blob-1")) {
+                                val attempt = blobDeleteAttempts.incrementAndGet()
+                                if (attempt == 1) {
                                     MockResponse()
                                         .setResponseCode(401)
                                         .setBody("""{"error":"invalid_grant"}""")
                                 } else {
-                                    Thread.sleep(100L)
+                                    Thread.sleep(250L)
                                     MockResponse().setResponseCode(204)
                                 }
                             }
@@ -334,13 +334,13 @@ class StandardDriveDeleteTest {
                         val path = request.path.orEmpty()
                         return when {
                             request.method == "DELETE" && path.contains("/blob-") -> {
-                                blobDeleteAttempts.incrementAndGet()
-                                if (path.endsWith("/blob-1")) {
+                                val attempt = blobDeleteAttempts.incrementAndGet()
+                                if (attempt == 1) {
                                     MockResponse()
                                         .setResponseCode(429)
                                         .setBody("""{"error":{"code":429,"message":"Rate Limit Exceeded"}}""")
                                 } else {
-                                    Thread.sleep(100L)
+                                    Thread.sleep(250L)
                                     MockResponse().setResponseCode(204)
                                 }
                             }

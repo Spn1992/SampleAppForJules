@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationLabelSanitizer
@@ -147,20 +147,16 @@ internal fun DiscreetVaultNotificationsCard(
                 modifier = Modifier.testTag("vault_discreet_alerts_switch"),
             )
             if (enabled) {
-                OutlinedTextField(
+                PrivateSmsLabeledTextField(
                     value = draftLabel,
                     onValueChange = { updated ->
                         onUserInteraction()
                         draftLabel = updated.take(DiscreetVaultNotificationLabelSanitizer.MAX_LABEL_LENGTH)
                     },
-                    label = { Text(stringResource(R.string.vault_discreet_alerts_label_field_label)) },
-                    placeholder = { Text(stringResource(R.string.vault_discreet_alerts_label_placeholder)) },
-                    supportingText = {
-                        Text(
-                            text = stringResource(R.string.vault_discreet_alerts_label_guidance),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    },
+                    label = stringResource(R.string.vault_discreet_alerts_label_field_label),
+                    placeholder = stringResource(R.string.vault_discreet_alerts_label_placeholder),
+                    supportingText = stringResource(R.string.vault_discreet_alerts_label_guidance),
+                    supportingTextStyle = MaterialTheme.typography.bodySmall,
                     singleLine = true,
                     modifier =
                         Modifier

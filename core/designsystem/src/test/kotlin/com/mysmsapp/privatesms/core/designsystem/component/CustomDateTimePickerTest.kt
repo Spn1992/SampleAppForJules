@@ -239,7 +239,10 @@ class CustomDateTimePickerTest {
             }
         }
 
-        composeRule.onNodeWithTag("sec_preview").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("sec_preview")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         composeRule
             .onNodeWithTag("sec_confirm")
             .assertIsEnabled()

@@ -125,7 +125,7 @@ fun CustomDateTimePickerSection(
             labels = deltaAdjusterLabels,
             testTags = testTags.deltaAdjuster,
         )
-        Text(
+        AccessibleInlineStatusText(
             text = previewText(formattedCustom),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
