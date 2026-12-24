@@ -76,34 +76,42 @@ class InboxUnreadWidgetProvider : AppWidgetProvider() {
         job.start()
     }
 
-    private suspend fun resolveWidgetState(
+    internal suspend fun resolveWidgetState(
         context: Context,
         isUserUnlocked: Boolean,
+        stateLoader: suspend (Context, Boolean) -> InboxUnreadWidgetState = ::loadWidgetStateFromEntryPoint,
     ): InboxUnreadWidgetState {
         testStateLoader?.let { loader ->
             return loader(context)
         }
         return runCatching {
-            val entryPoint =
-                EntryPointAccessors.fromApplication(
-                    context,
-                    InboxUnreadWidgetEntryPoint::class.java,
-                )
-            loadInboxUnreadWidgetState(
-                isUserUnlocked = isUserUnlocked,
-                dependencies =
-                    InboxUnreadWidgetDependencies(
-                        authSessionManager = entryPoint.vaultAuthSessionManager(),
-                        inboxThreadSummaryDao = entryPoint.inboxThreadSummaryDao(),
-                        privacyFilter = entryPoint.messageNotificationPrivacyFilter(),
-                        contactsResolver = entryPoint.contactsResolver(),
-                        previewPreferencesStore = entryPoint.notificationPreviewPreferencesStore(),
-                        threadTriageStateDao = entryPoint.threadTriageStateDao(),
-                    ),
-            )
+            stateLoader(context, isUserUnlocked)
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
-        }.getOrDefault(InboxUnreadWidgetState.Locked)
+        }.getOrDefault(InboxUnreadWidgetState.LoadError)
+    }
+
+    private suspend fun loadWidgetStateFromEntryPoint(
+        context: Context,
+        isUserUnlocked: Boolean,
+    ): InboxUnreadWidgetState {
+        val entryPoint =
+            EntryPointAccessors.fromApplication(
+                context,
+                InboxUnreadWidgetEntryPoint::class.java,
+            )
+        return loadInboxUnreadWidgetState(
+            isUserUnlocked = isUserUnlocked,
+            dependencies =
+                InboxUnreadWidgetDependencies(
+                    authSessionManager = entryPoint.vaultAuthSessionManager(),
+                    inboxThreadSummaryDao = entryPoint.inboxThreadSummaryDao(),
+                    privacyFilter = entryPoint.messageNotificationPrivacyFilter(),
+                    contactsResolver = entryPoint.contactsResolver(),
+                    previewPreferencesStore = entryPoint.notificationPreviewPreferencesStore(),
+                    threadTriageStateDao = entryPoint.threadTriageStateDao(),
+                ),
+        )
     }
 
     companion object {

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.text.format.DateFormat
 import android.view.View
 import android.widget.RemoteViews
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
@@ -46,6 +47,10 @@ internal data class InboxWidgetRow(
 internal sealed interface InboxUnreadWidgetState {
     data object Locked : InboxUnreadWidgetState
 
+    data object PreviewsHidden : InboxUnreadWidgetState
+
+    data object LoadError : InboxUnreadWidgetState
+
     data object Empty : InboxUnreadWidgetState
 
     data class Content(
@@ -76,9 +81,11 @@ internal suspend fun loadInboxUnreadWidgetState(
             authSessionManager.hasPinStorageReadError.value
     if (mustRedact) return InboxUnreadWidgetState.Locked
 
-    val previewPrivacyMode = resolveWidgetPreviewPrivacyMode(dependencies.previewPreferencesStore)
+    val previewPrivacyMode =
+        resolveWidgetPreviewPrivacyMode(dependencies.previewPreferencesStore)
+            ?: return InboxUnreadWidgetState.LoadError
     if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
-        return InboxUnreadWidgetState.Locked
+        return InboxUnreadWidgetState.PreviewsHidden
     }
 
     val unreadSummaries = dependencies.inboxThreadSummaryDao.getUnreadSummaries()
@@ -130,13 +137,13 @@ internal suspend fun loadInboxUnreadWidgetState(
 
 private suspend fun resolveWidgetPreviewPrivacyMode(
     previewPreferencesStore: NotificationPreviewPreferencesStore?,
-): NotificationPreviewPrivacyMode {
+): NotificationPreviewPrivacyMode? {
     val store = previewPreferencesStore ?: return NotificationPreviewPrivacyMode.DEFAULT
     return runCatching {
         store.getMode()
     }.getOrElse { throwable ->
         if (throwable is CancellationException) throw throwable
-        NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        null
     }
 }
 
@@ -242,19 +249,55 @@ internal object InboxUnreadWidgetRenderer {
 
         clearAllRowSlots(views)
         when (state) {
-            InboxUnreadWidgetState.Locked -> bindLockedState(views)
+            InboxUnreadWidgetState.Locked ->
+                bindRedactedState(
+                    context = context,
+                    views = views,
+                    titleResId = R.string.widget_locked_title,
+                    subtitleResId = R.string.widget_locked_subtitle,
+                    showComposeButton = false,
+                )
+            InboxUnreadWidgetState.PreviewsHidden ->
+                bindRedactedState(
+                    context = context,
+                    views = views,
+                    titleResId = R.string.widget_previews_hidden_title,
+                    subtitleResId = R.string.widget_previews_hidden_subtitle,
+                    showComposeButton = true,
+                )
+            InboxUnreadWidgetState.LoadError ->
+                bindRedactedState(
+                    context = context,
+                    views = views,
+                    titleResId = R.string.widget_load_error_title,
+                    subtitleResId = R.string.widget_load_error_subtitle,
+                    showComposeButton = false,
+                )
             InboxUnreadWidgetState.Empty -> bindEmptyState(context, views)
             is InboxUnreadWidgetState.Content -> bindContentState(context, views, state, nowEpochMs)
         }
         return views
     }
 
-    private fun bindLockedState(views: RemoteViews) {
+    private fun bindRedactedState(
+        context: Context,
+        views: RemoteViews,
+        titleResId: Int,
+        subtitleResId: Int,
+        showComposeButton: Boolean,
+    ) {
         views.setViewVisibility(R.id.widget_locked_container, View.VISIBLE)
         views.setViewVisibility(R.id.widget_empty_container, View.GONE)
         views.setViewVisibility(R.id.widget_rows_container, View.GONE)
         views.setViewVisibility(R.id.widget_unread_count_badge, View.GONE)
-        views.setViewVisibility(R.id.widget_compose_button, View.GONE)
+        views.setTextViewText(R.id.widget_locked_title, context.getString(titleResId))
+        views.setTextViewText(R.id.widget_locked_subtitle, context.getString(subtitleResId))
+        if (showComposeButton) {
+            views.setViewVisibility(R.id.widget_compose_button, View.VISIBLE)
+            views.setOnClickPendingIntent(R.id.widget_compose_button, buildComposePendingIntent(context))
+        } else {
+            views.setViewVisibility(R.id.widget_compose_button, View.GONE)
+        }
     }
 
     private fun bindEmptyState(
@@ -291,7 +334,7 @@ internal object InboxUnreadWidgetRenderer {
             views.setViewVisibility(ids.containerId, View.VISIBLE)
             views.setTextViewText(ids.senderId, row.displayTitle)
             views.setTextViewText(ids.snippetId, row.snippet)
-            views.setTextViewText(ids.timeId, formatWidgetTimestamp(row.timestampEpochMs, nowEpochMs))
+            views.setTextViewText(ids.timeId, formatWidgetTimestamp(context, row.timestampEpochMs, nowEpochMs))
             views.setTextViewText(ids.badgeId, formatWidgetBadgeCount(context, row.unreadCount))
             views.setOnClickPendingIntent(
                 ids.containerId,
@@ -381,10 +424,12 @@ private fun formatWidgetBadgeCount(
         count.coerceAtLeast(1).toString()
     }
 
-private val WIDGET_TIME_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private val WIDGET_TIME_24H_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
+private val WIDGET_TIME_12H_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
 private val WIDGET_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
 private fun formatWidgetTimestamp(
+    context: Context,
     timestampEpochMs: Long,
     nowEpochMs: Long,
 ): String {
@@ -392,8 +437,14 @@ private fun formatWidgetTimestamp(
     val locale = Locale.getDefault()
     val formatter =
         if (nowEpochMs - timestampEpochMs < MILLIS_PER_DAY) {
-            WIDGET_TIME_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
-                DateTimeFormatter.ofPattern("HH:mm", targetLocale)
+            if (DateFormat.is24HourFormat(context)) {
+                WIDGET_TIME_24H_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+                    DateTimeFormatter.ofPattern("HH:mm", targetLocale)
+                }
+            } else {
+                WIDGET_TIME_12H_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
+                    DateTimeFormatter.ofPattern("h:mm a", targetLocale)
+                }
             }
         } else {
             WIDGET_DATE_FORMATTERS.computeIfAbsent(locale) { targetLocale ->
