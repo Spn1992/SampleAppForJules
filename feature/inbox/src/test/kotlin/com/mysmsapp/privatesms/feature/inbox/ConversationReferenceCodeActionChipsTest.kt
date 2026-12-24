@@ -4,15 +4,18 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -144,10 +147,10 @@ class ConversationReferenceCodeActionChipsTest {
         val chip = composeRule.onNodeWithTag("copy_reference_code_chip_m-pnr")
         chip.assertIsDisplayed()
         chip.assertHeightIsAtLeast(48.dp)
-        chip.assertContentDescriptionEquals("Copy PNR, 8421904412")
+        chip.assertTextEquals("Copy PNR 8421904412")
         chip.performClick()
         composeRule.waitForIdle()
-        chip.assertContentDescriptionEquals("Copied PNR, 8421904412")
+        chip.assertTextEquals("Copied PNR 8421904412")
         assertEquals(
             "8421904412",
             clipboard.primaryClip
@@ -176,10 +179,10 @@ class ConversationReferenceCodeActionChipsTest {
         val chip = composeRule.onNodeWithTag("copy_reference_code_chip_m-track")
         chip.assertIsDisplayed()
         chip.assertHeightIsAtLeast(48.dp)
-        chip.assertContentDescriptionEquals("Copy tracking, DLH987654321")
+        chip.assertTextEquals("Copy tracking DLH987654321")
         chip.performClick()
         composeRule.waitForIdle()
-        chip.assertContentDescriptionEquals("Copied tracking, DLH987654321")
+        chip.assertTextEquals("Copied tracking DLH987654321")
         assertEquals(
             "DLH987654321",
             clipboard.primaryClip
@@ -191,15 +194,19 @@ class ConversationReferenceCodeActionChipsTest {
     }
 
     @Test
-    fun `incoming UPI bubble renders Copy UPI ref chip marks clip sensitive and never auto-copies`() {
+    fun `incoming UPI bubble renders Copy UPI ref chip marks clip sensitive and reports auto-clear feedback`() {
         val clipboard = clearClipboard()
+        val feedbackMessages = mutableListOf<String>()
         val upiMessage =
             sampleEvaluatedMessage(
                 id = "m-upi",
                 sender = "AX-HDFCBK-S",
                 body = "Rs. 450 debited from A/c XX4821 via UPI Ref No 412345678901.",
             )
-        setConversationContent(messages = listOf(upiMessage))
+        setConversationContent(
+            messages = listOf(upiMessage),
+            onShowActionFeedback = { feedbackMessages += it },
+        )
 
         waitForTag("copy_reference_code_chip_m-upi")
         composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
@@ -208,10 +215,10 @@ class ConversationReferenceCodeActionChipsTest {
         val chip = composeRule.onNodeWithTag("copy_reference_code_chip_m-upi")
         chip.assertIsDisplayed()
         chip.assertHeightIsAtLeast(48.dp)
-        chip.assertContentDescriptionEquals("Copy UPI ref, 412345678901")
+        chip.assertTextEquals("Copy UPI ref 412345678901")
         chip.performClick()
         composeRule.waitForIdle()
-        chip.assertContentDescriptionEquals("Copied UPI ref, 412345678901")
+        chip.assertTextEquals("Copied UPI ref 412345678901")
         assertEquals(
             "412345678901",
             clipboard.primaryClip
@@ -220,6 +227,38 @@ class ConversationReferenceCodeActionChipsTest {
                 ?.toString(),
         )
         assertTrue(isPrimaryClipSensitive(clipboard))
+        assertEquals(
+            listOf("Copied UPI ref. Clipboard clears in 60 seconds."),
+            feedbackMessages,
+        )
+    }
+
+    @Test
+    fun `failed reference code copy keeps chip uncopied and reports error feedback`() {
+        val feedbackMessages = mutableListOf<String>()
+        val pnrMessage =
+            sampleEvaluatedMessage(
+                id = "m-pnr-fail",
+                sender = "AD-IRCTCi-T",
+                body = "IRCTC: PNR 8421904412 Train No 12009 confirmed.",
+            )
+        setConversationContent(
+            messages = listOf(pnrMessage),
+            onShowActionFeedback = { feedbackMessages += it },
+            disableClipboard = true,
+        )
+
+        waitForTag("copy_reference_code_chip_m-pnr-fail")
+        val chip = composeRule.onNodeWithTag("copy_reference_code_chip_m-pnr-fail")
+        chip.assertIsDisplayed()
+        chip.assertTextEquals("Copy PNR 8421904412")
+        chip.performClick()
+        composeRule.waitForIdle()
+        chip.assertTextEquals("Copy PNR 8421904412")
+        assertEquals(
+            listOf("Could not copy to clipboard."),
+            feedbackMessages,
+        )
     }
 
     @Test
@@ -287,6 +326,8 @@ class ConversationReferenceCodeActionChipsTest {
     private fun setConversationContent(
         messages: List<EvaluatedSmsMessage>,
         isSpamThread: Boolean = false,
+        onShowActionFeedback: ((String) -> Unit)? = null,
+        disableClipboard: Boolean = false,
     ) {
         val state =
             ConversationMoveUiState(
@@ -300,9 +341,24 @@ class ConversationReferenceCodeActionChipsTest {
                 activeSheetMode = ActiveSheetMode.NONE,
             )
         composeRule.setContent {
-            MySmsTheme {
-                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
-                    ConversationMoveRuleScreen(state = state)
+            val baseContext = LocalContext.current
+            val effectiveContext =
+                if (disableClipboard) {
+                    object : ContextWrapper(baseContext) {
+                        override fun getSystemService(name: String): Any? =
+                            if (name == Context.CLIPBOARD_SERVICE) null else super.getSystemService(name)
+                    }
+                } else {
+                    baseContext
+                }
+            CompositionLocalProvider(LocalContext provides effectiveContext) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                        ConversationMoveRuleScreen(
+                            state = state,
+                            onShowActionFeedback = onShowActionFeedback,
+                        )
+                    }
                 }
             }
         }
