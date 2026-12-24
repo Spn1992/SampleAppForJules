@@ -1,6 +1,10 @@
 package com.mysmsapp.privatesms.intelligence.scam
 
 import com.mysmsapp.privatesms.core.common.SmsInlineQuoteParser
+import com.mysmsapp.privatesms.core.model.SenderKind
+import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
+import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,9 +43,10 @@ class DeterministicScamDetector
             val lowerBody = body.lowercase(Locale.ROOT)
             val hits = mutableListOf<ScamSignalHit>()
 
-            val isPersonalNumber = isPersonalPhoneNumber(sender)
-            val isPromoHeader = isPromotionalTraiHeader(sender)
-            val isOfficialTransactionalHeader = isOfficialNonPromoHeader(sender)
+            val parsedHeader = TraiHeaderParser.parse(sender)
+            val isPersonalNumber = parsedHeader.senderKind == SenderKind.PERSONAL_NUMBER
+            val isPromoHeader = isPromotionalTraiHeader(parsedHeader)
+            val isOfficialTransactionalHeader = isOfficialNonPromoHeader(parsedHeader)
             val hasInstitutionLure = INSTITUTION_IMPERSONATION_REGEX.containsMatchIn(lowerBody)
             val hasUrgencyThreat = URGENCY_THREAT_REGEX.containsMatchIn(lowerBody)
 
@@ -188,24 +193,16 @@ class DeterministicScamDetector
             }
         }
 
-        private fun isPersonalPhoneNumber(sender: String): Boolean {
-            if (sender.isEmpty()) return false
-            val compact = sender.replace(COMPACT_REGEX, "")
-            if (compact.any(Char::isLetter)) return false
-            val digits = compact.removePrefix("+")
-            if (digits.length < 10 || digits.length > 15) return false
-            if (digits.startsWith("140") || digits.startsWith("160")) return false
-            if (TRAI_PROMO_140_REGEX.matches(compact) || TRAI_SERVICE_160_REGEX.matches(compact)) return false
-            return digits.all(Char::isDigit)
-        }
+        private fun isPromotionalTraiHeader(header: TraiHeaderInfo): Boolean =
+            header.suffix == TraiSuffix.P || header.senderKind == SenderKind.PROMO_NUMERIC_140
 
-        private fun isPromotionalTraiHeader(sender: String): Boolean {
-            if (TRAI_PROMO_HEADER_REGEX.matches(sender.uppercase(Locale.ROOT))) return true
-            val compact = sender.replace(COMPACT_REGEX, "")
-            return TRAI_PROMO_140_REGEX.matches(compact)
-        }
-
-        private fun isOfficialNonPromoHeader(sender: String): Boolean = TRAI_NON_PROMO_HEADER_REGEX.matches(sender.uppercase(Locale.ROOT))
+        private fun isOfficialNonPromoHeader(header: TraiHeaderInfo): Boolean =
+            header.senderKind == SenderKind.SERVICE_NUMERIC_160 ||
+                (
+                    header.senderKind == SenderKind.DLT_HEADER &&
+                        header.operatorCirclePrefix != null &&
+                        header.suffix != TraiSuffix.P
+                )
 
         private fun trimTrailingUrlPunctuation(rawUrl: String): String = rawUrl.trimEnd { it in TRAILING_URL_PUNCTUATION }
 
@@ -245,12 +242,6 @@ class DeterministicScamDetector
             private const val WEIGHT_SHORTENER_TRUSTED_HEADER = 15
             private const val WEIGHT_HTTP_URL = 25
             private const val WEIGHT_URGENCY_THREAT = 30
-
-            private val COMPACT_REGEX = Regex("[\\s()-]+")
-            private val TRAI_PROMO_HEADER_REGEX = Regex("^[A-Z]{2}-[A-Z0-9]{3,12}-P$")
-            private val TRAI_PROMO_140_REGEX = Regex("""^(?:\+?91)?140\d{7}$""")
-            private val TRAI_SERVICE_160_REGEX = Regex("""^(?:\+?91)?160\d{7}$""")
-            private val TRAI_NON_PROMO_HEADER_REGEX = Regex("^[A-Z]{2}-[A-Z0-9]{3,12}-[TSG]$")
 
             private val URL_REGEX =
                 Regex(

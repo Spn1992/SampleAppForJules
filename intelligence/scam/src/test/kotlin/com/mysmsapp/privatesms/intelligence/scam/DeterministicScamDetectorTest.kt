@@ -283,4 +283,107 @@ class DeterministicScamDetectorTest {
         assertTrue(nonQuoteGreaterThan.isSuspicious)
         assertTrue(nonQuoteGreaterThan.signals.any { it.type == ScamSignalType.PERSONAL_NUMBER_IMPERSONATION })
     }
+
+    @Test
+    fun `does not flag urgent bank or KYC notices from 160-series, legacy DLT, or unhyphenated non-promo headers`() {
+        val officialSenders =
+            listOf(
+                "1600123456",
+                "+911600123456",
+                "91-1600123456",
+                "AX-HDFCBK",
+                "AX HDFCBK-S",
+                "AXHDFCBK-T",
+            )
+        val urgentBody =
+            "Dear HDFC Bank customer, urgent action required: update your KYC today to avoid account suspension."
+
+        for (sender in officialSenders) {
+            val result =
+                detector.evaluate(
+                    ScamEvaluationInput(
+                        sender = sender,
+                        body = urgentBody,
+                    ),
+                )
+            val types = result.signals.map { it.type }.toSet()
+            assertFalse("Did not expect HEADER_CONTENT_MISMATCH for $sender", ScamSignalType.HEADER_CONTENT_MISMATCH in types)
+            assertFalse("Did not expect HIGH severity for $sender", result.severity == ScamSignalSeverity.HIGH)
+            assertFalse("Did not expect suspicious flag for $sender without risky URLs", result.isSuspicious)
+        }
+    }
+
+    @Test
+    fun `flags urgent institutional notices from unhyphenated, space-separated, hyphenated -P, and 140-series promo senders`() {
+        val promoSenders =
+            listOf(
+                "GJMEESHO-P",
+                "GJ MEESHO-P",
+                "GJ-MEESHO-P",
+                "1401234567",
+            )
+        val urgentBody =
+            "Dear HDFC Bank customer, your account will be blocked today! Update your KYC immediately."
+
+        for (sender in promoSenders) {
+            val result =
+                detector.evaluate(
+                    ScamEvaluationInput(
+                        sender = sender,
+                        body = urgentBody,
+                    ),
+                )
+            val types = result.signals.map { it.type }.toSet()
+            assertTrue("Expected HEADER_CONTENT_MISMATCH for $sender", ScamSignalType.HEADER_CONTENT_MISMATCH in types)
+            assertTrue("Expected suspicious flag for $sender", result.isSuspicious)
+        }
+    }
+
+    @Test
+    fun `still flags urgent institutional notices from bare unprefixed alphanumeric headers and personal mobile numbers`() {
+        val bareAlphaResult =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "VERIFY",
+                    body = "Dear HDFC Bank customer, your account will be blocked today! Update your KYC immediately.",
+                ),
+            )
+        val bareAlphaTypes = bareAlphaResult.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.HEADER_CONTENT_MISMATCH in bareAlphaTypes)
+        assertEquals(ScamSignalSeverity.HIGH, bareAlphaResult.severity)
+
+        val mobileResult =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "+919876543210",
+                    body = "Dear HDFC Bank customer, your account will be blocked today! Update your KYC immediately.",
+                ),
+            )
+        val mobileTypes = mobileResult.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.PERSONAL_NUMBER_IMPERSONATION in mobileTypes)
+        assertEquals(ScamSignalSeverity.HIGH, mobileResult.severity)
+    }
+
+    @Test
+    fun `keeps high-risk URL checks active even on 160-series and legacy DLT headers`() {
+        val apkFrom160 =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "1600123456",
+                    body = "Install update at https://example.com/update.apk immediately.",
+                ),
+            )
+        assertTrue(apkFrom160.isHighRisk)
+        assertTrue(apkFrom160.signals.any { it.type == ScamSignalType.RISKY_URL_APK_DOWNLOAD })
+
+        val ipFromLegacy =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "AX-HDFCBK",
+                    body = "Verify your HDFC Bank KYC at https://192.168.1.44/kyc now.",
+                ),
+            )
+        assertTrue(ipFromLegacy.isSuspicious)
+        assertTrue(ipFromLegacy.signals.any { it.type == ScamSignalType.RISKY_URL_IP_LITERAL })
+    }
 }
