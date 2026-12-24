@@ -290,6 +290,7 @@ class DirectBootScheduleCoordinator(
 
     private val scheduleItemLocks = HashMap<String, RefCountedMutex>()
     private val activeReconcileMutatedKeys = AtomicReference<MutableSet<String>?>(null)
+    private val pendingLockedFiredKeys = ConcurrentHashMap.newKeySet<String>()
 
     private fun scheduleItemKey(
         itemType: DirectBootItemType,
@@ -1812,6 +1813,7 @@ class DirectBootScheduleCoordinator(
             fallbackWorkScheduler.cancelInexactFallbackWork("${entry.itemType.name}:${entry.scheduleUuid}")
         }
         runCatching { directBootIndexStore.clear() }
+        pendingLockedFiredKeys.clear()
         _armedDirectBootCount.value = 0
         return entries.size
     }
@@ -1904,18 +1906,20 @@ class DirectBootScheduleCoordinator(
         canonicalUuid: String,
         nowEpochMillis: Long,
     ) {
-        val entries = runCatching { directBootIndexStore.readEntries() }.getOrElse { emptyList() }
+        val itemKey = scheduleItemKey(itemType, canonicalUuid)
+        if (itemKey in pendingLockedFiredKeys) {
+            return
+        }
         val matched =
-            entries.firstOrNull {
-                it.itemType == itemType && it.scheduleUuid.equals(canonicalUuid, ignoreCase = true)
-            } ?: DirectBootTriggerEntry(
-                scheduleUuid = canonicalUuid,
-                triggerEpochMillis = nowEpochMillis,
-                itemType = itemType,
-            )
+            runCatching { directBootIndexStore.findEntry(itemType, canonicalUuid) }.getOrNull()
+                ?: DirectBootTriggerEntry(
+                    scheduleUuid = canonicalUuid,
+                    triggerEpochMillis = nowEpochMillis,
+                    itemType = itemType,
+                )
         if (!matched.firedWhileLocked) {
             notificationHelper.postPreUnlockRedactedAlert(matched)
-            recordActiveReconcileMutation(scheduleItemKey(itemType, canonicalUuid))
+            recordActiveReconcileMutation(itemKey)
             directBootIndexStore.markFiredWhileLocked(
                 itemType = itemType,
                 scheduleUuid = canonicalUuid,
@@ -1982,30 +1986,61 @@ class DirectBootScheduleCoordinator(
     ) {
         val entries = runCatching { directBootIndexStore.readEntries() }.getOrElse { emptyList() }
         _armedDirectBootCount.value = entries.size
-        for (entry in entries) {
-            val canonicalUuid =
-                runCatching {
-                    UUID.fromString(entry.scheduleUuid).toString().lowercase()
-                }.getOrElse { entry.scheduleUuid.lowercase() }
-            withScheduleItemLock(entry.itemType, canonicalUuid) {
-                val latestEntry =
-                    runCatching { directBootIndexStore.readEntries() }
-                        .getOrElse { emptyList() }
-                        .firstOrNull {
-                            it.itemType == entry.itemType &&
-                                it.scheduleUuid.equals(canonicalUuid, ignoreCase = true)
-                        } ?: return@withScheduleItemLock
-                if (latestEntry.firedWhileLocked) return@withScheduleItemLock
-                if (latestEntry.triggerEpochMillis <= nowEpochMillis) {
-                    notificationHelper.postPreUnlockRedactedAlert(latestEntry)
-                    directBootIndexStore.markFiredWhileLocked(
-                        itemType = latestEntry.itemType,
-                        scheduleUuid = latestEntry.scheduleUuid,
+        val newlyFiredKeys = mutableListOf<Pair<DirectBootItemType, String>>()
+        val newlyFiredItemKeys = mutableListOf<String>()
+        try {
+            for (entry in entries) {
+                reconcileLockedDirectBootEntry(
+                    entry = entry,
+                    exactAllowed = exactAllowed,
+                    nowEpochMillis = nowEpochMillis,
+                    newlyFiredKeys = newlyFiredKeys,
+                    newlyFiredItemKeys = newlyFiredItemKeys,
+                )
+            }
+        } finally {
+            try {
+                if (newlyFiredKeys.isNotEmpty()) {
+                    directBootIndexStore.markFiredWhileLockedBatch(
+                        keys = newlyFiredKeys,
                         nowEpochMillis = nowEpochMillis,
                     )
-                } else {
-                    armAlarmManagerOnly(latestEntry, exactAllowed)
                 }
+            } finally {
+                if (newlyFiredItemKeys.isNotEmpty()) {
+                    pendingLockedFiredKeys.removeAll(newlyFiredItemKeys.toSet())
+                }
+            }
+        }
+    }
+
+    private suspend fun reconcileLockedDirectBootEntry(
+        entry: DirectBootTriggerEntry,
+        exactAllowed: Boolean,
+        nowEpochMillis: Long,
+        newlyFiredKeys: MutableList<Pair<DirectBootItemType, String>>,
+        newlyFiredItemKeys: MutableList<String>,
+    ) {
+        val canonicalUuid =
+            runCatching {
+                UUID.fromString(entry.scheduleUuid).toString().lowercase()
+            }.getOrElse { entry.scheduleUuid.lowercase() }
+        val itemKey = scheduleItemKey(entry.itemType, canonicalUuid)
+        withScheduleItemLock(entry.itemType, canonicalUuid) {
+            val latestEntry =
+                runCatching {
+                    directBootIndexStore.findEntry(entry.itemType, canonicalUuid)
+                }.getOrNull() ?: return@withScheduleItemLock
+            if (latestEntry.firedWhileLocked || itemKey in pendingLockedFiredKeys) {
+                return@withScheduleItemLock
+            }
+            if (latestEntry.triggerEpochMillis <= nowEpochMillis) {
+                notificationHelper.postPreUnlockRedactedAlert(latestEntry)
+                pendingLockedFiredKeys.add(itemKey)
+                newlyFiredItemKeys.add(itemKey)
+                newlyFiredKeys.add(latestEntry.itemType to latestEntry.scheduleUuid)
+            } else {
+                armAlarmManagerOnly(latestEntry, exactAllowed)
             }
         }
     }
