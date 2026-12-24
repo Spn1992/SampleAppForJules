@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.PhishingBanner
+import com.mysmsapp.privatesms.core.model.VerifiedAnchorType
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.OtpExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
@@ -15,8 +16,9 @@ import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
  * decisions.
  *
  * Applies local scam/phishing detection, enforces the Passbook phishing guard, attaches
- * [MessageLabel.OTP] only when no phishing banner is present, sanitizes outbound messages,
- * and persists enriched audit records while pruning scam-flagged offers and Passbook rows.
+ * [MessageLabel.OTP] only when no phishing banner or locked non-OTP verified anchor is present,
+ * sanitizes outbound messages, and persists enriched audit records while pruning scam-flagged
+ * offers and Passbook rows.
  */
 class MessageEnrichmentPipeline(
     private val classificationAuditDao: ClassificationAuditDao,
@@ -84,10 +86,21 @@ class MessageEnrichmentPipeline(
                         ),
                 )
         }
-        if (updated.phishingBanner == null && MessageLabel.OTP !in updated.labels && otpExtractor.extract(sms.body) != null) {
+        if (shouldAttachOtpLabel(updated, sms.body)) {
             updated = updated.copy(labels = updated.labels + MessageLabel.OTP)
         }
         return updated
+    }
+
+    private fun shouldAttachOtpLabel(
+        decision: ClassificationDecision,
+        body: String,
+    ): Boolean {
+        if (decision.phishingBanner != null || MessageLabel.OTP in decision.labels) return false
+        val hasLockedNonOtpAnchor =
+            decision.anchorLocked && decision.verifiedAnchor in NON_OTP_LOCKED_ANCHORS
+        if (hasLockedNonOtpAnchor) return false
+        return otpExtractor.extract(body) != null
     }
 
     suspend fun persistEnrichedEvaluationArtifacts(
@@ -121,5 +134,17 @@ class MessageEnrichmentPipeline(
             "Suspicious message detected. Verify sender before clicking links."
         const val PASSBOOK_BLOCKED_PHISHING_NOTE =
             "Blocked from Passbook (phishing guard)"
+
+        private val NON_OTP_LOCKED_ANCHORS =
+            setOf(
+                VerifiedAnchorType.SECURITY_ALERT,
+                VerifiedAnchorType.MANDATE,
+                VerifiedAnchorType.BALANCE_UPDATE,
+                VerifiedAnchorType.DELIVERY,
+                VerifiedAnchorType.PNR_TRAVEL,
+                VerifiedAnchorType.DEBIT,
+                VerifiedAnchorType.CREDIT,
+                VerifiedAnchorType.REFUND,
+            )
     }
 }

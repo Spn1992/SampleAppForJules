@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -58,6 +59,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButt
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
@@ -89,6 +91,8 @@ fun VaultAndRecycleBinScreen(
     onDismissIntrusionAlert: () -> Unit = {},
     onClearIntrusionHistory: () -> Unit = {},
     formatIntrusionTimestamp: ((Long) -> String)? = null,
+    recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
+    onSelectRecycleBinRetention: ((RecycleBinRetentionWindow) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val effectiveLoading = isLoading || inventory == null
@@ -180,6 +184,8 @@ fun VaultAndRecycleBinScreen(
 
                 RecycleBinInventoryCard(
                     inventory = if (effectiveLoading) null else inventory,
+                    recycleBinRetentionWindow = recycleBinRetentionWindow,
+                    onSelectRecycleBinRetention = onSelectRecycleBinRetention,
                     onReviewClick = onReviewRecycleBinClick,
                     onEmptyBinClick = onEmptyRecycleBinClick,
                 )
@@ -370,6 +376,8 @@ private fun PrivateVaultInventoryCard(
 @Composable
 private fun RecycleBinInventoryCard(
     inventory: VaultTrashInventory?,
+    recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
+    onSelectRecycleBinRetention: ((RecycleBinRetentionWindow) -> Unit)? = null,
     onReviewClick: () -> Unit,
     onEmptyBinClick: () -> Unit,
 ) {
@@ -379,7 +387,12 @@ private fun RecycleBinInventoryCard(
     val leadItemTitle = inventory?.recycleBinLeadItemTitle
     val countSubtitle =
         if (inventory != null) {
-            pluralStringResource(R.plurals.recycle_bin_counts_format, messageCount, messageCount)
+            pluralStringResource(
+                R.plurals.recycle_bin_counts_format,
+                messageCount,
+                messageCount,
+                recycleBinRetentionWindow.days,
+            )
         } else {
             null
         }
@@ -389,7 +402,7 @@ private fun RecycleBinInventoryCard(
         if (inventory != null) {
             when {
                 messageCount <= 0 || leadItemTitle.isNullOrBlank() ->
-                    stringResource(R.string.recycle_bin_empty_description)
+                    stringResource(R.string.recycle_bin_empty_description, recycleBinRetentionWindow.days)
                 messageCount == 1 ->
                     stringResource(R.string.recycle_bin_single_item_format, leadItemTitle)
                 else ->
@@ -454,6 +467,10 @@ private fun RecycleBinInventoryCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            RecycleBinRetentionSelector(
+                selectedWindow = recycleBinRetentionWindow,
+                onSelect = onSelectRecycleBinRetention,
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -501,6 +518,44 @@ private fun RecycleBinInventoryCard(
                             },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecycleBinRetentionSelector(
+    selectedWindow: RecycleBinRetentionWindow,
+    onSelect: ((RecycleBinRetentionWindow) -> Unit)?,
+) {
+    if (onSelect == null) return
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("recycle_bin_retention_selector"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.recycle_bin_retention_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RecycleBinRetentionWindow.entries.forEach { window ->
+                SettingsSelectablePill(
+                    label = stringResource(R.string.recycle_bin_retention_days_option, window.days),
+                    selected = window == selectedWindow,
+                    onClick = { onSelect(window) },
+                    testTag = "recycle_bin_retention_option_${window.days}_days",
+                )
             }
         }
     }

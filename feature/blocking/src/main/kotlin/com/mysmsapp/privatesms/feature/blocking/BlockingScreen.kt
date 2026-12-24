@@ -131,10 +131,10 @@ fun BlockingRoute(
             contract = ActivityResultContracts.OpenDocument(),
         ) { selectedUri: Uri? ->
             if (selectedUri != null) {
-                val fileNameHint = resolveDocumentDisplayName(context.contentResolver, selectedUri)
+                val appContentResolver = context.applicationContext.contentResolver
                 viewModel.prepareBlocklistImport(
-                    fileNameHint = fileNameHint,
-                    openInputStream = { context.contentResolver.openInputStream(selectedUri) },
+                    resolveFileNameHint = { resolveDocumentDisplayName(appContentResolver, selectedUri) },
+                    openInputStream = { appContentResolver.openInputStream(selectedUri) },
                 )
             }
         }

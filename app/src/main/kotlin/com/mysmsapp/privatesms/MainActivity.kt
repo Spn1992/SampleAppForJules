@@ -90,6 +90,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -179,7 +182,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.resolveUseDarkTheme
-import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -254,7 +256,6 @@ import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
-import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
 import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.OtpClipboardAutoClearPreferencesStore
@@ -268,6 +269,7 @@ import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesSto
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -435,7 +437,14 @@ enum class PrimarySectionTab(
 private const val CONTENT_OBSERVER_DEBOUNCE_MS = 200L
 internal const val LAUNCHER_SHORTCUT_SYNC_DEBOUNCE_MS = 300L
 private const val RESUME_RECONCILE_MIN_INTERVAL_MS = 60_000L
+private const val STARRED_TIMESTAMP_REFRESH_INTERVAL_MS = 60_000L
 private const val STATE_PENDING_NOTIFICATION_DESTINATION = "pending_notification_destination"
+
+internal fun shouldObserveStarredMessageItems(
+    activeSection: PrimarySectionTab,
+    highlightedSmsId: String?,
+    isStarredInboxTabActive: Boolean,
+): Boolean = activeSection == PrimarySectionTab.MESSAGES && highlightedSmsId == null && isStarredInboxTabActive
 
 @AndroidEntryPoint
 @Suppress("TooManyFunctions")
@@ -456,9 +465,6 @@ class MainActivity : FragmentActivity() {
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
 
     @Inject
-    lateinit var privacySafeLogger: PrivacySafeLogger
-
-    @Inject
     lateinit var legacyDatabaseImporter: Lazy<LegacyDatabaseImporter>
 
     @Inject
@@ -475,9 +481,6 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var smsBatchIngestor: Lazy<SqlCipherTelephonySmsBatchIngestor>
-
-    @Inject
-    lateinit var messageSearchRepository: Lazy<MessageSearchRepository>
 
     @Inject
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
@@ -575,6 +578,7 @@ class MainActivity : FragmentActivity() {
     private val pendingNotificationDestination = MutableStateFlow<String?>(null)
     private val pendingBlockingHandoff = MutableStateFlow<PendingBlockingHandoff?>(null)
     private val pendingVaultLockPinSetupHandoff = MutableStateFlow<PendingVaultLockPinSetupHandoff?>(null)
+    internal var composeGrantIoDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     private val newIntentListener =
         Consumer<Intent> { incoming ->
@@ -583,6 +587,7 @@ class MainActivity : FragmentActivity() {
                 ownPackageName = packageName,
                 packageManager = packageManager,
             )?.let { draft ->
+                persistComposeAttachmentReadGrantsAsync(incoming, draft.attachmentUris)
                 clearComposeExtras(incoming)
                 pendingComposeDraft.value = draft
             }
@@ -620,6 +625,7 @@ class MainActivity : FragmentActivity() {
             ownPackageName = packageName,
             packageManager = packageManager,
         )?.let { draft ->
+            persistComposeAttachmentReadGrantsAsync(intent, draft.attachmentUris)
             pendingComposeDraft.value = draft
         }
         extractConversationDeepLinkFromActivityIntent(intent)?.let { deepLink ->
@@ -772,6 +778,12 @@ class MainActivity : FragmentActivity() {
                                         ?.let(securityPreferencesStore::setWholeAppFlagSecureEnabled)
                                 }
                                 runCatchingNonCancellation {
+                                    wholeAppFlagSecurePreferencesStore
+                                        .get()
+                                        .getExplicitIncognitoKeyboardEnabled()
+                                        ?.let(securityPreferencesStore::setIncognitoKeyboardEnabled)
+                                }
+                                runCatchingNonCancellation {
                                     otpClipboardAutoClearPreferencesStore
                                         .get()
                                         .getExplicitDelaySeconds()
@@ -817,33 +829,49 @@ class MainActivity : FragmentActivity() {
                         val navController = rememberNavController()
                         val preLockScope = rememberCoroutineScope()
                         val inboxSnackbarHostState = remember { SnackbarHostState() }
-                        var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
+                        var isRoleHeld by remember { mutableStateOf(true) }
                         var roleRefreshGeneration by remember { mutableIntStateOf(0) }
+                        val roleRefreshCoordinator =
+                            remember(preLockScope) {
+                                AsyncRoleRefreshCoordinator(scope = preLockScope)
+                            }
                         val defaultSmsRoleLauncher =
                             androidx.activity.compose.rememberLauncherForActivityResult(
                                 contract = ActivityResultContracts.StartActivityForResult(),
                             ) {
                                 val previouslyHeld = isRoleHeld
-                                val currentlyHeld = smsRoleController.isSmsRoleHeld()
-                                isRoleHeld = currentlyHeld
-                                roleRefreshGeneration += 1
-                                backgroundInboxSorter.syncAuthorizationState()
-                                if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
-                                    backgroundInboxSorter.refreshInboxIfAuthorized()
-                                    if (!previouslyHeld) {
-                                        preLockScope.launch(Dispatchers.IO) {
-                                            resumeSyncCoordinator.reconcileOnResumeIfNeeded(
-                                                roleRestored = true,
-                                                readFingerprint = {
-                                                    readTelephonyProviderFingerprint(this@MainActivity.contentResolver)
-                                                },
-                                                reconcileFull = {
-                                                    telephonySyncReconciler.get().reconcileWithProvider()
-                                                },
-                                            )
+                                val onboardingCompleted = onboardingState == OnboardingCompletionState.Completed
+                                roleRefreshCoordinator.launchRolePickerReturn(
+                                    readRoleAndSync = {
+                                        val currentlyHeld = smsRoleController.isSmsRoleHeld()
+                                        backgroundInboxSorter.syncAuthorizationState()
+                                        if (onboardingCompleted && currentlyHeld) {
+                                            backgroundInboxSorter.refreshInboxIfAuthorized()
                                         }
-                                    }
-                                }
+                                        currentlyHeld
+                                    },
+                                    onResultOnMain = { currentlyHeld, isLatestGeneration ->
+                                        if (isLatestGeneration) {
+                                            isRoleHeld = currentlyHeld
+                                        }
+                                        roleRefreshGeneration += 1
+                                        if (onboardingCompleted && currentlyHeld && !previouslyHeld) {
+                                            preLockScope.launch(Dispatchers.IO) {
+                                                resumeSyncCoordinator.reconcileOnResumeIfNeeded(
+                                                    roleRestored = true,
+                                                    readFingerprint = {
+                                                        readTelephonyProviderFingerprint(
+                                                            this@MainActivity.contentResolver,
+                                                        )
+                                                    },
+                                                    reconcileFull = {
+                                                        telephonySyncReconciler.get().reconcileWithProvider()
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
                             }
 
                         fun requestDefaultSmsRoleInline() {
@@ -1120,6 +1148,39 @@ class MainActivity : FragmentActivity() {
                             onPauseOrDispose { }
                         }
 
+                        HostRoleResumeRefreshEffect(
+                            onboardingState = onboardingState,
+                            smsRoleController = smsRoleController,
+                            backgroundInboxSorter = backgroundInboxSorter,
+                            roleRefreshCoordinator = roleRefreshCoordinator,
+                            currentIsRoleHeld = { isRoleHeld },
+                            onRoleStateUpdated = { currentlyHeld, previouslyHeld ->
+                                isRoleHeld = currentlyHeld
+                                if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
+                                    val nowMs = System.currentTimeMillis()
+                                    val roleRestored = !previouslyHeld
+                                    if (
+                                        resumeSyncCoordinator.tryClaimResumeSyncWindow(
+                                            nowMs = nowMs,
+                                            roleRestored = roleRestored,
+                                        )
+                                    ) {
+                                        preLockScope.launch(Dispatchers.IO) {
+                                            resumeSyncCoordinator.reconcileOnResumeIfNeeded(
+                                                roleRestored = roleRestored,
+                                                readFingerprint = {
+                                                    readTelephonyProviderFingerprint(this@MainActivity.contentResolver)
+                                                },
+                                                reconcileFull = {
+                                                    telephonySyncReconciler.get().reconcileWithProvider()
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        )
+
                         Box(modifier = Modifier.fillMaxSize()) {
                             NavHost(
                                 navController = navController,
@@ -1389,9 +1450,20 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    var isStarredInboxTabActive by remember {
+                                        mutableStateOf(defaultInboxTab == InboxFilterTab.STARRED)
+                                    }
+                                    val shouldObserveStarredMessages =
+                                        shouldObserveStarredMessageItems(
+                                            activeSection = activeSection,
+                                            highlightedSmsId = highlightedSmsId,
+                                            isStarredInboxTabActive = isStarredInboxTabActive,
+                                        )
                                     val starredMessages by produceState(
                                         initialValue = emptyList<InboxStarredMessageItem>(),
+                                        key1 = shouldObserveStarredMessages,
                                     ) {
+                                        if (!shouldObserveStarredMessages) return@produceState
                                         val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
                                         observeStarredMessageItems(database = db).collect { nextItems ->
                                             if (nextItems != value) {
@@ -1487,36 +1559,6 @@ class MainActivity : FragmentActivity() {
                                         }
 
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
-
-                                    LifecycleResumeEffect(onboardingState) {
-                                        val previouslyHeld = isRoleHeld
-                                        val currentlyHeld = smsRoleController.isSmsRoleHeld()
-                                        isRoleHeld = currentlyHeld
-                                        backgroundInboxSorter.syncAuthorizationState()
-                                        if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
-                                            val nowMs = System.currentTimeMillis()
-                                            val roleRestored = !previouslyHeld
-                                            if (
-                                                resumeSyncCoordinator.tryClaimResumeSyncWindow(
-                                                    nowMs = nowMs,
-                                                    roleRestored = roleRestored,
-                                                )
-                                            ) {
-                                                resumeScope.launch(Dispatchers.IO) {
-                                                    resumeSyncCoordinator.reconcileOnResumeIfNeeded(
-                                                        roleRestored = roleRestored,
-                                                        readFingerprint = {
-                                                            readTelephonyProviderFingerprint(context.contentResolver)
-                                                        },
-                                                        reconcileFull = {
-                                                            telephonySyncReconciler.get().reconcileWithProvider()
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        onPauseOrDispose { }
-                                    }
 
                                     DisposableEffect(onboardingState, isRoleHeld) {
                                         val observerHandler = Handler(Looper.getMainLooper())
@@ -1625,6 +1667,7 @@ class MainActivity : FragmentActivity() {
                                         starredMessageIndex = starredMessageIndex,
                                         starredMessages = starredMessages,
                                         defaultInboxTab = defaultInboxTab,
+                                        onStarredTabActiveChange = { isStarredInboxTabActive = it },
                                         customFolders = customFolders,
                                         previewDensity = previewDensity,
                                         unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
@@ -2527,6 +2570,7 @@ class MainActivity : FragmentActivity() {
                                         appName = bootstrapMetadata.appName,
                                         highlightedMessageId = highlightSmsId,
                                         hostIsSmsRoleHeld = isRoleHeld,
+                                        roleRefreshTrigger = roleRefreshGeneration,
                                         onRoleStateRefreshed = { currentlyHeld -> isRoleHeld = currentlyHeld },
                                         chatFontScale = effectiveChatFontScaleState.fontScale,
                                         onChatFontScaleChanged = { scale ->
@@ -2595,6 +2639,9 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onWholeAppFlagSecureChanged = { enabled ->
                                             securityPreferencesStore.setWholeAppFlagSecureEnabled(enabled)
+                                        },
+                                        onIncognitoKeyboardChanged = { enabled ->
+                                            securityPreferencesStore.setIncognitoKeyboardEnabled(enabled)
                                         },
                                         onOtpClipboardAutoClearSecondsChanged = { seconds ->
                                             securityPreferencesStore.setOtpClipboardAutoClearSeconds(seconds)
@@ -3059,6 +3106,19 @@ class MainActivity : FragmentActivity() {
             customFolderName = customFolderName,
         )
         backgroundInboxSorter.refreshInboxIfAuthorized()
+    }
+
+    private fun persistComposeAttachmentReadGrantsAsync(
+        source: Intent?,
+        attachmentUris: List<String>,
+    ) {
+        launchPersistableReadGrants(
+            scope = lifecycleScope,
+            dispatcher = composeGrantIoDispatcher,
+            contentResolver = applicationContext.contentResolver,
+            source = source,
+            attachmentUris = attachmentUris,
+        )
     }
 
     private fun clearComposeExtras(target: Intent?) {
@@ -3549,6 +3609,7 @@ internal fun MainWorkspaceShell(
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     starredMessages: List<InboxStarredMessageItem> = emptyList(),
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
+    onStarredTabActiveChange: (Boolean) -> Unit = {},
     customFolders: List<String> = emptyList(),
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
@@ -3643,6 +3704,7 @@ internal fun MainWorkspaceShell(
                                 starredMessageIndex = starredMessageIndex,
                                 starredMessages = starredMessages,
                                 defaultInboxTab = defaultInboxTab,
+                                onStarredTabActiveChange = onStarredTabActiveChange,
                                 customFolders = customFolders,
                                 previewDensity = previewDensity,
                                 unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
@@ -3814,10 +3876,14 @@ fun InboxHomeScreen(
     otpClipboardAutoClearSeconds: Int = 0,
     otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
+    onStarredTabActiveChange: (Boolean) -> Unit = {},
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     modifier: Modifier = Modifier,
 ) {
     val inboxContext = LocalContext.current
+    onInboxHomeScreenComposedForTest?.let { observer ->
+        SideEffect { observer() }
+    }
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val subscriptionTints by
         produceState(initialValue = emptyMap<Int, Int>(), key1 = inboxContext, key2 = availableSims) {
@@ -3855,7 +3921,11 @@ fun InboxHomeScreen(
     var selectedCustomFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var unreadOnly by remember { mutableStateOf(false) }
     var draftsOnly by remember { mutableStateOf(false) }
-    var selectedThreadKeys by remember { mutableStateOf(setOf<String>()) }
+    val selectedThreadKeysState = remember { mutableStateOf(setOf<String>()) }
+    val isSelectionModeState =
+        remember {
+            derivedStateOf { selectedThreadKeysState.value.isNotEmpty() }
+        }
     var moveToSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var localOtpCopiedBanner by remember { mutableStateOf<String?>(null) }
     var pendingUnstarredMessageIds by remember { mutableStateOf(emptySet<String>()) }
@@ -3978,6 +4048,19 @@ fun InboxHomeScreen(
             }
         }
     val isStarredTabActive = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED
+    val latestOnStarredTabActiveChange by rememberUpdatedState(onStarredTabActiveChange)
+    LaunchedEffect(isStarredTabActive) {
+        latestOnStarredTabActiveChange(isStarredTabActive)
+    }
+    var starredNowEpochMs by remember(nowEpochMsProvider) { mutableStateOf(nowEpochMsProvider()) }
+    LaunchedEffect(isStarredTabActive, nowEpochMsProvider) {
+        if (!isStarredTabActive) return@LaunchedEffect
+        starredNowEpochMs = nowEpochMsProvider()
+        while (true) {
+            delay(STARRED_TIMESTAMP_REFRESH_INTERVAL_MS)
+            starredNowEpochMs = nowEpochMsProvider()
+        }
+    }
     val visibleStarredMessages =
         remember(
             isStarredTabActive,
@@ -4032,6 +4115,10 @@ fun InboxHomeScreen(
                 .filter { it.senderAddress.isNotBlank() }
                 .associateBy { it.senderAddress.trim().lowercase() }
         }
+    val threadsByKey =
+        remember(threads) {
+            threads.associateBy { it.threadKey }
+        }
     val displayedThreads = if (isStarredTabActive) fallbackStarredThreads else visibleThreads
     val isEmptyList =
         if (isStarredTabActive) {
@@ -4039,14 +4126,14 @@ fun InboxHomeScreen(
         } else {
             visibleThreads.isEmpty()
         }
-    val selectedThreads =
-        remember(threads, selectedThreadKeys) {
-            threads.filter { it.threadKey in selectedThreadKeys }
+    val clearSelection: () -> Unit =
+        remember(selectedThreadKeysState) {
+            { selectedThreadKeysState.value = emptySet() }
         }
-    val isSelectionMode = selectedThreadKeys.isNotEmpty()
-    BackHandler(enabled = isSelectionMode) {
-        selectedThreadKeys = emptySet()
-    }
+    InboxSelectionBackHandler(
+        isSelectionModeState = isSelectionModeState,
+        onClearSelection = clearSelection,
+    )
 
     val triggerThreadAction: (InboxThreadSummary, InboxSwipeAction) -> Unit =
         remember(
@@ -4082,7 +4169,12 @@ fun InboxHomeScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            if (isSelectionMode) {
+            if (isSelectionModeState.value) {
+                val selectedKeys = selectedThreadKeysState.value
+                val selectedThreads =
+                    remember(threadsByKey, selectedKeys) {
+                        selectedKeys.mapNotNull { threadsByKey[it] }
+                    }
                 val selectionContentColor = LocalPrivateSmsExtendedColors.current.prominentContainer.content
                 val allPinned = selectedThreads.isNotEmpty() && selectedThreads.all { it.isPinned }
                 val allStarred = selectedThreads.isNotEmpty() && selectedThreads.all { it.isStarred }
@@ -4091,8 +4183,8 @@ fun InboxHomeScreen(
                 val anyUnread = selectedThreads.any { it.isUnread }
 
                 PrivateSmsSelectionTopBar(
-                    selectedCount = selectedThreadKeys.size,
-                    onCloseSelection = { selectedThreadKeys = emptySet() },
+                    selectedCount = selectedKeys.size,
+                    onCloseSelection = clearSelection,
                     modifier = Modifier.testTag(InboxTestTags.SELECTION_TOP_BAR),
                     closeButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_CLOSE_BUTTON),
                     countTextModifier = Modifier.testTag(InboxTestTags.SELECTION_COUNT_TEXT),
@@ -4109,7 +4201,7 @@ fun InboxHomeScreen(
                             TextButton(
                                 onClick = {
                                     val targets = selectedThreads
-                                    selectedThreadKeys = emptySet()
+                                    selectedThreadKeysState.value = emptySet()
                                     onTogglePinThreads(targets, !allPinned)
                                 },
                                 colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
@@ -4136,7 +4228,7 @@ fun InboxHomeScreen(
                             TextButton(
                                 onClick = {
                                     val targets = selectedThreads
-                                    selectedThreadKeys = emptySet()
+                                    selectedThreadKeysState.value = emptySet()
                                     onToggleStarThreads(targets, !allStarred)
                                 },
                                 colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
@@ -4163,7 +4255,7 @@ fun InboxHomeScreen(
                             TextButton(
                                 onClick = {
                                     val targets = selectedThreads
-                                    selectedThreadKeys = emptySet()
+                                    selectedThreadKeysState.value = emptySet()
                                     onToggleArchiveThreads(targets, !allArchived)
                                 },
                                 colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
@@ -4195,7 +4287,7 @@ fun InboxHomeScreen(
                                 enabled = isSmsRoleHeld,
                                 onClick = {
                                     val targets = selectedThreads
-                                    selectedThreadKeys = emptySet()
+                                    selectedThreadKeysState.value = emptySet()
                                     onToggleReadThreads(targets, anyUnread)
                                 },
                                 colors =
@@ -4230,7 +4322,7 @@ fun InboxHomeScreen(
                             TextButton(
                                 onClick = {
                                     val targets = selectedThreads
-                                    selectedThreadKeys = emptySet()
+                                    selectedThreadKeysState.value = emptySet()
                                     moveToSheetThreads = targets
                                 },
                                 colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
@@ -4254,7 +4346,7 @@ fun InboxHomeScreen(
                             TextButton(
                                 onClick = {
                                     val targets = selectedThreads
-                                    selectedThreadKeys = emptySet()
+                                    selectedThreadKeysState.value = emptySet()
                                     onToggleMuteThreads(targets, !allMuted)
                                 },
                                 colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
@@ -4288,7 +4380,7 @@ fun InboxHomeScreen(
                     TextButton(
                         onClick = {
                             val targets = selectedThreads
-                            selectedThreadKeys = emptySet()
+                            selectedThreadKeysState.value = emptySet()
                             onLockThreadsToVault(targets)
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
@@ -4311,7 +4403,7 @@ fun InboxHomeScreen(
                     TextButton(
                         onClick = {
                             val targets = selectedThreads
-                            selectedThreadKeys = emptySet()
+                            selectedThreadKeysState.value = emptySet()
                             onMoveThreadsToTrash(targets)
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
@@ -4455,7 +4547,7 @@ fun InboxHomeScreen(
             }
         },
         floatingActionButton = {
-            if (!isSelectionMode) {
+            if (!isSelectionModeState.value) {
                 val fabColors = LocalPrivateSmsExtendedColors.current.prominentContainer
                 ExtendedFloatingActionButton(
                     onClick = onOpenComposeClick,
@@ -4799,7 +4891,7 @@ fun InboxHomeScreen(
                                 paletteIndex = index,
                                 simTintPalette = simTintPalette,
                                 previewMaxLines = previewDensity.maxLines,
-                                nowEpochMs = nowEpochMsProvider(),
+                                nowEpochMs = starredNowEpochMs,
                                 onClick = onStarredRowClick,
                                 onUnstarClick = onStarredRowUnstarClick,
                             )
@@ -4827,7 +4919,6 @@ fun InboxHomeScreen(
                         items = displayedThreads,
                         key = { _, item -> item.threadKey },
                     ) { index, thread ->
-                        val isThreadSelected = thread.threadKey in selectedThreadKeys
                         val isThreadRetryingMms = thread.threadKey in retryingMmsThreadKeys
                         val hasStarredContent = threadHasStarredContent(thread, starredMessageIndex)
                         val rowMenuActions =
@@ -4857,14 +4948,15 @@ fun InboxHomeScreen(
                                 { action: InboxSwipeAction -> triggerThreadAction(thread, action) }
                             }
                         val onRowClick =
-                            remember(thread, isSelectionMode, isThreadSelected, onOpenThreadClick) {
+                            remember(thread, onOpenThreadClick, selectedThreadKeysState) {
                                 {
-                                    if (isSelectionMode) {
-                                        selectedThreadKeys =
-                                            if (isThreadSelected) {
-                                                selectedThreadKeys - thread.threadKey
+                                    val currentSelected = selectedThreadKeysState.value
+                                    if (currentSelected.isNotEmpty()) {
+                                        selectedThreadKeysState.value =
+                                            if (thread.threadKey in currentSelected) {
+                                                currentSelected - thread.threadKey
                                             } else {
-                                                selectedThreadKeys + thread.threadKey
+                                                currentSelected + thread.threadKey
                                             }
                                     } else {
                                         onOpenThreadClick(thread)
@@ -4872,13 +4964,14 @@ fun InboxHomeScreen(
                                 }
                             }
                         val onRowLongClick =
-                            remember(thread.threadKey, isThreadSelected) {
+                            remember(thread.threadKey, selectedThreadKeysState) {
                                 {
-                                    selectedThreadKeys =
-                                        if (isThreadSelected) {
-                                            selectedThreadKeys - thread.threadKey
+                                    val currentSelected = selectedThreadKeysState.value
+                                    selectedThreadKeysState.value =
+                                        if (thread.threadKey in currentSelected) {
+                                            currentSelected - thread.threadKey
                                         } else {
-                                            selectedThreadKeys + thread.threadKey
+                                            currentSelected + thread.threadKey
                                         }
                                 }
                             }
@@ -4886,34 +4979,26 @@ fun InboxHomeScreen(
                             remember(thread, onRetryMmsClick) {
                                 { onRetryMmsClick(thread) }
                             }
-                        InboxSwipeableThreadRow(
+                        InboxThreadSelectionSlot(
                             thread = thread,
-                            isSelectionMode = isSelectionMode,
-                            isSmsRoleHeld = isSmsRoleHeld,
+                            paletteIndex = index,
+                            selectedThreadKeysState = selectedThreadKeysState,
+                            isSelectionModeState = isSelectionModeState,
+                            hasStarredContent = hasStarredContent,
+                            isRetryingMms = isThreadRetryingMms,
                             leftSwipeAction = leftSwipeAction,
                             rightSwipeAction = rightSwipeAction,
+                            isSmsRoleHeld = isSmsRoleHeld,
+                            menuActions = rowMenuActions,
+                            simTintPalette = simTintPalette,
+                            previewMaxLines = previewDensity.maxLines,
+                            unansweredNudge = unansweredNudgesByThreadKey[thread.threadKey],
                             onTriggerSwipeAction = triggerThreadAction,
-                        ) {
-                            InboxThreadRow(
-                                thread = thread,
-                                paletteIndex = index,
-                                isSelected = isThreadSelected,
-                                hasStarredContent = hasStarredContent,
-                                isRetryingMms = isThreadRetryingMms,
-                                leftSwipeAction = leftSwipeAction,
-                                rightSwipeAction = rightSwipeAction,
-                                isSmsRoleHeld = isSmsRoleHeld,
-                                showOverflowMenu = !isSelectionMode,
-                                menuActions = rowMenuActions,
-                                simTintPalette = simTintPalette,
-                                previewMaxLines = previewDensity.maxLines,
-                                unansweredNudge = unansweredNudgesByThreadKey[thread.threadKey],
-                                onTriggerSwipeAction = onRowSwipeAction,
-                                onClick = onRowClick,
-                                onLongClick = onRowLongClick,
-                                onRetryMmsClick = onRowRetryMmsClick,
-                            )
-                        }
+                            onRowSwipeAction = onRowSwipeAction,
+                            onClick = onRowClick,
+                            onLongClick = onRowLongClick,
+                            onRetryMmsClick = onRowRetryMmsClick,
+                        )
                         if (index < displayedThreads.lastIndex) {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
@@ -4940,6 +5025,74 @@ fun InboxHomeScreen(
                 moveToSheetThreads = emptyList()
                 onMoveThreadsToCustomFolder(targets, destination, scope, customFolderName)
             },
+        )
+    }
+}
+
+internal var onInboxHomeScreenComposedForTest: (() -> Unit)? = null
+internal var onInboxThreadRowComposedForTest: ((String) -> Unit)? = null
+
+@Composable
+private fun InboxSelectionBackHandler(
+    isSelectionModeState: State<Boolean>,
+    onClearSelection: () -> Unit,
+) {
+    BackHandler(enabled = isSelectionModeState.value, onBack = onClearSelection)
+}
+
+@Composable
+private fun InboxThreadSelectionSlot(
+    thread: InboxThreadSummary,
+    paletteIndex: Int,
+    selectedThreadKeysState: State<Set<String>>,
+    isSelectionModeState: State<Boolean>,
+    hasStarredContent: Boolean,
+    isRetryingMms: Boolean,
+    leftSwipeAction: InboxSwipeAction,
+    rightSwipeAction: InboxSwipeAction,
+    isSmsRoleHeld: Boolean,
+    menuActions: InboxThreadMenuActions,
+    simTintPalette: AppSimTintPalette,
+    previewMaxLines: Int,
+    unansweredNudge: UnansweredNudgeResult?,
+    onTriggerSwipeAction: (InboxThreadSummary, InboxSwipeAction) -> Unit,
+    onRowSwipeAction: (InboxSwipeAction) -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRetryMmsClick: () -> Unit,
+) {
+    val threadKey = thread.threadKey
+    val isThreadSelected by
+        remember(threadKey, selectedThreadKeysState) {
+            derivedStateOf { threadKey in selectedThreadKeysState.value }
+        }
+    val isSelectionMode = isSelectionModeState.value
+    InboxSwipeableThreadRow(
+        thread = thread,
+        isSelectionMode = isSelectionMode,
+        isSmsRoleHeld = isSmsRoleHeld,
+        leftSwipeAction = leftSwipeAction,
+        rightSwipeAction = rightSwipeAction,
+        onTriggerSwipeAction = onTriggerSwipeAction,
+    ) {
+        InboxThreadRow(
+            thread = thread,
+            paletteIndex = paletteIndex,
+            isSelected = isThreadSelected,
+            hasStarredContent = hasStarredContent,
+            isRetryingMms = isRetryingMms,
+            leftSwipeAction = leftSwipeAction,
+            rightSwipeAction = rightSwipeAction,
+            isSmsRoleHeld = isSmsRoleHeld,
+            showOverflowMenu = !isSelectionMode,
+            menuActions = menuActions,
+            simTintPalette = simTintPalette,
+            previewMaxLines = previewMaxLines,
+            unansweredNudge = unansweredNudge,
+            onTriggerSwipeAction = onRowSwipeAction,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onRetryMmsClick = onRetryMmsClick,
         )
     }
 }
@@ -5273,6 +5426,9 @@ internal fun InboxThreadRow(
     onRetryMmsClick: () -> Unit = {},
 ) {
     val (avatarBg, avatarFg) = avatarPaletteFor(paletteIndex)
+    onInboxThreadRowComposedForTest?.let { observer ->
+        SideEffect { observer(thread.threadKey) }
+    }
     val context = LocalContext.current
     val avatarTargetPx = with(LocalDensity.current) { 48.dp.roundToPx() }.coerceAtLeast(1)
     val uriString = thread.contactPhotoUri

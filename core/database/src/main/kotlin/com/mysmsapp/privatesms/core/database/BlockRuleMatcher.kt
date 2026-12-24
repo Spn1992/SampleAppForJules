@@ -978,12 +978,6 @@ class BlockRuleMatcher private constructor(
 
         fun validateRegexPattern(rawPattern: String): RegexRuleValidationResult = SafeRegexRuleSupport.validate(rawPattern)
 
-        fun matchesRegexSafely(
-            pattern: Pattern,
-            input: String,
-            maxSteps: Int = DEFAULT_REGEX_MAX_STEPS,
-        ): Boolean = SafeRegexRuleSupport.matchesSafely(pattern = pattern, input = input, maxSteps = maxSteps)
-
         fun extractDigits(value: String): String {
             val sb = StringBuilder(value.length)
             for (i in value.indices) {

@@ -74,6 +74,10 @@ import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.getIntOrDefault
+import com.mysmsapp.privatesms.core.telephony.getLongOrDefault
+import com.mysmsapp.privatesms.core.telephony.getLongOrNull
+import com.mysmsapp.privatesms.core.telephony.getStringOrEmpty
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
@@ -887,34 +891,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
                     ) ?: continue
                 val timestampMs = record.updatedAtEpochMillis.takeIf { it > 0L } ?: nowMs
-                var wroteAny = false
-                val customName =
-                    record.customGroupName
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.take(MAX_GROUP_NAME_LENGTH)
-                if (customName != null) {
-                    entities +=
-                        AppMetadataEntity(
-                            metadataKey = "${BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX}$remappedThreadKey",
-                            metadataValue = customName,
-                            createdAtEpochMillis = timestampMs,
-                            updatedAtEpochMillis = timestampMs,
-                        )
-                    wroteAny = true
-                }
-                val themeColor = record.chatThemeColor?.trim()?.takeIf { it.isNotEmpty() }
-                if (themeColor != null) {
-                    entities +=
-                        AppMetadataEntity(
-                            metadataKey = "${BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX}$remappedThreadKey",
-                            metadataValue = themeColor,
-                            createdAtEpochMillis = timestampMs,
-                            updatedAtEpochMillis = timestampMs,
-                        )
-                    wroteAny = true
-                }
-                if (wroteAny) {
+                if (appendThreadCustomizationMetadataEntities(record, remappedThreadKey, timestampMs, entities)) {
                     restoredCount++
                 }
             }
@@ -925,6 +902,56 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             restoredCount
         }
+    }
+
+    private fun appendThreadCustomizationMetadataEntities(
+        record: ThreadCustomizationBackupRecord,
+        remappedThreadKey: String,
+        timestampMs: Long,
+        destination: MutableList<AppMetadataEntity>,
+    ): Boolean {
+        var wroteAny = false
+        val customName =
+            record.customGroupName
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.take(MAX_GROUP_NAME_LENGTH)
+        if (customName != null) {
+            destination +=
+                AppMetadataEntity(
+                    metadataKey = "${BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX}$remappedThreadKey",
+                    metadataValue = customName,
+                    createdAtEpochMillis = timestampMs,
+                    updatedAtEpochMillis = timestampMs,
+                )
+            wroteAny = true
+        }
+        val themeColor = record.chatThemeColor?.trim()?.takeIf { it.isNotEmpty() }
+        if (themeColor != null) {
+            destination +=
+                AppMetadataEntity(
+                    metadataKey = "${BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX}$remappedThreadKey",
+                    metadataValue = themeColor,
+                    createdAtEpochMillis = timestampMs,
+                    updatedAtEpochMillis = timestampMs,
+                )
+            wroteAny = true
+        }
+        val repeatIntervalMinutes =
+            record.repeatUnreadIntervalMinutes?.takeIf {
+                it in BackupSettingsAllowlist.REPEAT_UNREAD_INTERVAL_MINUTES_RANGE
+            }
+        if (repeatIntervalMinutes != null) {
+            destination +=
+                AppMetadataEntity(
+                    metadataKey = "${BackupSettingsAllowlist.CHAT_REPEAT_INTERVAL_KEY_PREFIX}$remappedThreadKey",
+                    metadataValue = repeatIntervalMinutes.toString(),
+                    createdAtEpochMillis = timestampMs,
+                    updatedAtEpochMillis = timestampMs,
+                )
+            wroteAny = true
+        }
+        return wroteAny
     }
 
     override suspend fun restorePendingScheduledSmsBatch(
@@ -1056,33 +1083,24 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         nowMs: Long,
     ): StagedPendingScheduledRecord? {
         if (record.scheduleUuid.isBlank() || record.recipientAddress.isBlank()) return null
-        val expectedAttachmentCount =
-            if (record.isMms) {
-                maxOf(record.attachmentCount, record.attachments.size)
-            } else {
-                0
-            }
+        val expectedAttachmentCount = if (record.isMms) maxOf(record.attachmentCount, record.attachments.size) else 0
         val attachmentOutcome =
             if (expectedAttachmentCount > 0) {
-                restoreScheduledMmsAttachments(
-                    record = record,
-                    expectedCount = expectedAttachmentCount,
-                    blobTable = blobTable,
-                    blobSource = blobSource,
-                    nowMs = nowMs,
-                )
+                restoreScheduledMmsAttachments(record, expectedAttachmentCount, blobTable, blobSource, nowMs)
             } else {
                 ScheduledMmsAttachmentsRestoreOutcome()
             }
         val isFailedDueToMissingAttachments = attachmentOutcome.missingCount > 0
-        val isPastDue = !isFailedDueToMissingAttachments && record.scheduledForEpochMillis <= nowMs
+        val recurrence = NormalizedRecurrenceState.from(record)
+        val holdReason = ScheduledRestoreHoldReason.resolve(record, recurrence, isFailedDueToMissingAttachments, nowMs)
         val entities =
             toRestoredScheduledEntities(
                 record = record,
+                recurrence = recurrence,
                 resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
                 expectedAttachmentCount = expectedAttachmentCount,
                 failedMissingAttachments = isFailedDueToMissingAttachments,
-                isPastDue = isPastDue,
+                holdReason = holdReason,
                 nowMs = nowMs,
             )
         if (entities == null) {
@@ -1097,7 +1115,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             stagedAttachments = stagedAttachments,
             outcome =
                 SingleScheduledRestoreOutcome(
-                    armed = !isFailedDueToMissingAttachments && !isPastDue,
+                    armed = !isFailedDueToMissingAttachments && holdReason == null,
                     attachmentsRestored = stagedAttachments.size,
                     missingAttachments = attachmentOutcome.missingCount,
                     warning =
@@ -1105,7 +1123,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             record = record,
                             isFailedDueToMissingAttachments = isFailedDueToMissingAttachments,
                             missingAttachmentCount = attachmentOutcome.missingCount,
-                            isPastDue = isPastDue,
+                            holdReason = holdReason,
                         ),
                 ),
         )
@@ -1115,17 +1133,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         record: PendingScheduledSmsBackupRecord,
         isFailedDueToMissingAttachments: Boolean,
         missingAttachmentCount: Int,
-        isPastDue: Boolean,
+        holdReason: ScheduledRestoreHoldReason?,
     ): String? =
         when {
             isFailedDueToMissingAttachments ->
                 "Scheduled MMS ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
                     "was restored in FAILED state because $missingAttachmentCount " +
                     "attachment blob(s) were unavailable."
-            isPastDue -> {
+            holdReason != null -> {
                 val kindLabel = if (record.isMms) "Scheduled MMS" else "Scheduled SMS"
-                "$kindLabel ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} " +
-                    "was held in Needs attention because its scheduled time passed before backup restore."
+                "$kindLabel ${record.scheduleUuid.take(SCHEDULE_WARNING_UUID_PREFIX_LEN)} ${holdReason.warningSuffix}"
             }
             else -> null
         }
@@ -1230,10 +1247,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     @Suppress("LongParameterList")
     private fun toRestoredScheduledEntities(
         record: PendingScheduledSmsBackupRecord,
+        recurrence: NormalizedRecurrenceState,
         resolveThreadIdByNormalizedAddress: (String) -> Long?,
         expectedAttachmentCount: Int = 0,
         failedMissingAttachments: Boolean = false,
-        isPastDue: Boolean = false,
+        holdReason: ScheduledRestoreHoldReason? = null,
         nowMs: Long = clockMillis(),
     ): Pair<ScheduledMessageEntity, List<ScheduledMessagePartEntity>>? {
         if (record.scheduleUuid.isBlank() || record.recipientAddress.isBlank()) return null
@@ -1247,7 +1265,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val targetState =
             when {
                 failedMissingAttachments -> ScheduledMessageState.FAILED.name
-                isPastDue -> ScheduledMessageState.NEEDS_ATTENTION.name
+                holdReason != null -> ScheduledMessageState.NEEDS_ATTENTION.name
                 else -> ScheduledMessageState.SCHEDULED.name
             }
         val messageEntity =
@@ -1265,14 +1283,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 attemptCount = 0,
                 providerMessageUri = null,
                 createdAtEpochMillis = record.createdAtEpochMillis,
-                updatedAtEpochMillis = if (failedMissingAttachments || isPastDue) nowMs else record.updatedAtEpochMillis,
-                recurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(record.recurrenceRule),
+                updatedAtEpochMillis = if (failedMissingAttachments || holdReason != null) nowMs else record.updatedAtEpochMillis,
+                recurrenceRule = recurrence.rule,
+                recurrenceEndEpochMillis = recurrence.endEpochMillis,
+                recurrenceMaxOccurrences = recurrence.maxOccurrences,
+                recurrenceCompletedCount = recurrence.completedCount,
                 isMms = record.isMms,
                 mmsSubject = if (record.isMms) record.mmsSubject else null,
                 groupRecipientsJson = if (record.isMms) ScheduledMessageRecipientsCodec.encode(groupRecipients) else null,
                 attachmentCount = if (record.isMms) expectedAttachmentCount else 0,
             )
-        val partEntities = buildRestoredScheduledParts(record, failedMissingAttachments, isPastDue, nowMs)
+        val partEntities = buildRestoredScheduledParts(record, failedMissingAttachments, holdReason, nowMs)
         return messageEntity to partEntities
     }
 
@@ -1295,13 +1316,13 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private fun buildRestoredScheduledParts(
         record: PendingScheduledSmsBackupRecord,
         failedMissingAttachments: Boolean,
-        isPastDue: Boolean,
+        holdReason: ScheduledRestoreHoldReason?,
         nowMs: Long,
     ): List<ScheduledMessagePartEntity> {
         val failureReason =
             when {
                 failedMissingAttachments -> ScheduledSmsRadioDispatcher.FAILURE_REASON_STAGED_ATTACHMENT_UNAVAILABLE
-                isPastDue -> ScheduledSmsRadioDispatcher.FAILURE_REASON_RESTORED_PAST_DUE
+                holdReason != null -> holdReason.failureReason
                 else -> null
             }
         val markPartsFailed = failureReason != null
@@ -1883,20 +1904,6 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
         }
     }
-
-    private fun Cursor.getLongOrNull(col: Int): Long? = if (col >= 0 && !isNull(col)) getLong(col) else null
-
-    private fun Cursor.getLongOrDefault(
-        col: Int,
-        default: Long,
-    ): Long = if (col >= 0 && !isNull(col)) getLong(col) else default
-
-    private fun Cursor.getIntOrDefault(
-        col: Int,
-        default: Int,
-    ): Int = if (col >= 0 && !isNull(col)) getInt(col) else default
-
-    private fun Cursor.getStringOrEmpty(col: Int): String = if (col >= 0 && !isNull(col)) getString(col).orEmpty() else ""
 
     override suspend fun currentSenderRules(): List<SenderRuleRecord> =
         withRestoreIoContext {
@@ -3314,3 +3321,72 @@ private data class ScheduledMmsAttachmentsRestoreOutcome(
     val entities: List<ScheduledMessageAttachmentEntity> = emptyList(),
     val missingCount: Int = 0,
 )
+
+private enum class ScheduledRestoreHoldReason(
+    val failureReason: String,
+    val warningSuffix: String,
+) {
+    PAST_DUE(
+        failureReason = ScheduledSmsRadioDispatcher.FAILURE_REASON_RESTORED_PAST_DUE,
+        warningSuffix = "was held in Needs attention because its scheduled time passed before backup restore.",
+    ),
+    LEGACY_RECURRENCE_UNVERIFIED(
+        failureReason = ScheduledSmsRadioDispatcher.FAILURE_REASON_RESTORED_LEGACY_RECURRENCE_UNVERIFIED,
+        warningSuffix = "was held in Needs attention because this legacy backup did not record recurring end limits.",
+    ),
+    RECURRENCE_EXHAUSTED(
+        failureReason = ScheduledSmsRadioDispatcher.FAILURE_REASON_RESTORED_RECURRENCE_EXHAUSTED,
+        warningSuffix = "was held in Needs attention because its recurring schedule already reached its end limit.",
+    ),
+    ;
+
+    companion object {
+        fun resolve(
+            record: PendingScheduledSmsBackupRecord,
+            recurrence: NormalizedRecurrenceState,
+            isFailedDueToMissingAttachments: Boolean,
+            nowMs: Long,
+        ): ScheduledRestoreHoldReason? =
+            when {
+                isFailedDueToMissingAttachments -> null
+                recurrence.isExhausted(record.scheduledForEpochMillis) -> RECURRENCE_EXHAUSTED
+                record.scheduledForEpochMillis <= nowMs -> PAST_DUE
+                recurrence.rule != null && !record.recurrenceBoundsRecorded -> LEGACY_RECURRENCE_UNVERIFIED
+                else -> null
+            }
+    }
+}
+
+private data class NormalizedRecurrenceState(
+    val rule: String?,
+    val endEpochMillis: Long?,
+    val maxOccurrences: Int?,
+    val completedCount: Int?,
+) {
+    fun isExhausted(scheduledForEpochMillis: Long): Boolean {
+        if (rule == null) return false
+        val reachedMax = maxOccurrences != null && (completedCount ?: 0) >= maxOccurrences
+        val pastEnd = endEpochMillis != null && scheduledForEpochMillis > endEpochMillis
+        return reachedMax || pastEnd
+    }
+
+    companion object {
+        fun from(record: PendingScheduledSmsBackupRecord): NormalizedRecurrenceState {
+            val normalizedRule = ReminderRecurrenceCalculator.normalizeSupportedRule(record.recurrenceRule)
+            if (normalizedRule == null) {
+                return NormalizedRecurrenceState(
+                    rule = null,
+                    endEpochMillis = null,
+                    maxOccurrences = null,
+                    completedCount = null,
+                )
+            }
+            return NormalizedRecurrenceState(
+                rule = normalizedRule,
+                endEpochMillis = record.recurrenceEndEpochMillis?.takeIf { it > 0L },
+                maxOccurrences = record.recurrenceMaxOccurrences?.takeIf { it > 0 },
+                completedCount = record.recurrenceCompletedCount?.coerceAtLeast(0),
+            )
+        }
+    }
+}

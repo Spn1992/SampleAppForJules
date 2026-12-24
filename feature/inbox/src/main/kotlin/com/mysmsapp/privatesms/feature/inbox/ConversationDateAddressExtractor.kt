@@ -3,6 +3,8 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import com.mysmsapp.privatesms.intelligence.extractors.ParsedDateMatch
+import com.mysmsapp.privatesms.intelligence.extractors.ReferenceCodeExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.ReferenceCodeKind
 import com.mysmsapp.privatesms.intelligence.extractors.SmsDateParser
 import java.time.DayOfWeek
 import java.time.Instant
@@ -28,12 +30,20 @@ internal data class ExtractedStreetAddress(
 )
 
 @Immutable
+internal data class ExtractedReferenceCode(
+    val kind: ReferenceCodeKind,
+    val code: String,
+    val isSensitive: Boolean = kind == ReferenceCodeKind.UPI_RRN,
+)
+
+@Immutable
 internal data class MessageActionChipCandidates(
     val calendarEvent: ExtractedCalendarEvent? = null,
     val streetAddress: ExtractedStreetAddress? = null,
+    val referenceCode: ExtractedReferenceCode? = null,
 ) {
     val isEmpty: Boolean
-        get() = calendarEvent == null && streetAddress == null
+        get() = calendarEvent == null && streetAddress == null && referenceCode == null
 }
 
 private data class ParsedDateCandidate(
@@ -171,13 +181,15 @@ internal object ConversationDateAddressExtractor {
                 zoneId = zoneId,
             )
         val streetAddress = extractStreetAddress(body = body, excludedSpans = excludedSpans)
+        val referenceCode = extractReferenceCode(body = body, excludedSpans = excludedSpans)
         val result =
-            if (calendarEvent == null && streetAddress == null) {
+            if (calendarEvent == null && streetAddress == null && referenceCode == null) {
                 EMPTY_CANDIDATES
             } else {
                 MessageActionChipCandidates(
                     calendarEvent = calendarEvent,
                     streetAddress = streetAddress,
+                    referenceCode = referenceCode,
                 )
             }
         if (cacheKey != null) {
@@ -196,7 +208,7 @@ internal object ConversationDateAddressExtractor {
             isOtpMessage ||
             isSpamThread ||
             hasPhishingBanner ||
-            !body.any { ch -> ch in '0'..'9' }
+            (!body.any { ch -> ch in '0'..'9' } && !ReferenceCodeExtractor.mightContainReferenceCode(body))
 
     @Suppress("LongParameterList")
     private fun extractCalendarEvent(
@@ -503,4 +515,43 @@ private fun overlapsExcluded(
     val start = range.first
     val end = range.last + 1
     return excludedSpans.any { span -> start < span.end && end > span.start }
+}
+
+private fun extractReferenceCode(
+    body: String,
+    excludedSpans: List<DetectedLinkSpan>,
+): ExtractedReferenceCode? {
+    for (match in ReferenceCodeExtractor.findReferenceCodeMatches(body)) {
+        if (overlapsReferenceCodeExclusion(excludedSpans, match.range)) continue
+        return ExtractedReferenceCode(
+            kind = match.kind,
+            code = match.code,
+            isSensitive = match.isSensitive,
+        )
+    }
+    return null
+}
+
+private fun overlapsReferenceCodeExclusion(
+    excludedSpans: List<DetectedLinkSpan>,
+    range: IntRange,
+): Boolean {
+    val start = range.first
+    val end = range.last + 1
+    return excludedSpans.any { span ->
+        if (start >= span.end || end <= span.start) return@any false
+        when (span.kind) {
+            DetectedLinkKind.URL,
+            DetectedLinkKind.EMAIL,
+            -> true
+            DetectedLinkKind.PHONE -> {
+                val extendsBeyondCode = span.start < start || span.end > end
+                val hasPhoneFormatting =
+                    span.rawText.startsWith("+") ||
+                        span.rawText.any { it.isWhitespace() || it == '(' || it == ')' } ||
+                        span.rawText.count { it == '-' } >= 2
+                extendsBeyondCode || hasPhoneFormatting
+            }
+        }
+    }
 }

@@ -55,6 +55,9 @@ import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
+import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 
 private val DEFAULT_TAB_OPTIONS =
@@ -338,6 +341,10 @@ internal fun SettingsNotificationsCard(
     repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
+    notificationActionSlots: NotificationActionSlotsConfig = NotificationActionSlotsConfig.DEFAULT,
+    onSelectNotificationActionSlot: (Int, NotificationActionSlotOption) -> Unit = { _, _ -> },
+    onSelectNotificationShadeMuteDuration: (NotificationShadeMuteDuration) -> Unit = {},
+    onResetNotificationActionSlots: () -> Unit = {},
     perSimNotificationChannelsEnabled: Boolean = false,
     simNotificationChannels: List<NotificationChannelStatus> = emptyList(),
     onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
@@ -428,6 +435,15 @@ internal fun SettingsNotificationsCard(
                 selectedMaxCount = repeatUnreadMaxCount,
                 onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
                 onSelectMaxCount = onSelectRepeatUnreadMaxCount,
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsNotificationActionSlotsSection(
+                config = notificationActionSlots,
+                onSelectSlotAction = onSelectNotificationActionSlot,
+                onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
+                onResetToDefaults = onResetNotificationActionSlots,
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -584,7 +600,7 @@ internal fun SettingsAutoDeleteCard(
                     )
                 }
                 Text(
-                    text = stringResource(R.string.settings_auto_delete_subtitle),
+                    text = stringResource(R.string.settings_auto_delete_subtitle, preferences.recycleBin.days),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

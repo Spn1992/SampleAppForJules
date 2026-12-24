@@ -208,7 +208,6 @@ class VaultAndRecycleBinLoadingStatesTest {
                     onRestoreToVault = {},
                     onEmptyBinClick = {},
                     isVaultUnlocked = false,
-                    lockedVaultTrashCount = 0,
                     isPinConfigured = true,
                     isLoading = true,
                 )
@@ -345,7 +344,6 @@ class VaultAndRecycleBinLoadingStatesTest {
                             onRestoreToVault = {},
                             onEmptyBinClick = {},
                             isVaultUnlocked = true,
-                            lockedVaultTrashCount = 0,
                             isPinConfigured = true,
                             isLoading = false,
                         )

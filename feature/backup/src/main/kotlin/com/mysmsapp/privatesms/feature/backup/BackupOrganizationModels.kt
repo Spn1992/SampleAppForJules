@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
+import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
@@ -16,16 +17,35 @@ object BackupSettingsAllowlist {
     const val SIM_SIGNATURE_KEY_PREFIX: String = "sms_signature_sim_"
     const val GROUP_CUSTOM_NAME_KEY_PREFIX: String = "group_custom_name:"
     const val CHAT_THEME_COLOR_KEY_PREFIX: String = "chat_theme_color:"
+    const val CHAT_REPEAT_INTERVAL_KEY_PREFIX: String = "chat_repeat_interval_minutes:"
+    const val VAULT_DISCREET_NOTIFICATION_LABEL_KEY: String = "vault_discreet_notification_label"
+    const val NOTIFICATION_REPEAT_UNREAD_INTERVAL_MINUTES_KEY: String = "notification_repeat_unread_interval_minutes"
+    const val NOTIFICATION_REPEAT_UNREAD_MAX_COUNT_KEY: String = "notification_repeat_unread_max_count"
+    const val NOTIFICATION_QUIET_HOURS_START_MINUTES_KEY: String = "notification_quiet_hours_start_minutes"
+    const val NOTIFICATION_QUIET_HOURS_END_MINUTES_KEY: String = "notification_quiet_hours_end_minutes"
+    const val MIN_QUIET_HOURS_MINUTES: Int = 0
+    const val MAX_QUIET_HOURS_MINUTES: Int = 1439
+    const val MIN_REPEAT_UNREAD_INTERVAL_MINUTES: Int = 0
+    const val MAX_REPEAT_UNREAD_INTERVAL_MINUTES: Int = 60
+    const val MIN_REPEAT_UNREAD_MAX_COUNT: Int = 1
+    const val MAX_REPEAT_UNREAD_MAX_COUNT: Int = 10
+    val QUIET_HOURS_MINUTES_RANGE: IntRange = MIN_QUIET_HOURS_MINUTES..MAX_QUIET_HOURS_MINUTES
+    val REPEAT_UNREAD_INTERVAL_MINUTES_RANGE: IntRange =
+        MIN_REPEAT_UNREAD_INTERVAL_MINUTES..MAX_REPEAT_UNREAD_INTERVAL_MINUTES
+    val REPEAT_UNREAD_MAX_COUNT_RANGE: IntRange = MIN_REPEAT_UNREAD_MAX_COUNT..MAX_REPEAT_UNREAD_MAX_COUNT
     const val PASSBOOK_CUSTOM_CATEGORIES_KEY: String = "passbook_custom_categories_json"
     const val PASSBOOK_MERCHANT_CATEGORY_RULES_KEY: String = "passbook_merchant_category_rules_json"
     const val PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY: String =
         PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
+    const val PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY: String =
+        PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
 
     val PASSBOOK_METADATA_KEYS: Set<String> =
         setOf(
             PASSBOOK_CUSTOM_CATEGORIES_KEY,
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
+            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
         )
 
     val ALLOWED_KEYS: Set<String> =
@@ -47,6 +67,19 @@ object BackupSettingsAllowlist {
             "otp_clipboard_auto_clear_seconds",
             "notification_preview_privacy_mode",
             "notification_hide_sensitive_previews",
+            "vault_discreet_notifications_enabled",
+            VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
+            NOTIFICATION_REPEAT_UNREAD_INTERVAL_MINUTES_KEY,
+            NOTIFICATION_REPEAT_UNREAD_MAX_COUNT_KEY,
+            "notification_per_sim_channels_enabled",
+            "notification_quiet_hours_enabled",
+            NOTIFICATION_QUIET_HOURS_START_MINUTES_KEY,
+            NOTIFICATION_QUIET_HOURS_END_MINUTES_KEY,
+            "notification_quiet_hours_days_csv",
+            "notification_quiet_hours_delivery_mode",
+            "notification_quiet_hours_allow_otp",
+            "notification_quiet_hours_allow_vip",
+            DualSimSelectionState.METADATA_KEY_ASK_SIM_EVERY_TIME,
             "mms_auto_download_enabled",
             "mms_auto_download_roaming_enabled",
             "multi_recipient_send_mode",
@@ -68,6 +101,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_CUSTOM_CATEGORIES_KEY,
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
+            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
         )
 
     fun isAllowedKey(key: String): Boolean =
@@ -79,13 +113,34 @@ object BackupSettingsAllowlist {
         value: String,
     ): String? {
         if (!isAllowedKey(key)) return null
-        if (key == PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY) {
-            val day = value.trim().toIntOrNull() ?: return null
-            val validRange =
-                PassbookLocalMetadataJsonCodec.MIN_FINANCIAL_MONTH_START_DAY..PassbookLocalMetadataJsonCodec.MAX_FINANCIAL_MONTH_START_DAY
-            return if (day in validRange) day.toString() else null
+        return when (key) {
+            PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY -> {
+                val minDay = PassbookLocalMetadataJsonCodec.MIN_FINANCIAL_MONTH_START_DAY
+                val maxDay = PassbookLocalMetadataJsonCodec.MAX_FINANCIAL_MONTH_START_DAY
+                normalizeIntInRange(value = value, validRange = minDay..maxDay)
+            }
+            PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY ->
+                PassbookLocalMetadataJsonCodec.decodeCashWalletOpeningBalance(value)?.let { decoded ->
+                    PassbookLocalMetadataJsonCodec.encodeCashWalletOpeningBalance(decoded).takeIf { it.isNotEmpty() }
+                }
+            NOTIFICATION_QUIET_HOURS_START_MINUTES_KEY,
+            NOTIFICATION_QUIET_HOURS_END_MINUTES_KEY,
+            -> normalizeIntInRange(value = value, validRange = QUIET_HOURS_MINUTES_RANGE)
+            NOTIFICATION_REPEAT_UNREAD_INTERVAL_MINUTES_KEY ->
+                normalizeIntInRange(value = value, validRange = REPEAT_UNREAD_INTERVAL_MINUTES_RANGE)
+            NOTIFICATION_REPEAT_UNREAD_MAX_COUNT_KEY ->
+                normalizeIntInRange(value = value, validRange = REPEAT_UNREAD_MAX_COUNT_RANGE)
+            VAULT_DISCREET_NOTIFICATION_LABEL_KEY -> value.trim().takeIf { it.isNotEmpty() }
+            else -> value
         }
-        return value
+    }
+
+    private fun normalizeIntInRange(
+        value: String,
+        validRange: IntRange,
+    ): String? {
+        val parsed = value.trim().toIntOrNull() ?: return null
+        return if (parsed in validRange) parsed.toString() else null
     }
 
     fun filterAllowed(entries: Map<String, String>): Map<String, String> =
@@ -338,6 +393,7 @@ data class ThreadCustomizationBackupRecord(
     val chatThemeColor: String? = null,
     val updatedAtEpochMillis: Long = 0L,
     val normalizedAddressKey: String? = null,
+    val repeatUnreadIntervalMinutes: Int? = null,
 )
 
 @Serializable
@@ -385,6 +441,10 @@ data class PendingScheduledSmsBackupRecord(
     val groupRecipients: List<String> = emptyList(),
     val attachmentCount: Int = 0,
     val attachments: List<PendingScheduledMmsAttachmentBackupRecord> = emptyList(),
+    val recurrenceEndEpochMillis: Long? = null,
+    val recurrenceMaxOccurrences: Int? = null,
+    val recurrenceCompletedCount: Int? = null,
+    val recurrenceBoundsRecorded: Boolean = false,
 )
 
 data class RestoredOrganizationCounts(

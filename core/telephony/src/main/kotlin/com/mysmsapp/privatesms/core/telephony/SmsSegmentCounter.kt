@@ -133,10 +133,7 @@ object SmsSegmentCounter {
             )
         }
 
-        var septets = 0
-        for (ch in body) {
-            septets += if (ch in GSM7_EXTENDED_CHARS) 2 else 1
-        }
+        val septets = gsm7SeptetCount(body)
         val segments =
             if (septets <= GSM7_SINGLE_LIMIT) {
                 1
@@ -152,11 +149,21 @@ object SmsSegmentCounter {
         )
     }
 
-    private fun requiresUcs2(text: String): Boolean {
+    internal fun requiresUcs2(text: String): Boolean {
         for (ch in text) {
             if (!isGsm7Char(ch)) return true
         }
         return false
+    }
+
+    internal fun gsm7SeptetWeight(ch: Char): Int = if (ch in GSM7_EXTENDED_CHARS) 2 else 1
+
+    internal fun gsm7SeptetCount(text: String): Int {
+        var septets = 0
+        for (ch in text) {
+            septets += gsm7SeptetWeight(ch)
+        }
+        return septets
     }
 
     private fun isGsm7Char(ch: Char): Boolean {

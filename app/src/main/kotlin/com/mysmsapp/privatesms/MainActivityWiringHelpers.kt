@@ -12,13 +12,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
@@ -26,13 +30,18 @@ import com.mysmsapp.privatesms.feature.settings.SettingsExperiencePreferencesSto
 import dagger.Lazy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val METADATA_KEY_CHAT_FONT_SCALE = "chat_font_scale"
 internal const val APP_CHAT_FONT_SCALE_MIN = 0.85f
@@ -360,4 +369,104 @@ private fun matchesOrphanedSenderKey(
     val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
     return normalized.isNotEmpty() &&
         (normalized.lowercase() in orphanedTrimmedKeysLower || normalized in orphanedNormalizedKeys)
+}
+
+/**
+ * Coordinates off-main-thread default SMS role checks and [BackgroundInboxSorter.syncAuthorizationState]
+ * calls while cancelling and discarding stale in-flight resume refreshes across rapid pause/resume cycles.
+ */
+internal class AsyncRoleRefreshCoordinator(
+    private val scope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+) {
+    private val lock = Any()
+    private val latestGeneration = AtomicLong(0L)
+    private var activeResumeJob: Job? = null
+
+    fun launchResumeRefresh(
+        readRoleAndSync: () -> Boolean,
+        onResultOnMain: (currentlyHeld: Boolean) -> Unit,
+    ): Job {
+        val requestGeneration = latestGeneration.incrementAndGet()
+        val job: Job
+        synchronized(lock) {
+            activeResumeJob?.cancel()
+            job =
+                scope.launch(ioDispatcher) {
+                    val currentlyHeld = readRoleAndSync()
+                    if (!isActive || latestGeneration.get() != requestGeneration) {
+                        return@launch
+                    }
+                    withContext(mainDispatcher) {
+                        if (latestGeneration.get() == requestGeneration) {
+                            onResultOnMain(currentlyHeld)
+                        }
+                    }
+                }
+            activeResumeJob = job
+        }
+        return job
+    }
+
+    fun cancelResumeRefresh() {
+        latestGeneration.incrementAndGet()
+        synchronized(lock) {
+            activeResumeJob?.cancel()
+            activeResumeJob = null
+        }
+    }
+
+    fun launchRolePickerReturn(
+        readRoleAndSync: () -> Boolean,
+        onResultOnMain: (currentlyHeld: Boolean, isLatestGeneration: Boolean) -> Unit,
+    ): Job {
+        val requestGeneration = latestGeneration.incrementAndGet()
+        synchronized(lock) {
+            activeResumeJob?.cancel()
+            activeResumeJob = null
+        }
+        return scope.launch(ioDispatcher) {
+            val currentlyHeld = readRoleAndSync()
+            withContext(mainDispatcher) {
+                onResultOnMain(currentlyHeld, latestGeneration.get() == requestGeneration)
+            }
+        }
+    }
+}
+
+/**
+ * Host-level foreground resume effect that offloads `smsRoleController.isSmsRoleHeld()` and
+ * `backgroundInboxSorter.syncAuthorizationState()` onto [ioDispatcher], cancelling stale
+ * in-flight refreshes on pause or disposal.
+ */
+@Composable
+@Suppress("LongParameterList")
+internal fun HostRoleResumeRefreshEffect(
+    onboardingState: OnboardingCompletionState,
+    smsRoleController: SmsRoleController,
+    backgroundInboxSorter: BackgroundInboxSorter,
+    roleRefreshCoordinator: AsyncRoleRefreshCoordinator,
+    currentIsRoleHeld: () -> Boolean,
+    onRoleStateUpdated: (currentlyHeld: Boolean, previouslyHeld: Boolean) -> Unit,
+) {
+    val latestCurrentIsRoleHeld by rememberUpdatedState(currentIsRoleHeld)
+    val latestOnRoleStateUpdated by rememberUpdatedState(onRoleStateUpdated)
+
+    LifecycleResumeEffect(onboardingState, smsRoleController, backgroundInboxSorter, roleRefreshCoordinator) {
+        val previouslyHeld = latestCurrentIsRoleHeld()
+        roleRefreshCoordinator.launchResumeRefresh(
+            readRoleAndSync = {
+                val currentlyHeld = smsRoleController.isSmsRoleHeld()
+                backgroundInboxSorter.syncAuthorizationState()
+                currentlyHeld
+            },
+            onResultOnMain = { currentlyHeld ->
+                latestOnRoleStateUpdated(currentlyHeld, previouslyHeld)
+            },
+        )
+        onPauseOrDispose {
+            roleRefreshCoordinator.cancelResumeRefresh()
+        }
+    }
 }

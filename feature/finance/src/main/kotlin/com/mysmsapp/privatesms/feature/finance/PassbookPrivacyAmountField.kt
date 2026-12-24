@@ -44,9 +44,17 @@ internal sealed interface PassbookOptionalAmountResolution {
 internal class PassbookPrivacyAmountState(
     private val savedPaise: Long?,
     hideBalances: Boolean,
+    private val allowZero: Boolean = false,
 ) {
     private val isPrivacyProtected: Boolean = hideBalances && savedPaise != null
-    private val formattedSavedValue: String? = savedPaise?.let(PassbookBudgetCalculator::formatPaiseForInput)
+    private val formattedSavedValue: String? =
+        savedPaise?.let { paise ->
+            if (allowZero) {
+                PassbookBudgetCalculator.formatNonNegativePaiseForInput(paise)
+            } else {
+                PassbookBudgetCalculator.formatPaiseForInput(paise)
+            }
+        }
     private val initialText: String = if (isPrivacyProtected) "" else formattedSavedValue.orEmpty()
 
     var isRevealed: Boolean by mutableStateOf(false)
@@ -105,7 +113,11 @@ internal class PassbookPrivacyAmountState(
         if (!hasUserEdited && savedPaise != null) {
             return savedPaise
         }
-        return PassbookBudgetCalculator.parseRupeeInputToPaise(text)
+        return if (allowZero) {
+            PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(text)
+        } else {
+            PassbookBudgetCalculator.parseRupeeInputToPaise(text)
+        }
     }
 
     fun resolveOptionalPaise(): PassbookOptionalAmountResolution {
@@ -116,7 +128,12 @@ internal class PassbookPrivacyAmountState(
         if (trimmed.isEmpty()) {
             return PassbookOptionalAmountResolution.Valid(null)
         }
-        val parsed = PassbookBudgetCalculator.parseRupeeInputToPaise(trimmed)
+        val parsed =
+            if (allowZero) {
+                PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(trimmed)
+            } else {
+                PassbookBudgetCalculator.parseRupeeInputToPaise(trimmed)
+            }
         return if (parsed != null) {
             PassbookOptionalAmountResolution.Valid(parsed)
         } else {
@@ -130,11 +147,13 @@ internal fun rememberPassbookPrivacyAmountState(
     savedPaise: Long?,
     hideBalances: Boolean,
     vararg resetKeys: Any?,
+    allowZero: Boolean = false,
 ): PassbookPrivacyAmountState =
-    remember(savedPaise, hideBalances, *resetKeys) {
+    remember(savedPaise, hideBalances, allowZero, *resetKeys) {
         PassbookPrivacyAmountState(
             savedPaise = savedPaise,
             hideBalances = hideBalances,
+            allowZero = allowZero,
         )
     }
 

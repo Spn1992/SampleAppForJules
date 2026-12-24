@@ -55,6 +55,7 @@ enum class TraiSuffix(
 enum class SenderKind {
     DLT_HEADER,
     PROMO_NUMERIC_140,
+    SERVICE_NUMERIC_160,
     SHORT_CODE,
     PERSONAL_NUMBER,
     UNKNOWN,

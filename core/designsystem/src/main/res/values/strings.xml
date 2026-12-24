@@ -7,6 +7,8 @@
 
     <!-- AttachmentPickerMenu -->
     <string name="attachment_picker_menu_media">Photos &amp; videos</string>
+    <string name="attachment_picker_menu_contact_text">Contact as text (SMS)</string>
+    <string name="attachment_picker_menu_contact_card">Contact card (MMS)</string>
     <string name="attachment_picker_menu_contact">Contact</string>
     <string name="attachment_picker_menu_files">Audio &amp; files</string>
     <string name="attachment_picker_menu_files_fallback">Audio &amp; contact card</string>
@@ -247,4 +249,25 @@
     </plurals>
     <string name="pin_intrusion_history_clear_confirm_cta">Clear log</string>
     <string name="pin_intrusion_history_clear_cancel_cta">Cancel</string>
+
+    <!-- ExportDateRangePicker -->
+    <string name="export_date_range_title">Date range</string>
+    <string name="export_date_range_all">All messages</string>
+    <string name="export_date_range_30_days">Last 30 days</string>
+    <string name="export_date_range_90_days">Last 90 days</string>
+    <string name="export_date_range_year">Last year</string>
+    <string name="export_date_range_custom">Custom</string>
+    <string name="export_date_range_custom_open_bound">Any</string>
+    <string name="export_date_range_custom_summary">Range: %1$s – %2$s</string>
+    <string name="export_date_range_custom_edit">Edit</string>
+    <string name="export_date_range_dialog_title">Choose date range</string>
+    <string name="export_date_range_start_chip">Start: %1$s</string>
+    <string name="export_date_range_end_chip">End: %1$s</string>
+    <string name="export_date_range_clear_start">Clear start date</string>
+    <string name="export_date_range_clear_end">Clear end date</string>
+    <string name="export_date_range_inverted_error">Start date must be on or before end date.</string>
+    <string name="export_date_range_empty_hint">Select a start date, end date, or both.</string>
+    <string name="export_date_range_valid_hint">Tap a date chip to clear that bound.</string>
+    <string name="export_date_range_apply">Apply</string>
+    <string name="export_date_range_cancel">Cancel</string>
 </resources>

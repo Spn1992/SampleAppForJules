@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
@@ -207,7 +209,13 @@ private fun RestorePreviewFilterRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
+                    .mergedSemanticGroup(),
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
@@ -227,7 +235,10 @@ private fun RestorePreviewFilterRow(
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
-                    .testTag(buttonTestTag),
+                    .accessibleLabelWithContext(
+                        visibleLabel = buttonLabel,
+                        supplementalContext = title,
+                    ).testTag(buttonTestTag),
         ) {
             Text(text = buttonLabel)
         }

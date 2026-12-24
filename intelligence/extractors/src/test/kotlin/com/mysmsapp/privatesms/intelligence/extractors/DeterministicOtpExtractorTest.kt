@@ -145,6 +145,13 @@ class DeterministicOtpExtractorTest {
                 "Your verification code request dated 14-Jun-2026 expired.",
                 "Your OTP request on 14 Jun 2026 was cancelled.",
                 "Your OTP on 14-Jun-2026 is 482915. Valid for 5 mins.",
+                "Alert: Card ending 4829 used. SMS BLOCK 4829 to 567676. Do not share PIN/CVV.",
+                "Security alert: Do not share OTP. SMS BLOCK 4829 to 567676 immediately.",
+                "Delivery update: Never share your OTP. AWB 98451234 for PIN code 560001.",
+                "Mandate notice: Never share your OTP. UMN AB123456 registered.",
+                "Your one-time PIN: 482915 for NetBanking login.",
+                "Never share your OTP with anyone. Your bank account security reminder is active " +
+                    "for all domestic and international channels. Branch 849201.",
             )
 
         for (sms in samples) {

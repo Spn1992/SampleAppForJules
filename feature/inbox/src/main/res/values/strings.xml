@@ -74,6 +74,10 @@
     <string name="inbox_date_yesterday">Yesterday</string>
     <string name="inbox_attach_contact_vcard_error">Could not attach the selected contact card.</string>
     <string name="inbox_attach_contact_permission_denied">Allow Contacts access to attach a contact card.</string>
+    <string name="inbox_contact_no_phone_number">Selected contact has no phone number.</string>
+    <string name="inbox_insert_contact_permission_denied">Allow Contacts access to insert a contact.</string>
+    <string name="inbox_choose_phone_number_title">Choose phone number</string>
+    <string name="inbox_cancel_action">Cancel</string>
     <string name="inbox_smart_replies_cd">Suggested replies</string>
     <string name="inbox_message_details_title">Message details</string>
     <string name="inbox_message_details_type">Type</string>
@@ -112,6 +116,7 @@
     <string name="inbox_gallery_empty_links">No links shared in this conversation yet.</string>
     <string name="inbox_gallery_empty_files">No files shared in this conversation yet.</string>
     <string name="inbox_gallery_show_in_chat">Show in chat</string>
+    <string name="inbox_gallery_show_item_in_chat_cd">Show %1$s in chat</string>
     <string name="inbox_simple_characters_label">Simple characters</string>
     <string name="inbox_delete_messages_title">Delete message?</string>
     <string name="inbox_delete_messages_body">This message will be moved to Trash.</string>

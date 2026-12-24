@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.model.SenderKind
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import com.mysmsapp.privatesms.core.model.TraiSuffix
+import com.mysmsapp.privatesms.core.model.VerifiedAnchorType
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
@@ -89,6 +90,89 @@ class MessageEnrichmentPipelineTest {
         assertFalse("PR #246 guard: OTP label must NOT be added when phishingBanner is non-null", MessageLabel.OTP in phishingResult.labels)
         assertFalse("Phishing message must be blocked from Passbook", phishingResult.passbookEligible)
         assertEquals(MessageEnrichmentPipeline.PASSBOOK_BLOCKED_PHISHING_NOTE, phishingResult.whyIsThisHere.passbookNote)
+    }
+
+    @Test
+    fun `enrichDecision skips OTP label when JointSmsScorer locked a non-OTP verified anchor`() {
+        val protectedAnchors =
+            listOf(
+                VerifiedAnchorType.SECURITY_ALERT,
+                VerifiedAnchorType.MANDATE,
+                VerifiedAnchorType.BALANCE_UPDATE,
+                VerifiedAnchorType.DELIVERY,
+                VerifiedAnchorType.PNR_TRAVEL,
+                VerifiedAnchorType.DEBIT,
+                VerifiedAnchorType.CREDIT,
+                VerifiedAnchorType.REFUND,
+            )
+
+        for (anchor in protectedAnchors) {
+            val sms =
+                IncomingSms(
+                    messageId = "sms:locked-${anchor.name}",
+                    sender = "AD-HDFCBK-S",
+                    body = "Your OTP is 482910 for alert verification.",
+                    timestampEpochMs = anchorMillis,
+                    formattedTime = "10:30 AM",
+                )
+            val lockedDecision =
+                baseDecision(sms.messageId).copy(
+                    category = SmsCategory.TRANSACTIONS,
+                    verifiedAnchor = anchor,
+                    anchorLocked = true,
+                )
+            val enriched = pipeline.enrichDecision(sms, lockedDecision)
+            assertFalse(
+                "Locked ${anchor.name} decision must not receive MessageLabel.OTP",
+                MessageLabel.OTP in enriched.labels,
+            )
+        }
+
+        val lockedOtpSms =
+            IncomingSms(
+                messageId = "sms:locked-otp",
+                sender = "AD-HDFCBK-T",
+                body = "Your OTP is 482910 for NetBanking login.",
+                timestampEpochMs = anchorMillis,
+                formattedTime = "10:31 AM",
+            )
+        val lockedOtpDecision =
+            baseDecision(lockedOtpSms.messageId).copy(
+                category = SmsCategory.TRANSACTIONS,
+                verifiedAnchor = VerifiedAnchorType.OTP,
+                anchorLocked = true,
+            )
+        val enrichedOtp = pipeline.enrichDecision(lockedOtpSms, lockedOtpDecision)
+        assertTrue(MessageLabel.OTP in enrichedOtp.labels)
+    }
+
+    @Test
+    fun `enrichDecision preserves passbookEligible and OTP label for legitimate 160-series and legacy DLT bank alerts`() {
+        val service160Sms =
+            IncomingSms(
+                messageId = "sms:160-otp-1",
+                sender = "1600123456",
+                body = "Dear HDFC Bank customer, your OTP is 651204 to update your KYC today and avoid suspension.",
+                timestampEpochMs = anchorMillis,
+                formattedTime = "10:32 AM",
+            )
+        val service160Result = pipeline.enrichDecision(service160Sms, baseDecision(service160Sms.messageId))
+        assertNull("Expected no phishing banner for 160-series bank alert", service160Result.phishingBanner)
+        assertTrue("Expected passbookEligible to remain true for 160-series bank alert", service160Result.passbookEligible)
+        assertTrue("Expected OTP label for 160-series bank alert", MessageLabel.OTP in service160Result.labels)
+
+        val legacyDltSms =
+            IncomingSms(
+                messageId = "sms:legacy-dlt-otp-1",
+                sender = "AX-HDFCBK",
+                body = "Urgent action required: use OTP 904182 to verify your HDFC Bank KYC now to avoid account suspension.",
+                timestampEpochMs = anchorMillis + 1_000L,
+                formattedTime = "10:33 AM",
+            )
+        val legacyDltResult = pipeline.enrichDecision(legacyDltSms, baseDecision(legacyDltSms.messageId))
+        assertNull("Expected no phishing banner for legacy DLT bank alert", legacyDltResult.phishingBanner)
+        assertTrue("Expected passbookEligible to remain true for legacy DLT bank alert", legacyDltResult.passbookEligible)
+        assertTrue("Expected OTP label for legacy DLT bank alert", MessageLabel.OTP in legacyDltResult.labels)
     }
 
     @Test

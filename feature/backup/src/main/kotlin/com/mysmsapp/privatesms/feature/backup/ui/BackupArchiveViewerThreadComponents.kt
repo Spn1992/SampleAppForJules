@@ -1,0 +1,317 @@
+package com.mysmsapp.privatesms.feature.backup.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.feature.backup.R
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageProtocol
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
+import com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore
+import java.util.Locale
+
+@Composable
+internal fun ArchiveViewerMessageBubble(
+    message: ArchiveViewerMessage,
+    locale: Locale,
+    highlightTerms: List<String>,
+) {
+    val isIncoming = message.isIncoming
+    val bubbleColor = if (isIncoming) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer
+    val textColor = if (isIncoming) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimaryContainer
+    val metaColor =
+        if (isIncoming) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+        }
+    val highlightBg = MaterialTheme.colorScheme.tertiaryContainer
+    val highlightFg = MaterialTheme.colorScheme.onTertiaryContainer
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = if (isIncoming) Alignment.Start else Alignment.End,
+    ) {
+        Surface(
+            color = bubbleColor,
+            shape = RoundedCornerShape(16.dp),
+            modifier =
+                Modifier
+                    .widthIn(max = 320.dp)
+                    .testTag("archive_viewer_message_${message.id}"),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ArchiveViewerMessageBodyContent(
+                    message = message,
+                    locale = locale,
+                    highlightTerms = highlightTerms,
+                    textColor = textColor,
+                    metaColor = metaColor,
+                    highlightBg = highlightBg,
+                    highlightFg = highlightFg,
+                )
+                ArchiveViewerMessageMetadataRow(
+                    message = message,
+                    locale = locale,
+                    metaColor = metaColor,
+                )
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ArchiveViewerMessageBodyContent(
+    message: ArchiveViewerMessage,
+    locale: Locale,
+    highlightTerms: List<String>,
+    textColor: Color,
+    metaColor: Color,
+    highlightBg: Color,
+    highlightFg: Color,
+) {
+    if (message.isIncoming && message.senderLabel.isNotBlank()) {
+        Text(
+            text = message.senderLabel,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = metaColor,
+        )
+    }
+    if (!message.subject.isNullOrBlank()) {
+        Text(
+            text = message.subject,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+        )
+    }
+    if (message.body.isNotBlank()) {
+        val ranges =
+            if (highlightTerms.isNotEmpty()) {
+                EphemeralArchiveViewerStore.findMatchRanges(message.body, highlightTerms)
+            } else {
+                emptyList()
+            }
+        Text(
+            text = buildHighlightedText(message.body, ranges, highlightBg, highlightFg),
+            style = MaterialTheme.typography.bodyMedium,
+            color = textColor,
+        )
+    }
+    if (message.attachments.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            message.attachments.forEach { attachment ->
+                ArchiveAttachmentMetadataChip(
+                    attachment = attachment,
+                    locale = locale,
+                    tintColor = textColor,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ArchiveViewerMessageMetadataRow(
+    message: ArchiveViewerMessage,
+    locale: Locale,
+    metaColor: Color,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (message.timestampEpochMs > 0L) {
+            Text(
+                text = formatBackupArchiveTimestamp(message.timestampEpochMs, locale = locale),
+                style = MaterialTheme.typography.labelSmall,
+                color = metaColor,
+            )
+        }
+        if (!message.simLabel.isNullOrBlank()) {
+            ArchiveSimBadge(label = message.simLabel, tintColor = metaColor)
+        }
+        if (message.protocol == ArchiveMessageProtocol.MMS) {
+            Text(
+                text = stringResource(R.string.backup_viewer_badge_mms),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = metaColor,
+            )
+        }
+        if (message.storageScope.isProtected) {
+            ArchiveScopeBadge(scope = message.storageScope)
+        }
+    }
+}
+
+@Composable
+internal fun ArchiveSimBadge(
+    label: String,
+    tintColor: Color,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.SimCard,
+            contentDescription = null,
+            tint = tintColor,
+            modifier = Modifier.size(12.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tintColor,
+        )
+    }
+}
+
+@Composable
+internal fun ArchiveScopeBadge(scope: ArchiveMessageScope) {
+    val label =
+        when (scope) {
+            ArchiveMessageScope.VAULT -> stringResource(R.string.backup_viewer_badge_vault)
+            ArchiveMessageScope.TRASH -> stringResource(R.string.backup_viewer_badge_trash)
+            ArchiveMessageScope.INBOX -> return
+        }
+    val icon =
+        when (scope) {
+            ArchiveMessageScope.VAULT -> Icons.Filled.Lock
+            ArchiveMessageScope.TRASH -> Icons.Outlined.DeleteOutline
+            ArchiveMessageScope.INBOX -> return
+        }
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = CircleShape,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ArchiveAttachmentMetadataChip(
+    attachment: ArchiveAttachmentMetadata,
+    locale: Locale,
+    tintColor: Color,
+) {
+    val primary = attachment.fileName.ifBlank { attachment.contentType }
+    val sizeText =
+        if (attachment.byteSize > 0L) formatBackupArchiveSize(attachment.byteSize, locale) else attachment.contentType
+    val summary =
+        if (attachment.fileName.isNotBlank() && attachment.byteSize > 0L) {
+            stringResource(R.string.backup_viewer_attachment_metadata, primary, sizeText)
+        } else if (attachment.byteSize > 0L) {
+            stringResource(R.string.backup_viewer_attachment_metadata, attachment.contentType, sizeText)
+        } else {
+            primary
+        }
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.AttachFile,
+                contentDescription = null,
+                tint = tintColor,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = tintColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+internal fun buildHighlightedText(
+    text: String,
+    ranges: List<IntRange>,
+    highlightBackground: Color,
+    highlightForeground: Color,
+): AnnotatedString =
+    if (ranges.isEmpty()) {
+        AnnotatedString(text)
+    } else {
+        buildAnnotatedString {
+            append(text)
+            for (range in ranges) {
+                val start = range.first.coerceIn(0, text.length)
+                val end = (range.last + 1).coerceIn(start, text.length)
+                if (end > start) {
+                    addStyle(
+                        style =
+                            SpanStyle(
+                                background = highlightBackground,
+                                color = highlightForeground,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        start = start,
+                        end = end,
+                    )
+                }
+            }
+        }
+    }

@@ -74,6 +74,7 @@ class PassbookMetadataStoreRestoreObservationTest {
             assertTrue(store.accountNicknames.value.isEmpty())
             assertTrue(store.refundLinks.value.isEmpty())
             assertEquals(1, store.financialMonthStartDay.value)
+            assertNull(store.cashWalletOpeningBalance.value)
 
             // Simulate PersistentSmsRestoreStore & BackupSettingsAllowlist writing directly to app_metadata
             val restoredExpense =
@@ -99,6 +100,12 @@ class PassbookMetadataStoreRestoreObservationTest {
                     refundTransactionId = "refund-restored-1",
                     debitTransactionId = "debit-restored-1",
                     appliedAmountPaise = 15_000L,
+                    updatedAtEpochMillis = nov18Millis,
+                )
+            val restoredOpeningBalance =
+                CashWalletOpeningBalance(
+                    openingBalancePaise = 500_000L,
+                    effectiveDateEpochMillis = nov18Millis,
                     updatedAtEpochMillis = nov18Millis,
                 )
 
@@ -151,8 +158,16 @@ class PassbookMetadataStoreRestoreObservationTest {
                     updatedAtEpochMillis = restoreTime,
                 ),
             )
+            dao.upsert(
+                AppMetadataEntity(
+                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE,
+                    metadataValue = PassbookLocalMetadataCodec.encodeCashWalletOpeningBalance(restoredOpeningBalance),
+                    createdAtEpochMillis = restoreTime,
+                    updatedAtEpochMillis = restoreTime,
+                ),
+            )
 
-            // All six StateFlows should emit restored values without restarting the store
+            // All seven StateFlows should emit restored values without restarting the store
             withTimeout(5_000L) {
                 store.manualCashExpenses.first { list -> list.any { it.id == "cash_restored_1" } }
                 store.annotations.first { map ->
@@ -163,6 +178,7 @@ class PassbookMetadataStoreRestoreObservationTest {
                 store.accountNicknames.first { it["HDFC-1234"] == "Primary Salary" }
                 store.refundLinks.first { links -> links.any { it.refundTransactionId == "refund-restored-1" } }
                 store.financialMonthStartDay.first { it == 20 }
+                store.cashWalletOpeningBalance.first { it == restoredOpeningBalance }
             }
 
             // Subsequent mutations must merge with restored data instead of overwriting it
@@ -194,6 +210,7 @@ class PassbookMetadataStoreRestoreObservationTest {
             )
             assertEquals(listOf("refund-restored-1"), store.refundLinks.value.map { it.refundTransactionId })
             assertEquals(20, store.financialMonthStartDay.value)
+            assertEquals(restoredOpeningBalance, store.cashWalletOpeningBalance.value)
 
             val persisted = PassbookLocalMetadataCodec.readSnapshot(dao)
             assertEquals(listOf("cash_post_restore_2", "cash_restored_1"), persisted.expenses.map { it.id })
@@ -206,6 +223,7 @@ class PassbookMetadataStoreRestoreObservationTest {
             )
             assertEquals(listOf("refund-restored-1"), persisted.refundLinks.map { it.refundTransactionId })
             assertEquals(20, persisted.financialMonthStartDay)
+            assertEquals(restoredOpeningBalance, persisted.cashWalletOpeningBalance)
         }
 
     @Test

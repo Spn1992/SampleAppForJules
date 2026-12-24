@@ -89,6 +89,8 @@ class DeterministicSmartReplyEngineTest {
                 SmartReplyContext(body = "Thanks for banking with us!", sender = "AX-HDFCBK-S"),
                 SmartReplyContext(body = "Thanks for shopping!", sender = "AD-MYSHOP-P"),
                 SmartReplyContext(body = "Call me for a loan!", sender = "1408001234"),
+                SmartReplyContext(body = "Thanks for banking with us!", sender = "1600123456"),
+                SmartReplyContext(body = "Please call back regarding your card.", sender = "+911600123456"),
                 SmartReplyContext(body = "Rs. 1,250.00 debited from A/c XX4821 on 05-Dec-2026.", sender = "+919876543210"),
                 SmartReplyContext(body = "Flat 50% off! Use code SAVE50. Shop now!", sender = "+919876543210"),
                 SmartReplyContext(

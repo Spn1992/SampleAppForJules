@@ -21,6 +21,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.SecretKey
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -96,6 +97,7 @@ class DirectBootTriggerIndexStore
         }
 
         private val lock = Any()
+        private val indexWriteCount = AtomicLong(0L)
 
         private var cachedAead: Aead? = null
         private var cachedKeyEnvelopePath: String? = null
@@ -148,6 +150,7 @@ class DirectBootTriggerIndexStore
                 val aead = getOrCreateTinkAead()
                 val ciphertext = aead.encrypt(plaintext, ASSOCIATED_DATA)
                 writeBytesAtomically(indexFile(), ciphertext)
+                indexWriteCount.incrementAndGet()
                 deduplicated.size
             }
 
@@ -155,8 +158,8 @@ class DirectBootTriggerIndexStore
          * Atomically replaces the index with [desiredEntries] while preserving the latest
          * on-disk state (presence, updated trigger, or removal) for any keys returned by
          * [preserveLatestKeys]. Evaluates [preserveLatestKeys] under the internal leaf lock
-         * so concurrent [upsertEntry], [removeEntry], and [markFiredWhileLocked] calls are
-         * never overwritten by a reconciliation pass.
+         * so concurrent [upsertEntry], [removeEntry], [removeEntries], and [markFiredWhileLocked]
+         * calls are never overwritten by a reconciliation pass.
          */
         fun mergeEntries(
             desiredEntries: List<DirectBootTriggerEntry>,
@@ -209,18 +212,41 @@ class DirectBootTriggerIndexStore
             itemType: DirectBootItemType,
             scheduleUuid: String,
             nowEpochMillis: Long = System.currentTimeMillis(),
+        ): Int = removeEntries(listOf(itemType to scheduleUuid), nowEpochMillis)
+
+        /**
+         * Removes all matching `(itemType, scheduleUuid)` entries from the Direct Boot trigger
+         * index in a single decrypt/filter/encrypt pass under [lock]. Skips rewriting the
+         * encrypted file when [keys] is empty or none of the requested keys exist in the snapshot.
+         */
+        fun removeEntries(
+            keys: Collection<Pair<DirectBootItemType, String>>,
+            nowEpochMillis: Long = System.currentTimeMillis(),
         ): Int =
             synchronized(lock) {
                 val existing = runCatching { readEntries() }.getOrElse { emptyList() }
+                if (keys.isEmpty() || existing.isEmpty()) {
+                    return existing.size
+                }
+                val normalizedKeys =
+                    keys.mapTo(HashSet(keys.size)) { (itemType, scheduleUuid) ->
+                        "${itemType.name}:${scheduleUuid.lowercase()}"
+                    }
                 val filtered =
-                    existing.filterNot {
-                        it.itemType == itemType && it.scheduleUuid.equals(scheduleUuid, ignoreCase = true)
+                    existing.filterNot { entry ->
+                        "${entry.itemType.name}:${entry.scheduleUuid.lowercase()}" in normalizedKeys
                     }
                 if (filtered.size == existing.size) {
                     return existing.size
                 }
                 replaceEntries(filtered, nowEpochMillis)
             }
+
+        fun indexWriteCountForTesting(): Long = indexWriteCount.get()
+
+        fun resetIndexWriteCountForTesting() {
+            indexWriteCount.set(0L)
+        }
 
         fun markFiredWhileLocked(
             itemType: DirectBootItemType,
