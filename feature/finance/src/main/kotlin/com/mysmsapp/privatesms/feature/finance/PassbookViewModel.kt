@@ -1513,6 +1513,9 @@ data class PassbookUiState(
     val isFinanceLockEnabled: Boolean = false,
     val isFinanceLocked: Boolean = false,
     val selectedTab: PassbookTab = PassbookTab.OVERVIEW,
+    val activityViewMode: PassbookActivityViewMode = PassbookActivityViewMode.LIST,
+    val selectedCalendarDate: LocalDate? = null,
+    val calendarDisplayedYearMonth: YearMonth? = null,
     val selectedAccountId: String? = null,
     val selectedTransactionId: String? = null,
     val selectedTransactionIds: Set<String> = emptySet(),
@@ -1706,16 +1709,54 @@ data class PassbookUiState(
                 (if (selectedTrendYearMonth != null) 1 else 0) +
                 (if (selectedRecurringMerchantKey != null) 1 else 0) +
                 (if (hasActiveAmountFilter) 1 else 0) +
-                (if (periodScope is PassbookPeriodScope.CustomRange) 1 else 0)
+                (if (periodScope is PassbookPeriodScope.CustomRange) 1 else 0) +
+                (if (selectedCalendarDate != null) 1 else 0)
 
     val hasActiveActivityFilters: Boolean
         get() = activeActivityFilterCount > 0
 
-    val filteredSettledActivity: List<FinancialTransaction>
+    internal val calendarBaseSettledActivity: List<FinancialTransaction>
         get() = derivedCache.filteredSettledActivity(this)
 
+    val filteredSettledActivity: List<FinancialTransaction>
+        get() {
+            val base = calendarBaseSettledActivity
+            val targetDate = selectedCalendarDate ?: return base
+            return base.filter { PassbookActivityCalendarCalculator.localDateOf(it.occurredAtEpochMillis) == targetDate }
+        }
+
     val filteredMandateCaps: List<FinancialTransaction>
-        get() = derivedCache.filteredMandateCaps(this)
+        get() {
+            val base = derivedCache.filteredMandateCaps(this)
+            val targetDate = selectedCalendarDate ?: return base
+            return base.filter { PassbookActivityCalendarCalculator.localDateOf(it.occurredAtEpochMillis) == targetDate }
+        }
+
+    val activityCalendarMonth: PassbookActivityCalendarMonth by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val refundTotals = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(refundLinks)
+        val linkedRefundCredits = PassbookRefundMatchRanker.linkedRefundCreditIds(refundLinks)
+        val excludedIncomeSmsIds = derivedCache.excludedIncomeSmsIds(messages)
+        val recurringItems = (precomputedAnalytics?.recurringBillsSummary ?: recurringBillsSummary).items
+        PassbookActivityCalendarCalculator.buildCalendarMonth(
+            settledTransactions = calendarBaseSettledActivity,
+            openUpcomingMandates = summary.openUpcomingMandates,
+            recurringBills = recurringItems,
+            cardBillDueByAccountId = cardBillDueByAccountId,
+            periodScope = periodScope,
+            selectedYearMonth = selectedYearMonth,
+            requestedDisplayedYearMonth = calendarDisplayedYearMonth,
+            selectedDate = selectedCalendarDate,
+            selectedAccount = selectedAccount,
+            selectedCurrencyCode = selectedCurrencyCode,
+            selectedTrendYearMonth = selectedTrendYearMonth,
+            financialMonthStartDay = financialMonthStartDay,
+            annotations = transactionAnnotations,
+            refundTotalsByDebitId = refundTotals,
+            excludedIncomeSmsIds = excludedIncomeSmsIds,
+            linkedRefundCreditIds = linkedRefundCredits,
+            referenceTimeMillis = referenceTimeMillis,
+        )
+    }
 
     val visibleActivityTransactions: List<FinancialTransaction>
         get() {
@@ -2804,6 +2845,55 @@ class PassbookViewModel(
         }
     }
 
+    fun setActivityViewMode(mode: PassbookActivityViewMode) {
+        _uiState.update { current ->
+            if (current.activityViewMode == mode) {
+                current
+            } else {
+                current.copy(
+                    activityViewMode = mode,
+                    selectedCalendarDate =
+                        if (mode == PassbookActivityViewMode.LIST) null else current.selectedCalendarDate,
+                )
+            }
+        }
+    }
+
+    fun toggleCalendarDateSelection(date: LocalDate) {
+        _uiState.update { current ->
+            val nextDate = if (current.selectedCalendarDate == date) null else date
+            current.copy(selectedCalendarDate = nextDate)
+        }
+    }
+
+    fun clearCalendarDateSelection() {
+        _uiState.update { current ->
+            if (current.selectedCalendarDate == null) current else current.copy(selectedCalendarDate = null)
+        }
+    }
+
+    fun navigateCalendarMonth(deltaMonths: Int) {
+        if (deltaMonths == 0) return
+        _uiState.update { current ->
+            val calendar = current.activityCalendarMonth
+            val months = calendar.navigableYearMonths
+            val currentIdx = months.indexOf(calendar.displayedYearMonth)
+            if (currentIdx < 0) return@update current
+            val targetIdx = (currentIdx + deltaMonths).coerceIn(0, months.lastIndex)
+            val targetMonth = months[targetIdx]
+            if (targetMonth == calendar.displayedYearMonth) {
+                current
+            } else {
+                val keepSelectedDate =
+                    current.selectedCalendarDate?.takeIf { YearMonth.from(it) == targetMonth }
+                current.copy(
+                    calendarDisplayedYearMonth = targetMonth,
+                    selectedCalendarDate = keepSelectedDate,
+                )
+            }
+        }
+    }
+
     fun toggleActivitySelectionMode() {
         _uiState.update { current ->
             if (current.isActivitySelectionMode) {
@@ -3618,6 +3708,7 @@ class PassbookViewModel(
                 selectedRecurringMerchantLabel = null,
                 minAmountPaise = null,
                 maxAmountPaise = null,
+                selectedCalendarDate = null,
                 periodScope =
                     if (current.periodScope is PassbookPeriodScope.CustomRange) {
                         PassbookPeriodScope.Month
@@ -3638,6 +3729,8 @@ class PassbookViewModel(
                 current.copy(
                     financialMonthStartDay = normalized,
                     selectedTrendYearMonth = null,
+                    selectedCalendarDate = null,
+                    calendarDisplayedYearMonth = null,
                 )
             }
         }
@@ -3648,7 +3741,15 @@ class PassbookViewModel(
             periodScopeFlow.value = scope
         }
         _uiState.update { current ->
-            if (current.periodScope == scope) current else current.copy(periodScope = scope)
+            if (current.periodScope == scope) {
+                current
+            } else {
+                current.copy(
+                    periodScope = scope,
+                    selectedCalendarDate = null,
+                    calendarDisplayedYearMonth = null,
+                )
+            }
         }
     }
 
@@ -3769,6 +3870,16 @@ class PassbookViewModel(
             txnsInMonth.maxOfOrNull { it.occurredAtEpochMillis }
                 ?: (endExclusive - 1L)
         val formattedLabel = PassbookDateFormatters.formatMonthYear(startInclusive)
+        _uiState.update { current ->
+            if (current.selectedCalendarDate == null && current.calendarDisplayedYearMonth == null) {
+                current
+            } else {
+                current.copy(
+                    selectedCalendarDate = null,
+                    calendarDisplayedYearMonth = null,
+                )
+            }
+        }
         setReferenceTime(
             epochMillis = anchorMillis,
             monthLabelOverride = formattedLabel,

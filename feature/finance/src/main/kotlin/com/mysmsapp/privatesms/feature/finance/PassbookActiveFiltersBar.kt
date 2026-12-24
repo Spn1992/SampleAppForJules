@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import java.time.LocalDate
 import java.time.YearMonth
 
 object PassbookActiveFiltersTestTags {
@@ -43,6 +44,7 @@ object PassbookActiveFiltersTestTags {
     const val TAG_CHIP = "active_filter_chip_tag"
     const val AMOUNT_CHIP = "active_filter_chip_amount"
     const val DATE_RANGE_CHIP = "active_filter_chip_date_range"
+    const val CALENDAR_DAY_CHIP = "active_filter_chip_calendar_day"
     const val CLEAR_ALL_BUTTON = "passbook_active_clear_filters_button"
 }
 
@@ -64,6 +66,7 @@ internal fun ActiveFiltersSummaryRow(
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
     periodScope: PassbookPeriodScope,
+    selectedCalendarDate: LocalDate? = null,
     hideBalances: Boolean,
     onClearAccountFilter: () -> Unit,
     onClearCategoryFilter: () -> Unit,
@@ -76,6 +79,7 @@ internal fun ActiveFiltersSummaryRow(
     onClearTagFilter: () -> Unit = {},
     onClearAmountFilter: () -> Unit,
     onClearDateRangeFilter: () -> Unit,
+    onClearCalendarDateFilter: () -> Unit = {},
     onClearAllFilters: () -> Unit,
 ) {
     FlowRow(
@@ -193,6 +197,16 @@ internal fun ActiveFiltersSummaryRow(
                 contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, rangeLabel),
                 testTag = PassbookActiveFiltersTestTags.DATE_RANGE_CHIP,
                 onClick = onClearDateRangeFilter,
+            )
+        }
+        if (selectedCalendarDate != null) {
+            val dayLabel = PassbookDateFormatters.formatLocalDate(selectedCalendarDate)
+            val chipLabel = stringResource(R.string.passbook_active_filter_calendar_day, dayLabel)
+            ActiveFilterDismissChip(
+                label = chipLabel,
+                contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, chipLabel),
+                testTag = PassbookActiveFiltersTestTags.CALENDAR_DAY_CHIP,
+                onClick = onClearCalendarDateFilter,
             )
         }
         TextButton(

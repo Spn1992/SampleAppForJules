@@ -649,4 +649,29 @@
     <string name="passbook_detail_split_error_min_legs">Add at least two category splits or clear the split.</string>
     <string name="passbook_detail_split_error_invalid_amount">Enter a positive amount for every split category.</string>
     <string name="passbook_detail_split_error_total_mismatch">Split amounts must total %1$s to save.</string>
+    <string name="passbook_activity_view_mode_cd">Activity view mode</string>
+    <string name="passbook_activity_mode_list">List</string>
+    <string name="passbook_activity_mode_calendar">Calendar</string>
+    <string name="passbook_calendar_prev_month_cd">Previous calendar month</string>
+    <string name="passbook_calendar_next_month_cd">Next calendar month</string>
+    <string name="passbook_calendar_return_month_scope">Month view</string>
+    <string name="passbook_calendar_day_spend_cd">Spent %1$s</string>
+    <string name="passbook_calendar_day_credit_cd">Has credit</string>
+    <plurals name="passbook_calendar_day_bills_cd">
+        <item quantity="one">%1$d bill due</item>
+        <item quantity="other">%1$d bills due</item>
+    </plurals>
+    <string name="passbook_calendar_day_selected_cd">Selected</string>
+    <string name="passbook_calendar_legend_credit">Credit</string>
+    <string name="passbook_calendar_legend_bill_due">Bill due</string>
+    <string name="passbook_calendar_selected_date_header">Activity on %1$s</string>
+    <string name="passbook_calendar_show_all_days">Show all days</string>
+    <plurals name="passbook_calendar_upcoming_bills_header">
+        <item quantity="one">%1$d bill due on this date</item>
+        <item quantity="other">%1$d bills due on this date</item>
+    </plurals>
+    <string name="passbook_calendar_bill_source_autopay">AutoPay</string>
+    <string name="passbook_calendar_bill_source_recurring">Recurring</string>
+    <string name="passbook_calendar_bill_source_card_bill">Card bill</string>
+    <string name="passbook_active_filter_calendar_day">Day: %1$s</string>
 </resources>

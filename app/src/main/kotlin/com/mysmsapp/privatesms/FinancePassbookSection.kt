@@ -413,6 +413,10 @@ internal fun FinancePassbookSection(
             onBulkSetExcludedFromSpend = passbookViewModel::bulkSetExcludedFromSpend,
             onUndoBulkAction = passbookViewModel::undoBulkAction,
             onDismissBulkActionFeedback = passbookViewModel::dismissBulkActionFeedback,
+            onSelectActivityViewMode = passbookViewModel::setActivityViewMode,
+            onToggleCalendarDate = passbookViewModel::toggleCalendarDateSelection,
+            onClearCalendarDate = passbookViewModel::clearCalendarDateSelection,
+            onNavigateCalendarMonth = passbookViewModel::navigateCalendarMonth,
         )
 
         val activeMode = passbookAuthMode
