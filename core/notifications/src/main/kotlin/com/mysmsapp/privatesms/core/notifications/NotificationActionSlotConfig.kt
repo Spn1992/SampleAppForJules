@@ -73,6 +73,19 @@ enum class NotificationShadeMuteDuration(
 }
 
 /**
+ * Result of assigning a [NotificationActionSlotOption] to a notification action slot,
+ * including swap metadata when the chosen action was already assigned to another slot.
+ */
+data class NotificationActionSlotAssignmentResult(
+    val config: NotificationActionSlotsConfig,
+    val swappedSlotIndex: Int? = null,
+    val displacedAction: NotificationActionSlotOption? = null,
+) {
+    val didSwap: Boolean
+        get() = swappedSlotIndex != null
+}
+
+/**
  * Ordered three-slot action button configuration and default shade mute duration for
  * incoming non-OTP SMS/MMS notifications.
  */
@@ -84,6 +97,9 @@ data class NotificationActionSlotsConfig(
 ) {
     val orderedSlots: List<NotificationActionSlotOption>
         get() = listOf(slot1, slot2, slot3)
+
+    val hasMuteAction: Boolean
+        get() = NotificationActionSlotOption.MUTE in orderedSlots
 
     val isDefaultSlots: Boolean
         get() =
@@ -118,30 +134,55 @@ data class NotificationActionSlotsConfig(
     }
 
     /**
+     * Assigns [action] to [slotIndex] (0, 1, or 2) and returns the updated configuration along
+     * with swap metadata when [action] is active (non-NONE) and already occupies another slot.
+     */
+    fun assignSlot(
+        slotIndex: Int,
+        action: NotificationActionSlotOption,
+    ): NotificationActionSlotAssignmentResult {
+        val normalizedCurrent = normalize()
+        if (slotIndex !in SLOT_INDEX_1..SLOT_INDEX_3) {
+            return NotificationActionSlotAssignmentResult(config = normalizedCurrent)
+        }
+        val slots = normalizedCurrent.orderedSlots.toMutableList()
+        val previous = slots[slotIndex]
+        if (previous == action) {
+            return NotificationActionSlotAssignmentResult(config = normalizedCurrent)
+        }
+        var swappedIndex: Int? = null
+        var displaced: NotificationActionSlotOption? = null
+        if (action != NotificationActionSlotOption.NONE) {
+            val existingIndex = slots.indexOfFirst { it == action }
+            if (existingIndex >= 0 && existingIndex != slotIndex) {
+                slots[existingIndex] = previous
+                swappedIndex = existingIndex
+                displaced = previous
+            }
+        }
+        slots[slotIndex] = action
+        val updated =
+            normalizedCurrent
+                .copy(
+                    slot1 = slots[SLOT_INDEX_1],
+                    slot2 = slots[SLOT_INDEX_2],
+                    slot3 = slots[SLOT_INDEX_3],
+                ).normalize()
+        return NotificationActionSlotAssignmentResult(
+            config = updated,
+            swappedSlotIndex = swappedIndex,
+            displacedAction = displaced,
+        )
+    }
+
+    /**
      * Assigns [action] to [slotIndex] (0, 1, or 2). If [action] is active (non-NONE) and already
      * assigned to another slot, swaps the two slots so active actions remain unique.
      */
     fun withSlot(
         slotIndex: Int,
         action: NotificationActionSlotOption,
-    ): NotificationActionSlotsConfig {
-        if (slotIndex !in SLOT_INDEX_1..SLOT_INDEX_3) return normalize()
-        val slots = orderedSlots.toMutableList()
-        val previous = slots[slotIndex]
-        if (previous == action) return normalize()
-        if (action != NotificationActionSlotOption.NONE) {
-            val existingIndex = slots.indexOfFirst { it == action }
-            if (existingIndex >= 0 && existingIndex != slotIndex) {
-                slots[existingIndex] = previous
-            }
-        }
-        slots[slotIndex] = action
-        return copy(
-            slot1 = slots[SLOT_INDEX_1],
-            slot2 = slots[SLOT_INDEX_2],
-            slot3 = slots[SLOT_INDEX_3],
-        ).normalize()
-    }
+    ): NotificationActionSlotsConfig = assignSlot(slotIndex, action).config
 
     companion object {
         const val MAX_SLOTS: Int = 3

@@ -1,21 +1,51 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
@@ -50,12 +80,14 @@ internal fun SettingsNotificationActionSlotsSection(
     modifier: Modifier = Modifier,
 ) {
     val normalized = config.normalize()
+    var activePickerSlotIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_SECTION),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -70,10 +102,28 @@ internal fun SettingsNotificationActionSlotsSection(
             )
         }
 
-        normalized.orderedSlots.forEachIndexed { slotIndex, selectedAction ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NotificationShadePreviewCard(config = normalized)
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            normalized.orderedSlots.forEachIndexed { slotIndex, selectedAction ->
+                NotificationActionSlotRow(
+                    slotIndex = slotIndex,
+                    selectedAction = selectedAction,
+                    onClick = { activePickerSlotIndex = slotIndex },
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = normalized.hasMuteAction) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_MUTE_DURATION_SECTION),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    text = stringResource(R.string.settings_notification_actions_slot_label_format, slotIndex + 1),
+                    text = stringResource(R.string.settings_notification_actions_mute_duration_label),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -85,39 +135,14 @@ internal fun SettingsNotificationActionSlotsSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    NotificationActionSlotOption.entries.forEach { option ->
+                    NotificationShadeMuteDuration.entries.forEach { duration ->
                         SettingsSelectablePill(
-                            label = stringResource(option.labelRes()),
-                            selected = selectedAction == option,
-                            onClick = { onSelectSlotAction(slotIndex, option) },
-                            testTag = SettingsTestTags.notificationActionSlotOption(slotIndex, option),
+                            label = stringResource(duration.labelRes()),
+                            selected = normalized.defaultMuteDuration == duration,
+                            onClick = { onSelectShadeMuteDuration(duration) },
+                            testTag = SettingsTestTags.notificationShadeMuteDurationOption(duration),
                         )
                     }
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = stringResource(R.string.settings_notification_actions_mute_duration_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                NotificationShadeMuteDuration.entries.forEach { duration ->
-                    SettingsSelectablePill(
-                        label = stringResource(duration.labelRes()),
-                        selected = normalized.defaultMuteDuration == duration,
-                        onClick = { onSelectShadeMuteDuration(duration) },
-                        testTag = SettingsTestTags.notificationShadeMuteDurationOption(duration),
-                    )
                 }
             }
         }
@@ -135,6 +160,340 @@ internal fun SettingsNotificationActionSlotsSection(
                 text = stringResource(R.string.settings_notification_actions_reset_cta),
                 style = MaterialTheme.typography.labelLarge,
             )
+        }
+    }
+
+    activePickerSlotIndex?.let { slotIndex ->
+        NotificationActionSlotPickerSheet(
+            slotIndex = slotIndex,
+            config = normalized,
+            onSelectAction = { option ->
+                onSelectSlotAction(slotIndex, option)
+                activePickerSlotIndex = null
+            },
+            onDismiss = { activePickerSlotIndex = null },
+        )
+    }
+}
+
+@Composable
+private fun NotificationShadePreviewCard(
+    config: NotificationActionSlotsConfig,
+    modifier: Modifier = Modifier,
+) {
+    val activeSlots =
+        config.orderedSlots
+            .mapIndexedNotNull { index, option ->
+                if (option == NotificationActionSlotOption.NONE) null else index to option
+            }
+
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PREVIEW_CARD),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.NotificationsNone,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.settings_notification_actions_preview_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "·",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.settings_notification_actions_preview_time),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_notification_actions_preview_sender),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.settings_notification_actions_preview_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (activeSlots.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_notification_actions_preview_no_actions),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    activeSlots.forEach { (slotIndex, option) ->
+                        Text(
+                            text = stringResource(option.labelRes()),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier =
+                                Modifier.testTag(
+                                    SettingsTestTags.notificationActionPreviewButton(slotIndex, option),
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationActionSlotRow(
+    slotIndex: Int,
+    selectedAction: NotificationActionSlotOption,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clip(shape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .testTag(SettingsTestTags.notificationActionSlotRow(slotIndex)),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extended.controlBorder),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.settings_notification_actions_slot_label_format, slotIndex + 1),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(selectedAction.labelRes()),
+                    style = MaterialTheme.typography.labelLarge,
+                    color =
+                        if (selectedAction == NotificationActionSlotOption.NONE) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotificationActionSlotPickerSheet(
+    slotIndex: Int,
+    config: NotificationActionSlotsConfig,
+    onSelectAction: (NotificationActionSlotOption) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val currentSelection = config.orderedSlots[slotIndex]
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PICKER_SHEET,
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = true,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text =
+                        stringResource(
+                            R.string.settings_notification_actions_picker_title_format,
+                            slotIndex + 1,
+                        ),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_notification_actions_picker_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .padding(top = 4.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                NotificationActionSlotOption.entries.forEach { option ->
+                    val isSelected = currentSelection == option
+                    val otherSlotIndex =
+                        if (option == NotificationActionSlotOption.NONE) {
+                            null
+                        } else {
+                            config.orderedSlots
+                                .indexOfFirst { it == option }
+                                .takeIf { it >= 0 && it != slotIndex }
+                        }
+                    NotificationActionSlotPickerItem(
+                        slotIndex = slotIndex,
+                        option = option,
+                        selected = isSelected,
+                        otherSlotIndex = otherSlotIndex,
+                        onClick = { onSelectAction(option) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationActionSlotPickerItem(
+    slotIndex: Int,
+    option: NotificationActionSlotOption,
+    selected: Boolean,
+    otherSlotIndex: Int?,
+    onClick: () -> Unit,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clip(shape)
+                .selectable(
+                    selected = selected,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).testTag(SettingsTestTags.notificationActionSlotOption(slotIndex, option)),
+        shape = shape,
+        color =
+            if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+        border =
+            if (selected) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                BorderStroke(1.dp, extended.controlBorder)
+            },
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(option.labelRes()),
+                    style =
+                        MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                    color =
+                        if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                )
+                if (otherSlotIndex != null) {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.settings_notification_actions_picker_swap_indicator_format,
+                                otherSlotIndex + 1,
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier =
+                            Modifier.testTag(
+                                SettingsTestTags.notificationActionSlotSwapIndicator(option),
+                            ),
+                    )
+                }
+            }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }

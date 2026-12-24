@@ -115,6 +115,49 @@ class NotificationActionSlotsAndDispatcherTest {
     }
 
     @Test
+    fun `assignSlot returns swap metadata on swap and clears metadata for non-swap updates`() {
+        val initial = NotificationActionSlotsConfig.DEFAULT
+        assertFalse(initial.hasMuteAction)
+
+        // Swapping MARK_AS_READ from slot 2 into slot 1 reports slot 2 and displaced REPLY.
+        val swapped = initial.assignSlot(0, NotificationActionSlotOption.MARK_AS_READ)
+        assertTrue(swapped.didSwap)
+        assertEquals(NotificationActionSlotsConfig.SLOT_INDEX_2, swapped.swappedSlotIndex)
+        assertEquals(NotificationActionSlotOption.REPLY, swapped.displacedAction)
+        assertEquals(
+            listOf(
+                NotificationActionSlotOption.MARK_AS_READ,
+                NotificationActionSlotOption.REPLY,
+                NotificationActionSlotOption.DELETE,
+            ),
+            swapped.config.orderedSlots,
+        )
+
+        // Assigning an unassigned action (MUTE) to slot 3 does not report a swap and sets hasMuteAction.
+        val assignedMute = initial.assignSlot(2, NotificationActionSlotOption.MUTE)
+        assertFalse(assignedMute.didSwap)
+        assertEquals(null, assignedMute.swappedSlotIndex)
+        assertEquals(null, assignedMute.displacedAction)
+        assertTrue(assignedMute.config.hasMuteAction)
+
+        // Assigning NONE does not swap even when another slot already has NONE.
+        val withOneNone = initial.withSlot(1, NotificationActionSlotOption.NONE)
+        val withTwoNones = withOneNone.assignSlot(2, NotificationActionSlotOption.NONE)
+        assertFalse(withTwoNones.didSwap)
+        assertEquals(null, withTwoNones.swappedSlotIndex)
+        assertEquals(null, withTwoNones.displacedAction)
+
+        // Re-selecting the same action or passing an out-of-range slot index is a non-swap no-op.
+        val sameAction = initial.assignSlot(0, NotificationActionSlotOption.REPLY)
+        assertFalse(sameAction.didSwap)
+        assertEquals(initial, sameAction.config)
+
+        val invalidSlot = initial.assignSlot(99, NotificationActionSlotOption.ARCHIVE)
+        assertFalse(invalidSlot.didSwap)
+        assertEquals(initial, invalidSlot.config)
+    }
+
+    @Test
     fun `shade mute duration parsing and contract resolution handle presets and invalid inputs`() {
         assertEquals(NotificationShadeMuteDuration.ONE_HOUR, NotificationShadeMuteDuration.fromStorageValue("1H"))
         assertEquals(NotificationShadeMuteDuration.TWO_HOURS, NotificationShadeMuteDuration.fromStorageValue("2h"))

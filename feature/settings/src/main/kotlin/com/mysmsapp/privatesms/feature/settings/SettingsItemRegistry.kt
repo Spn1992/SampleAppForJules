@@ -364,6 +364,8 @@ private val NotificationsAndPermissionsEntries: List<SettingsRegistryEntry> =
                 "notifications preview hide sensitive alerts channels " +
                     "quiet hours dnd do not disturb mute schedule " +
                     "repeat unread reminder alerts " +
+                    "notification action buttons notification buttons quick actions shade actions " +
+                    "reply mark as read archive delete block sender mute duration shade mute duration " +
                     "per-sim per sim sim tone sim channels",
             localizedSearchResIds =
                 listOf(
@@ -375,6 +377,9 @@ private val NotificationsAndPermissionsEntries: List<SettingsRegistryEntry> =
                     R.string.settings_quiet_hours_subtitle,
                     R.string.settings_repeat_unread_title,
                     R.string.settings_repeat_unread_subtitle,
+                    R.string.settings_notification_actions_title,
+                    R.string.settings_notification_actions_subtitle,
+                    R.string.settings_notification_actions_mute_duration_label,
                     R.string.settings_notifications_per_sim_title,
                     R.string.settings_notifications_per_sim_subtitle,
                 ),

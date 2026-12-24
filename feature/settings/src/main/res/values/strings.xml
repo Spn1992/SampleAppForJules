@@ -970,7 +970,15 @@
     <!-- Configurable three-slot notification actions and shade mute duration -->
     <string name="settings_notification_actions_title">Notification action buttons</string>
     <string name="settings_notification_actions_subtitle">Customize up to three buttons for non-OTP message notifications. OTP alerts keep Copy OTP, Copy &amp; Delete, and Mark as read.</string>
+    <string name="settings_notification_actions_preview_label">Notification preview</string>
+    <string name="settings_notification_actions_preview_time">now</string>
+    <string name="settings_notification_actions_preview_sender">Alex Rivera</string>
+    <string name="settings_notification_actions_preview_body">Are we still on for dinner at 7?</string>
+    <string name="settings_notification_actions_preview_no_actions">No action buttons shown</string>
     <string name="settings_notification_actions_slot_label_format">Button %1$d</string>
+    <string name="settings_notification_actions_picker_title_format">Choose action for Button %1$d</string>
+    <string name="settings_notification_actions_picker_subtitle">Selecting an action already on another button will swap the two buttons.</string>
+    <string name="settings_notification_actions_picker_swap_indicator_format">Currently on Button %1$d · Will swap</string>
     <string name="settings_notification_actions_option_reply">Reply</string>
     <string name="settings_notification_actions_option_mark_as_read">Mark as read</string>
     <string name="settings_notification_actions_option_mute">Mute</string>
@@ -985,6 +993,7 @@
     <string name="settings_notification_actions_mute_duration_24h">24 hours</string>
     <string name="settings_notification_actions_reset_cta">Reset to defaults</string>
     <string name="settings_status_notification_action_slot_set_format">Notification button %1$d set to %2$s.</string>
+    <string name="settings_status_notification_action_slot_swapped_format">Swapped Button %1$d (%2$s) and Button %3$d (%4$s).</string>
     <string name="settings_status_notification_mute_duration_set_format">Default shade mute duration set to %1$s.</string>
     <string name="settings_status_notification_actions_reset">Notification action buttons reset to defaults.</string>
 
