@@ -78,8 +78,8 @@ class SensitiveClipboardCopierTest {
         every { clipboardManager.primaryClip } answers { currentClip }
         val context = mockContextWithClipboard(clipboardManager)
 
-        val copied =
-            SensitiveClipboardCopier.copyOtpInternal(
+        val result =
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
                 context = context,
                 otpCode = "482915",
                 autoClearDelaySeconds = 60,
@@ -87,7 +87,7 @@ class SensitiveClipboardCopierTest {
                 platform = platform,
             )
 
-        assertTrue(copied)
+        assertEquals(ClipboardCopyResult.Copied, result)
         assertEquals(1, platform.sensitiveClips.size)
         assertEquals(1, scheduler.scheduleCount)
         assertEquals(60_000L, scheduler.scheduledDelayMillis)
@@ -109,8 +109,8 @@ class SensitiveClipboardCopierTest {
         every { clipboardManager.primaryClip } answers { currentClip }
         val context = mockContextWithClipboard(clipboardManager)
 
-        val copied =
-            SensitiveClipboardCopier.copyOtpInternal(
+        val result =
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
                 context = context,
                 otpCode = "739104",
                 autoClearDelaySeconds = 30,
@@ -118,7 +118,7 @@ class SensitiveClipboardCopierTest {
                 platform = platform,
             )
 
-        assertTrue(copied)
+        assertEquals(ClipboardCopyResult.Copied, result)
         assertTrue(platform.sensitiveClips.isEmpty())
         assertEquals(30_000L, scheduler.scheduledDelayMillis)
 
@@ -141,8 +141,9 @@ class SensitiveClipboardCopierTest {
         every { clipboardManager.primaryClip } answers { currentClip }
         val context = mockContextWithClipboard(clipboardManager)
 
-        assertTrue(
-            SensitiveClipboardCopier.copyOtpInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
                 context = context,
                 otpCode = "482915",
                 autoClearDelaySeconds = 45,
@@ -166,8 +167,9 @@ class SensitiveClipboardCopierTest {
         val clipboardManager = mockk<ClipboardManager>(relaxed = true)
         val context = mockContextWithClipboard(clipboardManager)
 
-        assertTrue(
-            SensitiveClipboardCopier.copyOtpInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
                 context = context,
                 otpCode = "482915",
                 autoClearDelaySeconds = 0,
@@ -175,8 +177,9 @@ class SensitiveClipboardCopierTest {
                 platform = platform,
             ),
         )
-        assertTrue(
-            SensitiveClipboardCopier.copyOtpInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
                 context = context,
                 otpCode = "482915",
                 autoClearDelaySeconds = -10,
@@ -196,8 +199,9 @@ class SensitiveClipboardCopierTest {
         val readRestrictedManager = mockk<ClipboardManager>(relaxed = true)
         every { readRestrictedManager.primaryClip } throws SecurityException("Background clipboard read denied")
 
-        assertTrue(
-            SensitiveClipboardCopier.copyOtpInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
                 context = mockContextWithClipboard(readRestrictedManager),
                 otpCode = "482915",
                 autoClearDelaySeconds = 15,
@@ -215,8 +219,9 @@ class SensitiveClipboardCopierTest {
         every { clearRestrictedManager.primaryClip } answers { currentClip }
         every { clearRestrictedManager.clearPrimaryClip() } throws SecurityException("Background clear denied")
 
-        assertTrue(
-            SensitiveClipboardCopier.copyOtpInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
                 context = mockContextWithClipboard(clearRestrictedManager),
                 otpCode = "482915",
                 autoClearDelaySeconds = 15,
@@ -229,13 +234,13 @@ class SensitiveClipboardCopierTest {
     }
 
     @Test
-    fun `returns false and does not schedule clear when ClipboardManager is unavailable`() {
+    fun `returns ClipboardUnavailable and does not schedule clear when ClipboardManager is unavailable`() {
         val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
         val scheduler = RecordingScheduler()
         val context = mockContextWithClipboard(null)
 
-        val copied =
-            SensitiveClipboardCopier.copyOtpInternal(
+        val result =
+            SensitiveClipboardCopier.copyOtpWithResultInternal(
                 context = context,
                 otpCode = "482915",
                 autoClearDelaySeconds = 30,
@@ -243,7 +248,8 @@ class SensitiveClipboardCopierTest {
                 platform = platform,
             )
 
-        assertFalse(copied)
+        assertEquals(ClipboardCopyResult.ClipboardUnavailable, result)
+        assertFalse(result.isSuccess)
         assertEquals(0, scheduler.scheduleCount)
         assertTrue(platform.createdClips.isEmpty())
     }
@@ -260,8 +266,8 @@ class SensitiveClipboardCopierTest {
         every { clipboardManager.primaryClip } answers { currentClip }
         val context = mockContextWithClipboard(clipboardManager)
 
-        val copied =
-            SensitiveClipboardCopier.copyTextInternal(
+        val result =
+            SensitiveClipboardCopier.copyTextWithResultInternal(
                 context = context,
                 label = "Recovery key",
                 text = "recovery-key-1234",
@@ -271,7 +277,7 @@ class SensitiveClipboardCopierTest {
                 platform = platform,
             )
 
-        assertTrue(copied)
+        assertEquals(ClipboardCopyResult.Copied, result)
         assertEquals(listOf("Recovery key" to "recovery-key-1234"), platform.createdClips)
         assertEquals(1, platform.sensitiveClips.size)
         assertEquals(1, scheduler.scheduleCount)
@@ -294,8 +300,9 @@ class SensitiveClipboardCopierTest {
         every { clipboardManager.primaryClip } answers { currentClip }
         val context = mockContextWithClipboard(clipboardManager)
 
-        assertTrue(
-            SensitiveClipboardCopier.copyTextInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyTextWithResultInternal(
                 context = context,
                 label = "Recovery key",
                 text = "recovery-key-1234",
@@ -320,8 +327,9 @@ class SensitiveClipboardCopierTest {
         val clipboardManager = mockk<ClipboardManager>(relaxed = true)
         val context = mockContextWithClipboard(clipboardManager)
 
-        assertTrue(
-            SensitiveClipboardCopier.copyTextInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyTextWithResultInternal(
                 context = context,
                 label = "Message",
                 text = "hello-world",
@@ -331,8 +339,9 @@ class SensitiveClipboardCopierTest {
                 platform = platform,
             ),
         )
-        assertTrue(
-            SensitiveClipboardCopier.copyTextInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyTextWithResultInternal(
                 context = context,
                 label = "Recovery key",
                 text = "recovery-key-1234",
@@ -354,8 +363,9 @@ class SensitiveClipboardCopierTest {
         val clipboardManager = mockk<ClipboardManager>(relaxed = true)
         val context = mockContextWithClipboard(clipboardManager)
 
-        assertTrue(
-            SensitiveClipboardCopier.copyTextInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyTextWithResultInternal(
                 context = context,
                 label = "Sensitive",
                 text = "secret-text-1",
@@ -363,8 +373,9 @@ class SensitiveClipboardCopierTest {
                 platform = api33Platform,
             ),
         )
-        assertTrue(
-            SensitiveClipboardCopier.copyTextInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyTextWithResultInternal(
                 context = context,
                 label = "Public",
                 text = "plain-text-1",
@@ -372,8 +383,9 @@ class SensitiveClipboardCopierTest {
                 platform = api33Platform,
             ),
         )
-        assertTrue(
-            SensitiveClipboardCopier.copyTextInternal(
+        assertEquals(
+            ClipboardCopyResult.Copied,
+            SensitiveClipboardCopier.copyTextWithResultInternal(
                 context = context,
                 label = "Sensitive pre-33",
                 text = "secret-text-2",

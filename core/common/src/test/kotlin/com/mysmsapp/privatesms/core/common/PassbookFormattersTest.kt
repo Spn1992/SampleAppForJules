@@ -168,54 +168,23 @@ class PassbookFormattersTest {
     }
 
     @Test
-    fun `InrCurrencyFormatter formatMaskedOrValueForSpeech returns spoken label when hidden`() {
-        assertEquals(
-            "Amount hidden",
-            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
-                paise = 12_345_678L,
-                hideBalances = true,
-                hiddenAmountLabel = "Amount hidden",
-            ),
-        )
-        assertEquals(
-            "₹1,23,456.78",
-            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
-                paise = 12_345_678L,
-                hideBalances = false,
-                hiddenAmountLabel = "Amount hidden",
-            ),
-        )
-        assertEquals(
-            "-₹500",
-            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
-                paise = 50_000L,
-                hideBalances = false,
-                hiddenAmountLabel = "Amount hidden",
-                showNegativeSign = true,
-            ),
-        )
-        assertEquals(
-            "Montant masqué",
-            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
-                paise = 2_000L,
-                hideBalances = true,
-                hiddenAmountLabel = "Montant masqué",
-                currencyCode = "USD",
-            ),
-        )
-        assertEquals(
-            "$20.00",
-            InrCurrencyFormatter.formatMaskedOrValueForSpeech(
-                paise = 2_000L,
-                hideBalances = false,
-                hiddenAmountLabel = "Montant masqué",
-                currencyCode = "USD",
-            ),
-        )
-    }
-
-    @Test
     fun `InrCurrencyFormatter formatMaskedAmountDisplay pairs visual mask with spoken label`() {
+        assertEquals(
+            MaskedAmountDisplay(visualText = "₹•••••", spokenText = "Amount hidden"),
+            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                paise = 12_345_678L,
+                hideBalances = true,
+                hiddenAmountLabel = "Amount hidden",
+            ),
+        )
+        assertEquals(
+            MaskedAmountDisplay(visualText = "₹1,23,456.78", spokenText = "₹1,23,456.78"),
+            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                paise = 12_345_678L,
+                hideBalances = false,
+                hiddenAmountLabel = "Amount hidden",
+            ),
+        )
         assertEquals(
             MaskedAmountDisplay(visualText = "₹•••••", spokenText = "Amount hidden"),
             InrCurrencyFormatter.formatMaskedAmountDisplay(
@@ -232,6 +201,28 @@ class PassbookFormattersTest {
                 hideBalances = false,
                 hiddenAmountLabel = "Amount hidden",
                 showNegativeSign = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `InrCurrencyFormatter formatMaskedAmountDisplay handles localized hidden labels and foreign currencies`() {
+        assertEquals(
+            MaskedAmountDisplay(visualText = "$•••••", spokenText = "Montant masqué"),
+            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                paise = 2_000L,
+                hideBalances = true,
+                hiddenAmountLabel = "Montant masqué",
+                currencyCode = "USD",
+            ),
+        )
+        assertEquals(
+            MaskedAmountDisplay(visualText = "$20.00", spokenText = "$20.00"),
+            InrCurrencyFormatter.formatMaskedAmountDisplay(
+                paise = 2_000L,
+                hideBalances = false,
+                hiddenAmountLabel = "Montant masqué",
+                currencyCode = "USD",
             ),
         )
         assertEquals(
