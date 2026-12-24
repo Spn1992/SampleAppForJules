@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -16,9 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -51,62 +50,37 @@ class AccessibleLabelWithContextTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun formatAccessibleLabelWithContext_placesVisibleLabelFirstAndHandlesBlankInputs() {
-        val formatted =
-            formatAccessibleLabelWithContext(
-                visibleLabel = "  Open in Maps ",
-                supplementalContext = " 42 MG Road, Bengaluru 560001  ",
-            )
-        assertEquals("Open in Maps, 42 MG Road, Bengaluru 560001", formatted)
-        assertTrue(formatted!!.startsWith("Open in Maps"))
-        assertTrue(formatted.contains("open in maps", ignoreCase = true))
-
-        assertNull(formatAccessibleLabelWithContext(visibleLabel = "Save list", supplementalContext = null))
-        assertNull(formatAccessibleLabelWithContext(visibleLabel = "Save list", supplementalContext = "   "))
-        assertNull(formatAccessibleLabelWithContext(visibleLabel = "   ", supplementalContext = "extra context"))
-    }
-
-    @Test
     fun modifierAccessibleLabelWithContext_setsLabelFirstContentDescriptionAndOmitsWhenBlank() {
         composeRule.setContent {
             MySmsTheme {
                 Column {
-                    Button(
-                        onClick = {},
-                        modifier =
-                            Modifier
-                                .testTag("with_context")
-                                .accessibleLabelWithContext(
-                                    visibleLabel = "Clear expired",
-                                    supplementalContext = "2 offers",
-                                ),
-                    ) {
-                        Text("Clear expired")
-                    }
-                    Button(
-                        onClick = {},
-                        modifier =
-                            Modifier
-                                .testTag("blank_context")
-                                .accessibleLabelWithContext(
-                                    visibleLabel = "Save list",
-                                    supplementalContext = "   ",
-                                ),
-                    ) {
-                        Text("Save list")
-                    }
-                    Button(
-                        onClick = {},
-                        modifier =
-                            Modifier
-                                .testTag("null_context")
-                                .accessibleLabelWithContext(
-                                    visibleLabel = "Cycle: Day 1",
-                                    supplementalContext = null,
-                                ),
-                    ) {
-                        Text("Cycle: Day 1")
-                    }
+                    AccessibleLabelTestButton(
+                        tag = "with_context",
+                        visibleLabel = "Clear expired",
+                        supplementalContext = "2 offers",
+                    )
+                    AccessibleLabelTestButton(
+                        tag = "trimmed_context",
+                        visibleLabel = "  Open in Maps ",
+                        supplementalContext = " 42 MG Road, Bengaluru 560001  ",
+                        buttonText = "Open in Maps",
+                    )
+                    AccessibleLabelTestButton(
+                        tag = "blank_context",
+                        visibleLabel = "Save list",
+                        supplementalContext = "   ",
+                    )
+                    AccessibleLabelTestButton(
+                        tag = "null_context",
+                        visibleLabel = "Cycle: Day 1",
+                        supplementalContext = null,
+                    )
+                    AccessibleLabelTestButton(
+                        tag = "blank_label",
+                        visibleLabel = "   ",
+                        supplementalContext = "extra context",
+                        buttonText = "Fallback label",
+                    )
                 }
             }
         }
@@ -115,6 +89,9 @@ class AccessibleLabelWithContextTest {
         composeRule
             .onNodeWithTag("with_context")
             .assertContentDescriptionEquals("Clear expired, 2 offers")
+        composeRule
+            .onNodeWithTag("trimmed_context")
+            .assertContentDescriptionEquals("Open in Maps, 42 MG Road, Bengaluru 560001")
 
         val blankContextNode = composeRule.onNodeWithTag("blank_context").fetchSemanticsNode()
         assertNull(
@@ -128,6 +105,33 @@ class AccessibleLabelWithContextTest {
             nullContextNode.config.getOrNull(SemanticsProperties.ContentDescription),
         )
 
+        val blankLabelNode = composeRule.onNodeWithTag("blank_label").fetchSemanticsNode()
+        assertNull(
+            "Blank visibleLabel must omit contentDescription override (WCAG G211)",
+            blankLabelNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+
         composeRule.onRoot().fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+    }
+
+    @Composable
+    private fun AccessibleLabelTestButton(
+        tag: String,
+        visibleLabel: String,
+        supplementalContext: String?,
+        buttonText: String = visibleLabel,
+    ) {
+        Button(
+            onClick = {},
+            modifier =
+                Modifier
+                    .testTag(tag)
+                    .accessibleLabelWithContext(
+                        visibleLabel = visibleLabel,
+                        supplementalContext = supplementalContext,
+                    ),
+        ) {
+            Text(buttonText)
+        }
     }
 }

@@ -1,3 +1,5 @@
+@file:Suppress("ktlint:standard:filename")
+
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.runtime.Composable
@@ -5,7 +7,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 
 /**
  * Compose-stable holder that wraps a [State] of selected keys and isolates per-row membership
@@ -28,12 +29,6 @@ class SelectionStateHolder<K>(
     @Composable
     fun isSelected(key: K): Boolean = isSelectedState(key).value
 
-    @Composable
-    fun isSelectionActiveState(): State<Boolean> =
-        remember(selectedKeysState) {
-            derivedStateOf { selectedKeysState.value.isNotEmpty() }
-        }
-
     override fun equals(other: Any?): Boolean =
         this === other || (other is SelectionStateHolder<*> && selectedKeysState == other.selectedKeysState)
 
@@ -46,26 +41,3 @@ class SelectionStateHolder<K>(
 @Composable
 fun <K> rememberSelectionStateHolder(selectedKeysState: State<Set<K>>): SelectionStateHolder<K> =
     remember(selectedKeysState) { SelectionStateHolder(selectedKeysState) }
-
-/**
- * Wraps a plain [Set] of selected keys into a Compose-stable [SelectionStateHolder] via
- * [rememberUpdatedState] so screens with backward-compatible `Set<K>` signatures can still
- * isolate per-row reads at internal list boundaries.
- */
-@Composable
-fun <K> rememberSelectionStateHolder(selectedKeys: Set<K>): SelectionStateHolder<K> {
-    val updatedState = rememberUpdatedState(selectedKeys)
-    return rememberSelectionStateHolder(updatedState)
-}
-
-/**
- * Remembers a [derivedStateOf] membership check for [key] against [selectedKeysState].
- */
-@Composable
-fun <K> rememberIsSelected(
-    key: K,
-    selectedKeysState: State<Set<K>>,
-): State<Boolean> =
-    remember(key, selectedKeysState) {
-        derivedStateOf { key in selectedKeysState.value }
-    }
