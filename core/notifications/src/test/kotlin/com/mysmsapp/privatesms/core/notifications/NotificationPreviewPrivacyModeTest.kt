@@ -370,6 +370,19 @@ class NotificationPreviewPrivacyModeTest {
         assertEquals("", NotificationPreviewPrivacyModeResolver.maskOtpCodeInText("", "123456"))
     }
 
+    @Test
+    fun `maskOtpCodesInPreviewText masks extracted OTPs and preserves non-OTP text`() {
+        assertEquals(
+            "Use OTP •••••• to verify your login.",
+            maskOtpCodesInPreviewText("Use OTP 739104 to verify your login."),
+        )
+        assertEquals(
+            "Dinner at 7pm near Gate 4",
+            maskOtpCodesInPreviewText("Dinner at 7pm near Gate 4"),
+        )
+        assertEquals("   ", maskOtpCodesInPreviewText("   "))
+    }
+
     private fun prepareContext(): Context {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val app = context as Application
