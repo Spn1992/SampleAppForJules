@@ -22,6 +22,10 @@ import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
     indices = [
         Index(value = ["normalizedSender"]),
         Index(value = ["normalizedSender", "scope", "scopedCompositeKey"], unique = true),
+        Index(
+            value = ["normalizedSender", "updatedAtEpochMs"],
+            orders = [Index.Order.ASC, Index.Order.DESC],
+        ),
     ],
 )
 data class ScopedMoveRuleEntity(
@@ -101,7 +105,12 @@ data class ScopedMoveRuleEntity(
     }
 }
 
-@Entity(tableName = "single_message_overrides")
+@Entity(
+    tableName = "single_message_overrides",
+    indices = [
+        Index(value = ["targetCategory", "messageId"]),
+    ],
+)
 data class SingleMessageOverrideEntity(
     @PrimaryKey
     val messageId: String,

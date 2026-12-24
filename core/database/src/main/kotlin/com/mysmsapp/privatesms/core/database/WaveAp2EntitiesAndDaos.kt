@@ -173,6 +173,10 @@ interface PassbookMonthlyBudgetDao {
         Index(value = ["is_enabled"]),
         Index(value = ["updated_at_epoch_ms"]),
         Index(value = ["custom_folder_name"]),
+        Index(
+            value = ["is_enabled", "priority", "updated_at_epoch_ms"],
+            orders = [Index.Order.ASC, Index.Order.DESC, Index.Order.DESC],
+        ),
     ],
 )
 data class KeywordSortingRuleEntity(
