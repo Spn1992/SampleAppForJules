@@ -19,6 +19,9 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessageMeta(entity: MessageMetaEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMessageMetas(entities: List<MessageMetaEntity>): List<Long>
+
     @Update
     suspend fun updateMessageMeta(entity: MessageMetaEntity)
 
@@ -872,6 +875,46 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     @Query(
         """
+        SELECT message_meta_id
+        FROM message_meta
+        WHERE message_meta_id IN (:messageMetaIds)
+          AND storage_state = 'PROVIDER_BACKED'
+        """,
+    )
+    suspend fun getProviderBackedIdsByIdsChunk(messageMetaIds: List<Long>): List<Long>
+
+    suspend fun getProviderBackedIdsByIds(messageMetaIds: List<Long>): List<Long> =
+        chunkedIdQuery(messageMetaIds) { getProviderBackedIdsByIdsChunk(it) }
+
+    @Query(
+        """
+        UPDATE message_meta
+        SET display_title = :displayTitle, updated_at_millis = :updatedAtMillis
+        WHERE message_meta_id IN (:messageMetaIds)
+          AND storage_state = 'PROVIDER_BACKED'
+        """,
+    )
+    suspend fun updateProviderBackedDisplayTitlesChunk(
+        messageMetaIds: List<Long>,
+        displayTitle: String,
+        updatedAtMillis: Long,
+    ): Int
+
+    suspend fun updateProviderBackedDisplayTitles(
+        messageMetaIds: List<Long>,
+        displayTitle: String,
+        updatedAtMillis: Long,
+    ): Int =
+        chunkedIdUpdate(messageMetaIds) { chunk ->
+            updateProviderBackedDisplayTitlesChunk(
+                messageMetaIds = chunk,
+                displayTitle = displayTitle,
+                updatedAtMillis = updatedAtMillis,
+            )
+        }
+
+    @Query(
+        """
         SELECT provider_message_id
         FROM message_meta
         WHERE storage_state = 'PROVIDER_BACKED'
@@ -968,6 +1011,22 @@ interface VaultTrashDao : VaultedThreadLookupDao {
         messageMetaId: Long,
         displayTitle: String,
     )
+
+    @Query("UPDATE message_search_fts SET display_title = :displayTitle WHERE rowid IN (:messageMetaIds)")
+    suspend fun updateFtsDisplayTitlesChunk(
+        messageMetaIds: List<Long>,
+        displayTitle: String,
+    )
+
+    suspend fun updateFtsDisplayTitles(
+        messageMetaIds: List<Long>,
+        displayTitle: String,
+    ) {
+        if (messageMetaIds.isEmpty()) return
+        for (chunk in messageMetaIds.distinct().chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            updateFtsDisplayTitlesChunk(chunk, displayTitle)
+        }
+    }
 
     @Query("SELECT rowid AS message_meta_id, searchable_body FROM message_search_fts WHERE rowid IN (:messageMetaIds)")
     suspend fun getFtsSearchableBodiesByIdsChunk(messageMetaIds: List<Long>): List<FtsSearchableBodyProjection>
