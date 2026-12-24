@@ -6,11 +6,23 @@ import java.util.Locale
 internal object BillAndFinanceSmartCardRules {
     private val DEFAULT_BILL_TIME: LocalTime = LocalTime.of(9, 0)
 
-    fun extract(ctx: ExtractionContext): ExtractedSmartCard? =
-        extractCreditCardBill(ctx)
+    fun extract(ctx: ExtractionContext): ExtractedSmartCard? {
+        if (isAlreadyPaidReceipt(ctx.lower)) return null
+        return extractCreditCardBill(ctx)
             ?: extractLoanEmi(ctx)
             ?: extractInsuranceRenewal(ctx)
             ?: extractUtilityBill(ctx)
+    }
+
+    private fun isAlreadyPaidReceipt(lower: String): Boolean {
+        if (FUTURE_DEBIT_PHRASES.any { lower.contains(it) }) return false
+        var sanitized = CONDITIONAL_PAID_DISCLAIMER_REGEX.replace(lower, " ")
+        if (SmartCardParsingSupport.DUE_DATE_CUE_REGEX.containsMatchIn(sanitized)) {
+            sanitized = HISTORICAL_PAYMENT_REGEX.replace(sanitized, " ")
+        }
+        return ALREADY_PAID_PHRASES.any { sanitized.contains(it) } ||
+            ALREADY_PAID_REGEXES.any { it.containsMatchIn(sanitized) }
+    }
 
     private fun extractCreditCardBill(ctx: ExtractionContext): ExtractedSmartCard? {
         val hasCardCue = CARD_CUES.any { ctx.lower.contains(it) }
@@ -128,8 +140,7 @@ internal object BillAndFinanceSmartCardRules {
         val detected = SmartCardParsingSupport.matchProvider(UTILITY_BILLER_MATCHERS, ctx.lower, ctx.entityCode)
         val hasUtilitySignal = detected != null || UTILITY_KEYWORDS.any { ctx.lower.contains(it) }
         val hasActionableCue = UTILITY_DUE_WORDS.any { ctx.lower.contains(it) }
-        val isAlreadyPaid = ALREADY_PAID_PHRASES.any { ctx.lower.contains(it) }
-        if (!hasUtilitySignal || !hasActionableCue || isAlreadyPaid) return null
+        if (!hasUtilitySignal || !hasActionableCue) return null
 
         val amountPaise = SmartCardParsingSupport.extractAmountPaise(ctx.body)
         val eventMillis =
@@ -178,7 +189,45 @@ internal object BillAndFinanceSmartCardRules {
     private val INSURANCE_CUES = listOf("premium", "renewal", "due")
     private val UTILITY_KEYWORDS = listOf("electricity", "broadband", "postpaid", "water bill", "gas bill", "dth", "bill")
     private val UTILITY_DUE_WORDS = listOf("bill", "due", "recharge")
-    private val ALREADY_PAID_PHRASES = listOf("bill paid", "payment received", "thank you for paying")
+    private val ALREADY_PAID_PHRASES =
+        listOf(
+            "bill paid",
+            "payment received",
+            "thank you for paying",
+            "thank you for your payment",
+            "credited to your credit card",
+            "payment successful",
+            "paid successfully",
+            "successfully paid",
+            "has been paid",
+            "emi paid",
+            "premium paid",
+            "policy renewed",
+        )
+    private val FUTURE_DEBIT_PHRASES =
+        listOf(
+            "will be debited",
+            "scheduled for debit",
+            "to be debited",
+        )
+    private val CONDITIONAL_PAID_DISCLAIMER_REGEX =
+        Regex(
+            "\\b(?:(?:please|kindly)\\s+)?(?:ignore|disregard)\\s+(?:this\\s+(?:sms|message|reminder|alert)\\s+)?if\\b[^.!?;\\n]*|" +
+                "\\bif\\s+(?:you\\s+have\\s+)?(?:already\\s+)?(?:paid|bill\\s+paid|emi\\s+paid|premium\\s+paid|" +
+                "payment\\s+(?:is\\s+|has\\s+been\\s+)?(?:made|done|received))\\b[^.!?;\\n]*",
+        )
+    private val HISTORICAL_PAYMENT_REGEX =
+        Regex(
+            "\\b(?:last|previous|prev\\.?|prior)\\s+(?:bill\\s+|emi\\s+|premium\\s+)?(?:payment|bill\\s+paid)\\b[^.!?;\\n]*",
+        )
+    private val ALREADY_PAID_REGEXES =
+        listOf(
+            Regex("\\bpayment\\b[^.!?;\\n]{0,80}\\breceived\\b"),
+            Regex("\\breceived\\b[^.!?;\\n]{0,40}\\bpayment\\b"),
+            Regex("\\bcredited\\s+to\\s+(?:your\\s+)?(?:[a-z]+\\s+){0,3}credit\\s+card\\b"),
+            Regex("\\b(?:emi|premium|bill)\\b[^.!?;\\n]{0,48}\\b(?:is\\s+|has\\s+been\\s+)?paid\\b"),
+            Regex("\\bpolicy\\b[^.!?;\\n]{0,48}\\b(?:is\\s+|has\\s+been\\s+)?renewed\\b"),
+        )
 
     private val UTILITY_BILLER_MATCHERS =
         listOf(

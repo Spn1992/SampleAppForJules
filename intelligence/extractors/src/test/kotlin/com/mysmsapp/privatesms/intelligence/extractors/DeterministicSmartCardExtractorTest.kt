@@ -627,3 +627,91 @@ class DeterministicSmartCardExtractorTest {
         assertEquals(LocalDate.of(2026, 12, 10), Instant.ofEpochMilli(deliveryToday!!.eventEpochMillis).atZone(istZone).toLocalDate())
     }
 }
+
+class PaidBillReceiptSmartCardExtractorTest {
+    private val extractor = DeterministicSmartCardExtractor()
+    private val istZone = ZoneId.of("Asia/Kolkata")
+    private val anchorMillis: Long =
+        LocalDate
+            .of(2026, 12, 10)
+            .atTime(10, 0)
+            .atZone(istZone)
+            .toInstant()
+            .toEpochMilli()
+
+    @Test
+    fun `rejects paid credit card, loan EMI, insurance, and utility payment receipts`() {
+        val receipts =
+            listOf(
+                "AX-HDFCBK-S" to "Thank you for your HDFC Credit Card XX1234 bill payment of Rs 15,000 received on 20-Dec-2026.",
+                "AX-SBICRD-S" to "Payment of INR 18,450.00 has been credited to your credit card XX4821 on 20-Dec-2026.",
+                "VM-ICICIB-S" to "We have received your payment of Rs. 9,500 towards ICICI Credit Card XX9012 on 18-Dec-2026.",
+                "VM-BAJAJF-S" to "Bajaj Finserv Loan EMI of Rs 12,500 for Loan LN998877 has been paid on 17-Dec-2026.",
+                "VM-BAJAJF-S" to "Your Bajaj Finserv Loan EMI of Rs 12,500 due on 17-Dec-2026 has been paid successfully.",
+                "AX-HDFCBK-S" to "HDFC Bank Loan EMI paid Rs 12,500 on 17-Dec-2026. Payment successful.",
+                "JD-LICIND-S" to "LIC Insurance Policy 887766554 renewal premium paid Rs 15,000 on 20-Dec-2026. Policy renewed.",
+                "AD-BESCOM-G" to "BESCOM Electricity Bill for CA 123456789 of Rs. 1,840.00 paid successfully on 15-Dec-2026.",
+            )
+        receipts.forEachIndexed { idx, (sender, body) ->
+            val card =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:receipt-$idx",
+                        sender = sender,
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNull(card, "Expected payment receipt to be suppressed: $body")
+        }
+    }
+
+    @Test
+    fun `preserves upcoming bills with paid disclaimers, future debits, or historical payment lines`() {
+        val upcomingBills =
+            listOf(
+                Triple(
+                    "AD-BESCOM-G",
+                    "BESCOM Electricity Bill for CA 123456789 of Rs. 1,840.00 is due by 15-Dec-2026. Ignore if already paid.",
+                    SmartCardCategory.UTILITY_BILL,
+                ),
+                Triple(
+                    "AX-HDFCBK-S",
+                    "HDFC Bank Credit Card XX4821 bill of Rs 18,450 is due by 22-Dec-2026. Please ignore if paid.",
+                    SmartCardCategory.CREDIT_CARD_BILL,
+                ),
+                Triple(
+                    "VM-BAJAJF-S",
+                    "Your Bajaj Finserv Loan EMI of Rs. 12,500 will be debited from A/c XX4821 on 17-Dec-2026.",
+                    SmartCardCategory.LOAN_EMI,
+                ),
+                Triple(
+                    "AX-HDFCBK-S",
+                    "HDFC Bank Credit Card XX4821 statement generated. Last payment received Rs 12,000 on 18-Nov-2026. " +
+                        "Total due INR 18,450.00 due by 22-Dec-2026.",
+                    SmartCardCategory.CREDIT_CARD_BILL,
+                ),
+                Triple(
+                    "JD-LICIND-S",
+                    "LIC Insurance Policy 887766554 previous payment of Rs 15,000 received on 20-Dec-2025. " +
+                        "Renewal premium Rs 15,000 payable by 28-Dec-2026.",
+                    SmartCardCategory.INSURANCE_RENEWAL,
+                ),
+            )
+        upcomingBills.forEachIndexed { idx, (sender, body, expectedCategory) ->
+            val card =
+                extractor.extract(
+                    SmartCardInput(
+                        smsId = "sms:upcoming-$idx",
+                        sender = sender,
+                        body = body,
+                        timestampEpochMillis = anchorMillis,
+                        zoneId = istZone,
+                    ),
+                )
+            assertNotNull(card, "Expected upcoming bill to be extracted: $body")
+            assertEquals(expectedCategory, card!!.category)
+        }
+    }
+}
