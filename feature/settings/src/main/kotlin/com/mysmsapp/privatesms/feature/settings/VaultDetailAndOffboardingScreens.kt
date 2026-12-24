@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleSearchEmptyStateCard
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -681,32 +682,11 @@ fun PrivateVaultManagementScreen(
                 }
                 if (visibleVaultMessages.isEmpty()) {
                     item(key = "vault_empty_state") {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = extended.surfaceLowest,
-                            border = BorderStroke(1.dp, extended.cardBorder),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("private_vault_empty_state"),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.vault_detail_empty_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.semantics { heading() },
-                                )
-                                Text(
-                                    text = stringResource(R.string.vault_detail_empty_body),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        AccessibleSearchEmptyStateCard(
+                            title = stringResource(R.string.vault_detail_empty_title),
+                            message = stringResource(R.string.vault_detail_empty_body),
+                            modifier = Modifier.testTag("private_vault_empty_state"),
+                        )
                     }
                 } else if (filteredMessages.isEmpty()) {
                     item(key = "private_vault_no_results") {
@@ -1305,36 +1285,15 @@ fun RecycleBinReviewScreen(
 
                         if (visibleMessages.isEmpty()) {
                             item(key = "recycle_bin_empty_state") {
-                                Surface(
-                                    shape = MaterialTheme.shapes.medium,
-                                    color = extended.surfaceLowest,
-                                    border = BorderStroke(1.dp, extended.cardBorder),
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .testTag("recycle_bin_empty_state"),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.bin_detail_empty_title),
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.semantics { heading() },
-                                        )
-                                        Text(
-                                            text =
-                                                stringResource(
-                                                    R.string.bin_detail_empty_body,
-                                                    recycleBinRetentionWindow.days,
-                                                ),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
+                                AccessibleSearchEmptyStateCard(
+                                    title = stringResource(R.string.bin_detail_empty_title),
+                                    message =
+                                        stringResource(
+                                            R.string.bin_detail_empty_body,
+                                            recycleBinRetentionWindow.days,
+                                        ),
+                                    modifier = Modifier.testTag("recycle_bin_empty_state"),
+                                )
                             }
                         } else if (visibleMessages.isNotEmpty() && filteredMessages.isEmpty()) {
                             item(key = "recycle_bin_no_results") {

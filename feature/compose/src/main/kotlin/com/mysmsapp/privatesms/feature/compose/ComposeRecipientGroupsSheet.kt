@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -396,10 +397,8 @@ private fun SystemContactLabelsSection(
                 }
             }
             contactLabels.isEmpty() -> {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.compose_groups_empty_system_labels),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag(ComposeTestTags.GROUPS_SHEET_EMPTY_LABELS_TEXT),
                 )
             }
@@ -479,10 +478,8 @@ private fun SavedRecipientListsSection(
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (savedLists.isEmpty()) {
-            Text(
+            AccessibleInlineStatusText(
                 text = stringResource(R.string.compose_groups_empty_saved_lists),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag(ComposeTestTags.GROUPS_SHEET_EMPTY_SAVED_LISTS_TEXT),
             )
         } else {

@@ -107,8 +107,6 @@ import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -1070,25 +1068,16 @@ fun RemindersScreen(
 
                 if (state.isLoading) {
                     item(key = "reminders_loading_state") {
-                        Column(
+                        AccessibleStatePlaceholder(
+                            kind = AccessibleStatePlaceholderKind.Loading,
+                            message = loadingLabel,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 32.dp)
+                                    .padding(vertical = 8.dp)
                                     .testTag(RemindersTestTags.LOADING_STATE),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            AccessibleProgressIndicator(
-                                contentDescription = loadingLabel,
-                                variant = AccessibleProgressIndicatorVariant.Circular,
-                            )
-                            Text(
-                                text = loadingLabel,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        )
                     }
                 }
 

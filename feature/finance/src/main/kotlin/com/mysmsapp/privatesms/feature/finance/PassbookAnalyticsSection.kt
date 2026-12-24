@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -100,10 +101,8 @@ internal fun PassbookCategorySpendBreakdownCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (items.isEmpty()) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.passbook_insights_category_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.CATEGORY_BREAKDOWN_EMPTY),
                 )
             } else {
@@ -190,10 +189,8 @@ internal fun PassbookTopMerchantsCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (items.isEmpty()) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.passbook_insights_merchants_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.TOP_MERCHANTS_EMPTY),
                 )
             } else {
@@ -282,10 +279,8 @@ internal fun PassbookTagSpendBreakdownCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (items.isEmpty()) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.passbook_insights_tags_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.TAG_BREAKDOWN_EMPTY),
                 )
             } else {
@@ -424,10 +419,8 @@ internal fun PassbookSpendTrendsCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (trend.points.isEmpty()) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.passbook_insights_trends_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.SPEND_TRENDS_EMPTY),
                 )
             } else {
