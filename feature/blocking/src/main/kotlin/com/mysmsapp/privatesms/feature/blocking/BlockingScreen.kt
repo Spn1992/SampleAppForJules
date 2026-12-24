@@ -93,6 +93,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -720,6 +721,12 @@ private fun QuarantinedMessagesTabContent(
     onDeleteMessage: (QuarantinedMessageItem) -> Unit,
     onRetryLoad: () -> Unit,
 ) {
+    SearchFilterBackHandler(
+        hasActiveQuery = searchQuery.isNotBlank(),
+        hasActiveFilters = selectedReasonFilter != QuarantineReasonFilter.ALL,
+        onClearQuery = { onSearchQueryChange("") },
+        onClearFilters = { onSelectReasonFilter(QuarantineReasonFilter.ALL) },
+    )
     BackHandler(
         enabled = selectedQuarantinedIds.isNotEmpty(),
         onBack = onClearSelection,
