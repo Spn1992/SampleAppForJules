@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.PluralsRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1243,6 +1244,39 @@ class MainActivity : FragmentActivity() {
                                         inboxBannerAction = null
                                     }
 
+                                    fun runThreadTriageAction(
+                                        targetThreads: List<InboxThreadSummary>,
+                                        @PluralsRes feedbackPluralsRes: Int,
+                                        updateAction: suspend () -> List<Pair<String, ThreadTriageStateEntity?>>,
+                                    ) {
+                                        resumeScope.launch(Dispatchers.IO) {
+                                            val result = runSuspendCatching { updateAction() }
+                                            withContext(Dispatchers.Main) {
+                                                val previous = result.getOrNull()
+                                                if (previous == null) {
+                                                    showInboxStatus(
+                                                        message = getString(R.string.inbox_feedback_update_conversations_failed),
+                                                        isError = true,
+                                                    )
+                                                } else {
+                                                    showInboxStatus(
+                                                        message =
+                                                            resources.getQuantityString(
+                                                                feedbackPluralsRes,
+                                                                targetThreads.size,
+                                                                targetThreads.size,
+                                                            ),
+                                                        undoAction = {
+                                                            resumeScope.launchGuarded(Dispatchers.IO) {
+                                                                restoreThreadTriageSnapshots(previous)
+                                                            }
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     ConsumeComposeExitConfirmationEffect(
                                         backStackEntry = inboxBackStackEntry,
                                         onConfirmation = { confirmation -> showInboxStatus(message = confirmation) },
@@ -2064,179 +2098,83 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         onTogglePinThreads = { targetThreads, pinned ->
-                                            resumeScope.launch(Dispatchers.IO) {
-                                                val result =
-                                                    runSuspendCatching {
-                                                        updateThreadTriageFlags(targetThreads) { existing, now ->
-                                                            existing.copy(
-                                                                isPinned = pinned,
-                                                                pinnedAtMillis = if (pinned) now else 0L,
-                                                                updatedAtMillis = now,
-                                                            )
-                                                        }
-                                                    }
-                                                withContext(Dispatchers.Main) {
-                                                    val previous = result.getOrNull()
-                                                    if (previous == null) {
-                                                        showInboxStatus(
-                                                            message = getString(R.string.inbox_feedback_update_conversations_failed),
-                                                            isError = true,
-                                                        )
+                                            runThreadTriageAction(
+                                                targetThreads = targetThreads,
+                                                feedbackPluralsRes =
+                                                    if (pinned) {
+                                                        R.plurals.inbox_feedback_pinned_conversations
                                                     } else {
-                                                        val msgRes =
-                                                            if (pinned) {
-                                                                R.plurals.inbox_feedback_pinned_conversations
-                                                            } else {
-                                                                R.plurals.inbox_feedback_unpinned_conversations
-                                                            }
-                                                        showInboxStatus(
-                                                            message =
-                                                                resources.getQuantityString(
-                                                                    msgRes,
-                                                                    targetThreads.size,
-                                                                    targetThreads.size,
-                                                                ),
-                                                            undoAction = {
-                                                                resumeScope.launchGuarded(Dispatchers.IO) {
-                                                                    restoreThreadTriageSnapshots(previous)
-                                                                }
-                                                            },
-                                                        )
-                                                    }
+                                                        R.plurals.inbox_feedback_unpinned_conversations
+                                                    },
+                                            ) {
+                                                updateThreadTriageFlags(targetThreads) { existing, now ->
+                                                    existing.copy(
+                                                        isPinned = pinned,
+                                                        pinnedAtMillis = if (pinned) now else 0L,
+                                                        updatedAtMillis = now,
+                                                    )
                                                 }
                                             }
                                         },
                                         onToggleStarThreads = { targetThreads, starred ->
-                                            resumeScope.launch(Dispatchers.IO) {
-                                                val result =
-                                                    runSuspendCatching {
-                                                        updateThreadTriageFlags(targetThreads) { existing, now ->
-                                                            existing.copy(
-                                                                isStarred = starred,
-                                                                updatedAtMillis = now,
-                                                            )
-                                                        }
-                                                    }
-                                                withContext(Dispatchers.Main) {
-                                                    val previous = result.getOrNull()
-                                                    if (previous == null) {
-                                                        showInboxStatus(
-                                                            message = getString(R.string.inbox_feedback_update_conversations_failed),
-                                                            isError = true,
-                                                        )
+                                            runThreadTriageAction(
+                                                targetThreads = targetThreads,
+                                                feedbackPluralsRes =
+                                                    if (starred) {
+                                                        R.plurals.inbox_feedback_starred_conversations
                                                     } else {
-                                                        val msgRes =
-                                                            if (starred) {
-                                                                R.plurals.inbox_feedback_starred_conversations
-                                                            } else {
-                                                                R.plurals.inbox_feedback_unstarred_conversations
-                                                            }
-                                                        showInboxStatus(
-                                                            message =
-                                                                resources.getQuantityString(
-                                                                    msgRes,
-                                                                    targetThreads.size,
-                                                                    targetThreads.size,
-                                                                ),
-                                                            undoAction = {
-                                                                resumeScope.launchGuarded(Dispatchers.IO) {
-                                                                    restoreThreadTriageSnapshots(previous)
-                                                                }
-                                                            },
-                                                        )
-                                                    }
+                                                        R.plurals.inbox_feedback_unstarred_conversations
+                                                    },
+                                            ) {
+                                                updateThreadTriageFlags(targetThreads) { existing, now ->
+                                                    existing.copy(
+                                                        isStarred = starred,
+                                                        updatedAtMillis = now,
+                                                    )
                                                 }
                                             }
                                         },
                                         onToggleArchiveThreads = { targetThreads, archived ->
-                                            resumeScope.launch(Dispatchers.IO) {
-                                                val result =
-                                                    runSuspendCatching {
-                                                        val timestampByKey =
-                                                            targetThreads.associate {
-                                                                it.threadKey to it.timestampEpochMs
-                                                            }
-                                                        updateThreadTriageFlags(targetThreads) { existing, now ->
-                                                            val latestMsgMs =
-                                                                timestampByKey[existing.threadKey] ?: 0L
-                                                            val effectiveUpdatedAt =
-                                                                if (archived) maxOf(now, latestMsgMs) else now
-                                                            existing.copy(
-                                                                isArchived = archived,
-                                                                updatedAtMillis = effectiveUpdatedAt,
-                                                            )
-                                                        }
-                                                    }
-                                                withContext(Dispatchers.Main) {
-                                                    val previous = result.getOrNull()
-                                                    if (previous == null) {
-                                                        showInboxStatus(
-                                                            message = getString(R.string.inbox_feedback_update_conversations_failed),
-                                                            isError = true,
-                                                        )
+                                            runThreadTriageAction(
+                                                targetThreads = targetThreads,
+                                                feedbackPluralsRes =
+                                                    if (archived) {
+                                                        R.plurals.inbox_feedback_archived_conversations
                                                     } else {
-                                                        val msgRes =
-                                                            if (archived) {
-                                                                R.plurals.inbox_feedback_archived_conversations
-                                                            } else {
-                                                                R.plurals.inbox_feedback_unarchived_conversations
-                                                            }
-                                                        showInboxStatus(
-                                                            message =
-                                                                resources.getQuantityString(
-                                                                    msgRes,
-                                                                    targetThreads.size,
-                                                                    targetThreads.size,
-                                                                ),
-                                                            undoAction = {
-                                                                resumeScope.launchGuarded(Dispatchers.IO) {
-                                                                    restoreThreadTriageSnapshots(previous)
-                                                                }
-                                                            },
-                                                        )
+                                                        R.plurals.inbox_feedback_unarchived_conversations
+                                                    },
+                                            ) {
+                                                val timestampByKey =
+                                                    targetThreads.associate {
+                                                        it.threadKey to it.timestampEpochMs
                                                     }
+                                                updateThreadTriageFlags(targetThreads) { existing, now ->
+                                                    val latestMsgMs =
+                                                        timestampByKey[existing.threadKey] ?: 0L
+                                                    val effectiveUpdatedAt =
+                                                        if (archived) maxOf(now, latestMsgMs) else now
+                                                    existing.copy(
+                                                        isArchived = archived,
+                                                        updatedAtMillis = effectiveUpdatedAt,
+                                                    )
                                                 }
                                             }
                                         },
                                         onToggleMuteThreads = { targetThreads, muted ->
-                                            resumeScope.launch(Dispatchers.IO) {
-                                                val result =
-                                                    runSuspendCatching {
-                                                        updateThreadTriageFlags(targetThreads) { existing, now ->
-                                                            existing.copy(
-                                                                isMuted = muted,
-                                                                updatedAtMillis = now,
-                                                            )
-                                                        }
-                                                    }
-                                                withContext(Dispatchers.Main) {
-                                                    val previous = result.getOrNull()
-                                                    if (previous == null) {
-                                                        showInboxStatus(
-                                                            message = getString(R.string.inbox_feedback_update_conversations_failed),
-                                                            isError = true,
-                                                        )
+                                            runThreadTriageAction(
+                                                targetThreads = targetThreads,
+                                                feedbackPluralsRes =
+                                                    if (muted) {
+                                                        R.plurals.inbox_feedback_muted_conversations
                                                     } else {
-                                                        val msgRes =
-                                                            if (muted) {
-                                                                R.plurals.inbox_feedback_muted_conversations
-                                                            } else {
-                                                                R.plurals.inbox_feedback_unmuted_conversations
-                                                            }
-                                                        showInboxStatus(
-                                                            message =
-                                                                resources.getQuantityString(
-                                                                    msgRes,
-                                                                    targetThreads.size,
-                                                                    targetThreads.size,
-                                                                ),
-                                                            undoAction = {
-                                                                resumeScope.launchGuarded(Dispatchers.IO) {
-                                                                    restoreThreadTriageSnapshots(previous)
-                                                                }
-                                                            },
-                                                        )
-                                                    }
+                                                        R.plurals.inbox_feedback_unmuted_conversations
+                                                    },
+                                            ) {
+                                                updateThreadTriageFlags(targetThreads) { existing, now ->
+                                                    existing.copy(
+                                                        isMuted = muted,
+                                                        updatedAtMillis = now,
+                                                    )
                                                 }
                                             }
                                         },
