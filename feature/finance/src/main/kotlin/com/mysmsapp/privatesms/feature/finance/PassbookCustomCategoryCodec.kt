@@ -20,26 +20,19 @@ internal object PassbookCustomCategoryCodec {
     internal const val SCHEMA_VERSION: Int = 1
     internal const val METADATA_KEY_CUSTOM_CATEGORIES: String = "passbook_custom_categories_json"
     internal const val METADATA_KEY_MERCHANT_CATEGORY_RULES: String = "passbook_merchant_category_rules_json"
-
-    suspend fun readSnapshot(appMetadataDao: AppMetadataDao): PersistedPassbookCustomCategoryMetadata {
-        val categories =
-            decodeCustomCategories(
-                appMetadataDao.getByKey(METADATA_KEY_CUSTOM_CATEGORIES)?.metadataValue,
-            )
-        val validCustomIds = categories.mapTo(HashSet(categories.size)) { it.id }
-        val rules =
-            decodeMerchantRules(
-                rawJson = appMetadataDao.getByKey(METADATA_KEY_MERCHANT_CATEGORY_RULES)?.metadataValue,
-                validCustomCategoryIds = validCustomIds,
-            )
-        return PersistedPassbookCustomCategoryMetadata(
-            customCategories = categories,
-            merchantRules = rules,
+    internal val ALL_METADATA_KEYS: List<String> =
+        listOf(
+            METADATA_KEY_CUSTOM_CATEGORIES,
+            METADATA_KEY_MERCHANT_CATEGORY_RULES,
         )
-    }
 
-    fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookCustomCategoryMetadata {
-        val valuesByKey = entities.associate { it.metadataKey to it.metadataValue }
+    suspend fun readSnapshot(appMetadataDao: AppMetadataDao): PersistedPassbookCustomCategoryMetadata =
+        decodeSnapshot(appMetadataDao.getByKeys(ALL_METADATA_KEYS))
+
+    fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookCustomCategoryMetadata =
+        decodeFromValues(entities.associate { it.metadataKey to it.metadataValue })
+
+    fun decodeFromValues(valuesByKey: Map<String, String>): PersistedPassbookCustomCategoryMetadata {
         val categories =
             decodeCustomCategories(
                 valuesByKey[METADATA_KEY_CUSTOM_CATEGORIES],

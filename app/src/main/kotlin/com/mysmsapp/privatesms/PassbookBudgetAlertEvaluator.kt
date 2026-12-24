@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetDao
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.notifications.BudgetAlertNotificationHelper
 import com.mysmsapp.privatesms.core.notifications.BudgetAlertNotificationPayload
 import com.mysmsapp.privatesms.feature.finance.BudgetAlertLevel
@@ -55,7 +56,21 @@ class PassbookBudgetAlertEvaluator(
         dirtySmsIds: Collection<String>,
     ): Int {
         if (updatedTransactions.isEmpty() || dirtySmsIds.isEmpty()) return 0
-        val financialMonthStartDay = PassbookBudgetAlertEvaluationSupport.readFinancialMonthStartDay(appMetadataDao)
+        val metadataByKey =
+            appMetadataDao
+                .getByKeys(
+                    listOf(
+                        PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY,
+                        PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED,
+                    ),
+                ).associate { it.metadataKey to it.metadataValue }
+        val enabledRaw = metadataByKey[PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED]
+        if (!PassbookBudgetAlertKeys.isNotificationsEnabled(enabledRaw)) return 0
+
+        val financialMonthStartDay =
+            PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
+                metadataByKey[PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY],
+            )
         val currentYearMonth =
             PassbookBudgetAlertEvaluationSupport.yearMonthOf(
                 epochMillis = nowEpochMillis,
@@ -69,9 +84,6 @@ class PassbookBudgetAlertEvaluator(
                 financialMonthStartDay = financialMonthStartDay,
             )
         if (!hasNewCurrentMonthSpendDebit(updatedTransactions, dirtySmsIds, bounds)) return 0
-
-        val enabledRaw = appMetadataDao.getByKey(PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED)?.metadataValue
-        if (!PassbookBudgetAlertKeys.isNotificationsEnabled(enabledRaw)) return 0
 
         val monthTransactions =
             offlinePassbookRepository

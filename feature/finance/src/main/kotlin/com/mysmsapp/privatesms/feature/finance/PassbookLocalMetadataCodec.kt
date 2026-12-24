@@ -100,35 +100,72 @@ internal object PassbookLocalMetadataCodec {
             appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY)?.metadataValue,
         )
 
-    suspend fun readSnapshot(appMetadataDao: AppMetadataDao): PersistedPassbookLocalMetadata =
-        PersistedPassbookLocalMetadata(
+    suspend fun readSnapshot(appMetadataDao: AppMetadataDao): PersistedPassbookLocalMetadata {
+        val valuesByKey =
+            appMetadataDao
+                .getByKeys(RoomPassbookLocalMetadataStore.OBSERVED_METADATA_KEYS)
+                .associate { it.metadataKey to it.metadataValue }
+        return PersistedPassbookLocalMetadata(
             expenses =
                 decodeManualExpenses(
-                    appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES)?.metadataValue,
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES],
                 ),
             annotations =
                 decodeAnnotations(
-                    appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)?.metadataValue,
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
                 ),
             hiddenAccountIds =
                 decodeHiddenAccountIds(
-                    appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS)?.metadataValue,
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS],
                 ),
             accountNicknames =
                 decodeAccountNicknames(
-                    appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)?.metadataValue,
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES],
                 ),
             refundLinks =
                 decodeRefundLinks(
-                    appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)?.metadataValue,
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS],
                 ),
-            financialMonthStartDay = readFinancialMonthStartDay(appMetadataDao),
+            financialMonthStartDay =
+                PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY],
+                ),
             cashWalletOpeningBalance =
                 decodeCashWalletOpeningBalance(
-                    appMetadataDao
-                        .getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE)
-                        ?.metadataValue,
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE],
                 ),
+        )
+    }
+
+    fun decodeForBudgetEvaluation(
+        valuesByKey: Map<String, String>,
+        includeFinancialMonthStartDay: Boolean,
+    ): PersistedPassbookLocalMetadata =
+        PersistedPassbookLocalMetadata(
+            expenses =
+                decodeManualExpenses(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES],
+                ),
+            annotations =
+                decodeAnnotations(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
+                ),
+            hiddenAccountIds =
+                decodeHiddenAccountIds(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS],
+                ),
+            refundLinks =
+                decodeRefundLinks(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS],
+                ),
+            financialMonthStartDay =
+                if (includeFinancialMonthStartDay) {
+                    PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
+                        valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY],
+                    )
+                } else {
+                    PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
+                },
         )
 
     fun decodeSnapshot(entities: List<AppMetadataEntity>): PersistedPassbookLocalMetadata {

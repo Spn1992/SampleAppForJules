@@ -494,6 +494,13 @@ private class ControlledFakeMonthlyBudgetDao(
 
     override suspend fun getAllSnapshot(): List<PassbookMonthlyBudgetEntity> = synchronized(lock) { rows.values.toList() }
 
+    override suspend fun getForYearMonthAndRecurring(yearMonth: String): List<PassbookMonthlyBudgetEntity> =
+        synchronized(lock) {
+            rows.values
+                .filter { it.yearMonth == yearMonth || it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH }
+                .sortedWith(compareByDescending<PassbookMonthlyBudgetEntity> { it.yearMonth }.thenBy { it.scopeKey })
+        }
+
     override suspend fun upsert(entity: PassbookMonthlyBudgetEntity) {
         val beforeHook =
             synchronized(lock) {
@@ -657,6 +664,12 @@ private class ControlledFakeCategoryOverrideDao(
     override fun observeAll(): Flow<List<PassbookCategoryOverrideEntity>> = emissions.asSharedFlow()
 
     override suspend fun getAllSnapshot(): List<PassbookCategoryOverrideEntity> = synchronized(lock) { rows.values.toList() }
+
+    override suspend fun getByTransactionIdsChunk(transactionIds: List<String>): List<PassbookCategoryOverrideEntity> =
+        synchronized(lock) {
+            val idSet = transactionIds.toHashSet()
+            rows.values.filter { it.transactionId in idSet }
+        }
 
     override suspend fun upsert(entity: PassbookCategoryOverrideEntity) {
         if (upsertCounter.getAndIncrement() == 0) {

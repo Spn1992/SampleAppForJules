@@ -487,4 +487,61 @@ class WaveAp2DatabaseTest {
             )
         }
     }
+
+    @Test
+    fun `PassbookMonthlyBudgetDao getForYearMonthAndRecurring scopes to active cycle and uses year_month index`() =
+        runBlocking {
+            val budgetDao = db.passbookMonthlyBudgetDao()
+            val diningScope = PassbookMonthlyBudgetEntity.categoryScopeKey("DINING")
+            budgetDao.upsertAll(
+                listOf(
+                    PassbookMonthlyBudgetEntity(PassbookMonthlyBudgetEntity.SCOPE_OVERALL, "", 1_000_000L, null, 1L),
+                    PassbookMonthlyBudgetEntity(PassbookMonthlyBudgetEntity.SCOPE_OVERALL, "2025-10", 800_000L, null, 2L),
+                    PassbookMonthlyBudgetEntity(PassbookMonthlyBudgetEntity.SCOPE_OVERALL, "2026-12", 900_000L, null, 3L),
+                    PassbookMonthlyBudgetEntity(diningScope, "2026-11", 200_000L, null, 4L),
+                    PassbookMonthlyBudgetEntity(diningScope, "2026-12", 250_000L, "WARNING_80", 5L),
+                ),
+            )
+
+            val scoped = budgetDao.getForYearMonthAndRecurring("2026-12")
+            assertEquals(3, scoped.size)
+            assertTrue(scoped.all { it.yearMonth == "2026-12" || it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH })
+            assertEquals(listOf("2026-12", "2026-12", ""), scoped.map { it.yearMonth })
+
+            val plan =
+                db.openHelper.readableDatabase
+                    .query(
+                        "EXPLAIN QUERY PLAN SELECT * FROM passbook_monthly_budgets " +
+                            "WHERE year_month IN ('2026-12', '') ORDER BY year_month DESC, scope_key ASC",
+                    ).use { cursor ->
+                        buildList {
+                            while (cursor.moveToNext()) {
+                                add(cursor.getString(cursor.columnCount - 1))
+                            }
+                        }.joinToString(" | ")
+                    }
+            assertTrue("Expected year_month index usage, got: $plan", plan.contains("index_passbook_monthly_budgets_year_month"))
+        }
+
+    @Test
+    fun `PassbookCategoryOverrideDao getByTransactionIds returns empty on empty input and chunks over 500 IDs`() =
+        runBlocking {
+            val overrideDao = db.passbookCategoryOverrideDao()
+            assertTrue(overrideDao.getByTransactionIds(emptyList()).isEmpty())
+
+            val seeded =
+                (1..620).map { i ->
+                    PassbookCategoryOverrideEntity(
+                        transactionId = "txn_$i",
+                        categoryName = if (i % 2 == 0) "DINING" else "GROCERIES",
+                        updatedAtEpochMillis = i.toLong(),
+                    )
+                }
+            overrideDao.upsertAll(seeded)
+
+            val requestedIds = (1..520).map { "txn_$it" } + listOf("txn_1", "txn_2", "txn_missing")
+            val result = overrideDao.getByTransactionIds(requestedIds)
+            assertEquals(520, result.size)
+            assertEquals((1..520).map { "txn_$it" }.toSet(), result.map { it.transactionId }.toSet())
+        }
 }
