@@ -975,6 +975,8 @@
     <string name="settings_notification_actions_preview_sender">Alex Rivera</string>
     <string name="settings_notification_actions_preview_body">Are we still on for dinner at 7?</string>
     <string name="settings_notification_actions_preview_no_actions">No action buttons shown</string>
+    <string name="settings_notification_actions_preview_actions_cd_format">%1$s. Action buttons: %2$s</string>
+    <string name="settings_notification_actions_preview_empty_cd_format">%1$s. %2$s</string>
     <string name="settings_notification_actions_slot_label_format">Button %1$d</string>
     <string name="settings_notification_actions_picker_title_format">Choose action for Button %1$d</string>
     <string name="settings_notification_actions_picker_subtitle">Selecting an action already on another button will swap the two buttons.</string>
