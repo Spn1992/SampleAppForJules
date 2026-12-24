@@ -3,9 +3,12 @@ package com.mysmsapp.privatesms.feature.finance
 import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -220,11 +223,149 @@ class PassbookManualIncomeAndAmountOverrideTest {
 
         assertEquals(42_550L, capturedOverride?.overriddenAmountPaise)
 
-        // Tap Revert to parsed -> clears overriddenAmountPaise to null
+        // Tap Revert to parsed -> stages parsed amount locally without committing until Save
+        capturedOverride = null
         composeRule.onNodeWithTag("detail_amount_revert_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
+        assertNull(capturedOverride)
+        composeRule.onNodeWithTag("detail_amount_override_input").performScrollTo().assertTextContains("645")
+
+        composeRule.onNodeWithTag("save_override_button").performClick()
+        composeRule.waitForIdle()
+
         assertNotNull(capturedOverride)
+        assertEquals(overriddenTxn.id, capturedOverride?.id)
+        assertNull(capturedOverride?.overriddenAmountPaise)
+    }
+
+    @Test
+    fun detailOverlay_discardAfterRevertToParsed_doesNotCommitUnsavedEdits() {
+        val overriddenTxn =
+            sampleSmsDebit(id = "txn_discard_revert", amountPaise = 100_000L).copy(
+                parsedAmountPaise = 50_000L,
+            )
+        val annotation =
+            TransactionAnnotation(
+                transactionId = overriddenTxn.id,
+                personalSharePaise = 75_000L,
+            )
+        var saveCallCount = 0
+        var dismissCount = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = listOf(sampleSms(overriddenTxn.sourceSmsId)),
+                            summary =
+                                emptyMonthlySummary("Nov 2026").copy(
+                                    netSpendPaise = overriddenTxn.amountPaise,
+                                    settledExpenseCount = 1,
+                                    settledActivity = listOf(overriddenTxn),
+                                    allTransactions = listOf(overriddenTxn),
+                                ),
+                            transactionAnnotations = mapOf(overriddenTxn.id to annotation),
+                            hideBalances = false,
+                            selectedTransactionId = overriddenTxn.id,
+                        ),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = { if (it == null) dismissCount++ },
+                    onApplyOverride = { _, _, _ -> saveCallCount++ },
+                    onApplyOverrideWithAmount = { _, _, _, _ -> saveCallCount++ },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("merchant_override_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("merchant_override_input").performTextInput("Zomato")
+        composeRule.onNodeWithTag("detail_amount_revert_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, saveCallCount)
+        composeRule
+            .onNodeWithTag("detail_personal_share_error", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("save_override_button").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("detail_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_unsaved_discard_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, saveCallCount)
+        assertEquals(1, dismissCount)
+    }
+
+    @Test
+    fun detailOverlay_revertToParsedWhenHideBalancesTrue_keepsMaskedAndCommitsOnSave() {
+        val overriddenTxn =
+            sampleSmsDebit(id = "txn_hidden_revert", amountPaise = 50_000L).copy(
+                parsedAmountPaise = 64_500L,
+            )
+        var capturedOverride: QuadrupleOverride? = null
+        var saveCallCount = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = listOf(sampleSms(overriddenTxn.sourceSmsId)),
+                            summary =
+                                emptyMonthlySummary("Nov 2026").copy(
+                                    netSpendPaise = overriddenTxn.amountPaise,
+                                    settledExpenseCount = 1,
+                                    settledActivity = listOf(overriddenTxn),
+                                    allTransactions = listOf(overriddenTxn),
+                                ),
+                            hideBalances = true,
+                            selectedTransactionId = overriddenTxn.id,
+                        ),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> saveCallCount++ },
+                    onApplyOverrideWithAmount = { id, state, merchant, amount ->
+                        saveCallCount++
+                        capturedOverride = QuadrupleOverride(id, state, merchant, amount)
+                    },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("detail_amount_override_privacy_hint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_amount_revert_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(0, saveCallCount)
+        assertNull(capturedOverride)
+        composeRule.onNodeWithTag("detail_amount_override_privacy_hint").performScrollTo().assertIsDisplayed()
+        val maskedEditableText =
+            composeRule
+                .onNodeWithTag("detail_amount_override_input")
+                .performScrollTo()
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText]
+                .text
+        assertEquals("", maskedEditableText)
+
+        composeRule.onNodeWithTag("save_override_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, saveCallCount)
         assertEquals(overriddenTxn.id, capturedOverride?.id)
         assertNull(capturedOverride?.overriddenAmountPaise)
     }
