@@ -180,6 +180,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
@@ -2813,13 +2814,20 @@ fun ConversationMoveRuleScreen(
         }
 
         if (multiNumberContactTextChoices.isNotEmpty()) {
-            ConversationMultiNumberContactDialog(
-                choices = multiNumberContactTextChoices,
+            MultiNumberContactPickerDialog(
+                items = multiNumberContactTextChoices,
+                contactDisplayName = multiNumberContactTextChoices.first().displayName,
+                fallbackTitle = stringResource(R.string.inbox_choose_phone_number_title),
+                cancelLabel = stringResource(R.string.inbox_cancel_action),
+                primaryText = { it.phoneNumber },
+                secondaryText = { it.phoneTypeLabel },
                 onSelect = { selected ->
                     multiNumberContactTextChoices = emptyList()
                     appendContactAsPlainText(selected)
                 },
                 onDismiss = { multiNumberContactTextChoices = emptyList() },
+                dialogTestTag = "conversation_multi_number_picker_dialog",
+                optionTestTagPrefix = "conversation_multi_number_option",
             )
         }
 
