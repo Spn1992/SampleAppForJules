@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
@@ -418,5 +419,52 @@ class ComposeSemanticsInvariantsTest {
             checkboxGroupFailure is AssertionError,
         )
         assertTrue(checkboxGroupFailure?.message.orEmpty().contains("1.3.1"))
+    }
+
+    @Test
+    fun interactiveSurfaces_exposeButtonRoleByDefaultAndRespectNullOrCustomRoleOverrides() {
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    PrivateSmsInteractiveRowSurface(
+                        onClick = {},
+                        modifier = Modifier.testTag("row_default"),
+                    ) { Text("Row default") }
+                    PrivateSmsInteractiveRowSurface(
+                        onClick = {},
+                        role = null,
+                        modifier = Modifier.testTag("row_null_role"),
+                    ) { Text("Row null") }
+                    PrivateSmsInteractiveRowSurface(
+                        onClick = {},
+                        modifier = Modifier.testTag("row_modifier_override").semantics { role = Role.Tab },
+                    ) { Text("Row override") }
+                    PrivateSmsInteractiveTonalSurface(
+                        onClick = {},
+                        modifier = Modifier.testTag("tonal_default"),
+                    ) { Text("Tonal default") }
+                    PrivateSmsInteractiveTonalSurface(
+                        onClick = {},
+                        role = null,
+                        modifier = Modifier.testTag("tonal_null_role"),
+                    ) { Text("Tonal null") }
+                    PrivateSmsInteractiveTonalSurface(
+                        onClick = {},
+                        role = Role.Checkbox,
+                        modifier = Modifier.testTag("tonal_param_override"),
+                    ) { Text("Tonal override") }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val expectButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val expectNoRole = SemanticsMatcher.keyNotDefined(SemanticsProperties.Role)
+        composeRule.onNodeWithTag("row_default").assert(expectButton)
+        composeRule.onNodeWithTag("row_null_role").assert(expectNoRole)
+        composeRule.onNodeWithTag("row_modifier_override").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        composeRule.onNodeWithTag("tonal_default").assert(expectButton)
+        composeRule.onNodeWithTag("tonal_null_role").assert(expectNoRole)
+        composeRule.onNodeWithTag("tonal_param_override").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
     }
 }

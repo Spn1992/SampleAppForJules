@@ -6,6 +6,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -290,7 +294,11 @@ class ComposeSavedListsAndGroupsTest {
 
         composeRule.onNodeWithTag(ComposeTestTags.GROUPS_BUTTON).assertIsDisplayed().performClick()
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENT_GROUPS_SHEET).assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeRecipientGroupsTestTags.contactLabelRow(7L)).assertIsDisplayed().performClick()
+        composeRule
+            .onNodeWithTag(ComposeRecipientGroupsTestTags.contactLabelRow(7L))
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .performClick()
 
         val selected = viewModel.uiState.value.selectedRecipients
         assertEquals(2, selected.size)

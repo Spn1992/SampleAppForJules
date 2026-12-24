@@ -254,6 +254,7 @@ class WaveJm0InboxA11yContrastUxParityTest {
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assertContentDescriptionEquals(context.getString(R.string.inbox_jump_to_latest_cd))
             .performClick()
 

@@ -73,6 +73,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveTopBarWithBad
 import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
@@ -985,7 +986,7 @@ private fun AppIconDisguiseShortcutRow(
             LauncherIconPreset.WEATHER -> stringResource(R.string.applock_icon_disguise_preset_weather)
         }
     val rowContentDescription = stringResource(R.string.applock_icon_disguise_row_cd_format, presetLabel)
-    Surface(
+    PrivateSmsInteractiveRowSurface(
         onClick = onClick,
         modifier =
             Modifier

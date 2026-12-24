@@ -61,6 +61,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceEndSelector
@@ -847,7 +848,7 @@ private fun ActionSheetRowCard(
     val accentColor = if (isDestructive) colors.error else colors.primary
     val subtitleColor = if (isDestructive) colors.onErrorContainer else colors.onSurfaceVariant
 
-    Surface(
+    PrivateSmsInteractiveRowSurface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
         color = containerColor,
