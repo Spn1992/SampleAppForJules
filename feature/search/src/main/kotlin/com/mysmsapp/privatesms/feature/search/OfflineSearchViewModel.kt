@@ -163,11 +163,13 @@ class OfflineSearchViewModel(
     private fun observeSearchInvalidations() {
         viewModelScope.launch {
             _uiState
-                .map { state -> state.query.trim().isNotEmpty() || state.filters.hasActiveFilters }
-                .distinctUntilChanged()
-                .flatMapLatest { isActive ->
+                .map { state ->
+                    val isActive = state.query.trim().isNotEmpty() || state.filters.hasActiveFilters
+                    isActive to (isActive && state.filters.draftsOnly)
+                }.distinctUntilChanged()
+                .flatMapLatest { (isActive, includeDrafts) ->
                     if (isActive) {
-                        repository.observeSearchInvalidations()
+                        repository.observeSearchInvalidations(includeDrafts = includeDrafts)
                     } else {
                         emptyFlow()
                     }

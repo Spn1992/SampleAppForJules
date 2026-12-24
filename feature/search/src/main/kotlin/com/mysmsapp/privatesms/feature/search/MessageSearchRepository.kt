@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.search
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -25,8 +26,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import java.util.Locale
 import javax.inject.Inject
@@ -467,23 +471,79 @@ class MessageSearchRepository private constructor(
         internalMarker = 0,
     )
 
+    internal constructor(
+        dao: VaultTrashDao,
+        boundedQueryDao: BoundedMessageQueryDao?,
+        activeSimProvider: ActiveSimProvider,
+        appMetadataDao: AppMetadataDao?,
+        database: PrivateSmsDatabase,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = boundedQueryDao,
+        recentSearchQueryDao = database.recentSearchQueryDao(),
+        classificationAuditDao = database.classificationAuditDao(),
+        activeSimProvider = activeSimProvider,
+        starredMessageDao = database.starredMessageDao(),
+        contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = database.singleMessageOverrideDao(),
+        appMetadataDao = appMetadataDao,
+        backgroundInboxSorter = null,
+        database = database,
+        internalMarker = 0,
+    )
+
     private val inMemoryRecentQueries = MutableStateFlow<List<String>>(emptyList())
 
     /**
      * Emits a conflated signal whenever any Room table backing offline search results is
-     * invalidated. Falls back to [emptyFlow] when constructed without a Room database (e.g.
-     * isolated DAO-only unit tests).
+     * invalidated. When [includeDrafts] is `true`, also observes active `reply_draft:` metadata
+     * membership changes via [AppMetadataDao.observeByKeyPrefixIndexed] (or falls back to observing
+     * `app_metadata` through Room's invalidation tracker if [appMetadataDao] is unavailable). Falls
+     * back to [emptyFlow] when constructed without a Room database (e.g. isolated DAO-only unit
+     * tests).
      */
-    fun observeSearchInvalidations(): Flow<Unit> =
-        when {
-            customInvalidationFlow != null -> customInvalidationFlow.conflate()
-            database != null ->
-                database.invalidationTracker
-                    .createFlow(*SEARCH_INVALIDATION_TABLES, emitInitialState = false)
+    fun observeSearchInvalidations(includeDrafts: Boolean = false): Flow<Unit> {
+        if (customInvalidationFlow != null) {
+            return customInvalidationFlow.conflate()
+        }
+        val db = database
+        val metadataDao = appMetadataDao
+        val baseFlow: Flow<Unit>? =
+            if (db != null) {
+                val tables =
+                    if (includeDrafts && metadataDao == null) {
+                        SEARCH_INVALIDATION_TABLES + APP_METADATA_TABLE
+                    } else {
+                        SEARCH_INVALIDATION_TABLES
+                    }
+                db.invalidationTracker
+                    .createFlow(*tables, emitInitialState = false)
                     .conflate()
                     .map { }
+            } else {
+                null
+            }
+        val draftFlow: Flow<Unit>? =
+            if (includeDrafts && metadataDao != null) {
+                observeDraftInvalidations(metadataDao)
+            } else {
+                null
+            }
+        return when {
+            baseFlow != null && draftFlow != null -> merge(baseFlow, draftFlow).conflate()
+            baseFlow != null -> baseFlow
+            draftFlow != null -> draftFlow.conflate()
             else -> emptyFlow()
         }
+    }
+
+    private fun observeDraftInvalidations(metadataDao: AppMetadataDao): Flow<Unit> =
+        metadataDao
+            .observeByKeyPrefixIndexed(REPLY_DRAFT_KEY_PREFIX)
+            .map { rows -> buildDraftThreadIndexFromMetadata(rows) }
+            .distinctUntilChanged()
+            .drop(1)
+            .map { }
 
     @Suppress("LongMethod")
     suspend fun searchFilteredInboxMessagesWithMetadata(
@@ -1536,7 +1596,43 @@ class MessageSearchRepository private constructor(
                         .onFailure { error -> if (error is CancellationException) throw error }
                         .getOrDefault(emptyList())
                 }.orEmpty()
-        for (row in fallbackRows) {
+        collectMetadataDraftTargets(
+            rows = fallbackRows,
+            threadIds = threadIds,
+            addressOnlyTargets = addressOnlyTargets,
+            allAddresses = allAddresses,
+        )
+        return DraftThreadIndex(
+            threadIds = threadIds,
+            addressOnlyTargets = addressOnlyTargets,
+            allAddresses = allAddresses,
+        )
+    }
+
+    private fun buildDraftThreadIndexFromMetadata(rows: List<AppMetadataEntity>): DraftThreadIndex {
+        val threadIds = HashSet<Long>()
+        val addressOnlyTargets = HashSet<String>()
+        val allAddresses = HashSet<String>()
+        collectMetadataDraftTargets(
+            rows = rows,
+            threadIds = threadIds,
+            addressOnlyTargets = addressOnlyTargets,
+            allAddresses = allAddresses,
+        )
+        return DraftThreadIndex(
+            threadIds = threadIds,
+            addressOnlyTargets = addressOnlyTargets,
+            allAddresses = allAddresses,
+        )
+    }
+
+    private fun collectMetadataDraftTargets(
+        rows: List<AppMetadataEntity>,
+        threadIds: MutableSet<Long>,
+        addressOnlyTargets: MutableSet<String>,
+        allAddresses: MutableSet<String>,
+    ) {
+        for (row in rows) {
             if (row.metadataValue.isBlank()) continue
             val key = row.metadataKey
             when {
@@ -1556,11 +1652,6 @@ class MessageSearchRepository private constructor(
                 }
             }
         }
-        return DraftThreadIndex(
-            threadIds = threadIds,
-            addressOnlyTargets = addressOnlyTargets,
-            allAddresses = allAddresses,
-        )
     }
 
     private fun collectProviderDraftTargets(
@@ -1621,8 +1712,8 @@ class MessageSearchRepository private constructor(
                 "starred_messages",
                 "single_message_overrides",
                 "classification_audit_records",
-                "app_metadata",
             )
+        private const val APP_METADATA_TABLE = "app_metadata"
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val REPLY_DRAFT_THREAD_PREFIX = "reply_draft:thread:"
         private const val REPLY_DRAFT_ADDR_PREFIX = "reply_draft:addr:"
