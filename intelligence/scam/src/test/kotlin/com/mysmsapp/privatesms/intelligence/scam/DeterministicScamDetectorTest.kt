@@ -385,5 +385,17 @@ class DeterministicScamDetectorTest {
             )
         assertTrue(ipFromLegacy.isSuspicious)
         assertTrue(ipFromLegacy.signals.any { it.type == ScamSignalType.RISKY_URL_IP_LITERAL })
+
+        val insecureShortenerFromLegacy =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "VM-SCAMTX",
+                    body = "URGENT: Your KYC is blocked! Click http://bit.ly/fake-kyc-999 now to verify account.",
+                ),
+            )
+        assertTrue(insecureShortenerFromLegacy.isSuspicious)
+        val legacyUrlTypes = insecureShortenerFromLegacy.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.RISKY_URL_SHORTENER in legacyUrlTypes)
+        assertTrue(ScamSignalType.RISKY_URL_INSECURE_HTTP in legacyUrlTypes)
     }
 }

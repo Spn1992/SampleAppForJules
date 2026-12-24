@@ -47,6 +47,7 @@ class DeterministicScamDetector
             val isPersonalNumber = parsedHeader.senderKind == SenderKind.PERSONAL_NUMBER
             val isPromoHeader = isPromotionalTraiHeader(parsedHeader)
             val isOfficialTransactionalHeader = isOfficialNonPromoHeader(parsedHeader)
+            val isVerifiedTraiUrlHeader = isVerifiedTraiServiceHeader(parsedHeader)
             val hasInstitutionLure = INSTITUTION_IMPERSONATION_REGEX.containsMatchIn(lowerBody)
             val hasUrgencyThreat = URGENCY_THREAT_REGEX.containsMatchIn(lowerBody)
 
@@ -75,7 +76,7 @@ class DeterministicScamDetector
                     )
             }
 
-            evaluateUrls(lowerBody, isOfficialTransactionalHeader, hits)
+            evaluateUrls(lowerBody, isVerifiedTraiUrlHeader, hits)
 
             if (hasUrgencyThreat && (isPersonalNumber || isPromoHeader || hits.isNotEmpty())) {
                 hits +=
@@ -202,6 +203,18 @@ class DeterministicScamDetector
                     header.senderKind == SenderKind.DLT_HEADER &&
                         header.operatorCirclePrefix != null &&
                         header.suffix != TraiSuffix.P
+                )
+
+        private fun isVerifiedTraiServiceHeader(header: TraiHeaderInfo): Boolean =
+            header.senderKind == SenderKind.SERVICE_NUMERIC_160 ||
+                (
+                    header.senderKind == SenderKind.DLT_HEADER &&
+                        header.operatorCirclePrefix != null &&
+                        (
+                            header.suffix == TraiSuffix.T ||
+                                header.suffix == TraiSuffix.S ||
+                                header.suffix == TraiSuffix.G
+                        )
                 )
 
         private fun trimTrailingUrlPunctuation(rawUrl: String): String = rawUrl.trimEnd { it in TRAILING_URL_PUNCTUATION }
