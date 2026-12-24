@@ -346,6 +346,7 @@
     <string name="settings_erase_all_auth_failed">Authentication failed. App-managed data was not erased.</string>
     <string name="settings_erase_all_auth_unavailable">Biometrics unavailable. Enter your Vault PIN to confirm data erasure.</string>
     <string name="settings_whole_app_flag_secure_switch_cd">Block screenshots app-wide</string>
+    <string name="settings_incognito_keyboard_switch_cd">Incognito keyboard</string>
     <string name="settings_export_diagnostics_file_cta">Export redacted diagnostics (.txt)</string>
 
     <string name="offboarding_inventory_summary_format">Hidden inventory: %1$s (%2$s) · %3$s</string>
@@ -406,6 +407,8 @@
 
     <string name="settings_whole_app_flag_secure_title">Block screenshots app-wide</string>
     <string name="settings_whole_app_flag_secure_body">Blocks screenshots, screen recording, and Recents app previews across all screens. Private Vault, Finance, and Backup recovery screens are always protected.</string>
+    <string name="settings_incognito_keyboard_title">Incognito keyboard</string>
+    <string name="settings_incognito_keyboard_body">Asks your keyboard not to learn or save words you type in messages, recipients, and Private Vault search. Enforcement depends on the active keyboard.</string>
 
     <string name="settings_data_management_title">Data management &amp; maintenance</string>
     <string name="settings_data_management_refresh_cta">Refresh</string>
@@ -637,6 +640,8 @@
     <string name="settings_status_diagnostics_export_failed">Could not export diagnostics file.</string>
     <string name="settings_status_screenshot_protection_enabled">Whole-app screenshot protection enabled.</string>
     <string name="settings_status_screenshot_protection_disabled">Whole-app screenshot protection disabled. Sensitive screens remain protected.</string>
+    <string name="settings_status_incognito_keyboard_enabled">Incognito keyboard enabled. Enforcement depends on your active keyboard.</string>
+    <string name="settings_status_incognito_keyboard_disabled">Incognito keyboard disabled.</string>
     <string name="settings_status_root_notice_dismissed">Rooted-device security notice dismissed.</string>
     <string name="settings_status_erase_pin_storage_error">Unable to verify Vault or Finance Passbook PIN storage. App-managed data was not erased.</string>
     <string name="settings_status_erase_verify_identity">Verify your identity to confirm erasing all app-managed data.</string>

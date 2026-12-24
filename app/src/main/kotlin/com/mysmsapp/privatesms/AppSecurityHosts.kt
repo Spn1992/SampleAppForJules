@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -11,7 +12,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -35,6 +40,7 @@ internal data class AppLockSecurityState(
     val hasPinStorageReadError: Boolean,
     val isAppUnlocked: Boolean,
     val wholeAppFlagSecureEnabled: Boolean,
+    val incognitoKeyboardEnabled: Boolean = false,
 ) {
     val isAppLockRequired: Boolean
         get() = isAppLockEnabled || hasPinStorageReadError
@@ -87,6 +93,7 @@ internal fun AppLockSecurityGateHost(
     val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
     val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
     val wholeAppFlagSecureEnabled by securityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
+    val incognitoKeyboardEnabled by securityPreferencesStore.incognitoKeyboardEnabled.collectAsStateWithLifecycle()
 
     val securityState =
         AppLockSecurityState(
@@ -95,6 +102,7 @@ internal fun AppLockSecurityGateHost(
             hasPinStorageReadError = hasPinStorageReadError,
             isAppUnlocked = isAppUnlocked,
             wholeAppFlagSecureEnabled = wholeAppFlagSecureEnabled,
+            incognitoKeyboardEnabled = incognitoKeyboardEnabled,
         )
     val activityLifecycleOwner = LocalLifecycleOwner.current
     val currentOnResumeTimeoutCheck by rememberUpdatedState(onResumeTimeoutCheck)
@@ -138,55 +146,91 @@ internal fun AppLockSecurityGateHost(
     FlagSecureScreenEffect(enabled = !securityState.isAuthStateHydrated || securityState.isAppLockRequired)
     FlagSecureScreenEffect(enabled = securityState.wholeAppFlagSecureEnabled)
 
-    when {
-        bypassGate -> {
-            content(securityState)
-        }
-
-        !securityState.isAuthStateHydrated || isAdditionalLoadingActive -> {
-            loadingContent()
-        }
-
-        presentation == AppLockGatePresentation.REPLACE -> {
-            if (securityState.isAppLocked) {
-                AppLockGateOverlay(
-                    authSessionManager = authSessionManager,
-                    biometricAuthenticator = biometricAuthenticator,
-                    appName = appName,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
+    IncognitoKeyboardTextInputInterceptor(enabled = securityState.incognitoKeyboardEnabled) {
+        when {
+            bypassGate -> {
                 content(securityState)
             }
-        }
 
-        else -> {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .then(
-                                if (securityState.isAppLocked) {
-                                    Modifier.clearAndSetSemantics { hideFromAccessibility() }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                ) {
-                    content(securityState)
-                }
+            !securityState.isAuthStateHydrated || isAdditionalLoadingActive -> {
+                loadingContent()
+            }
 
+            presentation == AppLockGatePresentation.REPLACE -> {
                 if (securityState.isAppLocked) {
                     AppLockGateOverlay(
                         authSessionManager = authSessionManager,
                         biometricAuthenticator = biometricAuthenticator,
                         appName = appName,
+                        modifier = Modifier.fillMaxSize(),
                     )
+                } else {
+                    content(securityState)
+                }
+            }
+
+            else -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (securityState.isAppLocked) {
+                                        Modifier.clearAndSetSemantics { hideFromAccessibility() }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                    ) {
+                        content(securityState)
+                    }
+
+                    if (securityState.isAppLocked) {
+                        AppLockGateOverlay(
+                            authSessionManager = authSessionManager,
+                            biometricAuthenticator = biometricAuthenticator,
+                            appName = appName,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * Intercepts platform text input sessions across the Compose subtree and ORs
+ * [EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING] into [EditorInfo.imeOptions] when [enabled] is
+ * `true`. Keeps a stable [PlatformTextInputInterceptor] instance across toggles so changing the
+ * setting while a keyboard is open does not tear down active input sessions or drop draft text.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun IncognitoKeyboardTextInputInterceptor(
+    enabled: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val currentEnabled by rememberUpdatedState(enabled)
+    val interceptor =
+        remember {
+            PlatformTextInputInterceptor { request, nextHandler ->
+                val wrappedRequest =
+                    PlatformTextInputMethodRequest { outAttributes ->
+                        val inputConnection = request.createInputConnection(outAttributes)
+                        if (currentEnabled) {
+                            outAttributes.imeOptions =
+                                outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                        }
+                        inputConnection
+                    }
+                nextHandler.startInputMethod(wrappedRequest)
+            }
+        }
+    InterceptPlatformTextInput(
+        interceptor = interceptor,
+        content = content,
+    )
 }
 
 @Composable

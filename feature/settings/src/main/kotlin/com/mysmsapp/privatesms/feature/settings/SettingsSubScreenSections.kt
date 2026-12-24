@@ -256,6 +256,7 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     onOpenContactsAppInfoClick: () -> Unit,
     onDismissRootWarning: () -> Unit,
     onToggleWholeAppFlagSecure: (Boolean) -> Unit,
+    onToggleIncognitoKeyboard: (Boolean) -> Unit = {},
     onSelectOtpClipboardAutoClearSeconds: (Int) -> Unit,
     onOpenAppLockClick: (() -> Unit)?,
     onOpenVaultAndRecycleBinClick: (() -> Unit)?,
@@ -308,6 +309,7 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     notificationsPrivacySecurityItems(
         uiState = uiState,
         onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
+        onToggleIncognitoKeyboard = onToggleIncognitoKeyboard,
         onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
         onOpenAppLockClick = onOpenAppLockClick,
         onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
@@ -319,6 +321,7 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
 private fun LazyListScope.notificationsPrivacySecurityItems(
     uiState: SettingsUiState,
     onToggleWholeAppFlagSecure: (Boolean) -> Unit,
+    onToggleIncognitoKeyboard: (Boolean) -> Unit = {},
     onSelectOtpClipboardAutoClearSeconds: (Int) -> Unit,
     onOpenAppLockClick: (() -> Unit)?,
     onOpenVaultAndRecycleBinClick: (() -> Unit)?,
@@ -334,6 +337,12 @@ private fun LazyListScope.notificationsPrivacySecurityItems(
         SettingsOtpClipboardAutoClearCard(
             selectedDelaySeconds = uiState.otpClipboardAutoClearSeconds,
             onSelectDelaySeconds = onSelectOtpClipboardAutoClearSeconds,
+        )
+    }
+    item(key = SettingsItemKeys.NP_INCOGNITO_KEYBOARD) {
+        SettingsIncognitoKeyboardCard(
+            enabled = uiState.incognitoKeyboardEnabled,
+            onToggle = onToggleIncognitoKeyboard,
         )
     }
     if (onOpenAppLockClick != null) {

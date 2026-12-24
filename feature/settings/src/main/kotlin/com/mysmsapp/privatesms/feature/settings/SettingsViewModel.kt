@@ -120,6 +120,7 @@ data class SettingsUiState(
     val customFolders: List<CustomFolderSummary> = emptyList(),
     val smsDeliveryReportsEnabled: Boolean = SmsDeliveryReportPreferencesStore.DEFAULT_ENABLED,
     val wholeAppFlagSecureEnabled: Boolean = WholeAppFlagSecurePreferencesStore.DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED,
+    val incognitoKeyboardEnabled: Boolean = WholeAppFlagSecurePreferencesStore.DEFAULT_INCOGNITO_KEYBOARD_ENABLED,
     val rootTamperStatus: RootTamperStatus = RootTamperStatus(),
     val isRootWarningDismissed: Boolean = false,
     val storageBreakdown: LocalStorageBreakdown = LocalStorageBreakdown(),
@@ -612,6 +613,11 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 wholeAppFlagSecurePreferencesStore.observeWholeAppFlagSecureEnabled().collect { enabled ->
                     _uiState.update { it.copy(wholeAppFlagSecureEnabled = enabled) }
+                }
+            }
+            viewModelScope.launch {
+                wholeAppFlagSecurePreferencesStore.observeIncognitoKeyboardEnabled().collect { enabled ->
+                    _uiState.update { it.copy(incognitoKeyboardEnabled = enabled) }
                 }
             }
             viewModelScope.launch {
@@ -1154,6 +1160,25 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             wholeAppFlagSecurePreferencesStore?.setWholeAppFlagSecureEnabled(enabled)
+        }
+    }
+
+    fun onToggleIncognitoKeyboard(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                incognitoKeyboardEnabled = enabled,
+                snackbarEvent =
+                    newSnackbarEvent(
+                        if (enabled) {
+                            context.getString(R.string.settings_status_incognito_keyboard_enabled)
+                        } else {
+                            context.getString(R.string.settings_status_incognito_keyboard_disabled)
+                        },
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            wholeAppFlagSecurePreferencesStore?.setIncognitoKeyboardEnabled(enabled)
         }
     }
 
@@ -3125,6 +3150,7 @@ internal fun formatSettingsDiagnosticsReport(
         appendLine("Notifications granted: ${state.isNotificationsGranted}")
         appendLine("Contacts granted: ${state.isContactsGranted}")
         appendLine("Whole-app FLAG_SECURE enabled: ${state.wholeAppFlagSecureEnabled}")
+        appendLine("Incognito keyboard enabled: ${state.incognitoKeyboardEnabled}")
         appendLine("Local root/tamper risk detected: ${state.rootTamperStatus.isRiskDetected}")
         val checklist = state.systemHealthChecklist
         appendLine("System health warnings: ${checklist.warningCount}")

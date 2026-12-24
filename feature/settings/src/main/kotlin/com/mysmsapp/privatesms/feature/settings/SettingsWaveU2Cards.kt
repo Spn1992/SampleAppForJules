@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -71,6 +72,8 @@ object SettingsWaveU2TestTags {
     const val ROOT_TAMPER_DISMISS_BUTTON = "settings_root_tamper_dismiss_button"
     const val WHOLE_APP_FLAG_SECURE_CARD = "settings_whole_app_flag_secure_card"
     const val WHOLE_APP_FLAG_SECURE_SWITCH = "settings_whole_app_flag_secure_switch"
+    const val INCOGNITO_KEYBOARD_CARD = "settings_incognito_keyboard_card"
+    const val INCOGNITO_KEYBOARD_SWITCH = "settings_incognito_keyboard_switch"
     const val DATA_MANAGEMENT_CARD = "settings_data_management_card"
     const val STORAGE_REFRESH_BUTTON = "settings_storage_refresh_button"
     const val DB_INTEGRITY_CHECK_BUTTON = "settings_db_integrity_check_button"
@@ -197,6 +200,42 @@ internal fun SettingsWholeAppFlagSecureCard(
                     Modifier
                         .weight(1f)
                         .testTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_SWITCH)
+                        .semantics { contentDescription = switchCd },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SettingsIncognitoKeyboardCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val switchCd = stringResource(R.string.settings_incognito_keyboard_switch_cd)
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveU2TestTags.INCOGNITO_KEYBOARD_CARD),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Keyboard,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_incognito_keyboard_title),
+                subtitle = stringResource(R.string.settings_incognito_keyboard_body),
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .testTag(SettingsWaveU2TestTags.INCOGNITO_KEYBOARD_SWITCH)
                         .semantics { contentDescription = switchCd },
             )
         }
