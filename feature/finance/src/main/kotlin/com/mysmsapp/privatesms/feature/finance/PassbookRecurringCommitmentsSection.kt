@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -285,7 +286,7 @@ private fun RecurringFilterEmptyState(
                 .testTag(PassbookRecurringCommitmentsTestTags.FILTER_EMPTY_STATE),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.passbook_recurring_filter_empty),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

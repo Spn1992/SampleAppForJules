@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimeDeltaAdjusterControls
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimeDeltaAdjusterTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimePickerMath
@@ -165,7 +166,7 @@ internal fun RemindMeCustomPickerSection(
             },
             testTags = RemindMeDateTimeDeltaAdjusterTestTags,
         )
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.inbox_remind_me_custom_preview_format, formattedCustom),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
