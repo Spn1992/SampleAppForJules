@@ -2653,89 +2653,89 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override suspend fun restorePassbookManualCashExpensesBatch(expenses: List<PassbookManualCashExpenseBackupRecord>): Int {
-        if (expenses.isEmpty()) return 0
+    private suspend fun restorePassbookMetadataBatch(
+        records: List<*>,
+        metadataKey: String,
+        merge: (existingValue: String?) -> PassbookMetadataMergeResult,
+    ): Int {
+        if (records.isEmpty()) return 0
         return withRestoreIoContext {
             val dao = databaseProvider.get().appMetadataDao()
-            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)
-            val mergedById =
-                PassbookLocalMetadataJsonCodec
-                    .decodeManualCashExpenses(existingRow?.metadataValue)
-                    .associateByTo(LinkedHashMap()) { it.id }
-            var restored = 0
-            for (record in expenses) {
-                val sanitized = sanitizeManualCashExpense(record) ?: continue
-                val existing = mergedById[sanitized.id]
-                if (existing != null &&
-                    (existing.updatedAtEpochMillis > sanitized.updatedAtEpochMillis || existing == sanitized)
-                ) {
-                    continue
-                }
-                mergedById[sanitized.id] = sanitized
-                restored++
-            }
-            if (restored > 0) {
+            val existingRow = dao.getByKey(metadataKey)
+            val mergeResult = merge(existingRow?.metadataValue)
+            val encodedValue = mergeResult.encodedValue
+            if (mergeResult.restoredCount > 0 && encodedValue != null) {
                 val now = System.currentTimeMillis()
                 dao.upsert(
                     AppMetadataEntity(
-                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
-                        metadataValue = PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(mergedById.values.toList()),
+                        metadataKey = metadataKey,
+                        metadataValue = encodedValue,
                         createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
                         updatedAtEpochMillis = now,
                     ),
                 )
             }
-            restored
+            mergeResult.restoredCount
         }
     }
+
+    private suspend fun <TBackup, TWire> restoreTimestampedPassbookMetadataBatch(
+        records: List<TBackup>,
+        spec: TimestampedPassbookMetadataSpec<TWire>,
+        sanitize: (TBackup) -> TWire?,
+    ): Int =
+        restorePassbookMetadataBatch(
+            records = records,
+            metadataKey = spec.metadataKey,
+        ) { existingValue ->
+            val mergedByKey =
+                spec
+                    .decode(existingValue)
+                    .associateByTo(LinkedHashMap(), spec.keyOf)
+            var restored = 0
+            for (record in records) {
+                val sanitized = sanitize(record) ?: continue
+                val key = spec.keyOf(sanitized)
+                val existing = mergedByKey[key]
+                if (existing != null &&
+                    (spec.updatedAtOf(existing) > spec.updatedAtOf(sanitized) || existing == sanitized)
+                ) {
+                    continue
+                }
+                mergedByKey[key] = sanitized
+                restored++
+            }
+            PassbookMetadataMergeResult(
+                restoredCount = restored,
+                encodedValue = if (restored > 0) spec.encode(mergedByKey.values) else null,
+            )
+        }
+
+    override suspend fun restorePassbookManualCashExpensesBatch(expenses: List<PassbookManualCashExpenseBackupRecord>): Int =
+        restoreTimestampedPassbookMetadataBatch(
+            records = expenses,
+            spec = MANUAL_CASH_EXPENSES_METADATA_SPEC,
+            sanitize = ::sanitizeManualCashExpense,
+        )
 
     override suspend fun restorePassbookTransactionAnnotationsBatch(
         annotations: List<PassbookTransactionAnnotationBackupRecord>,
         resolveSmsProviderId: (String) -> Long?,
-    ): Int {
-        if (annotations.isEmpty()) return 0
-        return withRestoreIoContext {
-            val dao = databaseProvider.get().appMetadataDao()
-            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)
-            val mergedByTxId =
-                PassbookLocalMetadataJsonCodec
-                    .decodeTransactionAnnotations(existingRow?.metadataValue)
-                    .associateByTo(LinkedHashMap()) { it.transactionId }
-            var restored = 0
-            for (record in annotations) {
-                val sanitized = sanitizeTransactionAnnotation(record, resolveSmsProviderId) ?: continue
-                val existing = mergedByTxId[sanitized.transactionId]
-                if (existing != null &&
-                    (existing.updatedAtEpochMillis > sanitized.updatedAtEpochMillis || existing == sanitized)
-                ) {
-                    continue
-                }
-                mergedByTxId[sanitized.transactionId] = sanitized
-                restored++
-            }
-            if (restored > 0) {
-                val now = System.currentTimeMillis()
-                dao.upsert(
-                    AppMetadataEntity(
-                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
-                        metadataValue = PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(mergedByTxId.values),
-                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
-                        updatedAtEpochMillis = now,
-                    ),
-                )
-            }
-            restored
-        }
-    }
+    ): Int =
+        restoreTimestampedPassbookMetadataBatch(
+            records = annotations,
+            spec = TRANSACTION_ANNOTATIONS_METADATA_SPEC,
+            sanitize = { record -> sanitizeTransactionAnnotation(record, resolveSmsProviderId) },
+        )
 
-    override suspend fun restorePassbookHiddenAccountsBatch(hiddenAccounts: List<PassbookHiddenAccountBackupRecord>): Int {
-        if (hiddenAccounts.isEmpty()) return 0
-        return withRestoreIoContext {
-            val dao = databaseProvider.get().appMetadataDao()
-            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS)
+    override suspend fun restorePassbookHiddenAccountsBatch(hiddenAccounts: List<PassbookHiddenAccountBackupRecord>): Int =
+        restorePassbookMetadataBatch(
+            records = hiddenAccounts,
+            metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS,
+        ) { existingValue ->
             val merged =
                 PassbookLocalMetadataJsonCodec
-                    .decodeHiddenAccountIds(existingRow?.metadataValue)
+                    .decodeHiddenAccountIds(existingValue)
                     .toMutableSet()
             var restored = 0
             for (record in hiddenAccounts) {
@@ -2745,32 +2745,23 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     restored++
                 }
             }
-            if (restored > 0) {
-                val now = System.currentTimeMillis()
-                dao.upsert(
-                    AppMetadataEntity(
-                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS,
-                        metadataValue = PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(merged),
-                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
-                        updatedAtEpochMillis = now,
-                    ),
-                )
-            }
-            restored
+            PassbookMetadataMergeResult(
+                restoredCount = restored,
+                encodedValue = if (restored > 0) PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(merged) else null,
+            )
         }
-    }
 
     override suspend fun restorePassbookAccountNicknamesBatch(
         nicknames: List<PassbookAccountNicknameBackupRecord>,
         overwriteExisting: Boolean,
-    ): Int {
-        if (nicknames.isEmpty()) return 0
-        return withRestoreIoContext {
-            val dao = databaseProvider.get().appMetadataDao()
-            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES)
+    ): Int =
+        restorePassbookMetadataBatch(
+            records = nicknames,
+            metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES,
+        ) { existingValue ->
             val merged =
                 PassbookLocalMetadataJsonCodec
-                    .decodeAccountNicknames(existingRow?.metadataValue)
+                    .decodeAccountNicknames(existingValue)
                     .toMutableMap()
             var restored = 0
             for (record in nicknames) {
@@ -2783,59 +2774,21 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 merged[accountId] = nickname
                 restored++
             }
-            if (restored > 0) {
-                val now = System.currentTimeMillis()
-                dao.upsert(
-                    AppMetadataEntity(
-                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES,
-                        metadataValue = PassbookLocalMetadataJsonCodec.encodeAccountNicknames(merged),
-                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
-                        updatedAtEpochMillis = now,
-                    ),
-                )
-            }
-            restored
+            PassbookMetadataMergeResult(
+                restoredCount = restored,
+                encodedValue = if (restored > 0) PassbookLocalMetadataJsonCodec.encodeAccountNicknames(merged) else null,
+            )
         }
-    }
 
     override suspend fun restorePassbookRefundLinksBatch(
         refundLinks: List<PassbookRefundLinkBackupRecord>,
         resolveSmsProviderId: (String) -> Long?,
-    ): Int {
-        if (refundLinks.isEmpty()) return 0
-        return withRestoreIoContext {
-            val dao = databaseProvider.get().appMetadataDao()
-            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS)
-            val mergedByRefundId =
-                PassbookLocalMetadataJsonCodec
-                    .decodeRefundLinks(existingRow?.metadataValue)
-                    .associateByTo(LinkedHashMap()) { it.refundTransactionId }
-            var restored = 0
-            for (record in refundLinks) {
-                val sanitized = sanitizeRefundLink(record, resolveSmsProviderId) ?: continue
-                val existing = mergedByRefundId[sanitized.refundTransactionId]
-                if (existing != null &&
-                    (existing.updatedAtEpochMillis > sanitized.updatedAtEpochMillis || existing == sanitized)
-                ) {
-                    continue
-                }
-                mergedByRefundId[sanitized.refundTransactionId] = sanitized
-                restored++
-            }
-            if (restored > 0) {
-                val now = System.currentTimeMillis()
-                dao.upsert(
-                    AppMetadataEntity(
-                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS,
-                        metadataValue = PassbookLocalMetadataJsonCodec.encodeRefundLinks(mergedByRefundId.values),
-                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
-                        updatedAtEpochMillis = now,
-                    ),
-                )
-            }
-            restored
-        }
-    }
+    ): Int =
+        restoreTimestampedPassbookMetadataBatch(
+            records = refundLinks,
+            spec = REFUND_LINKS_METADATA_SPEC,
+            sanitize = { record -> sanitizeRefundLink(record, resolveSmsProviderId) },
+        )
 
     private fun sanitizeManualCashExpense(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseWireRecord? {
         val id = record.id.trim()
@@ -3552,8 +3505,48 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 Telephony.Sms.DATE_SENT,
                 Telephony.Sms.TYPE,
             )
+
+        private val MANUAL_CASH_EXPENSES_METADATA_SPEC =
+            TimestampedPassbookMetadataSpec(
+                metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
+                decode = PassbookLocalMetadataJsonCodec::decodeManualCashExpenses,
+                encode = { PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(it.toList()) },
+                keyOf = PassbookManualCashExpenseWireRecord::id,
+                updatedAtOf = PassbookManualCashExpenseWireRecord::updatedAtEpochMillis,
+            )
+
+        private val TRANSACTION_ANNOTATIONS_METADATA_SPEC =
+            TimestampedPassbookMetadataSpec(
+                metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
+                decode = PassbookLocalMetadataJsonCodec::decodeTransactionAnnotations,
+                encode = PassbookLocalMetadataJsonCodec::encodeTransactionAnnotations,
+                keyOf = PassbookTransactionAnnotationWireRecord::transactionId,
+                updatedAtOf = PassbookTransactionAnnotationWireRecord::updatedAtEpochMillis,
+            )
+
+        private val REFUND_LINKS_METADATA_SPEC =
+            TimestampedPassbookMetadataSpec(
+                metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS,
+                decode = PassbookLocalMetadataJsonCodec::decodeRefundLinks,
+                encode = PassbookLocalMetadataJsonCodec::encodeRefundLinks,
+                keyOf = PassbookRefundLinkWireRecord::refundTransactionId,
+                updatedAtOf = PassbookRefundLinkWireRecord::updatedAtEpochMillis,
+            )
     }
 }
+
+private data class PassbookMetadataMergeResult(
+    val restoredCount: Int,
+    val encodedValue: String?,
+)
+
+private class TimestampedPassbookMetadataSpec<TWire>(
+    val metadataKey: String,
+    val decode: (String?) -> List<TWire>,
+    val encode: (Collection<TWire>) -> String,
+    val keyOf: (TWire) -> String,
+    val updatedAtOf: (TWire) -> Long,
+)
 
 private data class ParsedPinnedRestoreCandidate(
     val record: PinnedMessageBackupRecord,

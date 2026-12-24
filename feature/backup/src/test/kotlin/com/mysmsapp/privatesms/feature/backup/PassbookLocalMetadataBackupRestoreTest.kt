@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -22,6 +23,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.worker.enrichRefundLinkRecord
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -46,6 +48,7 @@ import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import javax.inject.Provider
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -1057,6 +1060,292 @@ class PassbookLocalMetadataBackupRestoreTest {
             assertNull(targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS))
             assertNull(targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS))
         }
+
+    @Test
+    fun restorePassbookMetadataBatches_emptyInputs_returnZeroWithoutEnteringIoOrQueryingRoom() =
+        runBlocking {
+            var dbAccessed = false
+            var ioDispatched = false
+            val guardedIoDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        ioDispatched = true
+                        block.run()
+                    }
+                }
+            val guardedDispatchers =
+                object : DispatcherProvider {
+                    override val io = guardedIoDispatcher
+                    override val default = UnconfinedTestDispatcher()
+                    override val main = UnconfinedTestDispatcher()
+                }
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider =
+                        Provider {
+                            dbAccessed = true
+                            targetDb
+                        },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = guardedDispatchers,
+                )
+
+            assertEquals(0, restoreStore.restorePassbookManualCashExpensesBatch(emptyList()))
+            assertEquals(0, restoreStore.restorePassbookTransactionAnnotationsBatch(emptyList()))
+            assertEquals(0, restoreStore.restorePassbookHiddenAccountsBatch(emptyList()))
+            assertEquals(0, restoreStore.restorePassbookAccountNicknamesBatch(emptyList(), overwriteExisting = true))
+            assertEquals(0, restoreStore.restorePassbookRefundLinksBatch(emptyList()))
+            assertFalse(ioDispatched)
+            assertFalse(dbAccessed)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun restorePassbookMetadataBatches_noOpRecords_skipUpsertAndKeepUpdatedAtUnchanged() =
+        runBlocking {
+            val createdAt = 1_700_000_000_000L
+            val initialUpdatedAt = 1_700_000_500_000L
+            seedAllPassbookMetadataRows(createdAt = createdAt, updatedAt = initialUpdatedAt)
+
+            val restoreStore = newTargetRestoreStore()
+
+            val expensesRestored =
+                restoreStore.restorePassbookManualCashExpensesBatch(
+                    listOf(
+                        // Invalid (blank merchant)
+                        PassbookManualCashExpenseBackupRecord("cash_bad", " ", 1000L, occurredAtEpochMillis = initialUpdatedAt),
+                        // Older than existing
+                        PassbookManualCashExpenseBackupRecord(
+                            id = "cash_seed",
+                            merchantName = "Older Cafe",
+                            amountPaise = 9000L,
+                            occurredAtEpochMillis = createdAt,
+                            updatedAtEpochMillis = createdAt,
+                        ),
+                        // Identical to existing
+                        PassbookManualCashExpenseBackupRecord(
+                            id = "cash_seed",
+                            merchantName = "Seed Cafe",
+                            amountPaise = 12000L,
+                            occurredAtEpochMillis = createdAt,
+                            updatedAtEpochMillis = initialUpdatedAt,
+                        ),
+                    ),
+                )
+            val annotationsRestored =
+                restoreStore.restorePassbookTransactionAnnotationsBatch(
+                    listOf(
+                        // Invalid (empty content)
+                        PassbookTransactionAnnotationBackupRecord("txn_sms:bad", updatedAtEpochMillis = initialUpdatedAt + 1_000L),
+                        // Older than existing
+                        PassbookTransactionAnnotationBackupRecord("txn_sms:seed", note = "Old", updatedAtEpochMillis = createdAt),
+                        // Identical to existing
+                        PassbookTransactionAnnotationBackupRecord(
+                            "txn_sms:seed",
+                            note = "Seed note",
+                            updatedAtEpochMillis = initialUpdatedAt,
+                        ),
+                    ),
+                )
+            val hiddenRestored =
+                restoreStore.restorePassbookHiddenAccountsBatch(
+                    listOf(
+                        PassbookHiddenAccountBackupRecord("   "),
+                        PassbookHiddenAccountBackupRecord("hdfc:seed"),
+                    ),
+                )
+            val nicknamesRestored =
+                restoreStore.restorePassbookAccountNicknamesBatch(
+                    nicknames =
+                        listOf(
+                            PassbookAccountNicknameBackupRecord(" ", "Blank Id"),
+                            PassbookAccountNicknameBackupRecord("hdfc:seed", "Seed Salary"),
+                            PassbookAccountNicknameBackupRecord("hdfc:seed", "Different Name"),
+                        ),
+                    overwriteExisting = false,
+                )
+            val refundLinksRestored =
+                restoreStore.restorePassbookRefundLinksBatch(
+                    listOf(
+                        // Invalid (self-link)
+                        PassbookRefundLinkBackupRecord("txn_sms:r1", "txn_sms:r1", 5000L, initialUpdatedAt + 1_000L),
+                        // Older than existing
+                        PassbookRefundLinkBackupRecord("txn_sms:ref_seed", "txn_sms:deb_seed", 4000L, createdAt),
+                        // Identical to existing
+                        PassbookRefundLinkBackupRecord("txn_sms:ref_seed", "txn_sms:deb_seed", 5000L, initialUpdatedAt),
+                    ),
+                )
+
+            assertEquals(0, expensesRestored)
+            assertEquals(0, annotationsRestored)
+            assertEquals(0, hiddenRestored)
+            assertEquals(0, nicknamesRestored)
+            assertEquals(0, refundLinksRestored)
+
+            for (key in allPassbookMetadataKeys()) {
+                val row = targetDb.appMetadataDao().getByKey(key)
+                assertNotNull("Expected metadata row for $key", row)
+                assertEquals("createdAtEpochMillis changed for $key", createdAt, row?.createdAtEpochMillis)
+                assertEquals("updatedAtEpochMillis changed on no-op batch for $key", initialUpdatedAt, row?.updatedAtEpochMillis)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun restorePassbookMetadataBatches_updatingExistingRows_preservesCreatedAtAndAdvancesUpdatedAt() =
+        runBlocking {
+            val createdAt = 1_700_000_000_000L
+            val initialUpdatedAt = 1_700_000_500_000L
+            seedAllPassbookMetadataRows(createdAt = createdAt, updatedAt = initialUpdatedAt)
+
+            val restoreStore = newTargetRestoreStore()
+
+            assertEquals(
+                1,
+                restoreStore.restorePassbookManualCashExpensesBatch(
+                    listOf(
+                        PassbookManualCashExpenseBackupRecord(
+                            id = "cash_new",
+                            merchantName = "New Bakery",
+                            amountPaise = 18000L,
+                            occurredAtEpochMillis = initialUpdatedAt + 1_000L,
+                            updatedAtEpochMillis = initialUpdatedAt + 1_000L,
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(
+                1,
+                restoreStore.restorePassbookTransactionAnnotationsBatch(
+                    listOf(
+                        PassbookTransactionAnnotationBackupRecord(
+                            transactionId = "txn_sms:seed",
+                            note = "Updated note",
+                            updatedAtEpochMillis = initialUpdatedAt + 1_000L,
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(
+                1,
+                restoreStore.restorePassbookHiddenAccountsBatch(
+                    listOf(PassbookHiddenAccountBackupRecord("icici:new")),
+                ),
+            )
+            assertEquals(
+                1,
+                restoreStore.restorePassbookAccountNicknamesBatch(
+                    nicknames = listOf(PassbookAccountNicknameBackupRecord("hdfc:seed", "Updated Salary")),
+                    overwriteExisting = true,
+                ),
+            )
+            assertEquals(
+                1,
+                restoreStore.restorePassbookRefundLinksBatch(
+                    listOf(
+                        PassbookRefundLinkBackupRecord(
+                            refundTransactionId = "txn_sms:ref_seed",
+                            debitTransactionId = "txn_sms:deb_seed",
+                            appliedAmountPaise = 7500L,
+                            updatedAtEpochMillis = initialUpdatedAt + 1_000L,
+                        ),
+                    ),
+                ),
+            )
+
+            for (key in allPassbookMetadataKeys()) {
+                val row = targetDb.appMetadataDao().getByKey(key)
+                assertNotNull("Expected metadata row for $key", row)
+                assertEquals("createdAtEpochMillis must be preserved for $key", createdAt, row?.createdAtEpochMillis)
+                assertTrue(
+                    "updatedAtEpochMillis must advance for $key",
+                    (row?.updatedAtEpochMillis ?: 0L) > initialUpdatedAt,
+                )
+            }
+        }
+
+    private fun newTargetRestoreStore(): PersistentSmsRestoreStore =
+        PersistentSmsRestoreStore(
+            context = application,
+            databaseProvider = Provider { targetDb },
+            smsRoleController = AlwaysDefaultSmsRoleController,
+            logger = PrivacySafeLogger(),
+            dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+        )
+
+    private fun allPassbookMetadataKeys(): List<String> =
+        listOf(
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS,
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES,
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS,
+        )
+
+    private suspend fun seedAllPassbookMetadataRows(
+        createdAt: Long,
+        updatedAt: Long,
+    ) {
+        fun row(
+            key: String,
+            value: String,
+        ) = AppMetadataEntity(
+            metadataKey = key,
+            metadataValue = value,
+            createdAtEpochMillis = createdAt,
+            updatedAtEpochMillis = updatedAt,
+        )
+        val expense =
+            PassbookManualCashExpenseWireRecord(
+                id = "cash_seed",
+                merchantName = "Seed Cafe",
+                amountPaise = 12000L,
+                occurredAtEpochMillis = createdAt,
+                updatedAtEpochMillis = updatedAt,
+            )
+        val annotation =
+            PassbookTransactionAnnotationWireRecord(
+                transactionId = "txn_sms:seed",
+                note = "Seed note",
+                updatedAtEpochMillis = updatedAt,
+            )
+        val refundLink =
+            PassbookRefundLinkWireRecord(
+                refundTransactionId = "txn_sms:ref_seed",
+                debitTransactionId = "txn_sms:deb_seed",
+                appliedAmountPaise = 5000L,
+                updatedAtEpochMillis = updatedAt,
+            )
+        targetDb.appMetadataDao().upsertAll(
+            listOf(
+                row(
+                    PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
+                    PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(listOf(expense)),
+                ),
+                row(
+                    PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
+                    PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(listOf(annotation)),
+                ),
+                row(
+                    PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS,
+                    PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(setOf("hdfc:seed")),
+                ),
+                row(
+                    PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES,
+                    PassbookLocalMetadataJsonCodec.encodeAccountNicknames(mapOf("hdfc:seed" to "Seed Salary")),
+                ),
+                row(
+                    PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS,
+                    PassbookLocalMetadataJsonCodec.encodeRefundLinks(listOf(refundLink)),
+                ),
+            ),
+        )
+    }
 
     private suspend fun seedPassbookRefundLinks(
         db: PrivateSmsDatabase,
