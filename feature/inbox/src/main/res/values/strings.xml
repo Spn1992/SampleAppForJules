@@ -257,7 +257,17 @@
     <string name="inbox_menu_auto_delete_timer">Auto-delete timer</string>
     <string name="inbox_menu_auto_delete_timer_cd">Auto-delete timer, %1$s</string>
     <string name="inbox_auto_delete_sheet_title">Auto-delete timer</string>
-    <string name="inbox_auto_delete_sheet_subtitle">Expired read messages move to the 30-day Recycle Bin during daily cleanup. Starred, pinned, and protected unread messages are always kept.</string>
+    <string name="inbox_auto_delete_sheet_subtitle">Expired read messages move to the %1$d-day Recycle Bin during daily cleanup. Starred, pinned, and protected unread messages are always kept.</string>
+    <plurals name="inbox_auto_delete_retroactive_warning_exact">
+        <item quantity="one">%1$d existing message is older than %2$s and will move to the %3$d-day Recycle Bin during daily cleanup.</item>
+        <item quantity="other">%1$d existing messages are older than %2$s and will move to the %3$d-day Recycle Bin during daily cleanup.</item>
+    </plurals>
+    <plurals name="inbox_auto_delete_retroactive_warning_at_least">
+        <item quantity="one">At least %1$d loaded message is older than %2$s and will move to the %3$d-day Recycle Bin during daily cleanup.</item>
+        <item quantity="other">At least %1$d loaded messages are older than %2$s and will move to the %3$d-day Recycle Bin during daily cleanup.</item>
+    </plurals>
+    <string name="inbox_auto_delete_apply_cta">Apply timer</string>
+    <string name="inbox_auto_delete_cancel_cta">Cancel</string>
     <string name="inbox_auto_delete_option_off">Off</string>
     <string name="inbox_auto_delete_option_1_day">1 day</string>
     <string name="inbox_auto_delete_option_7_days">7 days</string>

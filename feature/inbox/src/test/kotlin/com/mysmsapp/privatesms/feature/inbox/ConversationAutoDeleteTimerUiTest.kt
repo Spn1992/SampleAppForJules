@@ -15,11 +15,14 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,14 +36,17 @@ class ConversationAutoDeleteTimerUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun sampleEvaluatedMessage(): EvaluatedSmsMessage {
+    private fun sampleEvaluatedMessage(
+        messageId: String = "sms:101",
+        timestampEpochMs: Long = System.currentTimeMillis() - 60_000L,
+    ): EvaluatedSmsMessage {
         val header = TraiHeaderParser.parse("+919876543210")
         val sms =
             IncomingSms(
-                messageId = "sms:101",
+                messageId = messageId,
                 sender = "+919876543210",
                 body = "Delivery arriving today",
-                timestampEpochMs = 1_765_500_000_000L,
+                timestampEpochMs = timestampEpochMs,
                 formattedTime = "10:15 AM",
             )
         val decision =
@@ -71,6 +77,7 @@ class ConversationAutoDeleteTimerUiTest {
 
     private fun sampleState(
         autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
+        recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
         isVaultOwnedThread: Boolean = false,
         onSelectWindow: ((ThreadAutoDeleteWindow) -> Unit)? = null,
     ): ConversationMoveUiState {
@@ -81,6 +88,7 @@ class ConversationAutoDeleteTimerUiTest {
             selectedMessageId = null,
             threadId = 42L,
             threadAutoDeleteWindow = autoDeleteWindow,
+            recycleBinRetentionWindow = recycleBinRetentionWindow,
             isVaultOwnedThread = isVaultOwnedThread,
             actionBridge =
                 onSelectWindow?.let { callback ->
@@ -208,5 +216,143 @@ class ConversationAutoDeleteTimerUiTest {
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.onNodeWithTag("conversation_menu_auto_delete_timer").assertDoesNotExist()
+    }
+
+    @Test
+    fun autoDeleteSheetDisplaysSevenDayRecycleBinSubtitleFromScreenState() {
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        sampleState(
+                            autoDeleteWindow = ThreadAutoDeleteWindow.OFF,
+                            recycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_7,
+                        ),
+                    onBackClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_auto_delete_timer").performClick()
+        composeRule
+            .onNodeWithText(
+                "Expired read messages move to the 7-day Recycle Bin during daily cleanup. " +
+                    "Starred, pinned, and protected unread messages are always kept.",
+            ).assertIsDisplayed()
+        composeRule.onNodeWithText("30-day Recycle Bin", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun autoDeleteSheetDisplaysFourteenDayRecycleBinSubtitle() {
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationAutoDeleteTimerSheet(
+                    selectedWindow = ThreadAutoDeleteWindow.OFF,
+                    onSelectWindow = {},
+                    onDismiss = {},
+                    recycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_14,
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithText(
+                "Expired read messages move to the 14-day Recycle Bin during daily cleanup. " +
+                    "Starred, pinned, and protected unread messages are always kept.",
+            ).assertIsDisplayed()
+    }
+
+    @Test
+    fun retroactiveExpiryWarningExcludesStarredAndPinnedAndRequiresApplyConfirmation() {
+        val nowMillis = 1_800_000_000_000L
+        val dayMillis = 24L * 60L * 60L * 1_000L
+        val messages =
+            listOf(
+                sampleEvaluatedMessage(messageId = "sms:old-1", timestampEpochMs = nowMillis - 10 * dayMillis),
+                sampleEvaluatedMessage(messageId = "sms:old-2", timestampEpochMs = nowMillis - 12 * dayMillis),
+                sampleEvaluatedMessage(messageId = "sms:old-starred", timestampEpochMs = nowMillis - 15 * dayMillis),
+                sampleEvaluatedMessage(messageId = "sms:old-pinned", timestampEpochMs = nowMillis - 20 * dayMillis),
+                sampleEvaluatedMessage(messageId = "sms:recent", timestampEpochMs = nowMillis - 2 * dayMillis),
+            )
+        var selectedWindow: ThreadAutoDeleteWindow? = null
+        var dismissed = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationAutoDeleteTimerSheet(
+                    selectedWindow = ThreadAutoDeleteWindow.OFF,
+                    onSelectWindow = { selectedWindow = it },
+                    onDismiss = { dismissed = true },
+                    recycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_14,
+                    impactPreview =
+                        AutoDeleteRetroactiveImpactPreview(
+                            messages = messages,
+                            starredMessageIds = setOf("sms:old-starred"),
+                            pinnedMessageId = "sms:old-pinned",
+                            hasMoreOlderMessages = false,
+                            nowMillis = nowMillis,
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("auto_delete_option_days_7").performClick()
+        assertNull("Expected onSelectWindow not to run before confirmation", selectedWindow)
+        assertFalse("Expected sheet to stay open until confirmed", dismissed)
+        composeRule.onNodeWithTag("auto_delete_retroactive_warning").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "2 existing messages are older than 7 days and will move to the 14-day Recycle Bin during daily cleanup.",
+            ).assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag("auto_delete_confirm_apply_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(ThreadAutoDeleteWindow.DAYS_7, selectedWindow)
+        assertTrue("Expected sheet to dismiss after confirmation", dismissed)
+    }
+
+    @Test
+    fun retroactiveExpiryWarningShowsAtLeastQualifierAndKeepsOffImmediate() {
+        val nowMillis = 1_800_000_000_000L
+        val dayMillis = 24L * 60L * 60L * 1_000L
+        val messages =
+            listOf(
+                sampleEvaluatedMessage(messageId = "sms:old-1", timestampEpochMs = nowMillis - 10 * dayMillis),
+            )
+        var selectedWindow: ThreadAutoDeleteWindow? = null
+        var dismissed = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationAutoDeleteTimerSheet(
+                    selectedWindow = ThreadAutoDeleteWindow.DAYS_30,
+                    onSelectWindow = { selectedWindow = it },
+                    onDismiss = { dismissed = true },
+                    recycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_7,
+                    impactPreview =
+                        AutoDeleteRetroactiveImpactPreview(
+                            messages = messages,
+                            hasMoreOlderMessages = true,
+                            nowMillis = nowMillis,
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("auto_delete_option_days_7").performClick()
+        assertNull(selectedWindow)
+        assertFalse(dismissed)
+        composeRule
+            .onNodeWithText(
+                "At least 1 loaded message is older than 7 days and will move to the 7-day Recycle Bin during daily cleanup.",
+            ).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("auto_delete_option_off").performClick()
+        assertEquals(ThreadAutoDeleteWindow.OFF, selectedWindow)
+        assertTrue(dismissed)
     }
 }
