@@ -32,7 +32,6 @@ import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -354,12 +353,7 @@ class WaveQ2InboxA11yDeliveryAndMultiSelectTest {
                 selectedMessageIds = setOf("m1", "m2"),
                 starredMessageIds = setOf("m1", "m2"),
             )
-        assertTrue(state.isMultiSelectActive)
         assertEquals(2, state.selectedCount)
-        assertTrue(state.areAllSelectedMessagesStarred)
-
-        val partialStarred = state.copy(starredMessageIds = setOf("m1"))
-        assertFalse(partialStarred.areAllSelectedMessagesStarred)
     }
 
     private fun evaluateSampleMessages(messages: List<IncomingSms>): List<EvaluatedSmsMessage> =

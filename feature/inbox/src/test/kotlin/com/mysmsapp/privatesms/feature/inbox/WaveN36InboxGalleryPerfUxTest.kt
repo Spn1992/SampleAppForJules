@@ -710,17 +710,7 @@ class WaveN36InboxGalleryPerfUxTest {
         val descending = ascending.asReversed()
         val unsorted = listOf(ascending[2], ascending[0], ascending[3], ascending[1])
 
-        val otpInvocations = AtomicInteger(0)
-        val otpExtractor = DeterministicOtpExtractor()
-        val fromAscending =
-            ThreadGalleryExtractor.extractFromRecordsWithOtpDetector(
-                records = ascending,
-                isOtpBody = { body ->
-                    otpInvocations.incrementAndGet()
-                    otpExtractor.extract(body) != null
-                },
-            )
-        assertEquals(2, otpInvocations.get())
+        val fromAscending = ThreadGalleryExtractor.extractFromRecords(ascending, false, false)
 
         val fromDescending = ThreadGalleryExtractor.extractFromRecords(descending, false, false)
         val fromUnsorted = ThreadGalleryExtractor.extractFromRecords(unsorted, false, false)

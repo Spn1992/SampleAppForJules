@@ -175,36 +175,8 @@ internal object ThreadGalleryExtractor {
         hasPhishingBanner: Boolean,
         starredMessageIds: Set<String> = emptySet(),
         context: Context? = null,
-    ): ThreadGalleryContent =
-        extractFromRecordsInternal(
-            records = records,
-            safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner),
-            starredMessageIds = starredMessageIds,
-            context = context,
-            isOtpBody = { otpExtractor.extract(it) != null },
-        )
-
-    internal fun extractFromRecordsWithOtpDetector(
-        records: List<ThreadSmsRecord>,
-        isSavedContact: Boolean = false,
-        hasPhishingBanner: Boolean = false,
-        isOtpBody: (String) -> Boolean,
-    ): ThreadGalleryContent =
-        extractFromRecordsInternal(
-            records = records,
-            safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner),
-            starredMessageIds = emptySet(),
-            context = null,
-            isOtpBody = isOtpBody,
-        )
-
-    private fun extractFromRecordsInternal(
-        records: List<ThreadSmsRecord>,
-        safetyFlags: LinkSafetyFlags,
-        starredMessageIds: Set<String>,
-        context: Context?,
-        isOtpBody: (String) -> Boolean,
     ): ThreadGalleryContent {
+        val safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner)
         val orderedRecords = recordsNewestFirst(records)
         val media = ArrayList<ThreadGalleryMediaItem>()
         val links = ArrayList<ThreadGalleryLinkItem>()
@@ -225,7 +197,7 @@ internal object ThreadGalleryExtractor {
                     body = record.body,
                     timestampEpochMs = record.timestampEpochMs,
                     safetyFlags = safetyFlags,
-                    resolveIsOtpMessage = { isOtpBody(record.body) },
+                    resolveIsOtpMessage = { otpExtractor.extract(record.body) != null },
                 )
             extractPartsForMessage(
                 messageId = record.stableMessageId,

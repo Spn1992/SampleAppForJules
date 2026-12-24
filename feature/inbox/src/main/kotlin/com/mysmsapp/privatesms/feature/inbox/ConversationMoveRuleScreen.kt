@@ -510,14 +510,9 @@ data class ConversationMoveUiState(
                 selectedSubscriptionId = selectedSubscriptionId,
             )
 
-    val isMultiSelectActive: Boolean
-        get() = selectedMessageIds.isNotEmpty()
-
     val selectedCount: Int
         get() = selectedMessageIds.size
 
-    val areAllSelectedMessagesStarred: Boolean
-        get() = selectedMessageIds.isNotEmpty() && selectedMessageIds.all { it in starredMessageIds }
     val groupTotalPeopleCount: Int
         get() = if (isGroupMmsThread) groupParticipants.size + 1 else 0
 
@@ -568,12 +563,6 @@ data class ConversationMoveUiState(
 
     val selectedSimChipLabel: String
         get() = toDualSimSelectionState().selectedSimChipLabel
-
-    val isMmsReply: Boolean
-        get() = pendingAttachments.isNotEmpty() || isGroupMmsThread
-
-    val canScheduleReply: Boolean
-        get() = isSmsRoleHeld && !isSendingReply && replyDraft.isNotBlank() && pendingAttachments.isEmpty() && !isGroupMmsThread
 }
 
 private fun formatGroupParticipantTitle(
