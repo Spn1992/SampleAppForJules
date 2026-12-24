@@ -95,6 +95,26 @@ internal object MmsProviderPersistenceHelper {
         }
     }
 
+    fun ContentValues.putMmsExpiry(
+        expirySeconds: Long,
+        expiryIsRelative: Boolean,
+        baseTimestamp: EpochMillis,
+    ) {
+        val resolvedExpirySeconds =
+            if (expiryIsRelative) {
+                val baseSeconds = baseTimestamp.toMmsProviderSeconds()
+                val clampedOffset = expirySeconds.coerceAtLeast(0L)
+                if (baseSeconds > Long.MAX_VALUE - clampedOffset) {
+                    Long.MAX_VALUE
+                } else {
+                    baseSeconds + clampedOffset
+                }
+            } else {
+                expirySeconds
+            }
+        put(Telephony.Mms.EXPIRY, resolvedExpirySeconds)
+    }
+
     fun ContentValues.putMmsSubjectIfPresent(subject: MmsEncodedText?) {
         if (subject != null && subject.text.isNotBlank()) {
             put(Telephony.Mms.SUBJECT, subject.text)
