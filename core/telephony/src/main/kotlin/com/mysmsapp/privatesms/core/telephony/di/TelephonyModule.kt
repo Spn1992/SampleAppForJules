@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.telephony.ContentResolverTelephonyInboxThrea
 import com.mysmsapp.privatesms.core.telephony.DataStoreOnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.DefaultBackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.DefaultSystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.MessageDeletionCleanupCoordinator
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -30,6 +31,7 @@ import com.mysmsapp.privatesms.core.telephony.ScheduledMessageCleanupHook
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SharedPreferencesTelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -163,6 +165,12 @@ abstract class TelephonyModule {
     @Binds
     @Singleton
     abstract fun bindAwayModeStatusNotifier(impl: AndroidAwayModeStatusNotifier): AwayModeStatusNotifier
+
+    @Binds
+    @Singleton
+    abstract fun bindSystemCapabilitySnapshotCoordinator(
+        impl: DefaultSystemCapabilitySnapshotCoordinator,
+    ): SystemCapabilitySnapshotCoordinator
 
     companion object {
         @Provides

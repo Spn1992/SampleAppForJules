@@ -113,6 +113,7 @@ import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactLabelGroup
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.DefaultSystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
@@ -120,6 +121,8 @@ import com.mysmsapp.privatesms.core.telephony.SmsEncoding
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
+import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshot
+import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
@@ -681,6 +684,7 @@ class ComposeViewModel(
     private val boundedMessageQueryDao: BoundedMessageQueryDao? = null,
     private val mmsSmsManagerGateway: MmsSmsManagerGateway? = null,
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
+    private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -702,6 +706,7 @@ class ComposeViewModel(
         boundedMessageQueryDao: BoundedMessageQueryDao,
         mmsSmsManagerGateway: MmsSmsManagerGateway,
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
+        systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -722,6 +727,7 @@ class ComposeViewModel(
         boundedMessageQueryDao = boundedMessageQueryDao,
         mmsSmsManagerGateway = mmsSmsManagerGateway,
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
+        systemCapabilityCoordinator = systemCapabilityCoordinator,
     )
 
     private var contactSearchJob: Job? = null
@@ -743,6 +749,15 @@ class ComposeViewModel(
         ComposeDestination.decodeAttachmentUris(
             savedStateHandle.get<String>(ComposeDestination.ARG_ATTACHMENT_URIS),
         )
+
+    private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
+        systemCapabilityCoordinator
+            ?: DefaultSystemCapabilitySnapshotCoordinator(
+                activeSimProvider = activeSimProvider,
+                smsRoleController = smsRoleController,
+                exactAlarmCapability = exactAlarmCapability,
+                ioDispatcher = ioDispatcher,
+            )
 
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
@@ -791,6 +806,7 @@ class ComposeViewModel(
     private var hasManualMultiRecipientSendModeOverride: Boolean = false
 
     init {
+        refreshRoleState()
         loadSignatureSettings()
         loadRecentContacts()
         loadSavedRecipientLists()
@@ -1241,14 +1257,12 @@ class ComposeViewModel(
 
     private fun buildInitialUiState(): ComposeUiState =
         ComposeViewModelHelpers.buildInitialUiState(
-            activeSimProvider = activeSimProvider,
-            smsRoleController = smsRoleController,
+            capabilitySnapshot = effectiveCapabilityCoordinator.snapshot.value,
             contactsResolver = contactsResolver,
             initialRecipients = initialRecipients,
             initialBody = initialBody,
             initialScheduleUuid = initialScheduleUuid,
             initialOpenScheduleSheet = initialOpenScheduleSheet,
-            canScheduleExactAlarms = exactAlarmCapability?.canScheduleExactAlarms() ?: true,
         )
 
     private fun loadScheduledMessageForEdit(scheduleUuid: String) {
@@ -1381,11 +1395,17 @@ class ComposeViewModel(
     }
 
     fun refreshRoleState() {
-        val hasPerm = activeSimProvider.hasReadPhoneStatePermission()
-        val sims = if (hasPerm) activeSimProvider.getActiveSims() else emptyList()
+        viewModelScope.launch {
+            val snapshot = effectiveCapabilityCoordinator.refresh()
+            applyCapabilitySnapshot(snapshot)
+        }
+    }
+
+    private fun applyCapabilitySnapshot(snapshot: SystemCapabilitySnapshot) {
+        val hasPerm = snapshot.hasReadPhoneStatePermission
+        val sims = if (hasPerm) snapshot.availableSims else emptyList()
         val previouslyHadContactsPerm = _uiState.value.hasReadContactsPermission
         val hasContactsPerm = contactsResolver.hasReadContactsPermission()
-        val roleHeld = smsRoleController.isSmsRoleHeld()
         if (hasContactsPerm && !previouslyHadContactsPerm) {
             contactsResolver.clearCache()
         }
@@ -1394,7 +1414,8 @@ class ComposeViewModel(
             current
                 .withDualSimState(nextSimState)
                 .copy(
-                    isSmsRoleHeld = roleHeld,
+                    isSmsRoleHeld = snapshot.isSmsRoleHeld,
+                    canScheduleExactAlarms = snapshot.canScheduleExactAlarms,
                     hasReadContactsPermission = hasContactsPerm,
                     contactsPermissionDeniedOnce =
                         if (hasContactsPerm) false else current.contactsPermissionDeniedOnce,
@@ -2433,7 +2454,7 @@ class ComposeViewModel(
                 return
             }
         }
-        val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
+        val canExact = effectiveCapabilityCoordinator.snapshot.value.canScheduleExactAlarms
         val defaultCustom =
             snapshot.customScheduledEpochMillis
                 ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM)
@@ -2447,6 +2468,16 @@ class ComposeViewModel(
                 statusMessage = null,
                 statusText = null,
             )
+        }
+        viewModelScope.launch {
+            val refreshedCanExact = effectiveCapabilityCoordinator.refreshExactAlarmCapability()
+            _uiState.update { current ->
+                if (current.canScheduleExactAlarms == refreshedCanExact) {
+                    current
+                } else {
+                    current.copy(canScheduleExactAlarms = refreshedCanExact)
+                }
+            }
         }
     }
 
@@ -3094,16 +3125,18 @@ internal object ComposeScheduledEditHelpers {
 private object ComposeViewModelHelpers {
     @Suppress("LongParameterList")
     fun buildInitialUiState(
-        activeSimProvider: ActiveSimProvider,
-        smsRoleController: SmsRoleController,
+        capabilitySnapshot: SystemCapabilitySnapshot,
         contactsResolver: ContactsResolver,
         initialRecipients: String,
         initialBody: String,
         initialScheduleUuid: String?,
         initialOpenScheduleSheet: Boolean,
-        canScheduleExactAlarms: Boolean = true,
     ): ComposeUiState {
-        val initialSimState = DualSimSelectionState.loadInitial(activeSimProvider)
+        val initialSimState =
+            DualSimSelectionState().refresh(
+                hasReadPhoneStatePermission = capabilitySnapshot.hasReadPhoneStatePermission,
+                availableSims = capabilitySnapshot.availableSims,
+            )
         val canOpenSheetImmediately =
             initialOpenScheduleSheet &&
                 initialRecipients.isNotBlank() &&
@@ -3114,14 +3147,14 @@ private object ComposeViewModelHelpers {
             selectedRecipients = initialChips,
             recipientQuery = "",
             body = initialBody,
-            isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
+            isSmsRoleHeld = capabilitySnapshot.isSmsRoleHeld,
             availableSims = initialSimState.availableSims,
             selectedSubscriptionId = initialSimState.selectedSubscriptionId,
             hasReadPhoneStatePermission = initialSimState.hasReadPhoneStatePermission,
             hasReadContactsPermission = contactsResolver.hasReadContactsPermission(),
             editingScheduleUuid = initialScheduleUuid,
             showScheduleSheet = canOpenSheetImmediately,
-            canScheduleExactAlarms = canScheduleExactAlarms,
+            canScheduleExactAlarms = capabilitySnapshot.canScheduleExactAlarms,
             isSignatureEnabled = initialScheduleUuid == null,
         )
     }

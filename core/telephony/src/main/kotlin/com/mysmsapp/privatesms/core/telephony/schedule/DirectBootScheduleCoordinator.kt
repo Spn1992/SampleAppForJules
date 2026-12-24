@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.telephony.R
+import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.EntryPoint
@@ -224,6 +225,7 @@ class DirectBootScheduleCoordinator(
     private val radioDispatcherProvider: Provider<ScheduledSmsRadioDispatcher>,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
+    private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
 ) {
     @Inject
     constructor(
@@ -236,6 +238,7 @@ class DirectBootScheduleCoordinator(
         reminderDaoProvider: Provider<ReminderScheduleDao>,
         ledgerDaoProvider: Provider<ScheduledMessageLedgerDao>,
         radioDispatcherProvider: Provider<ScheduledSmsRadioDispatcher>,
+        systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
     ) : this(
         context = context,
         directBootIndexStore = directBootIndexStore,
@@ -248,6 +251,34 @@ class DirectBootScheduleCoordinator(
         radioDispatcherProvider = radioDispatcherProvider,
         ioDispatcher = Dispatchers.IO,
         zoneIdProvider = ZoneId::systemDefault,
+        systemCapabilityCoordinator = systemCapabilityCoordinator,
+    )
+
+    constructor(
+        context: Context,
+        directBootIndexStore: DirectBootTriggerIndexStore,
+        notificationHelper: ScheduleNotificationHelper,
+        exactAlarmCapability: ExactAlarmCapability,
+        userUnlockedChecker: UserUnlockedChecker,
+        fallbackWorkScheduler: FallbackWorkScheduler,
+        reminderDaoProvider: Provider<ReminderScheduleDao>,
+        ledgerDaoProvider: Provider<ScheduledMessageLedgerDao>,
+        radioDispatcherProvider: Provider<ScheduledSmsRadioDispatcher>,
+        ioDispatcher: CoroutineDispatcher,
+        zoneIdProvider: () -> ZoneId,
+    ) : this(
+        context = context,
+        directBootIndexStore = directBootIndexStore,
+        notificationHelper = notificationHelper,
+        exactAlarmCapability = exactAlarmCapability,
+        userUnlockedChecker = userUnlockedChecker,
+        fallbackWorkScheduler = fallbackWorkScheduler,
+        reminderDaoProvider = reminderDaoProvider,
+        ledgerDaoProvider = ledgerDaoProvider,
+        radioDispatcherProvider = radioDispatcherProvider,
+        ioDispatcher = ioDispatcher,
+        zoneIdProvider = zoneIdProvider,
+        systemCapabilityCoordinator = null,
     )
 
     private val reconcileMutex = Mutex()
@@ -295,7 +326,12 @@ class DirectBootScheduleCoordinator(
 
     private val _canScheduleExactAlarms =
         MutableStateFlow(
-            exactAlarmCapability.canScheduleExactAlarms(),
+            systemCapabilityCoordinator
+                ?.snapshot
+                ?.value
+                ?.takeIf { it.hasLoaded }
+                ?.canScheduleExactAlarms
+                ?: exactAlarmCapability.canScheduleExactAlarms(),
         )
     val canScheduleExactAlarms: StateFlow<Boolean> = _canScheduleExactAlarms.asStateFlow()
 
@@ -312,15 +348,20 @@ class DirectBootScheduleCoordinator(
     private val _armedDirectBootCount = MutableStateFlow(0)
     val armedDirectBootCount: StateFlow<Int> = _armedDirectBootCount.asStateFlow()
 
+    private val exactAlarmCapabilityListener: (Boolean) -> Unit = { exactAllowed ->
+        applyExactAlarmCapabilityState(exactAllowed)
+    }
+
     init {
         val weakSelf = WeakReference(this)
         DatabaseDataErasureNotifier.registerListener {
             weakSelf.get()?.clearAllScheduledTriggersAndAlarms()
         }
+        systemCapabilityCoordinator?.updateExactAlarmCapability(_canScheduleExactAlarms.value)
+        systemCapabilityCoordinator?.registerExactAlarmCapabilityListener(exactAlarmCapabilityListener)
     }
 
-    fun refreshExactAlarmCapabilityState(): Boolean {
-        val exactAllowed = exactAlarmCapability.canScheduleExactAlarms()
+    private fun applyExactAlarmCapabilityState(exactAllowed: Boolean) {
         _canScheduleExactAlarms.value = exactAllowed
         _deliveryMode.value =
             if (exactAllowed) {
@@ -328,6 +369,12 @@ class DirectBootScheduleCoordinator(
             } else {
                 ExactAlarmDeliveryMode.INEXACT_FALLBACK
             }
+    }
+
+    fun refreshExactAlarmCapabilityState(): Boolean {
+        val exactAllowed = exactAlarmCapability.canScheduleExactAlarms()
+        applyExactAlarmCapabilityState(exactAllowed)
+        systemCapabilityCoordinator?.updateExactAlarmCapability(exactAllowed)
         return exactAllowed
     }
 
