@@ -18,10 +18,12 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
@@ -35,6 +37,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepo
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,11 +132,103 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
                 "root_tamper_warning_dismissed",
                 "group_custom_name:thread:42",
                 "chat_theme_color:thread:42",
+                "chat_repeat_interval_minutes:thread:42",
                 "unknown_arbitrary_key",
             )
         for (key in blockedKeys) {
             assertFalse("Expected allowlist to block $key", BackupSettingsAllowlist.isAllowedKey(key))
         }
+    }
+
+    @Test
+    fun backupSettingsAllowlist_includesPrivacyNotificationAndDualSimKeysMatchingContracts() {
+        val expectedContractKeys =
+            listOf(
+                NotificationActionContract.METADATA_KEY_DISCREET_VAULT_NOTIFICATIONS_ENABLED,
+                NotificationActionContract.METADATA_KEY_DISCREET_VAULT_NOTIFICATION_LABEL,
+                NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES,
+                NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT,
+                NotificationActionContract.METADATA_KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED,
+                NotificationActionContract.METADATA_KEY_QUIET_HOURS_ENABLED,
+                NotificationActionContract.METADATA_KEY_QUIET_HOURS_START_MINUTES,
+                NotificationActionContract.METADATA_KEY_QUIET_HOURS_END_MINUTES,
+                NotificationActionContract.METADATA_KEY_QUIET_HOURS_DAYS_CSV,
+                NotificationActionContract.METADATA_KEY_QUIET_HOURS_DELIVERY_MODE,
+                NotificationActionContract.METADATA_KEY_QUIET_HOURS_ALLOW_OTP,
+                NotificationActionContract.METADATA_KEY_QUIET_HOURS_ALLOW_VIP,
+                DualSimSelectionState.METADATA_KEY_ASK_SIM_EVERY_TIME,
+            )
+        assertEquals(13, expectedContractKeys.size)
+        for (key in expectedContractKeys) {
+            assertTrue("Expected allowlist to contain $key", BackupSettingsAllowlist.isAllowedKey(key))
+        }
+        assertEquals(
+            NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX,
+            BackupSettingsAllowlist.CHAT_REPEAT_INTERVAL_KEY_PREFIX,
+        )
+        assertFalse(
+            BackupSettingsAllowlist.isAllowedKey(
+                "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:42",
+            ),
+        )
+        assertNull(
+            BackupSettingsAllowlist.normalizeAllowedValue(
+                "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:42",
+                "10",
+            ),
+        )
+    }
+
+    @Test
+    fun normalizeAllowedValue_validatesNotificationNumericBoundsAndDiscreetLabel() {
+        val startKey = NotificationActionContract.METADATA_KEY_QUIET_HOURS_START_MINUTES
+        val endKey = NotificationActionContract.METADATA_KEY_QUIET_HOURS_END_MINUTES
+        val intervalKey = NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES
+        val maxCountKey = NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT
+        val labelKey = NotificationActionContract.METADATA_KEY_DISCREET_VAULT_NOTIFICATION_LABEL
+
+        assertEquals("0", BackupSettingsAllowlist.normalizeAllowedValue(startKey, "0"))
+        assertEquals("1439", BackupSettingsAllowlist.normalizeAllowedValue(startKey, " 1439 "))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(startKey, "-1"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(startKey, "1440"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(startKey, "not-a-number"))
+
+        assertEquals("0", BackupSettingsAllowlist.normalizeAllowedValue(endKey, "0"))
+        assertEquals("420", BackupSettingsAllowlist.normalizeAllowedValue(endKey, " 420 "))
+        assertEquals("1439", BackupSettingsAllowlist.normalizeAllowedValue(endKey, "1439"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(endKey, "-5"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(endKey, "1440"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(endKey, ""))
+
+        assertEquals("0", BackupSettingsAllowlist.normalizeAllowedValue(intervalKey, "0"))
+        assertEquals("15", BackupSettingsAllowlist.normalizeAllowedValue(intervalKey, " 15 "))
+        assertEquals("60", BackupSettingsAllowlist.normalizeAllowedValue(intervalKey, "60"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(intervalKey, "-1"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(intervalKey, "61"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(intervalKey, "abc"))
+
+        assertEquals("1", BackupSettingsAllowlist.normalizeAllowedValue(maxCountKey, "1"))
+        assertEquals("5", BackupSettingsAllowlist.normalizeAllowedValue(maxCountKey, " 5 "))
+        assertEquals("10", BackupSettingsAllowlist.normalizeAllowedValue(maxCountKey, "10"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(maxCountKey, "0"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(maxCountKey, "11"))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(maxCountKey, "bad"))
+
+        assertEquals("New message", BackupSettingsAllowlist.normalizeAllowedValue(labelKey, "  New message  "))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(labelKey, ""))
+        assertNull(BackupSettingsAllowlist.normalizeAllowedValue(labelKey, "   "))
+    }
+
+    @Test
+    fun threadCustomizationBackupRecord_omittingRepeatUnreadIntervalMinutesRemainsBackwardCompatible() {
+        val legacyJson =
+            """{"threadKey":"thread:10","customGroupName":"Weekend Crew","chatThemeColor":"#FF3B82F6","updatedAtEpochMillis":1766000200000,"normalizedAddressKey":"+15551234567"}"""
+        val decoded = Json.decodeFromString(ThreadCustomizationBackupRecord.serializer(), legacyJson)
+        assertEquals("thread:10", decoded.threadKey)
+        assertEquals("Weekend Crew", decoded.customGroupName)
+        assertEquals("#FF3B82F6", decoded.chatThemeColor)
+        assertEquals("+15551234567", decoded.normalizedAddressKey)
+        assertNull(decoded.repeatUnreadIntervalMinutes)
     }
 
     @Test
@@ -304,6 +399,176 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
                 database.appMetadataDao().getByKey("chat_theme_color:thread:77")?.metadataValue,
             )
             assertEquals(1, outcome.organizationCounts.threadCustomizationsRestored)
+        }
+
+    @Suppress("LongMethod")
+    @Test
+    fun fullRoundTrip_preservesPrivacyNotificationDualSimSettingsAndRemapsRepeatOverrides() =
+        runBlocking {
+            val safRoot = tempFolder.newFolder("saf_privacy_notif_dualsim")
+            val cryptoRoot = tempFolder.newFolder("crypto_privacy_notif_dualsim")
+            val treeUri = "content://com.android.externalstorage.documents/tree/primary%3APrivacyNotifDualSim"
+            val logger = PrivacySafeLogger()
+            val safStorage =
+                SafBackupStorage(
+                    DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) },
+                    logger,
+                )
+            val providerGateway = FakeTelephonyProviderGateway()
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val passphrase = "privacy-notif-dualsim-pass!".toCharArray()
+
+            smsProvider.insertRow(
+                threadId = 10L,
+                address = "+15551234567",
+                body = "Hello repeat override thread",
+                date = 1_766_000_001_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+
+            val seededSettings =
+                mapOf(
+                    NotificationActionContract.METADATA_KEY_DISCREET_VAULT_NOTIFICATIONS_ENABLED to "true",
+                    NotificationActionContract.METADATA_KEY_DISCREET_VAULT_NOTIFICATION_LABEL to "  Sync Update  ",
+                    NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES to "10",
+                    NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT to "4",
+                    NotificationActionContract.METADATA_KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED to "true",
+                    NotificationActionContract.METADATA_KEY_QUIET_HOURS_ENABLED to "true",
+                    NotificationActionContract.METADATA_KEY_QUIET_HOURS_START_MINUTES to "1320",
+                    NotificationActionContract.METADATA_KEY_QUIET_HOURS_END_MINUTES to "420",
+                    NotificationActionContract.METADATA_KEY_QUIET_HOURS_DAYS_CSV to "1,2,3,4,5",
+                    NotificationActionContract.METADATA_KEY_QUIET_HOURS_DELIVERY_MODE to "SILENT",
+                    NotificationActionContract.METADATA_KEY_QUIET_HOURS_ALLOW_OTP to "true",
+                    NotificationActionContract.METADATA_KEY_QUIET_HOURS_ALLOW_VIP to "true",
+                    DualSimSelectionState.METADATA_KEY_ASK_SIM_EVERY_TIME to "true",
+                )
+            val nowMs = 1_766_000_300_000L
+            for ((k, v) in seededSettings) {
+                database.appMetadataDao().upsert(AppMetadataEntity(k, v, nowMs, nowMs))
+            }
+            // Secrets must still be excluded
+            database.appMetadataDao().upsert(AppMetadataEntity("vault_pin_hash", "secret-hash", nowMs, nowMs))
+            // Per-conversation repeat override on source thread 10 (will remap to thread 77)
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:10",
+                    "5",
+                    nowMs,
+                    nowMs,
+                ),
+            )
+            // Unmappable thread override (no SMS in provider for thread 999) should be skipped safely on restore
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:999",
+                    "15",
+                    nowMs,
+                    nowMs,
+                ),
+            )
+
+            val orchestrator =
+                buildOrchestrator(
+                    treeUri = treeUri,
+                    passphrase = passphrase,
+                    safStorage = safStorage,
+                    providerGateway = providerGateway,
+                    attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+                    dispatcherProvider = dispatcherProvider,
+                    logger = logger,
+                    externalPreferencesContributors = emptySet(),
+                )
+            val report = orchestrator.runBackupNow(nowEpochMs = nowMs + 1000L)
+            assertNotNull(report.safResult)
+
+            // Simulate fresh target device with remapped threadId 77
+            smsProvider.clear()
+            providerGateway.clear()
+            database.clearAllTables()
+            smsProvider.insertRow(
+                threadId = 77L,
+                address = "+15551234567",
+                body = "Existing target device message",
+                date = 1_766_000_000_500L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = logger,
+                    scheduleCoordinatorProvider = null,
+                    dispatcherProvider = dispatcherProvider,
+                    providerGateway = providerGateway,
+                    attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+                    externalPreferencesContributors = emptySet(),
+                )
+            val restoreManager = BackupRestoreManager(restoreStore, logger, dispatcherProvider = dispatcherProvider)
+            val latestBackup = safStorage.listBackups(treeUri).first()
+            val outcome =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(treeUri, latestBackup.uriString) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                    blobSource = SafSidecarBlobSource(safStorage, treeUri),
+                ) as RestoreOutcome.Completed
+
+            for ((k, rawValue) in seededSettings) {
+                val expected =
+                    if (k == NotificationActionContract.METADATA_KEY_DISCREET_VAULT_NOTIFICATION_LABEL) {
+                        rawValue.trim()
+                    } else {
+                        rawValue
+                    }
+                assertEquals("Mismatch for $k", expected, database.appMetadataDao().getByKey(k)?.metadataValue)
+            }
+            assertNull(database.appMetadataDao().getByKey("vault_pin_hash"))
+
+            // Repeat override remapped from thread:10 -> thread:77; unmappable thread:999 skipped
+            assertNull(
+                database.appMetadataDao().getByKey(
+                    "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:10",
+                ),
+            )
+            assertNull(
+                database.appMetadataDao().getByKey(
+                    "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:999",
+                ),
+            )
+            assertEquals(
+                "5",
+                database
+                    .appMetadataDao()
+                    .getByKey(
+                        "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:77",
+                    )?.metadataValue,
+            )
+            assertEquals(1, outcome.organizationCounts.threadCustomizationsRestored)
+
+            // Verify out-of-range repeatUnreadIntervalMinutes is ignored by restoreThreadCustomizationsBatch
+            val skippedOutOfRangeCount =
+                restoreStore.restoreThreadCustomizationsBatch(
+                    customizations =
+                        listOf(
+                            ThreadCustomizationBackupRecord(
+                                threadKey = "thread:10",
+                                repeatUnreadIntervalMinutes = 99,
+                                normalizedAddressKey = "+15551234567",
+                            ),
+                        ),
+                    resolveThreadIdByNormalizedAddress = { 77L },
+                )
+            assertEquals(0, skippedOutOfRangeCount)
+            assertEquals(
+                "5",
+                database
+                    .appMetadataDao()
+                    .getByKey(
+                        "${NotificationActionContract.METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX}thread:77",
+                    )?.metadataValue,
+            )
         }
 
     private class FakeThemePreferencesContributor(
