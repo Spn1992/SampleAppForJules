@@ -160,21 +160,6 @@ object SensitiveClipboardCopier {
             platform = AndroidClipboardPlatform,
         )
 
-    internal fun copyOtpInternal(
-        context: Context,
-        otpCode: String,
-        autoClearDelaySeconds: Int = 0,
-        clearScheduler: ClipboardClearScheduler = defaultScheduler,
-        platform: ClipboardPlatform = AndroidClipboardPlatform,
-    ): Boolean =
-        copyOtpWithResultInternal(
-            context = context,
-            otpCode = otpCode,
-            autoClearDelaySeconds = autoClearDelaySeconds,
-            clearScheduler = clearScheduler,
-            platform = platform,
-        ).isSuccess
-
     internal fun copyOtpWithResultInternal(
         context: Context,
         otpCode: String,
@@ -191,27 +176,6 @@ object SensitiveClipboardCopier {
             clearScheduler = clearScheduler,
             platform = platform,
         )
-
-    @Suppress("LongParameterList")
-    @JvmOverloads
-    internal fun copyTextInternal(
-        context: Context,
-        label: String,
-        text: String,
-        isSensitive: Boolean,
-        autoClearDelaySeconds: Int = 0,
-        clearScheduler: ClipboardClearScheduler = defaultScheduler,
-        platform: ClipboardPlatform = AndroidClipboardPlatform,
-    ): Boolean =
-        copyTextWithResultInternal(
-            context = context,
-            label = label,
-            text = text,
-            isSensitive = isSensitive,
-            autoClearDelaySeconds = autoClearDelaySeconds,
-            clearScheduler = clearScheduler,
-            platform = platform,
-        ).isSuccess
 
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
     @JvmOverloads

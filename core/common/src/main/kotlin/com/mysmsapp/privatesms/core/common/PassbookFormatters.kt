@@ -236,23 +236,6 @@ object InrCurrencyFormatter {
         )
     }
 
-    fun formatMaskedOrValueForSpeech(
-        paise: Long,
-        hideBalances: Boolean,
-        hiddenAmountLabel: String,
-        showNegativeSign: Boolean = false,
-        currencyCode: String = DEFAULT_CURRENCY_CODE,
-    ): String {
-        if (hideBalances) {
-            return hiddenAmountLabel
-        }
-        return formatAmount(
-            amountMinorUnits = paise,
-            currencyCode = normalizeCurrencyCode(currencyCode),
-            showNegativeSign = showNegativeSign,
-        )
-    }
-
     fun formatMaskedAmountDisplay(
         paise: Long,
         hideBalances: Boolean,
