@@ -2793,53 +2793,54 @@ class PassbookViewModel(
                 )
             }.distinctUntilChanged()
 
-        return windowRequestFlow.flatMapLatest { request ->
-            val cadenceStartInclusiveMillis =
-                minOf(
-                    request.startInclusiveMillis,
-                    resolveCadenceHistoryStartMillis(request.endExclusiveMillis),
-                )
-            val windowAndCadenceFlow =
-                combine(
-                    repo.observeTransactionsInWindow(
-                        startInclusiveMillis = request.startInclusiveMillis,
-                        endExclusiveMillis = request.endExclusiveMillis,
-                    ),
-                    repo.observeRecurringCadenceHistoryInWindow(
-                        startInclusiveMillis = cadenceStartInclusiveMillis,
-                        endExclusiveMillis = request.endExclusiveMillis,
-                    ),
-                    repo.observeCreditCardCycleTransactionsInWindow(
-                        startInclusiveMillis = request.creditCardCycleStartInclusiveMillis,
-                        endExclusiveMillis = request.creditCardCycleEndExclusiveMillis,
-                    ),
-                ) { windowTransactions, cadenceHistory, activeCycleTransactions ->
-                    Triple(windowTransactions, cadenceHistory, activeCycleTransactions)
-                }
-            combine(
-                windowAndCadenceFlow,
-                repo.observeActiveMandates(),
-                repo.observeAccounts(),
-                repo.observeReminders(),
-                repo.observeUserOverrides(),
-            ) { (windowTransactions, cadenceHistory, activeCycleTransactions), activeMandates, accounts, reminders, overrides ->
-                LedgerPipelineInput(
-                    persisted =
-                        PersistedLedgerSnapshot(
-                            transactions = mergeWindowTransactionsAndMandates(windowTransactions, activeMandates),
-                            accounts = accounts,
-                            reminders = reminders,
-                            overrides = overrides,
-                            recurringCadenceHistory = cadenceHistory,
-                            activeCycleTransactions = activeCycleTransactions,
+        return windowRequestFlow
+            .flatMapLatest { request ->
+                val cadenceStartInclusiveMillis =
+                    minOf(
+                        request.startInclusiveMillis,
+                        resolveCadenceHistoryStartMillis(request.endExclusiveMillis),
+                    )
+                val windowAndCadenceFlow =
+                    combine(
+                        repo.observeTransactionsInWindow(
+                            startInclusiveMillis = request.startInclusiveMillis,
+                            endExclusiveMillis = request.endExclusiveMillis,
                         ),
-                    metadata = request.metadata,
-                    timeConfig = request.timeConfig,
-                    periodScope = request.periodScope,
-                    financialMonthStartDay = request.financialMonthStartDay,
-                )
-            }
-        }
+                        repo.observeRecurringCadenceHistoryInWindow(
+                            startInclusiveMillis = cadenceStartInclusiveMillis,
+                            endExclusiveMillis = request.endExclusiveMillis,
+                        ),
+                        repo.observeCreditCardCycleTransactionsInWindow(
+                            startInclusiveMillis = request.creditCardCycleStartInclusiveMillis,
+                            endExclusiveMillis = request.creditCardCycleEndExclusiveMillis,
+                        ),
+                    ) { windowTransactions, cadenceHistory, activeCycleTransactions ->
+                        Triple(windowTransactions, cadenceHistory, activeCycleTransactions)
+                    }.distinctUntilChanged()
+                combine(
+                    windowAndCadenceFlow,
+                    repo.observeActiveMandates(),
+                    repo.observeAccounts(),
+                    repo.observeReminders(),
+                    repo.observeUserOverrides(),
+                ) { (windowTransactions, cadenceHistory, activeCycleTransactions), activeMandates, accounts, reminders, overrides ->
+                    LedgerPipelineInput(
+                        persisted =
+                            PersistedLedgerSnapshot(
+                                transactions = mergeWindowTransactionsAndMandates(windowTransactions, activeMandates),
+                                accounts = accounts,
+                                reminders = reminders,
+                                overrides = overrides,
+                                recurringCadenceHistory = cadenceHistory,
+                                activeCycleTransactions = activeCycleTransactions,
+                            ),
+                        metadata = request.metadata,
+                        timeConfig = request.timeConfig,
+                        periodScope = request.periodScope,
+                        financialMonthStartDay = request.financialMonthStartDay,
+                    )
+                }
+            }.distinctUntilChanged()
     }
 
     private fun resolveActiveCycleReferenceTimeMillis(

@@ -40,7 +40,8 @@ class OfflinePassbookRepository
 
         fun observeAllMessages(): Flow<List<PassbookSmsRecord>> = dao.observeAllMessages().map { list -> list.map { it.toDomain() } }
 
-        fun observeAccounts(): Flow<List<FinancialAccountRef>> = dao.observeAccounts().map { list -> list.map { it.toDomain() } }
+        fun observeAccounts(): Flow<List<FinancialAccountRef>> =
+            dao.observeAccounts().distinctUntilChanged().map { list -> list.map { it.toDomain() } }
 
         fun observeTransactions(): Flow<List<FinancialTransaction>> = dao.observeTransactions().map { list -> list.map { it.toDomain() } }
 
@@ -52,7 +53,8 @@ class OfflinePassbookRepository
                 .observeTransactionsInWindow(
                     startInclusiveMillis = startInclusiveMillis,
                     endExclusiveMillis = endExclusiveMillis,
-                ).map { list -> list.map { it.toDomain() } }
+                ).distinctUntilChanged()
+                .map { list -> list.map { it.toDomain() } }
 
         fun observeCreditCardCycleTransactionsInWindow(
             startInclusiveMillis: Long,
@@ -62,8 +64,8 @@ class OfflinePassbookRepository
                 .observeCreditCardCycleTransactionsInWindow(
                     startInclusiveMillis = startInclusiveMillis,
                     endExclusiveMillis = endExclusiveMillis,
-                ).map { list -> list.map { it.toDomain() } }
-                .distinctUntilChanged()
+                ).distinctUntilChanged()
+                .map { list -> list.map { it.toDomain() } }
 
         fun observeRecurringCadenceHistoryInWindow(
             startInclusiveMillis: Long,
@@ -76,7 +78,7 @@ class OfflinePassbookRepository
                 ).distinctUntilChanged()
 
         fun observeActiveMandates(): Flow<List<FinancialTransaction>> =
-            dao.observeActiveMandates().map { list -> list.map { it.toDomain() } }
+            dao.observeActiveMandates().distinctUntilChanged().map { list -> list.map { it.toDomain() } }
 
         fun observeTransactionTimeBounds(): Flow<Pair<Long?, Long?>> =
             dao
@@ -99,7 +101,8 @@ class OfflinePassbookRepository
 
         suspend fun getTransactionById(transactionId: String): FinancialTransaction? = dao.getTransactionById(transactionId)?.toDomain()
 
-        fun observeReminders(): Flow<List<SmartReminderItem>> = dao.observeReminders().map { list -> list.map { it.toDomain() } }
+        fun observeReminders(): Flow<List<SmartReminderItem>> =
+            dao.observeReminders().distinctUntilChanged().map { list -> list.map { it.toDomain() } }
 
         suspend fun getSmsById(smsId: String): PassbookSmsRecord? = dao.getSmsById(smsId)?.toDomain()
 
@@ -366,9 +369,12 @@ class OfflinePassbookRepository
         }
 
         fun observeUserOverrides(): Flow<Map<String, UserTransactionOverride>> =
-            dao.observeUserOverrides().map { list ->
-                list.associate { entity -> entity.transactionId to entity.toDomain() }
-            }
+            dao
+                .observeUserOverrides()
+                .distinctUntilChanged()
+                .map { list ->
+                    list.associate { entity -> entity.transactionId to entity.toDomain() }
+                }
 
         suspend fun getAccountsSnapshot(): List<FinancialAccountRef> = dao.getAccountsSnapshot().map { it.toDomain() }
 
