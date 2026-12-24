@@ -317,4 +317,9 @@
     <string name="widget_locked_title">App Lock enabled</string>
     <string name="widget_locked_subtitle">Tap to unlock and view unread messages</string>
     <string name="widget_unread_overflow">99+</string>
+
+    <!-- Disguised launcher activity-alias labels -->
+    <string name="launcher_alias_calculator_label">Calculator</string>
+    <string name="launcher_alias_notes_label">Notes</string>
+    <string name="launcher_alias_weather_label">Weather</string>
 </resources>

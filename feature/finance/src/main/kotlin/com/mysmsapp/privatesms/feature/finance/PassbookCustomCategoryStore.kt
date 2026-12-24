@@ -2,23 +2,16 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Singleton
@@ -135,12 +128,8 @@ class RoomPassbookCustomCategoryStore(
             .take(12)
     },
 ) : PassbookCustomCategoryStore {
-    private val lock = Any()
-    private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val persistMutex = Mutex()
     private var isHydrated: Boolean = false
     private val pendingMutations = ArrayDeque<CustomCategoryMutation>()
-    private var lastPersistJob: Job? = null
 
     private val _customCategories = MutableStateFlow<List<PassbookCustomCategory>>(emptyList())
     override val customCategories: StateFlow<List<PassbookCustomCategory>> = _customCategories.asStateFlow()
@@ -148,39 +137,43 @@ class RoomPassbookCustomCategoryStore(
     private val _merchantRules = MutableStateFlow<Map<String, PassbookCategoryKey>>(emptyMap())
     override val merchantRules: StateFlow<Map<String, PassbookCategoryKey>> = _merchantRules.asStateFlow()
 
-    private val erasureListener: () -> Unit = {
-        clearAll()
-    }
+    private val coordinator =
+        PassbookRoomStoreCoordinator(
+            ioDispatcher = ioDispatcher,
+            onEraseLocked = {
+                clearAllLocked()
+            },
+        )
 
     init {
-        DatabaseDataErasureNotifier.registerListener(erasureListener)
-        val initialJob =
-            persistScope.launch {
+        val hydrateJob =
+            coordinator.enqueueStartupTask {
                 runCatching {
-                    persistMutex.withLock {
-                        hydrateLocked()
-                    }
+                    hydrateLocked()
                 }
             }
-        synchronized(lock) {
-            lastPersistJob = initialJob
-        }
+        coordinator.observeStream(
+            flow = appMetadataDao.observeByKeys(OBSERVED_METADATA_KEYS),
+            fetchSnapshot = { appMetadataDao.getByKeys(OBSERVED_METADATA_KEYS) },
+            map = PassbookCustomCategoryCodec::decodeSnapshot,
+            applyLocked = { snapshot ->
+                _customCategories.value = snapshot.customCategories
+                _merchantRules.value = snapshot.merchantRules
+                isHydrated = true
+            },
+            waitForJob = hydrateJob,
+        )
     }
 
     internal suspend fun awaitPendingWrites() {
-        while (true) {
-            val job = synchronized(lock) { lastPersistJob } ?: return
-            job.join()
-            val currentJob = synchronized(lock) { lastPersistJob }
-            if (currentJob === job) return
-        }
+        coordinator.awaitPendingWrites()
     }
 
     override fun addCustomCategory(rawLabel: String): PassbookCustomCategoryCreateResult =
-        synchronized(lock) {
+        coordinator.withLock {
             val validation = validateNewCustomCategory(rawLabel, _customCategories.value)
             if (validation != null) {
-                return@synchronized PassbookCustomCategoryCreateResult.Invalid(validation)
+                return@withLock PassbookCustomCategoryCreateResult.Invalid(validation)
             }
             val now = clockMillis()
             val normalizedLabel = normalizeCustomCategoryLabel(rawLabel)
@@ -202,13 +195,13 @@ class RoomPassbookCustomCategoryStore(
         }
 
     override fun deleteCustomCategory(categoryId: String): Boolean =
-        synchronized(lock) {
+        coordinator.withLock {
             val trimmedId = categoryId.trim()
-            if (trimmedId.isEmpty()) return@synchronized false
+            if (trimmedId.isEmpty()) return@withLock false
             val current = _customCategories.value
             val nextCategories = current.filterNot { it.id == trimmedId }
             val removedLocally = nextCategories.size != current.size
-            if (!removedLocally && isHydrated) return@synchronized false
+            if (!removedLocally && isHydrated) return@withLock false
             val targetKey = PassbookCategoryKey.custom(trimmedId)
             val nextRules = _merchantRules.value.filterValues { it != targetKey }
             _customCategories.value = nextCategories
@@ -227,7 +220,7 @@ class RoomPassbookCustomCategoryStore(
     ) {
         val normalizedMerchant = normalizeMerchantRuleKey(merchantNormalized)
         if (normalizedMerchant.isEmpty()) return
-        synchronized(lock) {
+        coordinator.withLock {
             val previousRules = _merchantRules.value
             val customId = categoryKey?.customIdOrNull
             val validCustomIds =
@@ -261,26 +254,29 @@ class RoomPassbookCustomCategoryStore(
     }
 
     override fun clearAll() {
-        synchronized(lock) {
-            _customCategories.value = emptyList()
-            _merchantRules.value = emptyMap()
-            if (!isHydrated) {
-                pendingMutations.clear()
-                pendingMutations.addLast(CustomCategoryMutation.ClearAll)
-            } else {
-                scheduleClearLocked()
-            }
+        coordinator.withLock {
+            clearAllLocked()
+        }
+    }
+
+    private fun clearAllLocked() {
+        _customCategories.value = emptyList()
+        _merchantRules.value = emptyMap()
+        if (!isHydrated) {
+            pendingMutations.clear()
+            pendingMutations.addLast(CustomCategoryMutation.ClearAll)
+        } else {
+            scheduleClearLocked()
         }
     }
 
     private suspend fun hydrateLocked() {
-        if (synchronized(lock) { isHydrated }) return
+        if (coordinator.withLock { isHydrated }) return
         val persisted = PassbookCustomCategoryCodec.readSnapshot(appMetadataDao)
         val replayResult =
-            synchronized(lock) {
-                if (isHydrated) return
-                replayPendingMutationsLocked(persisted)
-            }
+            coordinator.withLock {
+                if (isHydrated) null else replayPendingMutationsLocked(persisted)
+            } ?: return
         if (replayResult.shouldClear) {
             runCatching {
                 PassbookCustomCategoryCodec.clearSnapshot(appMetadataDao)
@@ -329,34 +325,24 @@ class RoomPassbookCustomCategoryStore(
         categories: List<PassbookCustomCategory>,
         rules: Map<String, PassbookCategoryKey>,
     ) {
-        val previousJob = lastPersistJob
-        lastPersistJob =
-            persistScope.launch {
-                previousJob?.join()
-                persistMutex.withLock {
-                    runCatching {
-                        PassbookCustomCategoryCodec.writeSnapshot(
-                            appMetadataDao = appMetadataDao,
-                            customCategories = categories,
-                            merchantRules = rules,
-                            nowMillis = clockMillis(),
-                        )
-                    }
-                }
+        coordinator.enqueuePersistLocked {
+            runCatching {
+                PassbookCustomCategoryCodec.writeSnapshot(
+                    appMetadataDao = appMetadataDao,
+                    customCategories = categories,
+                    merchantRules = rules,
+                    nowMillis = clockMillis(),
+                )
             }
+        }
     }
 
     private fun scheduleClearLocked() {
-        val previousJob = lastPersistJob
-        lastPersistJob =
-            persistScope.launch {
-                previousJob?.join()
-                persistMutex.withLock {
-                    runCatching {
-                        PassbookCustomCategoryCodec.clearSnapshot(appMetadataDao)
-                    }
-                }
+        coordinator.enqueuePersistLocked {
+            runCatching {
+                PassbookCustomCategoryCodec.clearSnapshot(appMetadataDao)
             }
+        }
     }
 
     private data class CustomCategoryReplayResult(
@@ -364,6 +350,14 @@ class RoomPassbookCustomCategoryStore(
         val shouldClear: Boolean,
         val shouldWrite: Boolean,
     )
+
+    companion object {
+        internal val OBSERVED_METADATA_KEYS: List<String> =
+            listOf(
+                PassbookCustomCategoryCodec.METADATA_KEY_CUSTOM_CATEGORIES,
+                PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES,
+            )
+    }
 }
 
 private sealed interface CustomCategoryMutation {

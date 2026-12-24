@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -166,5 +167,33 @@ class WaveN73ScheduleSendRecurrenceUiTest {
         composeRule
             .onNodeWithTag(tags.repeatMonthly)
             .assertIsSelected()
+    }
+
+    @Test
+    fun `RecurrenceEndDateButton accessible name starts verbatim with rendered Ends label`() {
+        val tags = ScheduleSendSheetTestTags.Default
+        val endEpochMillis = 1_800_000_000_000L
+        val expectedDate = ScheduleSendTimeCalculator.formatDateOnly(endEpochMillis)
+        val expectedVisibleLabel = "Ends $expectedDate"
+
+        composeRule.setContent {
+            MySmsTheme {
+                ScheduleSendRecurrenceEndSelector(
+                    recurrenceEndEpochMillis = endEpochMillis,
+                    recurrenceMaxOccurrences = null,
+                    onSelectRecurrenceEndEpochMillis = {},
+                    onSelectRecurrenceMaxOccurrences = {},
+                    referenceEpochMillis = endEpochMillis - 86_400_000L,
+                    testTags = tags,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(tags.repeatEndPickDateButton)
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals("$expectedVisibleLabel, Pick recurrence end date")
     }
 }

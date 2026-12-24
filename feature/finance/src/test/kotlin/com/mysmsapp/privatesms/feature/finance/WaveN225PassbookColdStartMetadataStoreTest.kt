@@ -346,6 +346,61 @@ class WaveN225PassbookColdStartMetadataStoreTest {
             )
         }
 
+    @Test
+    fun upsertManualCashExpensesBeforeHydration_mergesWithPersistedAndRespectsClearAllBarrier() =
+        runBlocking {
+            seedAllSixDomainsInRoom()
+
+            val readGate = CompletableDeferred<Unit>()
+            val gatedDao = GatedRecordingAppMetadataDao(database.appMetadataDao(), readGate)
+            val store = createColdStartStore(gatedDao)
+
+            val batchExpenseA =
+                ManualCashExpense(
+                    id = "cash_batch_a",
+                    merchantName = "Airport Cab",
+                    amountPaise = 55_000L,
+                    category = PassbookExpenseCategory.TRAVEL,
+                    occurredAtEpochMillis = nov20Millis + 10_000L,
+                    note = "Terminal 2",
+                    tags = listOf("trip"),
+                )
+            val batchExpenseB =
+                ManualCashExpense(
+                    id = "cash_batch_b",
+                    merchantName = "Coffee Shop",
+                    amountPaise = 18_000L,
+                    category = PassbookExpenseCategory.FOOD_AND_DINING,
+                    occurredAtEpochMillis = nov20Millis,
+                )
+            store.upsertManualCashExpenses(listOf(batchExpenseB, batchExpenseA))
+            assertEquals(listOf("cash_batch_a", "cash_batch_b"), store.manualCashExpenses.value.map { it.id })
+
+            readGate.complete(Unit)
+            store.awaitPendingWrites()
+
+            assertEquals(
+                listOf("cash_batch_a", "cash_batch_b", "cash_seeded_1"),
+                store.manualCashExpenses.value.map { it.id },
+            )
+            assertEquals("Terminal 2", store.annotations.value["cash_batch_a"]?.note)
+            assertEquals("Seeded receipt", store.annotations.value["sms-seeded-1"]?.note)
+
+            // Verify ClearAll barrier before hydration wipes pre-existing expenses and keeps only post-clear batch
+            val clearReadGate = CompletableDeferred<Unit>()
+            val clearGatedDao = GatedRecordingAppMetadataDao(database.appMetadataDao(), clearReadGate)
+            val clearStore = createColdStartStore(clearGatedDao)
+            clearStore.clearAll()
+            clearStore.upsertManualCashExpenses(listOf(batchExpenseB))
+            clearReadGate.complete(Unit)
+            clearStore.awaitPendingWrites()
+
+            assertEquals(listOf("cash_batch_b"), clearStore.manualCashExpenses.value.map { it.id })
+            val persistedAfterClear = PassbookLocalMetadataCodec.readSnapshot(database.appMetadataDao())
+            assertEquals(listOf("cash_batch_b"), persistedAfterClear.expenses.map { it.id })
+            assertTrue(persistedAfterClear.hiddenAccountIds.isEmpty())
+        }
+
     private suspend fun seedAllSixDomainsInRoom() {
         val seededExpense =
             ManualCashExpense(

@@ -3,6 +3,9 @@ package com.mysmsapp.privatesms.feature.backup.export
 import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.common.HtmlTranscriptMessage
+import com.mysmsapp.privatesms.core.common.HtmlTranscriptWriter
 import com.mysmsapp.privatesms.core.common.PdfTextEncoder
 import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -41,6 +44,7 @@ enum class PlaintextExportFormat(
     JSON("JSON (.json)", "application/json", "json", R.string.backup_plaintext_format_json),
     PDF("Paginated PDF (.pdf)", "application/pdf", "pdf", R.string.backup_plaintext_format_pdf),
     XML("SMS Backup & Restore XML (.xml)", "application/xml", "xml", R.string.backup_plaintext_format_xml),
+    HTML("Web Page (.html)", "text/html", "html", R.string.backup_plaintext_format_html),
 }
 
 data class PlaintextExportProgress(
@@ -367,10 +371,24 @@ class PlaintextMessageExporter(
         includeVaultAndTrash: Boolean = false,
         threadId: Long? = null,
         threadKey: String? = null,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
         isRealVaultExportAuthorized: () -> Boolean = { true },
         onProgress: ((PlaintextExportProgress) -> Unit)? = null,
     ): PlaintextExportResult {
-        val filter = ConversationExportFilter.from(threadId, threadKey, addressNormalizer)
+        val dateRangeFilter =
+            if (startEpochMs != null || endEpochMs != null) {
+                ExportDateRangeFilter.custom(startEpochMs = startEpochMs, endEpochMs = endEpochMs)
+            } else {
+                null
+            }
+        val filter =
+            ConversationExportFilter.from(
+                threadId = threadId,
+                threadKey = threadKey,
+                normalizer = addressNormalizer,
+                dateRangeFilter = dateRangeFilter,
+            )
         var vaultExportAuthorized = false
         val canStreamVaultAndTrash: () -> Boolean = {
             val allowed = includeVaultAndTrash && isRealVaultExportAuthorized()
@@ -393,6 +411,14 @@ class PlaintextMessageExporter(
                         filter = filter,
                         canIncludeVaultAndTrash = canStreamVaultAndTrash,
                         outputStream = outputStream,
+                        onProgress = onProgress,
+                    )
+                PlaintextExportFormat.HTML ->
+                    writeHtml(
+                        messages = messageFlow,
+                        outputStream = outputStream,
+                        exportedAtEpochMs = dataSource.createdAtEpochMs,
+                        dateRangeLabel = dateRangeFilter?.formatSummaryLabel(),
                         onProgress = onProgress,
                     )
             }
@@ -441,12 +467,15 @@ class PlaintextMessageExporter(
         private val targetNormalizedSender: String?,
         private val invalidThreadKey: Boolean,
         private val normalizer: SenderAddressNormalizer,
+        private val dateRangeFilter: ExportDateRangeFilter?,
     ) {
+        private fun matchesTimestamp(timestampEpochMs: Long): Boolean = dateRangeFilter == null || dateRangeFilter.matches(timestampEpochMs)
+
         fun matchesSms(
             sms: SmsMessageRecord,
             dataSource: StreamingBackupDataSource,
         ): Boolean {
-            if (invalidThreadKey) return false
+            if (invalidThreadKey || !matchesTimestamp(sms.timestampEpochMs)) return false
             val resolvedThreadId = sms.providerMessageId?.let { dataSource.smsThreadId(it) }
             if (targetThreadId != null) {
                 if (resolvedThreadId != null) {
@@ -463,7 +492,7 @@ class PlaintextMessageExporter(
         }
 
         fun matchesVaultTrashSms(hidden: VaultTrashSmsRecord): Boolean {
-            if (invalidThreadKey) return false
+            if (invalidThreadKey || !matchesTimestamp(hidden.timestampMillis)) return false
             if (targetThreadId != null) {
                 val hasThreadId = hidden.threadId > 0L || hidden.originalThreadId > 0L
                 if (hasThreadId) {
@@ -480,7 +509,7 @@ class PlaintextMessageExporter(
         }
 
         fun matchesMms(mms: MmsMessageBackupSource): Boolean {
-            if (invalidThreadKey) return false
+            if (invalidThreadKey || !matchesTimestamp(mms.timestampEpochMs)) return false
             if (targetThreadId != null) {
                 if (mms.threadId != null) {
                     return mms.threadId == targetThreadId
@@ -496,7 +525,9 @@ class PlaintextMessageExporter(
         }
 
         fun matchesVaultTrashMms(hidden: VaultTrashMmsBackupSource): Boolean {
-            if (invalidThreadKey) return false
+            val timestampEpochMs =
+                hidden.timestampMillis.takeIf { it > 0L } ?: (hidden.pdu.dateSeconds * MILLIS_PER_SECOND)
+            if (invalidThreadKey || !matchesTimestamp(timestampEpochMs)) return false
             if (targetThreadId != null) {
                 val hasThreadId = hidden.threadId > 0L || hidden.pdu.originalThreadId > 0L
                 if (hasThreadId) {
@@ -522,9 +553,11 @@ class PlaintextMessageExporter(
                 threadId: Long?,
                 threadKey: String?,
                 normalizer: SenderAddressNormalizer,
+                dateRangeFilter: ExportDateRangeFilter? = null,
             ): ConversationExportFilter? {
                 val trimmedKey = threadKey?.trim()?.takeIf { it.isNotEmpty() }
-                if (threadId == null && trimmedKey == null) return null
+                val effectiveDateRange = dateRangeFilter?.takeUnless { it.isUnfiltered }
+                if (threadId == null && trimmedKey == null && effectiveDateRange == null) return null
 
                 var resolvedThreadId = threadId
                 var resolvedSender: String? = null
@@ -556,6 +589,7 @@ class PlaintextMessageExporter(
                     targetNormalizedSender = resolvedSender,
                     invalidThreadKey = invalid,
                     normalizer = normalizer,
+                    dateRangeFilter = effectiveDateRange,
                 )
             }
         }
@@ -686,6 +720,45 @@ class PlaintextMessageExporter(
                 },
             )
         onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.PDF))
+        return count
+    }
+
+    private suspend fun writeHtml(
+        messages: Flow<SmsMessageRecord>,
+        outputStream: OutputStream,
+        exportedAtEpochMs: Long,
+        dateRangeLabel: String?,
+        onProgress: ((PlaintextExportProgress) -> Unit)?,
+    ): Int {
+        var count = 0
+        val htmlWriter = HtmlTranscriptWriter(outputStream)
+        htmlWriter.writeHeader(
+            title = "MySMSApp Plaintext Message Export (OTPs Redacted)",
+            exportedAtLabel = formatIsoTimestamp(exportedAtEpochMs),
+            dateRangeLabel = dateRangeLabel,
+        )
+        messages.collect { msg ->
+            currentCoroutineContext().ensureActive()
+            val smsType = msg.smsType ?: if (msg.isIncoming) 1 else 2
+            val direction = directionLabel(smsType)
+            val redactedBody = OtpRedactionFilter.redactOtps(msg.body)
+            htmlWriter.writeMessage(
+                HtmlTranscriptMessage(
+                    sender = msg.address,
+                    timestampLabel = formatIsoTimestamp(msg.timestampEpochMs),
+                    direction = direction,
+                    category = msg.category,
+                    body = redactedBody,
+                    isOutgoing = smsType == 2,
+                ),
+            )
+            count++
+            if (count % PROGRESS_STEP == 0) {
+                onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.HTML))
+            }
+        }
+        htmlWriter.writeFooter(count)
+        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.HTML))
         return count
     }
 

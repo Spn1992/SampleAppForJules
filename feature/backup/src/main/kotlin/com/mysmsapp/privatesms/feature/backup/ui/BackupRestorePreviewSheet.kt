@@ -63,6 +63,7 @@ internal fun RestorePreviewBottomSheet(
     onConfirmRestore: () -> Unit,
     onDismiss: () -> Unit,
     onRequestPhoneStatePermission: (() -> Unit)? = null,
+    onViewBackup: (() -> Unit)? = null,
 ) {
     val preview = pending.preview
     val selection = pending.selection
@@ -149,6 +150,19 @@ internal fun RestorePreviewBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+
+            if (onViewBackup != null && preview.totalMessageCount > 0) {
+                PrivateSmsOutlinedButton(
+                    onClick = onViewBackup,
+                    enabled = !isRestoring,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("restore_preview_view_backup_btn"),
+                ) {
+                    Text(stringResource(R.string.backup_view_backup_btn))
+                }
+            }
 
             RestorePreviewActionButtons(
                 isRestoring = isRestoring,

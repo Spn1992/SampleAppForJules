@@ -78,6 +78,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var foregroundActivityTracker: AppForegroundActivityTracker
 
+    @Inject
+    lateinit var launcherAliasManager: Lazy<LauncherAliasManager>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -121,6 +124,9 @@ class PrivateSmsApplication :
                             runCatching {
                                 mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
                             }.onFailure { if (it is CancellationException) throw it }
+                        }
+                        if (::launcherAliasManager.isInitialized) {
+                            runCatching { launcherAliasManager.get().reconcileOnStartup() }
                         }
                         InboxUnreadWidgetProvider.requestRefresh(context)
                     }
@@ -166,6 +172,9 @@ class PrivateSmsApplication :
                         mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
                     }.onFailure { if (it is CancellationException) throw it }
                 }
+                if (::launcherAliasManager.isInitialized) {
+                    runCatching { launcherAliasManager.get().reconcileOnStartup() }
+                }
             }
             startAppLockWidgetObserverIfNeeded()
             startInboxThreadsWidgetObserverIfNeeded()
@@ -200,6 +209,9 @@ class PrivateSmsApplication :
             )
             InboxUnreadWidgetProvider.clearWidgetsForErasure(this)
             ConversationShortcutManager.clearAllShortcuts(this)
+            if (::launcherAliasManager.isInitialized) {
+                runCatching { launcherAliasManager.get().resetToDefaultForErasure() }
+            }
         }
     }
 
@@ -258,19 +270,23 @@ class PrivateSmsApplication :
     companion object {
         private const val LEGACY_RESTORE_PREFIX = "verified-restore-"
         private const val CIPHERTEXT_CACHE_PREFIX = "ciphertext-cache-"
+        private const val ARCHIVE_VIEWER_CACHE_DIR = "archive_viewer"
+        private const val ARCHIVE_VIEWER_DB_PREFIX = "backup-viewer-"
         private const val TMP_SUFFIX = ".tmp"
 
         /**
          * Recursively deletes legacy `verified-restore-*.tmp` and `ciphertext-cache-*.tmp`
-         * staging artifacts under the given app-private directories.
+         * staging artifacts and any stale ephemeral backup archive viewer SQLCipher databases
+         * (`archive_viewer/` and `backup-viewer-*` files) under the given app-private directories.
          */
         fun sweepLegacyBackupTempFiles(directories: List<File>): Int {
             var deletedCount = 0
             for (root in directories) {
                 if (!root.exists() || !root.isDirectory) continue
+                deletedCount += sweepArchiveViewerDirectory(File(root, ARCHIVE_VIEWER_CACHE_DIR))
                 root
                     .walkTopDown()
-                    .filter { it.isFile && isLegacyBackupTempFile(it.name) }
+                    .filter { it.isFile && (isLegacyBackupTempFile(it.name) || isStaleArchiveViewerFile(it.name)) }
                     .forEach { file ->
                         if (file.delete()) {
                             deletedCount++
@@ -280,9 +296,24 @@ class PrivateSmsApplication :
             return deletedCount
         }
 
+        private fun sweepArchiveViewerDirectory(viewerDir: File): Int {
+            if (!viewerDir.exists() || !viewerDir.isDirectory) return 0
+            var deletedCount = 0
+            viewerDir
+                .walkBottomUp()
+                .forEach { entry ->
+                    if (entry.delete() && entry != viewerDir) {
+                        deletedCount++
+                    }
+                }
+            return deletedCount
+        }
+
         internal fun isLegacyBackupTempFile(fileName: String): Boolean =
             fileName.endsWith(TMP_SUFFIX) &&
                 (fileName.startsWith(LEGACY_RESTORE_PREFIX) || fileName.startsWith(CIPHERTEXT_CACHE_PREFIX))
+
+        internal fun isStaleArchiveViewerFile(fileName: String): Boolean = fileName.startsWith(ARCHIVE_VIEWER_DB_PREFIX)
     }
 }
 

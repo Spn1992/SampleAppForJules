@@ -55,6 +55,7 @@ internal enum class BackupSubScreen {
     SECURITY_RECOVERY,
     CONTENT_SELECTION,
     IMPORT_EXPORT,
+    ARCHIVE_VIEWER,
 }
 
 object BackupHubTestTags {
@@ -75,6 +76,7 @@ internal fun BackupSubScreen.titleText(): String =
         BackupSubScreen.SECURITY_RECOVERY -> stringResource(R.string.backup_hub_security_recovery_title)
         BackupSubScreen.CONTENT_SELECTION -> stringResource(R.string.backup_content_title)
         BackupSubScreen.IMPORT_EXPORT -> stringResource(R.string.backup_import_export_title)
+        BackupSubScreen.ARCHIVE_VIEWER -> stringResource(R.string.backup_viewer_title)
     }
 
 @Composable

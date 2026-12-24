@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Telephony
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -106,7 +107,19 @@ class RemindMeCustomDateTimeAndNoteTest {
         }
 
         composeRule.onNodeWithTag("remind_me_note_input").performTextInput("Confirm invoice payment")
-        composeRule.onNodeWithTag("remind_me_custom_date_time_option").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("remind_me_preset_IN_ONE_HOUR")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        composeRule
+            .onNodeWithTag("remind_me_custom_date_time_option")
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .performClick()
+        composeRule
+            .onNodeWithTag("remind_me_custom_date_time_option")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
         composeRule.onNodeWithTag("remind_me_custom_preview").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("remind_me_custom_confirm_button").performScrollTo().assertIsEnabled()
 

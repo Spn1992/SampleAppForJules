@@ -4,7 +4,6 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -18,18 +17,11 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -159,6 +151,10 @@ interface PassbookLocalMetadataStore {
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
+    fun upsertManualCashExpenses(expenses: List<ManualCashExpense>) {
+        expenses.forEach(::upsertManualCashExpense)
+    }
+
     fun deleteManualCashExpense(expenseId: String)
 
     fun setAnnotation(
@@ -257,6 +253,18 @@ class InMemoryPassbookLocalMetadataStore(
             (filtered + sanitized).sortedByDescending { it.occurredAtEpochMillis }
         }
         syncAnnotationForExpense(sanitized)
+    }
+
+    override fun upsertManualCashExpenses(expenses: List<ManualCashExpense>) {
+        if (expenses.isEmpty()) return
+        val sanitizedById = sanitizeManualExpenseBatch(expenses, clockMillis())
+        if (sanitizedById.isEmpty()) return
+        val sanitizedList = sanitizedById.values.toList()
+        _manualCashExpenses.update { current ->
+            val filtered = current.filterNot { it.id in sanitizedById }
+            (filtered + sanitizedList).sortedByDescending { it.occurredAtEpochMillis }
+        }
+        syncAnnotationsForExpenses(sanitizedList)
     }
 
     override fun deleteManualCashExpense(expenseId: String) {
@@ -481,22 +489,31 @@ class InMemoryPassbookLocalMetadataStore(
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
+        syncAnnotationsForExpenses(listOf(expense))
+    }
+
+    private fun syncAnnotationsForExpenses(expenses: List<ManualCashExpense>) {
+        if (expenses.isEmpty()) return
         _annotations.update { current ->
-            val existing = current[expense.id]
-            val candidate =
-                TransactionAnnotation(
-                    transactionId = expense.id,
-                    note = expense.note,
-                    tags = expense.tags,
-                    updatedAtEpochMillis = expense.updatedAtEpochMillis,
-                    excludedFromSpend = existing?.excludedFromSpend ?: false,
-                    personalSharePaise = existing?.personalSharePaise,
-                )
-            if (candidate.isEmpty) {
-                current - expense.id
-            } else {
-                current + (expense.id to candidate)
+            val next = LinkedHashMap(current)
+            expenses.forEach { expense ->
+                val existing = next[expense.id]
+                val candidate =
+                    TransactionAnnotation(
+                        transactionId = expense.id,
+                        note = expense.note,
+                        tags = expense.tags,
+                        updatedAtEpochMillis = expense.updatedAtEpochMillis,
+                        excludedFromSpend = existing?.excludedFromSpend ?: false,
+                        personalSharePaise = existing?.personalSharePaise,
+                    )
+                if (candidate.isEmpty) {
+                    next.remove(expense.id)
+                } else {
+                    next[expense.id] = candidate
+                }
             }
+            next
         }
     }
 }
@@ -513,18 +530,14 @@ class InMemoryPassbookLocalMetadataStore(
 class RoomPassbookLocalMetadataStore(
     context: Context,
     private val appMetadataDao: AppMetadataDao,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val legacyPrefsName: String = LEGACY_PREFS_NAME,
 ) : PassbookLocalMetadataStore {
     private val appContext: Context = context.applicationContext
-    private val lock = Any()
-    private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val persistMutex = Mutex()
     private val migrationCompleted = AtomicBoolean(false)
     private var isHydrated: Boolean = false
     private val pendingMutations = ArrayDeque<MutationCommand>()
-    private var lastPersistJob: Job? = null
 
     private val _manualCashExpenses = MutableStateFlow<List<ManualCashExpense>>(emptyList())
     override val manualCashExpenses: StateFlow<List<ManualCashExpense>> = _manualCashExpenses.asStateFlow()
@@ -549,28 +562,35 @@ class RoomPassbookLocalMetadataStore(
     override val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?> =
         _cashWalletOpeningBalance.asStateFlow()
 
-    private val erasureListener: () -> Unit = {
-        clearAll()
-    }
+    private val coordinator =
+        PassbookRoomStoreCoordinator(
+            ioDispatcher = ioDispatcher,
+            onEraseLocked = {
+                clearAllLocked()
+            },
+        )
 
     init {
-        DatabaseDataErasureNotifier.registerListener(erasureListener)
-        val initialJob =
-            persistScope.launch {
+        val migrationJob =
+            coordinator.enqueueStartupTask {
                 runCatching {
-                    persistMutex.withLock {
-                        migrateAndHydrateLocked()
-                    }
+                    migrateAndHydrateLocked()
                 }
             }
-        synchronized(lock) {
-            lastPersistJob = initialJob
-        }
+        coordinator.observeStream(
+            flow = appMetadataDao.observeByKeys(OBSERVED_METADATA_KEYS),
+            fetchSnapshot = { appMetadataDao.getByKeys(OBSERVED_METADATA_KEYS) },
+            map = PassbookLocalMetadataCodec::decodeSnapshot,
+            applyLocked = { snapshot ->
+                publishSnapshotLocked(snapshot)
+                isHydrated = true
+            },
+            waitForJob = migrationJob,
+        )
     }
 
     internal suspend fun awaitPendingWrites() {
-        val job = synchronized(lock) { lastPersistJob }
-        job?.join()
+        coordinator.awaitPendingWrites()
     }
 
     /**
@@ -579,16 +599,21 @@ class RoomPassbookLocalMetadataStore(
      * Safe to invoke directly in tests.
      */
     suspend fun migrateLegacySharedPreferencesIfNeeded() {
-        withContext(ioDispatcher) {
-            persistMutex.withLock {
-                migrateAndHydrateLocked()
-            }
+        coordinator.withPersistLock {
+            migrateAndHydrateLocked()
         }
     }
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
         dispatchMutation(MutationCommand.UpsertManualCashExpense(sanitized))
+    }
+
+    override fun upsertManualCashExpenses(expenses: List<ManualCashExpense>) {
+        if (expenses.isEmpty()) return
+        val sanitizedById = sanitizeManualExpenseBatch(expenses, clockMillis())
+        if (sanitizedById.isEmpty()) return
+        dispatchMutation(MutationCommand.UpsertManualCashExpenses(sanitizedById.values.toList()))
     }
 
     override fun deleteManualCashExpense(expenseId: String) {
@@ -713,28 +738,27 @@ class RoomPassbookLocalMetadataStore(
     }
 
     override fun clearAll() {
-        synchronized(lock) {
-            publishSnapshotLocked(PersistedPassbookLocalMetadata.EMPTY)
-            if (!isHydrated) {
-                pendingMutations.clear()
-                pendingMutations.addLast(MutationCommand.ClearAll)
-            } else {
-                val previousJob = lastPersistJob
-                lastPersistJob =
-                    persistScope.launch {
-                        previousJob?.join()
-                        persistMutex.withLock {
-                            runCatching {
-                                PassbookLocalMetadataCodec.deleteAllKeys(appMetadataDao)
-                            }
-                        }
-                    }
+        coordinator.withLock {
+            clearAllLocked()
+        }
+    }
+
+    private fun clearAllLocked() {
+        publishSnapshotLocked(PersistedPassbookLocalMetadata.EMPTY)
+        if (!isHydrated) {
+            pendingMutations.clear()
+            pendingMutations.addLast(MutationCommand.ClearAll)
+        } else {
+            coordinator.enqueuePersistLocked {
+                runCatching {
+                    PassbookLocalMetadataCodec.deleteAllKeys(appMetadataDao)
+                }
             }
         }
     }
 
     private fun dispatchMutation(command: MutationCommand) {
-        synchronized(lock) {
+        coordinator.withLock {
             val current = currentSnapshotLocked()
             val applied = applyMutation(current, command)
             if (applied.dirtyDomains.isNotEmpty()) {
@@ -766,13 +790,12 @@ class RoomPassbookLocalMetadataStore(
                 throw migrationResult.exceptionOrNull()!!
             }
         }
-        if (synchronized(lock) { isHydrated }) return
+        if (coordinator.withLock { isHydrated }) return
         val persisted = PassbookLocalMetadataCodec.readSnapshot(appMetadataDao)
         val replayResult =
-            synchronized(lock) {
-                if (isHydrated) return
-                replayPendingMutationsLocked(persisted)
-            }
+            coordinator.withLock {
+                if (isHydrated) null else replayPendingMutationsLocked(persisted)
+            } ?: return
         if (replayResult.shouldDeleteAll) {
             runCatching {
                 PassbookLocalMetadataCodec.deleteAllKeys(appMetadataDao)
@@ -818,19 +841,14 @@ class RoomPassbookLocalMetadataStore(
         snapshot: PersistedPassbookLocalMetadata,
         domains: Set<PassbookMetadataDomain>,
     ) {
-        val previousJob = lastPersistJob
-        lastPersistJob =
-            persistScope.launch {
-                previousJob?.join()
-                persistMutex.withLock {
-                    PassbookLocalMetadataCodec.writeDomains(
-                        appMetadataDao = appMetadataDao,
-                        snapshot = snapshot,
-                        domains = domains,
-                        nowMillis = clockMillis(),
-                    )
-                }
-            }
+        coordinator.enqueuePersistLocked {
+            PassbookLocalMetadataCodec.writeDomains(
+                appMetadataDao = appMetadataDao,
+                snapshot = snapshot,
+                domains = domains,
+                nowMillis = clockMillis(),
+            )
+        }
     }
 
     private fun currentSnapshotLocked(): PersistedPassbookLocalMetadata =
@@ -897,6 +915,10 @@ class RoomPassbookLocalMetadataStore(
             val expense: ManualCashExpense,
         ) : MutationCommand
 
+        data class UpsertManualCashExpenses(
+            val expenses: List<ManualCashExpense>,
+        ) : MutationCommand
+
         data class DeleteManualCashExpense(
             val expenseId: String,
         ) : MutationCommand
@@ -960,6 +982,7 @@ class RoomPassbookLocalMetadataStore(
     ): AppliedMutation =
         when (command) {
             is MutationCommand.UpsertManualCashExpense -> applyUpsertManualCashExpense(state, command.expense)
+            is MutationCommand.UpsertManualCashExpenses -> applyUpsertManualCashExpenses(state, command.expenses)
             is MutationCommand.DeleteManualCashExpense -> applyDeleteManualCashExpense(state, command.expenseId)
             is MutationCommand.SetAnnotation -> applySetAnnotation(state, command)
             is MutationCommand.BatchUpdateAnnotations -> applyBatchUpdateAnnotations(state, command)
@@ -978,26 +1001,40 @@ class RoomPassbookLocalMetadataStore(
     private fun applyUpsertManualCashExpense(
         state: PersistedPassbookLocalMetadata,
         sanitized: ManualCashExpense,
+    ): AppliedMutation = applyUpsertManualCashExpenses(state, listOf(sanitized))
+
+    private fun applyUpsertManualCashExpenses(
+        state: PersistedPassbookLocalMetadata,
+        sanitizedExpenses: List<ManualCashExpense>,
     ): AppliedMutation {
+        if (sanitizedExpenses.isEmpty()) {
+            return AppliedMutation(state = state, dirtyDomains = emptySet())
+        }
+        val updatesById = LinkedHashMap<String, ManualCashExpense>(sanitizedExpenses.size)
+        sanitizedExpenses.forEach { expense ->
+            updatesById[expense.id] = expense
+        }
         val nextExpenses =
-            (state.expenses.filterNot { it.id == sanitized.id } + sanitized)
+            (state.expenses.filterNot { it.id in updatesById } + updatesById.values)
                 .sortedByDescending { it.occurredAtEpochMillis }
-        val existingAnnotation = state.annotations[sanitized.id]
-        val candidateAnnotation =
-            TransactionAnnotation(
-                transactionId = sanitized.id,
-                note = sanitized.note,
-                tags = sanitized.tags,
-                updatedAtEpochMillis = sanitized.updatedAtEpochMillis,
-                excludedFromSpend = existingAnnotation?.excludedFromSpend ?: false,
-                personalSharePaise = existingAnnotation?.personalSharePaise,
-            )
-        val nextAnnotations =
+        val nextAnnotations = LinkedHashMap(state.annotations)
+        updatesById.values.forEach { sanitized ->
+            val existingAnnotation = nextAnnotations[sanitized.id]
+            val candidateAnnotation =
+                TransactionAnnotation(
+                    transactionId = sanitized.id,
+                    note = sanitized.note,
+                    tags = sanitized.tags,
+                    updatedAtEpochMillis = sanitized.updatedAtEpochMillis,
+                    excludedFromSpend = existingAnnotation?.excludedFromSpend ?: false,
+                    personalSharePaise = existingAnnotation?.personalSharePaise,
+                )
             if (candidateAnnotation.isEmpty) {
-                state.annotations - sanitized.id
+                nextAnnotations.remove(sanitized.id)
             } else {
-                state.annotations + (sanitized.id to candidateAnnotation)
+                nextAnnotations[sanitized.id] = candidateAnnotation
             }
+        }
         val dirty = LinkedHashSet<PassbookMetadataDomain>(2)
         dirty.add(PassbookMetadataDomain.MANUAL_EXPENSES)
         if (nextAnnotations != state.annotations) {
@@ -1241,6 +1278,17 @@ class RoomPassbookLocalMetadataStore(
             PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
         internal const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
+
+        internal val OBSERVED_METADATA_KEYS: List<String> =
+            listOf(
+                METADATA_KEY_MANUAL_EXPENSES,
+                METADATA_KEY_ANNOTATIONS,
+                METADATA_KEY_HIDDEN_ACCOUNTS,
+                METADATA_KEY_ACCOUNT_NICKNAMES,
+                METADATA_KEY_REFUND_LINKS,
+                METADATA_KEY_FINANCIAL_MONTH_START_DAY,
+                METADATA_KEY_CASH_WALLET_OPENING_BALANCE,
+            )
     }
 }
 
@@ -1321,6 +1369,20 @@ private fun syncManualExpensesWithAnnotationMap(
             item
         }
     }
+}
+
+private fun sanitizeManualExpenseBatch(
+    expenses: List<ManualCashExpense>,
+    nowMillis: Long,
+): LinkedHashMap<String, ManualCashExpense> {
+    val sanitizedById = LinkedHashMap<String, ManualCashExpense>(expenses.size)
+    expenses.forEach { expense ->
+        val sanitized = sanitizeManualExpense(expense, nowMillis)
+        if (sanitized != null) {
+            sanitizedById[sanitized.id] = sanitized
+        }
+    }
+    return sanitizedById
 }
 
 private fun sanitizeManualExpense(

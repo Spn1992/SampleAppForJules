@@ -64,6 +64,7 @@ data class PendingRestoreUnlock(
     val archiveSizeBytes: Long? = null,
     val errorMessage: String? = null,
     val blobTreeUri: String? = null,
+    val openInViewerAfterUnlock: Boolean = false,
 )
 
 data class PendingRestoreConfirmation(
@@ -187,6 +188,7 @@ data class BackupSettingsUiState(
     val pendingRestoreUnlock: PendingRestoreUnlock? = null,
     val pendingRestoreConfirmation: PendingRestoreConfirmation? = null,
     val pendingRestorePreview: PendingRestorePreview? = null,
+    val archiveViewer: BackupArchiveViewerUiState? = null,
     val lastRestoreSummary: RestoreSummary? = null,
     val lastRestoreOrganizationCounts: RestoredOrganizationCounts? = null,
     val lastRestoreSimRemappingReport: RestoreSimRemappingReport? = null,

@@ -115,6 +115,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -205,6 +206,11 @@ private enum class PendingBackupAuthAction(
         promptSubtitleRes = R.string.backup_auth_delete_all_drive_subtitle,
         actionDescriptionRes = R.string.backup_auth_delete_all_drive_action,
     ),
+    UNLOCK_VAULT_FOR_ARCHIVE_VIEWER(
+        promptTitleRes = R.string.backup_auth_unlock_vault_viewer_title,
+        promptSubtitleRes = R.string.backup_auth_unlock_vault_viewer_subtitle,
+        actionDescriptionRes = R.string.backup_auth_unlock_vault_viewer_action,
+    ),
 }
 
 private fun PendingBackupAuthAction.requiresFinanceLockCheck(): Boolean =
@@ -253,6 +259,16 @@ fun BackupSettingsRoute(
             (!isPinConfigured || vaultSessionMode == VaultSessionMode.UNLOCKED_REAL)
     val showVaultPlaintextExportOption =
         vaultSessionMode != VaultSessionMode.UNLOCKED_DECOY && !isHideVaultEntryPointsEnabled
+    val isArchiveViewerVaultUnlocked =
+        isAuthStateHydrated &&
+            !hasPinStorageReadError &&
+            vaultSessionMode == VaultSessionMode.UNLOCKED_REAL
+    LaunchedEffect(isArchiveViewerVaultUnlocked, showVaultPlaintextExportOption) {
+        viewModel.onArchiveViewerVaultAccessChanged(
+            isVaultUnlocked = isArchiveViewerVaultUnlocked,
+            showUnlockBanner = showVaultPlaintextExportOption,
+        )
+    }
     var previousVaultAccessKey by remember { mutableStateOf<Pair<Boolean, VaultSessionMode>?>(null) }
     LaunchedEffect(canExportRealVault, vaultSessionMode) {
         val current = canExportRealVault to vaultSessionMode
@@ -358,6 +374,11 @@ fun BackupSettingsRoute(
             }
             PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS -> {
                 viewModel.onConfirmDeleteAllDriveBackupsAuthenticated(financeVerified = financeVerified)
+            }
+            PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER -> {
+                if (vaultSessionMode != VaultSessionMode.UNLOCKED_REAL) {
+                    authSessionManager.unlockVaultWithBiometricSuccess()
+                }
             }
         }
     }
@@ -489,7 +510,7 @@ fun BackupSettingsRoute(
         )
     }
 
-    var pendingPlaintextExport by remember { mutableStateOf<Pair<PlaintextExportFormat, Boolean>?>(null) }
+    var pendingPlaintextExport by remember { mutableStateOf<PendingPlaintextExportRequest?>(null) }
 
     val openXmlImportLauncher =
         rememberLauncherForActivityResult(
@@ -518,8 +539,10 @@ fun BackupSettingsRoute(
             pendingPlaintextExport = null
             if (targetUri != null && request != null) {
                 viewModel.onExportPlaintextToStream(
-                    format = request.first,
-                    includeVaultAndTrash = request.second,
+                    format = request.format,
+                    includeVaultAndTrash = request.includeVaultAndTrash,
+                    startEpochMs = request.dateRange.startEpochMs,
+                    endEpochMs = request.dateRange.endEpochMs,
                     openOutputStream = { context.contentResolver.openOutputStream(targetUri) },
                 )
             } else {
@@ -656,11 +679,16 @@ fun BackupSettingsRoute(
             canExportRealVault = canExportRealVault,
             showVaultPlaintextExportOption = showVaultPlaintextExportOption,
             onDismissPlaintextExportDialog = viewModel::onCancelPlaintextExportAuth,
-            onConfirmPlaintextExport = { format, includeVaultAndTrash ->
+            onConfirmPlaintextExportWithDateRange = { format, includeVaultAndTrash, dateRange ->
                 val effectiveIncludeVault =
                     includeVaultAndTrash && canExportRealVault && showVaultPlaintextExportOption
                 if (viewModel.onConfirmPlaintextExportForPicker(effectiveIncludeVault)) {
-                    pendingPlaintextExport = format to effectiveIncludeVault
+                    pendingPlaintextExport =
+                        PendingPlaintextExportRequest(
+                            format = format,
+                            includeVaultAndTrash = effectiveIncludeVault,
+                            dateRange = dateRange,
+                        )
                     isLaunchingPlaintextExportPicker = true
                     createPlaintextExportLauncher.launch("privatesms-export.${format.extension}")
                 }
@@ -733,6 +761,20 @@ fun BackupSettingsRoute(
             },
             onDismissRestoreSummary = viewModel::onDismissRestoreSummary,
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
+            onViewSafArchive = viewModel::onViewSafArchive,
+            onViewDriveArchive = viewModel::onViewDriveArchive,
+            onViewPendingRestorePreview = viewModel::onViewPendingRestorePreview,
+            onArchiveViewerSearchQueryChange = viewModel::onArchiveViewerSearchQueryChange,
+            onArchiveViewerLoadMoreConversations = viewModel::onArchiveViewerLoadMoreConversations,
+            onArchiveViewerLoadMoreSearchHits = viewModel::onArchiveViewerLoadMoreSearchHits,
+            onArchiveViewerOpenConversation = viewModel::onArchiveViewerOpenConversation,
+            onArchiveViewerLoadMoreMessages = viewModel::onArchiveViewerLoadMoreMessages,
+            onArchiveViewerBackToConversations = viewModel::onArchiveViewerBackToConversations,
+            onArchiveViewerUnlockVault = {
+                launchBackupAuth(PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER)
+            },
+            onArchiveViewerRestoreConversation = viewModel::onArchiveViewerRestoreConversation,
+            onCloseArchiveViewer = viewModel::onCloseArchiveViewer,
             onRetryFailedOperation = {
                 when (val op = state.failedOperation) {
                     BackupRetryOperation.LocalBackup,
@@ -860,7 +902,13 @@ fun BackupSettingsRoute(
                         } else {
                             authOrchestrator.submitPin(
                                 pin = pin,
-                                verify = authSessionManager::verifyPinForAction,
+                                verify = { chars ->
+                                    if (targetAction == PendingBackupAuthAction.UNLOCK_VAULT_FOR_ARCHIVE_VIEWER) {
+                                        authSessionManager.unlockVaultWithPin(chars)
+                                    } else {
+                                        authSessionManager.verifyPinForAction(chars)
+                                    }
+                                },
                                 onSuccess = {
                                     if (targetAction != null && pendingAuthAction == targetAction) {
                                         if (needsFinanceVerification(targetAction)) {
@@ -952,6 +1000,7 @@ fun BackupSettingsScreen(
     showVaultPlaintextExportOption: Boolean = true,
     onDismissPlaintextExportDialog: () -> Unit = {},
     onConfirmPlaintextExport: (PlaintextExportFormat, Boolean) -> Unit = { _, _ -> },
+    onConfirmPlaintextExportWithDateRange: ((PlaintextExportFormat, Boolean, ExportDateRangeFilter) -> Unit)? = null,
     onCancelPlaintextExport: () -> Unit = {},
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
@@ -988,9 +1037,28 @@ fun BackupSettingsScreen(
     onDismissStatusMessage: () -> Unit = {},
     onRetryFailedOperation: (() -> Unit)? = null,
     onRequestDefaultSmsRole: (() -> Unit)? = null,
+    onViewSafArchive: (SafArchiveEntry) -> Unit = {},
+    onViewDriveArchive: (DriveRemoteArchive) -> Unit = {},
+    onViewPendingRestorePreview: () -> Unit = {},
+    onArchiveViewerSearchQueryChange: (String) -> Unit = {},
+    onArchiveViewerLoadMoreConversations: () -> Unit = {},
+    onArchiveViewerLoadMoreSearchHits: () -> Unit = {},
+    onArchiveViewerOpenConversation: (String, String?) -> Unit = { _, _ -> },
+    onArchiveViewerLoadMoreMessages: () -> Unit = {},
+    onArchiveViewerBackToConversations: () -> Unit = {},
+    onArchiveViewerUnlockVault: () -> Unit = {},
+    onArchiveViewerRestoreConversation: (String) -> Unit = {},
+    onCloseArchiveViewer: () -> Unit = {},
 ) {
     var currentSubScreen by rememberSaveable { mutableStateOf(BackupSubScreen.HUB) }
     val scrollState = rememberScrollState()
+    LaunchedEffect(state.archiveViewer != null) {
+        if (state.archiveViewer != null) {
+            currentSubScreen = BackupSubScreen.ARCHIVE_VIEWER
+        } else if (currentSubScreen == BackupSubScreen.ARCHIVE_VIEWER) {
+            currentSubScreen = BackupSubScreen.HUB
+        }
+    }
     LaunchedEffect(currentSubScreen) {
         scrollState.scrollTo(0)
     }
@@ -1000,271 +1068,306 @@ fun BackupSettingsScreen(
         }
     }
 
-    BackHandler(enabled = currentSubScreen != BackupSubScreen.HUB) {
-        currentSubScreen = BackupSubScreen.HUB
+    val handleSubScreenBack: () -> Unit = {
+        val viewer = state.archiveViewer
+        when {
+            viewer != null && viewer.isInThreadReader -> onArchiveViewerBackToConversations()
+            viewer != null -> {
+                onCloseArchiveViewer()
+                currentSubScreen = BackupSubScreen.HUB
+            }
+            currentSubScreen != BackupSubScreen.HUB -> currentSubScreen = BackupSubScreen.HUB
+            else -> onNavigateBack()
+        }
+    }
+
+    BackHandler(enabled = currentSubScreen != BackupSubScreen.HUB || state.archiveViewer != null) {
+        handleSubScreenBack()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
+                val viewer = state.archiveViewer
+                val topBarTitle =
+                    when {
+                        viewer != null && viewer.isInThreadReader -> viewer.selectedConversationLabel
+                        viewer != null -> BackupSubScreen.ARCHIVE_VIEWER.titleText()
+                        else -> currentSubScreen.titleText()
+                    }
                 BackupTopBar(
-                    title = currentSubScreen.titleText(),
-                    showEncryptedSubtitle = currentSubScreen == BackupSubScreen.HUB,
-                    onNavigateBack = {
-                        if (currentSubScreen != BackupSubScreen.HUB) {
-                            currentSubScreen = BackupSubScreen.HUB
-                        } else {
-                            onNavigateBack()
-                        }
-                    },
+                    title = topBarTitle,
+                    showEncryptedSubtitle = currentSubScreen == BackupSubScreen.HUB && viewer == null,
+                    onNavigateBack = handleSubScreenBack,
                 )
             },
         ) { innerPadding ->
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .verticalScroll(scrollState)
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val staleAlert = state.staleBackupAlert
-                if (staleAlert != null) {
-                    StaleBackupWarningBanner(
-                        alert = staleAlert,
-                        isBusy = state.isBackingUp || state.isVerifyingBackup,
-                        onReauthorizeFolder = onChangeSafFolder,
-                        onBackUpNow = onBackUpNow,
-                    )
-                }
+            val activeArchiveViewer = state.archiveViewer
+            if (activeArchiveViewer != null) {
+                BackupArchiveViewerScreen(
+                    state = activeArchiveViewer,
+                    onSearchQueryChange = onArchiveViewerSearchQueryChange,
+                    onLoadMoreConversations = onArchiveViewerLoadMoreConversations,
+                    onLoadMoreSearchHits = onArchiveViewerLoadMoreSearchHits,
+                    onOpenConversation = onArchiveViewerOpenConversation,
+                    onBackToConversations = onArchiveViewerBackToConversations,
+                    onLoadMoreMessages = onArchiveViewerLoadMoreMessages,
+                    onRestoreConversation = onArchiveViewerRestoreConversation,
+                    onRequestUnlockVault = onArchiveViewerUnlockVault,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                )
+            } else {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val staleAlert = state.staleBackupAlert
+                    if (staleAlert != null) {
+                        StaleBackupWarningBanner(
+                            alert = staleAlert,
+                            isBusy = state.isBackingUp || state.isVerifyingBackup,
+                            onReauthorizeFolder = onChangeSafFolder,
+                            onBackUpNow = onBackUpNow,
+                        )
+                    }
 
-                val recoveryNotice = state.credentialRecoveryNotice
-                if (recoveryNotice != null) {
-                    CredentialRecoveryNoticeBanner(
-                        message = recoveryNotice,
-                        onViewRecoveryKey = onClickRecoveryKey,
-                        onDismiss = onDismissCredentialRecoveryNotice,
-                    )
-                }
+                    val recoveryNotice = state.credentialRecoveryNotice
+                    if (recoveryNotice != null) {
+                        CredentialRecoveryNoticeBanner(
+                            message = recoveryNotice,
+                            onViewRecoveryKey = onClickRecoveryKey,
+                            onDismiss = onDismissCredentialRecoveryNotice,
+                        )
+                    }
 
-                if (!recoveryAuthError.isNullOrBlank()) {
-                    RecoveryAuthErrorBanner(
-                        recoveryAuthError = recoveryAuthError,
-                        onSetupVaultPinForRecovery = onSetupVaultPinForRecovery,
-                        onDismiss = onDismissRecoveryAuthError,
-                    )
-                }
+                    if (!recoveryAuthError.isNullOrBlank()) {
+                        RecoveryAuthErrorBanner(
+                            recoveryAuthError = recoveryAuthError,
+                            onSetupVaultPinForRecovery = onSetupVaultPinForRecovery,
+                            onDismiss = onDismissRecoveryAuthError,
+                        )
+                    }
 
-                if (state.statusMessage != null) {
-                    val isErrorStatus = isBackupStatusError(state)
-                    val isWarningStatus = !isErrorStatus && state.statusKind == BackupStatusKind.WARNING
-                    val isDefaultSmsRoleRecovery =
-                        isErrorStatus && state.failedOperation == BackupRetryOperation.RequestDefaultSmsRole
-                    val canRetryOperation =
-                        isErrorStatus &&
-                            canRetryFailedBackupOperation(state) &&
-                            (!isDefaultSmsRoleRecovery || onRequestDefaultSmsRole != null)
-                    val dismissTextColor =
-                        if (isErrorStatus || isWarningStatus) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        }
-                    AccessibleStatusBanner(
-                        message = state.statusMessage,
-                        severity =
-                            when {
-                                isErrorStatus -> AccessibleStatusBannerSeverity.Error
-                                isWarningStatus -> AccessibleStatusBannerSeverity.Warning
-                                else -> AccessibleStatusBannerSeverity.Info
-                            },
-                        leadingIcon = if (isErrorStatus || isWarningStatus) Icons.Filled.Warning else null,
-                        modifier =
-                            Modifier
-                                .padding(horizontal = 4.dp)
-                                .testTag("status_feedback_text"),
-                        actionsContent = {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                TextButton(
-                                    onClick = onDismissStatusMessage,
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("status_error_dismiss_button"),
+                    if (state.statusMessage != null) {
+                        val isErrorStatus = isBackupStatusError(state)
+                        val isWarningStatus = !isErrorStatus && state.statusKind == BackupStatusKind.WARNING
+                        val isDefaultSmsRoleRecovery =
+                            isErrorStatus && state.failedOperation == BackupRetryOperation.RequestDefaultSmsRole
+                        val canRetryOperation =
+                            isErrorStatus &&
+                                canRetryFailedBackupOperation(state) &&
+                                (!isDefaultSmsRoleRecovery || onRequestDefaultSmsRole != null)
+                        val dismissTextColor =
+                            if (isErrorStatus || isWarningStatus) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            }
+                        AccessibleStatusBanner(
+                            message = state.statusMessage,
+                            severity =
+                                when {
+                                    isErrorStatus -> AccessibleStatusBannerSeverity.Error
+                                    isWarningStatus -> AccessibleStatusBannerSeverity.Warning
+                                    else -> AccessibleStatusBannerSeverity.Info
+                                },
+                            leadingIcon = if (isErrorStatus || isWarningStatus) Icons.Filled.Warning else null,
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .testTag("status_feedback_text"),
+                            actionsContent = {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.backup_status_dismiss),
-                                        color = dismissTextColor,
-                                    )
-                                }
-                                if (canRetryOperation) {
                                     TextButton(
-                                        onClick = {
-                                            if (isDefaultSmsRoleRecovery) {
-                                                onRequestDefaultSmsRole?.invoke()
-                                            } else {
-                                                onRetryFailedOperation?.invoke() ?: onBackUpNow()
-                                            }
-                                        },
+                                        onClick = onDismissStatusMessage,
                                         modifier =
                                             Modifier
                                                 .heightIn(min = 48.dp)
-                                                .testTag("status_error_retry_button"),
+                                                .testTag("status_error_dismiss_button"),
                                     ) {
                                         Text(
-                                            text =
-                                                stringResource(
-                                                    if (isDefaultSmsRoleRecovery) {
-                                                        R.string.backup_status_set_default_sms
-                                                    } else {
-                                                        R.string.backup_status_retry
-                                                    },
-                                                ),
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            fontWeight =
-                                                if (isDefaultSmsRoleRecovery) {
-                                                    FontWeight.Bold
-                                                } else {
-                                                    FontWeight.SemiBold
-                                                },
+                                            text = stringResource(R.string.backup_status_dismiss),
+                                            color = dismissTextColor,
                                         )
                                     }
+                                    if (canRetryOperation) {
+                                        TextButton(
+                                            onClick = {
+                                                if (isDefaultSmsRoleRecovery) {
+                                                    onRequestDefaultSmsRole?.invoke()
+                                                } else {
+                                                    onRetryFailedOperation?.invoke() ?: onBackUpNow()
+                                                }
+                                            },
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("status_error_retry_button"),
+                                        ) {
+                                            Text(
+                                                text =
+                                                    stringResource(
+                                                        if (isDefaultSmsRoleRecovery) {
+                                                            R.string.backup_status_set_default_sms
+                                                        } else {
+                                                            R.string.backup_status_retry
+                                                        },
+                                                    ),
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                fontWeight =
+                                                    if (isDefaultSmsRoleRecovery) {
+                                                        FontWeight.Bold
+                                                    } else {
+                                                        FontWeight.SemiBold
+                                                    },
+                                            )
+                                        }
+                                    }
                                 }
-                            }
-                        },
-                    )
-                }
-
-                when (currentSubScreen) {
-                    BackupSubScreen.HUB -> {
-                        PrimarySafBackupCard(
-                            state = state,
-                            onBackUpNow = onBackUpNow,
-                            onVerifyLatestBackup = onVerifyLatestBackup,
-                            onChangeSafFolder = onChangeSafFolder,
-                        )
-
-                        if (state.recentBackupRuns.isNotEmpty()) {
-                            RecentBackupHistoryCard(
-                                runs = state.recentBackupRuns,
-                            )
-                        }
-
-                        BackupRestoreCard(
-                            state = state,
-                            onClickRestoreFile = onClickRestoreFile,
-                            onClickRestoreFolder = onClickRestoreFolder,
-                            onClickRestoreDrive = onClickRestoreDrive,
-                        )
-
-                        val restoreSummary = state.lastRestoreSummary
-                        if (restoreSummary != null) {
-                            RestoreSummaryCard(
-                                summary = restoreSummary,
-                                organizationCounts = state.lastRestoreOrganizationCounts,
-                                simRemappingReport = state.lastRestoreSimRemappingReport,
-                                onDismiss = onDismissRestoreSummary,
-                            )
-                        }
-
-                        BackupHubNavigationSection(
-                            state = state,
-                            onNavigateToSubScreen = { target -> currentSubScreen = target },
+                            },
                         )
                     }
 
-                    BackupSubScreen.CLOUD_SYNC_SCHEDULE -> {
-                        if (state.isDriveSupportedInFlavor) {
-                            OptionalDriveSyncCard(
+                    when (currentSubScreen) {
+                        BackupSubScreen.HUB -> {
+                            PrimarySafBackupCard(
                                 state = state,
-                                onToggleDriveSync = onToggleDriveSync,
-                                onSelectDriveScope = onSelectDriveScope,
-                                onReconnectDriveOAuth = onReconnectDriveOAuth,
+                                onBackUpNow = onBackUpNow,
+                                onVerifyLatestBackup = onVerifyLatestBackup,
+                                onChangeSafFolder = onChangeSafFolder,
+                            )
+
+                            if (state.recentBackupRuns.isNotEmpty()) {
+                                RecentBackupHistoryCard(
+                                    runs = state.recentBackupRuns,
+                                )
+                            }
+
+                            BackupRestoreCard(
+                                state = state,
+                                onClickRestoreFile = onClickRestoreFile,
+                                onClickRestoreFolder = onClickRestoreFolder,
+                                onClickRestoreDrive = onClickRestoreDrive,
+                            )
+
+                            val restoreSummary = state.lastRestoreSummary
+                            if (restoreSummary != null) {
+                                RestoreSummaryCard(
+                                    summary = restoreSummary,
+                                    organizationCounts = state.lastRestoreOrganizationCounts,
+                                    simRemappingReport = state.lastRestoreSimRemappingReport,
+                                    onDismiss = onDismissRestoreSummary,
+                                )
+                            }
+
+                            BackupHubNavigationSection(
+                                state = state,
+                                onNavigateToSubScreen = { target -> currentSubScreen = target },
                             )
                         }
 
-                        BackupScheduleAndRetentionSection(
-                            state = state,
-                            onClickSchedule = onClickSchedule,
-                            onClickRetention = onClickRetention,
-                        )
-
-                        if (state.isDriveSupportedInFlavor && state.driveStatus.enabled) {
-                            OutlinedButton(
-                                onClick = onRequestDeleteAllDriveBackups,
-                                enabled = !state.isDeletingDriveBackups && !state.isBackingUp,
-                                shape = MaterialTheme.shapes.medium,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                                colors =
-                                    ButtonDefaults.outlinedButtonColors(
-                                        contentColor = MaterialTheme.colorScheme.error,
-                                    ),
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN),
-                            ) {
-                                Text(
-                                    text =
-                                        if (state.isDeletingDriveBackups) {
-                                            stringResource(R.string.backup_deleting_all_cloud_btn)
-                                        } else {
-                                            stringResource(R.string.backup_delete_all_cloud_btn)
-                                        },
-                                    style = MaterialTheme.typography.labelLarge,
+                        BackupSubScreen.CLOUD_SYNC_SCHEDULE -> {
+                            if (state.isDriveSupportedInFlavor) {
+                                OptionalDriveSyncCard(
+                                    state = state,
+                                    onToggleDriveSync = onToggleDriveSync,
+                                    onSelectDriveScope = onSelectDriveScope,
+                                    onReconnectDriveOAuth = onReconnectDriveOAuth,
                                 )
                             }
-                            if (state.isDeletingDriveBackups) {
-                                AccessibleProgressIndicator(
-                                    contentDescription = stringResource(R.string.backup_deleting_all_cloud_progress_cd),
-                                    variant = AccessibleProgressIndicatorVariant.Linear,
+
+                            BackupScheduleAndRetentionSection(
+                                state = state,
+                                onClickSchedule = onClickSchedule,
+                                onClickRetention = onClickRetention,
+                            )
+
+                            if (state.isDriveSupportedInFlavor && state.driveStatus.enabled) {
+                                OutlinedButton(
+                                    onClick = onRequestDeleteAllDriveBackups,
+                                    enabled = !state.isDeletingDriveBackups && !state.isBackingUp,
+                                    shape = MaterialTheme.shapes.medium,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                                    colors =
+                                        ButtonDefaults.outlinedButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.error,
+                                        ),
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
-                                            .testTag("delete_cloud_backups_progress_indicator"),
-                                    color = LocalPrivateSmsExtendedColors.current.accentForeground,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                )
+                                            .heightIn(min = 48.dp)
+                                            .testTag(BackupWaveU2TestTags.DELETE_ALL_CLOUD_BACKUPS_BTN),
+                                ) {
+                                    Text(
+                                        text =
+                                            if (state.isDeletingDriveBackups) {
+                                                stringResource(R.string.backup_deleting_all_cloud_btn)
+                                            } else {
+                                                stringResource(R.string.backup_delete_all_cloud_btn)
+                                            },
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                                if (state.isDeletingDriveBackups) {
+                                    AccessibleProgressIndicator(
+                                        contentDescription = stringResource(R.string.backup_deleting_all_cloud_progress_cd),
+                                        variant = AccessibleProgressIndicatorVariant.Linear,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .testTag("delete_cloud_backups_progress_indicator"),
+                                        color = LocalPrivateSmsExtendedColors.current.accentForeground,
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    BackupSubScreen.SECURITY_RECOVERY -> {
-                        BackupSecurityAndRecoverySection(
-                            onClickSetPassphrase = onClickSetPassphrase,
-                            onClickRecoveryKey = onClickRecoveryKey,
-                        )
-                    }
+                        BackupSubScreen.SECURITY_RECOVERY -> {
+                            BackupSecurityAndRecoverySection(
+                                onClickSetPassphrase = onClickSetPassphrase,
+                                onClickRecoveryKey = onClickRecoveryKey,
+                            )
+                        }
 
-                    BackupSubScreen.CONTENT_SELECTION -> {
-                        BackupContentSelectionCard(
-                            selection = state.contentSelection,
-                            onUpdateSelection = onUpdateContentSelection,
-                            preBackupEstimate = state.preBackupEstimate,
-                            isCalculatingEstimate = state.isCalculatingEstimate,
-                            preBackupEstimateError = state.preBackupEstimateError,
-                            onSelectDateRangePreset = onSelectDateRangePreset,
-                            onOpenConversationPicker = onOpenConversationPicker,
-                        )
-                    }
+                        BackupSubScreen.CONTENT_SELECTION -> {
+                            BackupContentSelectionCard(
+                                selection = state.contentSelection,
+                                onUpdateSelection = onUpdateContentSelection,
+                                preBackupEstimate = state.preBackupEstimate,
+                                isCalculatingEstimate = state.isCalculatingEstimate,
+                                preBackupEstimateError = state.preBackupEstimateError,
+                                onSelectDateRangePreset = onSelectDateRangePreset,
+                                onOpenConversationPicker = onOpenConversationPicker,
+                            )
+                        }
 
-                    BackupSubScreen.IMPORT_EXPORT -> {
-                        BackupImportAndPlaintextExportCard(
-                            isImportingXml = state.isImportingXml,
-                            xmlImportProgressLabel = state.xmlImportProgressLabel,
-                            isExportingPlaintext = state.isExportingPlaintext,
-                            plaintextExportProgressLabel = state.plaintextExportProgressLabel,
-                            onClickImportXml = onClickImportXml,
-                            onClickExportPlaintext = onClickExportPlaintext,
-                            onCancelPlaintextExport = onCancelPlaintextExport,
-                        )
+                        BackupSubScreen.IMPORT_EXPORT -> {
+                            BackupImportAndPlaintextExportCard(
+                                isImportingXml = state.isImportingXml,
+                                xmlImportProgressLabel = state.xmlImportProgressLabel,
+                                isExportingPlaintext = state.isExportingPlaintext,
+                                plaintextExportProgressLabel = state.plaintextExportProgressLabel,
+                                onClickImportXml = onClickImportXml,
+                                onClickExportPlaintext = onClickExportPlaintext,
+                                onCancelPlaintextExport = onCancelPlaintextExport,
+                            )
+                        }
+
+                        BackupSubScreen.ARCHIVE_VIEWER -> Unit
                     }
                 }
             }
@@ -1277,6 +1380,7 @@ fun BackupSettingsScreen(
                 errorMessage = state.safArchivePickerError,
                 onDismiss = onDismissSafRestorePicker,
                 onContinueWithArchive = onSelectSafArchive,
+                onViewArchive = onViewSafArchive,
                 onRetry = onRetrySafRestorePicker,
                 onChooseAnotherFolder = onChooseAnotherRestoreFolder,
             )
@@ -1289,6 +1393,7 @@ fun BackupSettingsScreen(
                 errorMessage = state.driveArchivePickerError,
                 onDismiss = onDismissDriveRestorePicker,
                 onContinueWithArchive = onSelectDriveArchive,
+                onViewArchive = onViewDriveArchive,
                 onRetry = onRetryDriveRestorePicker,
                 onRestoreLocalInstead = {
                     onDismissDriveRestorePicker()
@@ -1577,6 +1682,7 @@ fun BackupSettingsScreen(
             onSelectionChange = onUpdateRestorePreviewSelection,
             onConflictPolicyChange = onUpdateRestorePreviewConflictPolicy,
             onConfirmRestore = onConfirmRestorePreview,
+            onViewBackup = onViewPendingRestorePreview,
             onDismiss = onCancelRestorePreview,
             onRequestPhoneStatePermission = onRequestRestorePhonePermission,
         )
@@ -1592,12 +1698,24 @@ fun BackupSettingsScreen(
     if (state.showPlaintextExportDialog) {
         PlaintextExportConfirmationDialog(
             onDismiss = onDismissPlaintextExportDialog,
-            onConfirm = onConfirmPlaintextExport,
+            onConfirm = { format, includeVaultAndTrash, dateRange ->
+                if (onConfirmPlaintextExportWithDateRange != null) {
+                    onConfirmPlaintextExportWithDateRange(format, includeVaultAndTrash, dateRange)
+                } else {
+                    onConfirmPlaintextExport(format, includeVaultAndTrash)
+                }
+            },
             canExportRealVault = canExportRealVault,
             showVaultExportControls = showVaultPlaintextExportOption,
         )
     }
 }
+
+private data class PendingPlaintextExportRequest(
+    val format: PlaintextExportFormat,
+    val includeVaultAndTrash: Boolean,
+    val dateRange: ExportDateRangeFilter,
+)
 
 internal fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean =
     when (val op = state.failedOperation) {

@@ -171,6 +171,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
@@ -772,6 +773,12 @@ fun ConversationMoveRuleScreen(
     }
     var selectedExportDelivery by remember(state.threadHeader.rawSender, state.isVaultOwnedThread) {
         mutableStateOf(ChatExportDelivery.SAVE_TO_DEVICE)
+    }
+    var selectedExportDateRange by remember(state.threadHeader.rawSender) {
+        mutableStateOf(ExportDateRangeFilter.allMessages())
+    }
+    var pendingExportDateRange by remember(state.threadHeader.rawSender) {
+        mutableStateOf(ExportDateRangeFilter.allMessages())
     }
     var isExportInProgress by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var exportProgressMessage by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
@@ -1485,6 +1492,7 @@ fun ConversationMoveRuleScreen(
         rememberLauncherForActivityResult(CreateChatExportDocumentContract()) { targetUri ->
             val format = pendingExportFormat
             val scope = pendingExportScope
+            val dateRangeFilter = pendingExportDateRange
             pendingExportFormat = null
             if (targetUri == null || format == null || isExportInProgress) {
                 return@rememberLauncherForActivityResult
@@ -1494,6 +1502,7 @@ fun ConversationMoveRuleScreen(
                     format = format,
                     scope = scope,
                     delivery = ChatExportDelivery.SAVE_TO_DEVICE,
+                    dateRangeFilter = dateRangeFilter,
                 )
             val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
             val useFullHistory = scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
@@ -1520,6 +1529,7 @@ fun ConversationMoveRuleScreen(
                                 conversationTitle = effectiveHeaderDisplayTitle,
                                 messages = exportMessages,
                                 format = format,
+                                dateRangeFilter = dateRangeFilter,
                             )
                         }
                     } finally {
@@ -1594,6 +1604,7 @@ fun ConversationMoveRuleScreen(
                                         conversationTitle = effectiveHeaderDisplayTitle,
                                         messages = exportMessages,
                                         format = normalizedRequest.format,
+                                        dateRangeFilter = normalizedRequest.dateRangeFilter,
                                     )
                             ) {
                                 is ChatShareResult.Launched -> {
@@ -1633,6 +1644,7 @@ fun ConversationMoveRuleScreen(
             } else {
                 pendingExportFormat = normalizedRequest.format
                 pendingExportScope = normalizedRequest.scope
+                pendingExportDateRange = normalizedRequest.dateRangeFilter
                 val suggestedName =
                     buildSanitizedExportFilename(
                         conversationTitle = effectiveHeaderDisplayTitle,
@@ -2958,6 +2970,8 @@ fun ConversationMoveRuleScreen(
                 onSelectScope = { selectedExportScope = it },
                 onSelectDelivery = { selectedExportDelivery = it },
                 onSelectFormat = { selectedExportFormat = it },
+                selectedDateRange = selectedExportDateRange,
+                onSelectDateRange = { selectedExportDateRange = it },
                 onConfirmExport = { request ->
                     showExportFormatDialog = false
                     launchChatExport(request)
@@ -3570,6 +3584,8 @@ private fun ConversationChatExportDialogHost(
     onSelectScope: (ChatExportScope) -> Unit,
     onSelectDelivery: (ChatExportDelivery) -> Unit,
     onSelectFormat: (ChatExportFormat) -> Unit,
+    selectedDateRange: ExportDateRangeFilter,
+    onSelectDateRange: (ExportDateRangeFilter) -> Unit,
     onConfirmExport: (PendingChatExportRequest) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -3588,12 +3604,15 @@ private fun ConversationChatExportDialogHost(
             onSelectDelivery(if (allowShare) delivery else ChatExportDelivery.SAVE_TO_DEVICE)
         },
         onSelectFormat = onSelectFormat,
+        selectedDateRange = selectedDateRange,
+        onSelectDateRange = onSelectDateRange,
         onConfirmExport = {
             onConfirmExport(
                 PendingChatExportRequest(
                     format = selectedFormat,
                     scope = selectedScope,
                     delivery = effectiveDelivery,
+                    dateRangeFilter = selectedDateRange,
                 ),
             )
         },
@@ -3605,6 +3624,7 @@ private data class PendingChatExportRequest(
     val format: ChatExportFormat,
     val scope: ChatExportScope,
     val delivery: ChatExportDelivery,
+    val dateRangeFilter: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
 )
 
 @Composable

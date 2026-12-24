@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 43,
-    "identityHash": "cb4ded6f30d01c72cd2a439eb1f612e5",
+    "identityHash": "2a46ea059785644adaa49138a059e102",
     "entities": [
       {
         "tableName": "app_metadata",
@@ -3524,6 +3524,15 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_passbook_category_overrides_updated_at_epoch_millis` ON `${TABLE_NAME}` (`updated_at_epoch_millis`)"
+          },
+          {
+            "name": "index_passbook_category_overrides_category_name",
+            "unique": false,
+            "columnNames": [
+              "category_name"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_passbook_category_overrides_category_name` ON `${TABLE_NAME}` (`category_name`)"
           }
         ]
       },
@@ -3980,53 +3989,11 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_pinned_messages_pinned_at_epoch_millis` ON `${TABLE_NAME}` (`pinned_at_epoch_millis`)"
           }
         ]
-      },
-      {
-        "tableName": "thread_auto_delete_timers",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`thread_key` TEXT NOT NULL, `retention_days` INTEGER NOT NULL, `updated_at_epoch_millis` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`thread_key`))",
-        "fields": [
-          {
-            "fieldPath": "threadKey",
-            "columnName": "thread_key",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "retentionDays",
-            "columnName": "retention_days",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAtEpochMillis",
-            "columnName": "updated_at_epoch_millis",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "0"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "thread_key"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_thread_auto_delete_timers_updated_at_epoch_millis",
-            "unique": false,
-            "columnNames": [
-              "updated_at_epoch_millis"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_thread_auto_delete_timers_updated_at_epoch_millis` ON `${TABLE_NAME}` (`updated_at_epoch_millis`)"
-          }
-        ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'cb4ded6f30d01c72cd2a439eb1f612e5')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2a46ea059785644adaa49138a059e102')"
     ]
   }
 }

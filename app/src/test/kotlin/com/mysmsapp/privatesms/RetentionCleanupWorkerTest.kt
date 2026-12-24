@@ -1006,6 +1006,72 @@ class RetentionCleanupWorkerTest {
         }
 
     @Test
+    @Suppress("LongMethod")
+    fun `skips OTP retention for security alerts, mandates, balance updates, delivery, and travel while trashing standalone OTPs`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+
+            val securityAlertId =
+                seedSms(
+                    providerId = 611L,
+                    address = "AX-HDFCBK-S",
+                    body = "Security alert: Card blocked. Do not share PIN.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.SECURITY_ALERT.name}",
+                )
+            val mandateId =
+                seedSms(
+                    providerId = 612L,
+                    address = "AX-HDFCBK-S",
+                    body = "e-Mandate UMN 998877 registered for Rs 1500.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.MANDATE.name}",
+                )
+            val balanceUpdateId =
+                seedSms(
+                    providerId = 613L,
+                    address = "AX-HDFCBK-S",
+                    body = "Available balance in A/c XX4829 is Rs 12500.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.BALANCE_UPDATE.name}",
+                )
+            val deliveryId =
+                seedSms(
+                    providerId = 614L,
+                    address = "VM-BLUDRT-S",
+                    body = "Package AWB 778899 out for delivery to PIN 560001.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.DELIVERY.name}",
+                )
+            val travelId =
+                seedSms(
+                    providerId = 615L,
+                    address = "AX-IRCTCT-S",
+                    body = "PNR 684920 confirmed for Train 12951.",
+                    ageDays = 5,
+                    labelsCsv = "${MessageLabel.OTP.name},${MessageLabel.TRAVEL.name}",
+                )
+            val standaloneOtpId =
+                seedSms(
+                    providerId = 616L,
+                    address = "AD-HDFCBK-T",
+                    body = "482915 is your OTP for NetBanking login.",
+                    ageDays = 5,
+                    labelsCsv = MessageLabel.OTP.name,
+                )
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(1, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(securityAlertId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(mandateId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(balanceUpdateId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(deliveryId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(travelId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(standaloneOtpId)!!.storageState)
+        }
+
+    @Test
     fun `keepUnread spares expired message when message_meta is stale read but live TelephonyProvider is unread`() =
         runTest {
             retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)

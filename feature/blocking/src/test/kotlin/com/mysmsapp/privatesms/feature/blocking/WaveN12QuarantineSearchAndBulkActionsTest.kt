@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -618,6 +620,7 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                             onQuarantineSearchQueryChange = vm::updateQuarantineSearchQuery,
                             onSelectQuarantineReasonFilter = vm::selectQuarantineReasonFilter,
                             onClearQuarantineFilters = vm::clearQuarantineFilters,
+                            onEnterQuarantineSelectionMode = vm::enterQuarantineSelectionMode,
                             onToggleQuarantinedSelection = vm::toggleQuarantinedSelection,
                             onSelectAllVisibleQuarantined = vm::selectAllVisibleQuarantined,
                             onClearQuarantinedSelection = vm::clearQuarantinedSelection,
@@ -702,6 +705,113 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("blocking_confirm_permanent_bulk_delete_dialog").assertDoesNotExist()
                 composeRule.onNodeWithTag("blocking_status_banner").assertIsDisplayed()
+            } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Suppress("LongMethod")
+    @Test
+    fun composeUi_selectToggleEntersEmptySelectionModeTogglesCancelAndExitsOnBulkRestore(): Unit =
+        runBlocking {
+            val dispatcher = UnconfinedTestDispatcher()
+            Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
+            try {
+                val gateway = FakeTelephonyProviderGateway()
+                seedRichQuarantineFixture(providerGateway = gateway)
+                val repository = createRepository(dispatcher, providerGateway = gateway)
+                repository.setQuarantineUnknownSenders(true)
+                val vm =
+                    BlockingViewModel(
+                        repository = repository,
+                        report1909Dispatcher = { Report1909DispatchResult.Queued },
+                        ioDispatcher = dispatcher,
+                        computeDispatcher = dispatcher,
+                        quarantineSearchDebounceMillis = 0L,
+                    )
+                viewModel = vm
+                vm.selectTab(BlockingTab.QUARANTINED)
+
+                withTimeout(5_000L) {
+                    vm.uiState.first { state ->
+                        (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size == 4
+                    }
+                }
+
+                composeRule.setContent {
+                    val state by vm.uiState.collectAsState()
+                    MySmsTheme {
+                        BlockingScreen(
+                            state = state,
+                            onSelectTab = vm::selectTab,
+                            onQuarantineSearchQueryChange = vm::updateQuarantineSearchQuery,
+                            onSelectQuarantineReasonFilter = vm::selectQuarantineReasonFilter,
+                            onClearQuarantineFilters = vm::clearQuarantineFilters,
+                            onEnterQuarantineSelectionMode = vm::enterQuarantineSelectionMode,
+                            onToggleQuarantinedSelection = vm::toggleQuarantinedSelection,
+                            onSelectAllVisibleQuarantined = vm::selectAllVisibleQuarantined,
+                            onClearQuarantinedSelection = vm::clearQuarantinedSelection,
+                            onRestoreSelectedQuarantined = vm::restoreSelectedQuarantinedMessages,
+                            onRequestDeleteSelectedQuarantined = vm::requestDeleteSelectedQuarantined,
+                            onRequestEmptyQuarantine = vm::requestEmptyQuarantine,
+                            onRequestPermanentBulkDeleteQuarantined = vm::requestPermanentBulkDeleteQuarantined,
+                            onDismissBulkDeleteQuarantined = vm::dismissBulkDeleteQuarantinedConfirmation,
+                            onConfirmBulkDeleteQuarantined = vm::confirmBulkDeleteQuarantined,
+                        )
+                    }
+                }
+                composeRule.waitForIdle()
+
+                // Select toggle is visible, >= 48dp, focusable, and shows "Select"
+                val selectBtn = composeRule.onNodeWithTag("blocking_quarantine_select_btn")
+                selectBtn
+                    .assertIsDisplayed()
+                    .assertHeightIsAtLeast(48.dp)
+                    .assertTextContains("Select")
+                    .requestFocus()
+                    .performClick()
+                composeRule.waitForIdle()
+
+                // Selection bar opens with 0 selected items; Restore/Delete disabled; Select button reads "Cancel"
+                assertTrue(vm.uiState.value.isQuarantineSelectionMode)
+                assertTrue(
+                    vm.uiState.value.selectedQuarantinedIds
+                        .isEmpty(),
+                )
+                composeRule.onNodeWithTag("blocking_quarantine_selection_bar").assertIsDisplayed()
+                composeRule.onNodeWithTag("blocking_quarantine_selected_count").assertTextContains("0 selected")
+                composeRule.onNodeWithTag("blocking_quarantine_bulk_restore_btn").assertIsNotEnabled()
+                composeRule.onNodeWithTag("blocking_quarantine_bulk_delete_btn").assertIsNotEnabled()
+                selectBtn.assertTextContains("Cancel")
+
+                // Activating Cancel exits empty selection mode cleanly
+                selectBtn.performClick()
+                composeRule.waitForIdle()
+                assertFalse(vm.uiState.value.isQuarantineSelectionMode)
+                composeRule.onNodeWithTag("blocking_quarantine_selection_bar").assertDoesNotExist()
+                selectBtn.assertTextContains("Select")
+
+                // Re-enter via Select, toggle a card checkbox, and run bulk Restore -> exits selection mode
+                selectBtn.performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("quarantined_message_content_sms:101").performClick()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("blocking_quarantine_selected_count").assertTextContains("1 selected")
+
+                composeRule.onNodeWithTag("blocking_quarantine_bulk_restore_btn").performClick()
+                withTimeout(5_000L) {
+                    vm.uiState.first { state ->
+                        !state.isQuarantineSelectionMode &&
+                            state.selectedQuarantinedIds.isEmpty() &&
+                            state.statusBannerMessage == "Restored 1 message to inbox."
+                    }
+                }
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("blocking_quarantine_selection_bar").assertDoesNotExist()
+                selectBtn.assertTextContains("Select")
             } finally {
                 viewModel?.viewModelScope?.cancel()
                 dispatcher.scheduler.advanceUntilIdle()

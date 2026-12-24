@@ -192,6 +192,7 @@ data class BlockingUiState(
     val quarantineSearchQuery: String = "",
     val selectedQuarantineReasonFilter: QuarantineReasonFilter = QuarantineReasonFilter.ALL,
     val selectedQuarantinedIds: Set<String> = emptySet(),
+    val isQuarantineSelectionMode: Boolean = false,
     val totalQuarantinedCount: Int? = null,
     val isBlocklistTransferInProgress: Boolean = false,
     val statusBannerTransfer: BlocklistTransferBanner? = null,
@@ -627,6 +628,12 @@ class BlockingViewModel(
                     } else {
                         current.selectedQuarantinedIds
                     },
+                isQuarantineSelectionMode =
+                    if (tab != BlockingTab.QUARANTINED) {
+                        false
+                    } else {
+                        current.isQuarantineSelectionMode
+                    },
             )
         }
     }
@@ -664,6 +671,7 @@ class BlockingViewModel(
                 it.copy(
                     selectedTab = BlockingTab.BLOCK_RULES,
                     selectedQuarantinedIds = emptySet(),
+                    isQuarantineSelectionMode = false,
                     activeOverlay =
                         BlockingOverlayState.AddRule(
                             draftRuleType = inferredType,
@@ -770,6 +778,17 @@ class BlockingViewModel(
         scheduleQuarantineFiltering(debounce = false)
     }
 
+    fun enterQuarantineSelectionMode() {
+        _uiState.update { current ->
+            val hasVisibleMessages =
+                (current.quarantinedState as? QuarantinedContentState.Populated)
+                    ?.messages
+                    ?.isNotEmpty() == true
+            if (!hasVisibleMessages) return@update current
+            current.copy(isQuarantineSelectionMode = true)
+        }
+    }
+
     fun toggleQuarantinedSelection(smsId: String) {
         _uiState.update { current ->
             val visibleIds =
@@ -784,7 +803,10 @@ class BlockingViewModel(
                 } else {
                     current.selectedQuarantinedIds + smsId
                 }
-            current.copy(selectedQuarantinedIds = nextSelection)
+            current.copy(
+                selectedQuarantinedIds = nextSelection,
+                isQuarantineSelectionMode = current.isQuarantineSelectionMode || nextSelection.isNotEmpty(),
+            )
         }
     }
 
@@ -796,12 +818,20 @@ class BlockingViewModel(
                     ?.map { it.smsId }
                     ?.toSet()
                     .orEmpty()
-            current.copy(selectedQuarantinedIds = visibleIds)
+            current.copy(
+                selectedQuarantinedIds = visibleIds,
+                isQuarantineSelectionMode = current.isQuarantineSelectionMode || visibleIds.isNotEmpty(),
+            )
         }
     }
 
     fun clearQuarantinedSelection() {
-        _uiState.update { it.copy(selectedQuarantinedIds = emptySet()) }
+        _uiState.update {
+            it.copy(
+                selectedQuarantinedIds = emptySet(),
+                isQuarantineSelectionMode = false,
+            )
+        }
     }
 
     fun restoreSelectedQuarantinedMessages() {
@@ -815,37 +845,15 @@ class BlockingViewModel(
                     repository.restoreQuarantinedMessages(selectedItems)
                 }
             }.onSuccess { result ->
-                val count = result.restoredCount
-                val hasBroadRules = result.preservedBroadRuleKinds.isNotEmpty()
-                val bannerText =
-                    if (hasBroadRules) {
-                        if (count == 1) {
-                            "Restored 1 message to inbox. Broader block rules remain active."
-                        } else {
-                            "Restored $count messages to inbox. Broader block rules remain active."
-                        }
-                    } else {
-                        if (count == 1) {
-                            "Restored 1 message to inbox."
-                        } else {
-                            "Restored $count messages to inbox."
-                        }
-                    }
-                val bannerRes =
-                    if (hasBroadRules) {
-                        BlockingTextResource.Plural(
-                            resId = R.plurals.blocking_status_bulk_restored_with_rules,
-                            quantity = count,
-                        )
-                    } else {
-                        BlockingTextResource.Plural(
-                            resId = R.plurals.blocking_status_bulk_restored,
-                            quantity = count,
-                        )
-                    }
+                val (bannerText, bannerRes) =
+                    formatBulkRestoreBanner(
+                        count = result.restoredCount,
+                        hasBroadRules = result.preservedBroadRuleKinds.isNotEmpty(),
+                    )
                 _uiState.update { state ->
                     state.copy(
                         selectedQuarantinedIds = emptySet(),
+                        isQuarantineSelectionMode = false,
                         statusBannerMessage = bannerText,
                         statusBannerRes = bannerRes,
                         statusBannerIsError = false,
@@ -862,6 +870,26 @@ class BlockingViewModel(
                 }
             }
         }
+    }
+
+    private fun formatBulkRestoreBanner(
+        count: Int,
+        hasBroadRules: Boolean,
+    ): Pair<String, BlockingTextResource> {
+        val baseText =
+            if (count == 1) {
+                "Restored 1 message to inbox."
+            } else {
+                "Restored $count messages to inbox."
+            }
+        val bannerText = if (hasBroadRules) "$baseText Broader block rules remain active." else baseText
+        val resId =
+            if (hasBroadRules) {
+                R.plurals.blocking_status_bulk_restored_with_rules
+            } else {
+                R.plurals.blocking_status_bulk_restored
+            }
+        return bannerText to BlockingTextResource.Plural(resId = resId, quantity = count)
     }
 
     fun requestDeleteSelectedQuarantined() {
@@ -953,8 +981,10 @@ class BlockingViewModel(
                 val (bannerText, bannerRes) = formatBulkDeleteBanner(mode, result)
                 val removedSet = targetIds.toSet()
                 _uiState.update { state ->
+                    val remainingSelected = state.selectedQuarantinedIds - removedSet
                     state.copy(
-                        selectedQuarantinedIds = state.selectedQuarantinedIds - removedSet,
+                        selectedQuarantinedIds = remainingSelected,
+                        isQuarantineSelectionMode = remainingSelected.isNotEmpty(),
                         statusBannerMessage = bannerText,
                         statusBannerRes = bannerRes,
                         statusBannerIsError = false,
@@ -1093,6 +1123,7 @@ class BlockingViewModel(
             current.copy(
                 quarantinedState = nextState,
                 selectedQuarantinedIds = prunedSelection,
+                isQuarantineSelectionMode = if (sourceMessagesEmpty) false else current.isQuarantineSelectionMode,
             )
         }
     }

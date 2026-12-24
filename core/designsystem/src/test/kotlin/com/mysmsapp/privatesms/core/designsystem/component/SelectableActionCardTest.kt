@@ -5,20 +5,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -142,6 +153,148 @@ class SelectableActionCardTest {
             .onNodeWithTag("recycle_card_content")
             .fetchSemanticsNode()
             .assertVoiceLabelAndToggleSemantics()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun selectableActionCard_longClickOnlySupportsKeyboardFocusActivationAndCustomAction() {
+        var longClicks = 0
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.AMOLED) {
+                SelectableActionCard(
+                    isSelected = false,
+                    isSelectionMode = false,
+                    onToggleSelect = {},
+                    onPrimaryClick = null,
+                    onLongClick = { longClicks++ },
+                    longClickLabel = "Select trashed message",
+                    modifier = Modifier.testTag("kb_recycle_outer"),
+                    contentModifier = Modifier.testTag("kb_recycle_content"),
+                ) {
+                    Text("Trashed message")
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertNoNestedInteractiveNodes()
+        val contentNode = composeRule.onNodeWithTag("kb_recycle_content")
+        contentNode
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+            .requestFocus()
+            .assertIsFocused()
+
+        contentNode.performKeyInput { pressKey(Key.Spacebar) }
+        composeRule.waitForIdle()
+        assertEquals(1, longClicks)
+
+        contentNode.performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+        assertEquals(2, longClicks)
+
+        contentNode.performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+        assertEquals(3, longClicks)
+
+        contentNode.performKeyInput { pressKey(Key.Menu) }
+        composeRule.waitForIdle()
+        assertEquals(4, longClicks)
+
+        contentNode.performKeyInput {
+            withKeyDown(Key.ShiftLeft) {
+                pressKey(Key.F10)
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(5, longClicks)
+
+        val customActions =
+            contentNode
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.CustomActions)
+                .orEmpty()
+        assertEquals(listOf("Select trashed message"), customActions.map { it.label })
+        assertTrue(customActions.single().action())
+        assertEquals(6, longClicks)
+    }
+
+    @Suppress("LongMethod")
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun selectableActionCard_primaryClickWithLongClickSupportsKeyboardContextMenuAndCustomAction() {
+        var primaryClicks = 0
+        var longClicks = 0
+        lateinit var inputModeManager: InputModeManager
+        composeRule.setContent {
+            inputModeManager = LocalInputModeManager.current
+            MySmsTheme(themePreference = ThemePreference.DARK) {
+                SelectableActionCard(
+                    isSelected = false,
+                    isSelectionMode = false,
+                    onToggleSelect = {},
+                    onPrimaryClick = { primaryClicks++ },
+                    onLongClick = { longClicks++ },
+                    primaryClickLabel = "Review message",
+                    longClickLabel = "Select items",
+                    modifier = Modifier.testTag("kb_quarantine_outer"),
+                    contentModifier = Modifier.testTag("kb_quarantine_content"),
+                ) {
+                    Text("Quarantined spam")
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertNoNestedInteractiveNodes()
+        val contentNode = composeRule.onNodeWithTag("kb_quarantine_content")
+        contentNode
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+
+        composeRule.runOnIdle {
+            inputModeManager.requestInputMode(InputMode.Keyboard)
+        }
+        composeRule.waitForIdle()
+        contentNode.requestFocus().assertIsFocused()
+        contentNode.performKeyInput { pressKey(Key.Enter) }
+        composeRule.waitForIdle()
+        assertEquals(1, primaryClicks)
+        assertEquals(0, longClicks)
+
+        contentNode.performKeyInput { pressKey(Key.Menu) }
+        composeRule.waitForIdle()
+        assertEquals(1, primaryClicks)
+        assertEquals(1, longClicks)
+
+        contentNode.performKeyInput {
+            withKeyDown(Key.ShiftLeft) {
+                pressKey(Key.F10)
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, primaryClicks)
+        assertEquals(2, longClicks)
+
+        val customActions =
+            contentNode
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.CustomActions)
+                .orEmpty()
+        assertEquals(listOf("Select items"), customActions.map { it.label })
+        assertTrue(customActions.single().action())
+        assertEquals(1, primaryClicks)
+        assertEquals(3, longClicks)
+
+        contentNode.performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, primaryClicks)
+        assertEquals(3, longClicks)
     }
 
     private fun setSelectionModeCardContent(

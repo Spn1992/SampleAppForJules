@@ -1175,4 +1175,19 @@
     <string name="settings_health_check_backup_never_verified">Your backup schedule has not completed a verified backup yet.</string>
     <string name="settings_health_check_backup_overdue">Your latest verified backup is older than your scheduled interval.</string>
     <string name="settings_health_fix_backup_cta">Open Backup</string>
+
+    <!-- App Icon Disguise (launcher activity-alias switcher) -->
+    <string name="vault_icon_disguise_title">App Icon Disguise</string>
+    <string name="vault_icon_disguise_subtitle">Choose a neutral home-screen icon and name. Incoming SMS, MMS, and notifications continue working normally.</string>
+    <string name="vault_icon_disguise_preset_default">Default (MySMSApp)</string>
+    <string name="vault_icon_disguise_preset_calculator">Calculator</string>
+    <string name="vault_icon_disguise_preset_notes">Notes</string>
+    <string name="vault_icon_disguise_preset_weather">Weather</string>
+    <string name="vault_icon_disguise_active_badge">Active</string>
+    <string name="vault_icon_disguise_option_selected_cd_format">%1$s app icon, selected</string>
+    <string name="vault_icon_disguise_option_select_cd_format">Select %1$s app icon</string>
+    <string name="vault_icon_disguise_confirm_title_format">Switch app icon to %1$s?</string>
+    <string name="vault_icon_disguise_confirm_body_format">Your home-screen icon and app label will change to %1$s. Your launcher may briefly refresh, and some launchers (Pixel, Samsung, or Xiaomi) may remove pinned home-screen shortcuts or take a few seconds to update the icon cache. Your messages, notifications, and Default SMS role stay unaffected.</string>
+    <string name="vault_icon_disguise_confirm_cta">Switch icon</string>
+    <string name="vault_icon_disguise_cancel_cta">Cancel</string>
 </resources>

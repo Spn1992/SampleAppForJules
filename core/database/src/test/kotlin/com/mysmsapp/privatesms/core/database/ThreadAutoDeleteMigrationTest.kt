@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class ThreadAutoDeleteMigrationTest {
-    private val dbName = "thread_auto_delete_migration_42_43_test.db"
+    private val dbName = "thread_auto_delete_migration_43_44_test.db"
 
     @After
     fun tearDown() {
@@ -31,13 +31,13 @@ class ThreadAutoDeleteMigrationTest {
     }
 
     @Test
-    fun migration42To43_createsThreadAutoDeleteTablePreservesExistingDataAndSupportsCrud() =
+    fun migration43To44_createsThreadAutoDeleteTablePreservesExistingDataAndSupportsCrud() =
         runTest {
             assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
             val context = ApplicationProvider.getApplicationContext<Context>()
             context.deleteDatabase(dbName)
 
-            seedVersion42Database(context)
+            seedVersion43Database(context)
 
             val migratedDb =
                 Room
@@ -49,16 +49,16 @@ class ThreadAutoDeleteMigrationTest {
                     .build()
 
             try {
-                // Verify pre-existing v42 data is preserved intact
-                val existingMeta = migratedDb.appMetadataDao().getByKey("v42_sentinel_key")?.metadataValue
-                assertEquals("v42_sentinel_value", existingMeta)
+                // Verify pre-existing v43 data is preserved intact
+                val existingMeta = migratedDb.appMetadataDao().getByKey("v43_sentinel_key")?.metadataValue
+                assertEquals("v43_sentinel_value", existingMeta)
                 val existingPref =
                     migratedDb.conversationNotificationPreferenceDao().getByThreadKey("thread:42")
                 assertNotNull(existingPref)
                 assertEquals(true, existingPref?.isMuted)
 
-                // Verify idempotency: running MIGRATION_42_43 again must not fail
-                DatabaseMigrations.MIGRATION_42_43.migrate(migratedDb.openHelper.writableDatabase)
+                // Verify idempotency: running MIGRATION_43_44 again must not fail
+                DatabaseMigrations.MIGRATION_43_44.migrate(migratedDb.openHelper.writableDatabase)
 
                 val dao = migratedDb.threadAutoDeleteDao()
                 assertEquals(0, dao.countActive())
@@ -96,14 +96,14 @@ class ThreadAutoDeleteMigrationTest {
             }
         }
 
-    private fun seedVersion42Database(context: Context) {
-        val pre43Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 42 }
-        val v42Config =
+    private fun seedVersion43Database(context: Context) {
+        val pre44Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 43 }
+        val v43Config =
             SupportSQLiteOpenHelper.Configuration
                 .builder(context)
                 .name(dbName)
                 .callback(
-                    object : SupportSQLiteOpenHelper.Callback(42) {
+                    object : SupportSQLiteOpenHelper.Callback(43) {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             db.execSQL(
                                 """
@@ -120,13 +120,13 @@ class ThreadAutoDeleteMigrationTest {
                                 "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` " +
                                     "ON `app_metadata` (`updated_at_epoch_millis`)",
                             )
-                            pre43Migrations.forEach { it.migrate(db) }
+                            pre44Migrations.forEach { it.migrate(db) }
                             db.execSQL(
                                 """
                                 INSERT INTO `app_metadata` (
                                     `metadata_key`, `metadata_value`, `created_at_epoch_millis`, `updated_at_epoch_millis`
                                 ) VALUES (
-                                    'v42_sentinel_key', 'v42_sentinel_value', 1765000000000, 1765000000000
+                                    'v43_sentinel_key', 'v43_sentinel_value', 1765000000000, 1765000000000
                                 )
                                 """.trimIndent(),
                             )
@@ -148,6 +148,6 @@ class ThreadAutoDeleteMigrationTest {
                         ) = Unit
                     },
                 ).build()
-        FrameworkSQLiteOpenHelperFactory().create(v42Config).writableDatabase.close()
+        FrameworkSQLiteOpenHelperFactory().create(v43Config).writableDatabase.close()
     }
 }

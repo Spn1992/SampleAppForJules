@@ -52,6 +52,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
 import java.time.LocalTime
@@ -466,6 +467,7 @@ internal fun RemindMeBottomSheet(
                 label = stringResource(R.string.inbox_remind_me_pick_date_time),
                 icon = Icons.Outlined.DateRange,
                 testTag = "remind_me_custom_date_time_option",
+                expanded = showCustomPicker,
                 onClick = { showCustomPicker = !showCustomPicker },
             )
             if (showCustomPicker) {
@@ -491,6 +493,7 @@ private fun TriagePresetOptionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     testTag: String,
     onClick: () -> Unit,
+    expanded: Boolean? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -502,6 +505,7 @@ private fun TriagePresetOptionRow(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClick = onClick)
+                .let { base -> if (expanded != null) base.disclosureState(expanded) else base }
                 .testTag(testTag),
     ) {
         Row(
