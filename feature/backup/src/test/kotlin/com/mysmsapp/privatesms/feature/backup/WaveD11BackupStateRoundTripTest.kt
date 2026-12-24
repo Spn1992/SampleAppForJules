@@ -171,7 +171,10 @@ class WaveD11BackupStateRoundTripTest {
                 )
             }
 
-            // Seed per-chat notification preferences
+            // Seed per-chat notification preferences (including active timed mute, expired timed mute, and permanent mute)
+            val backupNowMillis = 1_766_000_500_000L
+            val activeTimedMuteUntil = backupNowMillis + 3_600_000L
+            val expiredTimedMuteUntil = backupNowMillis - 60_000L
             database.conversationNotificationPreferenceDao().upsertAll(
                 listOf(
                     ConversationNotificationPreferenceEntity(
@@ -183,6 +186,7 @@ class WaveD11BackupStateRoundTripTest {
                         bypassDnd = true,
                         customChannelId = "chan_alice_priority",
                         updatedAtEpochMillis = 1_766_000_003_000L,
+                        mutedUntilEpochMillis = activeTimedMuteUntil,
                     ),
                     ConversationNotificationPreferenceEntity(
                         threadKey = "sender:vk-promo",
@@ -193,6 +197,29 @@ class WaveD11BackupStateRoundTripTest {
                         bypassDnd = false,
                         customChannelId = null,
                         updatedAtEpochMillis = 1_766_000_004_000L,
+                        mutedUntilEpochMillis = null,
+                    ),
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = "sender:active-timed-mute",
+                        alertLevel = "MUTED",
+                        isMuted = true,
+                        soundUri = null,
+                        vibrationEnabled = false,
+                        bypassDnd = false,
+                        customChannelId = null,
+                        updatedAtEpochMillis = 1_766_000_004_100L,
+                        mutedUntilEpochMillis = activeTimedMuteUntil,
+                    ),
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = "sender:expired-timed-mute",
+                        alertLevel = "MUTED",
+                        isMuted = true,
+                        soundUri = null,
+                        vibrationEnabled = false,
+                        bypassDnd = false,
+                        customChannelId = null,
+                        updatedAtEpochMillis = 1_766_000_004_200L,
+                        mutedUntilEpochMillis = expiredTimedMuteUntil,
                     ),
                 ),
             )
@@ -339,7 +366,7 @@ class WaveD11BackupStateRoundTripTest {
 
             // Verify counts
             assertEquals(10, outcome.organizationCounts.settingsRestored)
-            assertEquals(2, outcome.organizationCounts.conversationNotificationPreferencesRestored)
+            assertEquals(4, outcome.organizationCounts.conversationNotificationPreferencesRestored)
             assertEquals(1, outcome.organizationCounts.pendingScheduledSmsRestored)
 
             // Verify settings
@@ -363,16 +390,36 @@ class WaveD11BackupStateRoundTripTest {
                     .observeAll(limit = 50)
                     .first()
                     .associateBy { it.threadKey }
-            assertEquals(2, restoredPrefs.size)
+            assertEquals(4, restoredPrefs.size)
             val alicePref = restoredPrefs["sender:+919876543210"]
             assertNotNull(alicePref)
             assertEquals("PRIORITY", alicePref!!.alertLevel)
             assertTrue(alicePref.bypassDnd)
             assertEquals("chan_alice_priority", alicePref.customChannelId)
+            assertNull(alicePref.mutedUntilEpochMillis)
+            assertFalse(alicePref.isEffectivelyMutedAt(backupNowMillis))
+
             val promoPref = restoredPrefs["sender:vk-promo"]
             assertNotNull(promoPref)
             assertTrue(promoPref!!.isMuted)
             assertEquals(false, promoPref.vibrationEnabled)
+            assertNull(promoPref.mutedUntilEpochMillis)
+            assertTrue(promoPref.isEffectivelyMutedAt(backupNowMillis))
+            assertTrue(promoPref.isEffectivelyMutedAt(activeTimedMuteUntil + 1_000L))
+
+            val activeTimedPref = restoredPrefs["sender:active-timed-mute"]
+            assertNotNull(activeTimedPref)
+            assertTrue(activeTimedPref!!.isMuted)
+            assertEquals(activeTimedMuteUntil, activeTimedPref.mutedUntilEpochMillis)
+            assertTrue(activeTimedPref.isEffectivelyMutedAt(backupNowMillis))
+            assertFalse(activeTimedPref.isEffectivelyMutedAt(activeTimedMuteUntil))
+
+            val expiredTimedPref = restoredPrefs["sender:expired-timed-mute"]
+            assertNotNull(expiredTimedPref)
+            assertTrue(expiredTimedPref!!.isMuted)
+            assertEquals(expiredTimedMuteUntil, expiredTimedPref.mutedUntilEpochMillis)
+            assertFalse(expiredTimedPref.isEffectivelyMutedAt(backupNowMillis))
+            assertTrue(expiredTimedPref.isTimedMuteExpired(backupNowMillis))
 
             // Verify per-thread auto-delete timers round-tripped
             val restoredTimers = database.threadAutoDeleteDao().getAll().associateBy { it.threadKey }
@@ -460,6 +507,76 @@ class WaveD11BackupStateRoundTripTest {
             assertEquals(0, outcome.organizationCounts.conversationNotificationPreferencesRestored)
             assertEquals(0, outcome.organizationCounts.pendingScheduledSmsRestored)
             assertEquals(1, outcome.organizationCounts.settingsRestored)
+        }
+
+    @Test
+    fun legacyNotificationPreferenceRecordWithoutMutedUntil_restoresCleanlyAndSanitizesInvalidValues() =
+        runBlocking {
+            val logger = PrivacySafeLogger()
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val passphrase = "legacy-mute-compat-pass!".toCharArray()
+            val nowMillis = 1_766_002_000_000L
+            val archiveFile = File(tempFolder.root, "legacy-mute-${UUID.randomUUID()}.psmsbak")
+            val store =
+                object : BackupArtifactStore {
+                    override val storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF
+
+                    override fun openOutputStream(): OutputStream = archiveFile.outputStream()
+
+                    override fun openInputStream(): InputStream = archiveFile.inputStream()
+                }
+            StreamingBackupEngine().createAndVerifyBackup(
+                destinationStore = store,
+                passphrase = passphrase.copyOf(),
+                recoveryKey = RecoveryKey.generate(),
+                argon2Config = fastArgon2,
+                backupId = UUID.randomUUID(),
+                createdAtEpochMillis = nowMillis,
+            ) { sink ->
+                val writer = BackupArchiveNdjsonCodec.openWriter(sink)
+                writer.writeRecord(NdjsonArchiveRecord.Header(1, UUID.randomUUID().toString(), nowMillis))
+                writer.flush()
+                val legacyJson =
+                    """{"type":"conversation_notification_preference","record":{"threadKey":"sender:+919800001234","alertLevel":"MUTED","isMuted":true,"updatedAtEpochMillis":1766001000000}}"""
+                val zeroExpiryJson =
+                    """{"type":"conversation_notification_preference","record":{"threadKey":"sender:+919800005678","alertLevel":"MUTED","isMuted":true,"updatedAtEpochMillis":1766001000000,"mutedUntilEpochMillis":0}}"""
+                sink.write("$legacyJson\n$zeroExpiryJson\n".toByteArray(Charsets.UTF_8))
+                sink.flush()
+            }
+
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = logger,
+                    dispatcherProvider = dispatcherProvider,
+                )
+            val outcome =
+                BackupRestoreManager(restoreStore, logger, dispatcherProvider = dispatcherProvider)
+                    .restoreFromArchiveStream(
+                        openArchiveStream = { ByteArrayInputStream(archiveFile.readBytes()) },
+                        credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                        conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                    ) as RestoreOutcome.Completed
+
+            assertEquals(2, outcome.organizationCounts.conversationNotificationPreferencesRestored)
+            val restoredPrefs =
+                database
+                    .conversationNotificationPreferenceDao()
+                    .observeAll(limit = 50)
+                    .first()
+                    .associateBy { it.threadKey }
+
+            val legacyPref = requireNotNull(restoredPrefs["sender:+919800001234"])
+            assertTrue(legacyPref.isMuted)
+            assertNull(legacyPref.mutedUntilEpochMillis)
+            assertTrue(legacyPref.isEffectivelyMutedAt(nowMillis))
+
+            val nonPositivePref = requireNotNull(restoredPrefs["sender:+919800005678"])
+            assertTrue(nonPositivePref.isMuted)
+            assertNull(nonPositivePref.mutedUntilEpochMillis)
+            assertTrue(nonPositivePref.isEffectivelyMutedAt(nowMillis))
         }
 
     @Suppress("LongParameterList")
