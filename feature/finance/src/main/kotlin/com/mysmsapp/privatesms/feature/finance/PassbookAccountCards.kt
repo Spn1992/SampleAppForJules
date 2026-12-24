@@ -49,7 +49,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
@@ -529,7 +528,7 @@ private fun CreditCardCarouselCard(
     legacyTestTag: String?,
     billDue: CardBillDueSummary? = null,
     referenceTimeMillis: Long = System.currentTimeMillis(),
-    viewportWidth: Dp = LocalConfiguration.current.screenWidthDp.dp,
+    viewportWidth: Dp,
     onOpenBillReminder: (String) -> Unit = {},
     onClick: () -> Unit,
 ) {
