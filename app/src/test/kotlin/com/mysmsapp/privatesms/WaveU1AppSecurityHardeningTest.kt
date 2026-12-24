@@ -288,6 +288,49 @@ class WaveU1AppSecurityHardeningTest {
     }
 
     @Test
+    fun mainActivityNavHost_appIconDisguiseRouteAppliesFlagSecure_andDirectRoutingWired() {
+        val repoRoot =
+            generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+                .firstOrNull { File(it, "settings.gradle.kts").exists() }
+                ?: error("Could not locate repository root")
+        val mainActivitySource =
+            File(
+                repoRoot,
+                "app/src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt",
+            ).readText()
+
+        val appIconDisguiseRouteBlock =
+            mainActivitySource
+                .substringAfter("composable(AppRoutes.APP_ICON_DISGUISE)")
+                .substringBefore("composable(\n")
+        assertTrue(
+            "App Icon Disguise route wrapper in MainActivity must acquire FlagSecureScreenEffect(enabled = true)",
+            appIconDisguiseRouteBlock.contains("FlagSecureScreenEffect(enabled = true)"),
+        )
+        val appLockRouteBlock =
+            mainActivitySource
+                .substringAfter("composable(AppRoutes.APP_LOCK)")
+                .substringBefore("composable(AppRoutes.APP_ICON_DISGUISE)")
+        assertTrue(
+            "App Lock shortcut must route directly to AppRoutes.APP_ICON_DISGUISE",
+            appLockRouteBlock.contains("navController.navigate(AppRoutes.APP_ICON_DISGUISE)"),
+        )
+        assertFalse(
+            "App Lock shortcut must not route to AppRoutes.VAULT_AND_RECYCLE_BIN",
+            appLockRouteBlock.contains("AppRoutes.VAULT_AND_RECYCLE_BIN"),
+        )
+        val settingsRouteBlock =
+            mainActivitySource
+                .substringAfter("composable(AppRoutes.SETTINGS)")
+                .substringBefore("composable(AppRoutes.APP_LOCK)")
+        assertTrue(
+            "SettingsRoute must wire onOpenAppIconDisguiseClick to AppRoutes.APP_ICON_DISGUISE",
+            settingsRouteBlock.contains("onOpenAppIconDisguiseClick =") &&
+                settingsRouteBlock.contains("navController.navigate(AppRoutes.APP_ICON_DISGUISE)"),
+        )
+    }
+
+    @Test
     fun localDeviceIntegrityDetector_detectsAllOfflineIndicators_andStaysCleanOnNormalDevice() {
         assertFalse(buildDetector().assess().isRootOrTamperDetected)
         assertEquals(

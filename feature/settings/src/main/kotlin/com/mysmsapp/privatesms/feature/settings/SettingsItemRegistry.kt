@@ -31,6 +31,7 @@ internal object SettingsItemKeys {
     const val NP_INCOGNITO_KEYBOARD = "np_incognito_keyboard"
     const val NP_OTP_CLIPBOARD = "np_otp_clipboard"
     const val NP_APP_LOCK = "np_app_lock"
+    const val NP_APP_ICON_DISGUISE = "np_app_icon_disguise"
     const val NP_VAULT_BIN = "np_vault_bin"
     const val NP_SPAM_AND_BLOCKED = "np_spam_and_blocked"
 
@@ -51,6 +52,7 @@ internal object SettingsItemKeys {
 
 internal data class SettingsCallbackAvailability(
     val hasAppLock: Boolean = false,
+    val hasAppIconDisguise: Boolean = false,
     val hasVaultAndBin: Boolean = false,
     val hasSpamAndBlocked: Boolean = false,
     val hasBackup: Boolean = false,
@@ -58,6 +60,7 @@ internal data class SettingsCallbackAvailability(
 
 internal enum class SettingsDirectAction {
     APP_LOCK,
+    APP_ICON_DISGUISE,
     VAULT_AND_BIN,
     SPAM_AND_BLOCKED,
     BACKUP,
@@ -479,6 +482,24 @@ private val PrivacyDirectActionEntries: List<SettingsRegistryEntry> =
                 ),
             directAction = SettingsDirectAction.APP_LOCK,
             isVisible = { _, callbacks -> callbacks.hasAppLock },
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_APP_ICON_DISGUISE,
+            searchKey = "app_icon_disguise",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.vault_icon_disguise_title,
+            keywords = "app icon disguise launcher stealth hide icon calculator notes weather",
+            localizedSearchResIds =
+                listOf(
+                    R.string.vault_icon_disguise_title,
+                    R.string.vault_icon_disguise_subtitle,
+                    R.string.vault_icon_disguise_preset_default,
+                    R.string.vault_icon_disguise_preset_calculator,
+                    R.string.vault_icon_disguise_preset_notes,
+                    R.string.vault_icon_disguise_preset_weather,
+                ),
+            directAction = SettingsDirectAction.APP_ICON_DISGUISE,
+            isVisible = { _, callbacks -> callbacks.hasAppIconDisguise },
         ),
         SettingsRegistryEntry(
             itemKey = SettingsItemKeys.NP_VAULT_BIN,

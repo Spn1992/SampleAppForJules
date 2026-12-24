@@ -192,6 +192,7 @@ import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -263,6 +264,8 @@ import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
 import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
+import com.mysmsapp.privatesms.feature.settings.AppIconDisguiseRoute
+import com.mysmsapp.privatesms.feature.settings.LauncherIconSwitchResult
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.OtpClipboardAutoClearPreferencesStore
 import com.mysmsapp.privatesms.feature.settings.SettingsExperiencePreferences
@@ -310,6 +313,7 @@ object AppRoutes {
     const val SCHEDULER_PATTERN = SchedulerDestination.ROUTE_PATTERN
     const val SETTINGS = "settings"
     const val APP_LOCK = ApplockDestination.ROUTE
+    const val APP_ICON_DISGUISE = "app_icon_disguise"
     const val VAULT_AND_RECYCLE_BIN = "vault_and_recycle_bin"
     const val BACKUP = "backup"
 
@@ -340,6 +344,20 @@ object AppRoutes {
         return "$baseRoute$separator${ComposeDestination.ARG_ATTACHMENT_URIS}=${Uri.encode(encodedAttachments)}"
     }
 }
+
+internal suspend fun switchLauncherIconPreset(
+    aliasManager: LauncherAliasManager,
+    target: LauncherIconPreset,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): LauncherIconSwitchResult =
+    withContext(ioDispatcher) {
+        runCatchingNonCancellation {
+            aliasManager.selectPreset(target)
+        }.fold(
+            onSuccess = { applied -> LauncherIconSwitchResult.Success(applied) },
+            onFailure = { error -> LauncherIconSwitchResult.Failure(preset = target, cause = error) },
+        )
+    }
 
 @Suppress("TooManyFunctions")
 object InboxTestTags {
@@ -2591,6 +2609,11 @@ class MainActivity : FragmentActivity() {
                                                 launchSingleTop = true
                                             }
                                         },
+                                        onOpenAppIconDisguiseClick = {
+                                            navController.navigate(AppRoutes.APP_ICON_DISGUISE) {
+                                                launchSingleTop = true
+                                            }
+                                        },
                                         onOpenSpamAndBlockedClick = {
                                             navController.navigate(BlockingDestination.createRoute()) {
                                                 launchSingleTop = true
@@ -2623,9 +2646,26 @@ class MainActivity : FragmentActivity() {
                                         onBackClick = { navController.popBackStack() },
                                         selectedLauncherIconPreset = selectedLauncherIconPreset,
                                         onOpenAppIconDisguiseClick = {
-                                            navController.navigate(AppRoutes.VAULT_AND_RECYCLE_BIN) {
+                                            navController.navigate(AppRoutes.APP_ICON_DISGUISE) {
                                                 launchSingleTop = true
                                             }
+                                        },
+                                    )
+                                }
+
+                                composable(AppRoutes.APP_ICON_DISGUISE) {
+                                    FlagSecureScreenEffect(enabled = true)
+                                    val aliasManager = remember { launcherAliasManager.get() }
+                                    val selectedLauncherIconPreset by
+                                        aliasManager.selectedPreset.collectAsStateWithLifecycle()
+                                    AppIconDisguiseRoute(
+                                        selectedPreset = selectedLauncherIconPreset,
+                                        onBackClick = { navController.popBackStack() },
+                                        onSelectPreset = { preset ->
+                                            switchLauncherIconPreset(
+                                                aliasManager = aliasManager,
+                                                target = preset,
+                                            )
                                         },
                                     )
                                 }
@@ -2735,10 +2775,11 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         selectedLauncherIconPreset = selectedLauncherIconPreset,
-                                        onSelectLauncherIconPreset = { preset ->
-                                            preLockScope.launchGuarded(Dispatchers.IO) {
-                                                aliasManager.selectPreset(preset)
-                                            }
+                                        onSelectLauncherIconPresetResult = { preset ->
+                                            switchLauncherIconPreset(
+                                                aliasManager = aliasManager,
+                                                target = preset,
+                                            )
                                         },
                                     )
                                 }

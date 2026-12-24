@@ -153,6 +153,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             onOpenAppLockClick = if (callbacks.hasAppLock) ({}) else null,
             onOpenVaultAndRecycleBinClick = if (callbacks.hasVaultAndBin) ({}) else null,
             onOpenSpamAndBlockedClick = if (callbacks.hasSpamAndBlocked) ({}) else null,
+            onOpenAppIconDisguiseClick = if (callbacks.hasAppIconDisguise) ({}) else null,
         )
     }
 
@@ -216,18 +217,21 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         listOf(
             SettingsCallbackAvailability(
                 hasAppLock = false,
+                hasAppIconDisguise = false,
                 hasVaultAndBin = false,
                 hasSpamAndBlocked = false,
                 hasBackup = false,
             ),
             SettingsCallbackAvailability(
                 hasAppLock = true,
+                hasAppIconDisguise = true,
                 hasVaultAndBin = true,
                 hasSpamAndBlocked = true,
                 hasBackup = true,
             ),
             SettingsCallbackAvailability(
                 hasAppLock = true,
+                hasAppIconDisguise = true,
                 hasVaultAndBin = false,
                 hasSpamAndBlocked = true,
                 hasBackup = true,
@@ -285,6 +289,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         val allCallbacks =
             SettingsCallbackAvailability(
                 hasAppLock = true,
+                hasAppIconDisguise = true,
                 hasVaultAndBin = true,
                 hasSpamAndBlocked = true,
                 hasBackup = true,
@@ -336,6 +341,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         val callbacks =
             SettingsCallbackAvailability(
                 hasAppLock = true,
+                hasAppIconDisguise = true,
                 hasVaultAndBin = true,
                 hasSpamAndBlocked = true,
                 hasBackup = true,
@@ -378,6 +384,40 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
             assertTrue(
                 "Expected query '$query' to match $expectedItemKey, got ${matches.map { it.itemKey }}",
                 matches.any { it.itemKey == expectedItemKey },
+            )
+        }
+    }
+
+    @Test
+    fun search_indexesAppIconDisguiseAndPresetSynonyms() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val state =
+            SettingsUiState(
+                isSmsRoleHeld = true,
+                isNotificationsGranted = true,
+                isContactsGranted = true,
+                installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+            )
+        val callbacks =
+            SettingsCallbackAvailability(
+                hasAppLock = true,
+                hasAppIconDisguise = true,
+                hasVaultAndBin = true,
+                hasSpamAndBlocked = true,
+                hasBackup = true,
+            )
+
+        listOf("app icon", "disguise", "launcher", "calculator", "notes", "weather").forEach { query ->
+            val matches =
+                SettingsItemRegistry.matchingEntries(
+                    query = query,
+                    uiState = state,
+                    callbacks = callbacks,
+                    resolveString = context::getString,
+                )
+            assertTrue(
+                "Expected query '$query' to match ${SettingsItemKeys.NP_APP_ICON_DISGUISE}",
+                matches.any { it.itemKey == SettingsItemKeys.NP_APP_ICON_DISGUISE },
             )
         }
     }
@@ -446,6 +486,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
     @Test
     fun settingsSearch_jumpsDirectlyToAskSimMmsQuietHoursAndBlocklist() {
         var spamClicks = 0
+        var iconDisguiseClicks = 0
         val state =
             SettingsUiState(
                 isSmsRoleHeld = true,
@@ -465,6 +506,7 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
                     onRetryRolePromptClick = {},
                     onToggleOemGuide = {},
                     onSelectOemSkin = {},
+                    onOpenAppIconDisguiseClick = { iconDisguiseClicks++ },
                     onOpenSpamAndBlockedClick = { spamClicks++ },
                 )
             }
@@ -496,6 +538,12 @@ class WaveN174SettingsRegistryAndSplitSubScreensTest {
         composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("spam_and_blocked")).performClick()
         composeRule.waitForIdle()
         assertEquals(1, spamClicks)
+
+        // Disguise / preset queries trigger App Icon Disguise direct action
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("calculator")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("app_icon_disguise")).performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, iconDisguiseClicks)
     }
 
     @Test

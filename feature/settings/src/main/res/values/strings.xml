@@ -1199,4 +1199,9 @@
     <string name="vault_icon_disguise_confirm_body_format">Your home-screen icon and app label will change to %1$s. Your launcher may briefly refresh, and some launchers (Pixel, Samsung, or Xiaomi) may remove pinned home-screen shortcuts or take a few seconds to update the icon cache. Your messages, notifications, and Default SMS role stay unaffected.</string>
     <string name="vault_icon_disguise_confirm_cta">Switch icon</string>
     <string name="vault_icon_disguise_cancel_cta">Cancel</string>
+    <string name="settings_app_icon_disguise_cta">Choose icon</string>
+    <string name="app_icon_disguise_current_label">Current launcher icon</string>
+    <string name="app_icon_disguise_applying_status">Updating app icon…</string>
+    <string name="app_icon_disguise_status_switched_format">App icon switched to %1$s. Your home screen may take a few seconds to refresh.</string>
+    <string name="app_icon_disguise_error_switch_failed_format">Couldn\'t switch app icon to %1$s. Your previous icon is still active. Please try again.</string>
 </resources>

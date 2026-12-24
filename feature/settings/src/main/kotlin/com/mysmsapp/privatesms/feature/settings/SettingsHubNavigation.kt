@@ -133,6 +133,7 @@ internal fun buildSettingsSearchResults(
     onOpenVaultAndRecycleBinClick: (() -> Unit)?,
     onOpenSpamAndBlockedClick: (() -> Unit)?,
     onOpenBackupClick: (() -> Unit)?,
+    onOpenAppIconDisguiseClick: (() -> Unit)? = null,
 ): List<SettingsSearchResultItem> =
     SettingsItemRegistry.entries
         .filter { entry -> visibility.isMatched(entry.itemKey) }
@@ -140,6 +141,7 @@ internal fun buildSettingsSearchResults(
             val directAction =
                 when (entry.directAction) {
                     SettingsDirectAction.APP_LOCK -> onOpenAppLockClick
+                    SettingsDirectAction.APP_ICON_DISGUISE -> onOpenAppIconDisguiseClick
                     SettingsDirectAction.VAULT_AND_BIN -> onOpenVaultAndRecycleBinClick
                     SettingsDirectAction.SPAM_AND_BLOCKED -> onOpenSpamAndBlockedClick
                     SettingsDirectAction.BACKUP -> onOpenBackupClick
