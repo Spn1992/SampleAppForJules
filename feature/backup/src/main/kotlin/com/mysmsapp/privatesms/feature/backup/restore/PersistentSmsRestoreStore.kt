@@ -3415,26 +3415,46 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     } else {
                         latestWithBalance ?: latest
                     }
+                val existingBalancePaise = existing?.reportedBalancePaise
+                val resolvedReportedBalancePaise =
+                    when {
+                        latestWithBalance == null -> existingBalancePaise
+                        existing == null || existingBalancePaise == null ->
+                            latestWithBalance.reportedBalanceAfterPaise
+                        latestWithBalance.occurredAtEpochMillis >= existing.lastSmsTimestampMillis ->
+                            latestWithBalance.reportedBalanceAfterPaise
+                        else -> existingBalancePaise
+                    }
+                val existingLimitPaise = existing?.availableCreditLimitPaise
+                val resolvedAvailableCreditLimitPaise =
+                    when {
+                        latestWithLimit == null -> existingLimitPaise
+                        existing == null || existingLimitPaise == null ->
+                            latestWithLimit.availableLimitAfterPaise
+                        latestWithLimit.occurredAtEpochMillis >= existing.lastSmsTimestampMillis ->
+                            latestWithLimit.availableLimitAfterPaise
+                        else -> existingLimitPaise
+                    }
+                val (resolvedLastSmsTimestampMillis, resolvedLastSmsId) =
+                    if (existing == null || anchorTxn.occurredAtEpochMillis >= existing.lastSmsTimestampMillis) {
+                        anchorTxn.occurredAtEpochMillis to anchorTxn.sourceSmsId
+                    } else {
+                        existing.lastSmsTimestampMillis to existing.lastSmsId
+                    }
                 FinancialAccountEntity(
                     accountId = accountId,
                     institution = latest.institution,
                     displayName = existing?.displayName ?: "${latest.institution} ··${latest.last4}",
                     accountKind = latest.accountKind,
                     last4 = latest.last4,
-                    reportedBalancePaise = latestWithBalance?.reportedBalanceAfterPaise ?: existing?.reportedBalancePaise,
-                    availableCreditLimitPaise =
-                        latestWithLimit?.availableLimitAfterPaise
-                            ?: existing?.availableCreditLimitPaise,
+                    reportedBalancePaise = resolvedReportedBalancePaise,
+                    availableCreditLimitPaise = resolvedAvailableCreditLimitPaise,
                     totalCreditLimitPaise = restoredConfig?.first ?: existing?.totalCreditLimitPaise,
                     cycleUpiSpendPaise = upiSpendPaise,
                     cycleTotalSpendPaise = totalSpendPaise,
                     billingCycleDay = effectiveBillingCycleDay,
-                    lastSmsTimestampMillis =
-                        maxOf(
-                            existing?.lastSmsTimestampMillis ?: 0L,
-                            anchorTxn.occurredAtEpochMillis,
-                        ),
-                    lastSmsId = anchorTxn.sourceSmsId,
+                    lastSmsTimestampMillis = resolvedLastSmsTimestampMillis,
+                    lastSmsId = resolvedLastSmsId,
                     createdAt = existing?.createdAt ?: ordered.first().occurredAtEpochMillis,
                     updatedAt = maxOf(existing?.updatedAt ?: 0L, latest.occurredAtEpochMillis),
                 )
