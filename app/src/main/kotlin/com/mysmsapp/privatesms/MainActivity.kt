@@ -182,7 +182,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.resolveUseDarkTheme
-import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -257,7 +256,6 @@ import com.mysmsapp.privatesms.feature.reminders.RemindersRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerDestination
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerRoute
 import com.mysmsapp.privatesms.feature.scheduler.SchedulerViewModel
-import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
 import com.mysmsapp.privatesms.feature.search.OfflineSearchRoute
 import com.mysmsapp.privatesms.feature.settings.LostDefaultSmsBanner
 import com.mysmsapp.privatesms.feature.settings.OtpClipboardAutoClearPreferencesStore
@@ -467,9 +465,6 @@ class MainActivity : FragmentActivity() {
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
 
     @Inject
-    lateinit var privacySafeLogger: PrivacySafeLogger
-
-    @Inject
     lateinit var legacyDatabaseImporter: Lazy<LegacyDatabaseImporter>
 
     @Inject
@@ -486,9 +481,6 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var smsBatchIngestor: Lazy<SqlCipherTelephonySmsBatchIngestor>
-
-    @Inject
-    lateinit var messageSearchRepository: Lazy<MessageSearchRepository>
 
     @Inject
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
