@@ -713,20 +713,7 @@ class IndianFinancialSmsExtractor {
             }
         }
 
-    private fun extractTwelveDigitRrn(lower: String): String? {
-        val minIdx =
-            SmsFastTextScanners.minPositiveIndex(
-                SmsFastTextScanners.minPositiveIndex(lower.indexOf("ref"), lower.indexOf("rrn")),
-                lower.indexOf("utr"),
-            )
-        if (minIdx < 0) return null
-        val start = SmsFastTextScanners.findTokenWindowStart(lower, minIdx, 5)
-        return LABELED_RRN_REGEX
-            .find(lower, start)
-            ?.groups
-            ?.get(1)
-            ?.value
-    }
+    private fun extractTwelveDigitRrn(lower: String): String? = ReferenceCodeExtractor.extractTwelveDigitRrnFromLower(lower)
 
     private fun extractUmnOrMandateRef(
         body: String,
@@ -1012,8 +999,6 @@ class IndianFinancialSmsExtractor {
         private val CURRENCY_AMOUNT_REGEX =
             Regex("$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
 
-        private val LABELED_RRN_REGEX =
-            Regex("(?:upi\\s*ref(?:\\s*no\\.?)?|rrn|ref(?:\\s*no\\.?)?|utr)\\s*[:#-]?\\s*(\\d{12})\\b")
         private val UMN_LOWER_REGEX =
             Regex(
                 "(?:mandate\\s*ref(?:\\s*no\\.?)?|mandate\\s*id|mandate|umn)\\s*[:#-]\\s*([a-z0-9@.]{4,40})|(?:mandate\\s+)(umn[a-z0-9@.]{3,40})",
