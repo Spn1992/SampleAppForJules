@@ -190,6 +190,51 @@ class PassbookRefundLinkingTest {
     }
 
     @Test
+    fun creditCardRefundSms_linksToOriginalCardDebitAndOffsetsSpend() {
+        val smsRecords =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "sms-cc-amazon-debit",
+                    senderAddress = "AX-HDFCBK-T",
+                    body = "INR 2,500.00 spent on HDFC Credit Card XX1234 at Amazon on 14-03-26.",
+                    timestampEpochMillis = mar14Millis,
+                ),
+                PassbookSmsRecord(
+                    smsId = "sms-cc-amazon-refund",
+                    senderAddress = "AX-HDFCBK-T",
+                    body = "Refund of Rs. 2,500.00 has been credited to your Credit Card XX1234 from Amazon.",
+                    timestampEpochMillis = mar15Millis,
+                ),
+            )
+        val viewModel = createSeededViewModel(smsRecords = smsRecords)
+        val initial = viewModel.uiState.value
+        val debit = initial.summary.allTransactions.first { it.sourceSmsId == "sms-cc-amazon-debit" }
+        val refund = initial.summary.allTransactions.first { it.sourceSmsId == "sms-cc-amazon-refund" }
+
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, refund.state)
+        assertEquals(TransactionDirection.CREDIT, refund.direction)
+        assertEquals(PaymentRail.CARD, refund.paymentRail)
+        assertEquals("Amazon Refund", refund.merchantDisplayName)
+        assertTrue(PassbookRefundMatchRanker.isEligibleRefundCredit(refund))
+        assertEquals(250_000L, initial.activePeriodNetSpendPaise)
+
+        val candidates =
+            PassbookRefundMatchRanker.rankCandidateDebitsForRefund(
+                refund = refund,
+                allTransactions = initial.summary.allTransactions,
+                existingLinks = emptyList(),
+            )
+        assertEquals(debit.id, candidates.first().transaction.id)
+        assertTrue(RefundMatchReason.MERCHANT_MATCH in candidates.first().reasons)
+        assertTrue(RefundMatchReason.SAME_ACCOUNT_LAST4 in candidates.first().reasons)
+        assertTrue(RefundMatchReason.AMOUNT_MATCH in candidates.first().reasons)
+
+        viewModel.linkRefund(refund.id, debit.id, 250_000L)
+        ShadowLooper.idleMainLooper()
+        assertEquals(0L, viewModel.uiState.value.activePeriodNetSpendPaise)
+    }
+
+    @Test
     fun refundLinking_fullPartialMultiTrancheOverRefundAndUnlink_updatesTotalsAnalyticsBudgetsAndIncome() {
         val smsRecords =
             listOf(

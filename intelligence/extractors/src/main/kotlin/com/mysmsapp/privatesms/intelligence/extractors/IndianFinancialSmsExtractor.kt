@@ -128,7 +128,11 @@ class IndianFinancialSmsExtractor(
 
         val isMandateRegistration = isMandateRegistrationAlert(lower)
         val isUpcomingMandate = !isMandateRegistration && isUpcomingMandateAlert(lower)
-        val isCardBillReceipt = !isMandateRegistration && !isUpcomingMandate && isCreditCardBillReceipt(lower)
+        val isCardBillReceipt =
+            !isCompletedRefundOrReversal &&
+                !isMandateRegistration &&
+                !isUpcomingMandate &&
+                isCreditCardBillReceipt(lower)
         val isCardBillDebit =
             !isCompletedRefundOrReversal &&
                 !isMandateRegistration &&
@@ -242,6 +246,7 @@ class IndianFinancialSmsExtractor(
             extractMerchant(
                 body = body,
                 lower = lower,
+                isCompletedRefundOrReversal = isCompletedRefundOrReversal,
                 isMandateRegistration = isMandateRegistration,
                 isUpcomingMandate = isUpcomingMandate,
                 isCardBillDebit = isCardBillDebit,
@@ -467,6 +472,8 @@ class IndianFinancialSmsExtractor(
     private fun isCreditCardSpendAlert(lower: String): Boolean {
         if (lower.contains("debit card") || lower.contains("atm card")) return false
         return lower.contains("credit card") ||
+            lower.contains("rupay card") ||
+            lower.contains("sbi card") ||
             lower.contains("amex card") ||
             lower.contains("american express card") ||
             lower.contains("visa card") ||
@@ -784,6 +791,7 @@ class IndianFinancialSmsExtractor(
     private fun extractMerchant(
         body: String,
         lower: String,
+        isCompletedRefundOrReversal: Boolean,
         isMandateRegistration: Boolean,
         isUpcomingMandate: Boolean,
         isCardBillDebit: Boolean,
@@ -803,11 +811,21 @@ class IndianFinancialSmsExtractor(
             extractMandateMerchant(body, lower)?.let { return cleanMerchantToken(it) }
         }
 
+        return extractBodyMerchant(body, lower, isCompletedRefundOrReversal) ?: "Merchant"
+    }
+
+    private fun extractBodyMerchant(
+        body: String,
+        lower: String,
+        isCompletedRefundOrReversal: Boolean,
+    ): String? {
         if (lower.contains("to") || lower.contains("at") || lower.contains("for")) {
             extractPrepositionMerchant(body, lower)?.let { return it }
         }
-
-        return "Merchant"
+        if (isCompletedRefundOrReversal && lower.contains("from ")) {
+            extractRefundFromMerchant(body, lower)?.let { return it }
+        }
+        return null
     }
 
     private fun extractMandateMerchant(
@@ -840,7 +858,27 @@ class IndianFinancialSmsExtractor(
             } else {
                 MERCHANT_TO_AT_FOR_REGEX.findAll(body)
             }
-        val sliceFromBody = lower.length == body.length
+        return selectFirstValidMerchantCandidate(body, lower.length == body.length, matches)
+    }
+
+    private fun extractRefundFromMerchant(
+        body: String,
+        lower: String,
+    ): String? {
+        val matches =
+            if (lower.length == body.length) {
+                MERCHANT_FROM_LOWER_REGEX.findAll(lower)
+            } else {
+                MERCHANT_FROM_REGEX.findAll(body)
+            }
+        return selectFirstValidMerchantCandidate(body, lower.length == body.length, matches)
+    }
+
+    private fun selectFirstValidMerchantCandidate(
+        body: String,
+        sliceFromBody: Boolean,
+        matches: Sequence<MatchResult>,
+    ): String? {
         for (match in matches) {
             val group = match.groups[1] ?: continue
             val rawSlice =
@@ -853,11 +891,32 @@ class IndianFinancialSmsExtractor(
             if (candidate.isBlank()) continue
             val candidateLower = candidate.lowercase(Locale.ENGLISH)
             val hasAmount = hasCurrencyToken(candidateLower) && CURRENCY_AMOUNT_REGEX.containsMatchIn(candidateLower)
-            if (!hasAmount && !IGNORE_MERCHANT_WORDS.contains(candidateLower)) {
+            if (!hasAmount &&
+                !IGNORE_MERCHANT_WORDS.contains(candidateLower) &&
+                !isCardOrAccountDestinationPhrase(candidateLower)
+            ) {
                 return candidate
             }
         }
         return null
+    }
+
+    private fun isCardOrAccountDestinationPhrase(candidateLower: String): Boolean {
+        val hasNamedCardOrAccount =
+            candidateLower.contains("credit card") ||
+                candidateLower.contains("debit card") ||
+                candidateLower.contains("rupay card") ||
+                candidateLower.contains("sbi card") ||
+                candidateLower.contains("atm card") ||
+                candidateLower.contains("a/c") ||
+                candidateLower.contains("acct")
+        if (hasNamedCardOrAccount) return true
+        val hasYourAccountPhrase =
+            candidateLower.startsWith("your ") &&
+                (candidateLower.contains("card") || candidateLower.contains("account"))
+        return hasYourAccountPhrase ||
+            CARD_LAST4_REGEX.containsMatchIn(candidateLower) ||
+            ACCOUNT_LAST4_REGEX.containsMatchIn(candidateLower)
     }
 
     private fun cleanMerchantToken(raw: String): String =
@@ -1048,6 +1107,15 @@ class IndianFinancialSmsExtractor(
                 "\\b(?:to|at|towards|for)\\s+(?:vpa\\s+)?([A-Za-z0-9@_.' &-]{2,40})",
                 RegexOption.IGNORE_CASE,
             )
+        private val MERCHANT_FROM_LOWER_REGEX =
+            Regex(
+                "\\bfrom\\s+([a-z0-9@_.' &-]{2,40}?)(?:\\s+(?:credited|refunded|reversed|to|on|via|for|in|into|has|was|is|ref|upi|rrn|avl)|[.,;(]|$)",
+            )
+        private val MERCHANT_FROM_REGEX =
+            Regex(
+                "\\bfrom\\s+([A-Za-z0-9@_.' &-]{2,40}?)(?:\\s+(?:credited|refunded|reversed|to|on|via|for|in|into|has|was|is|ref|upi|rrn|avl)|[.,;(]|$)",
+                RegexOption.IGNORE_CASE,
+            )
         private val VERB_AMOUNT_SIGNALS =
             arrayOf(
                 "debited",
@@ -1090,6 +1158,10 @@ class IndianFinancialSmsExtractor(
                 "myr",
                 "mandate",
                 "autopay",
+                "refund",
+                "reversal",
+                "a refund",
+                "a reversal",
             )
     }
 }

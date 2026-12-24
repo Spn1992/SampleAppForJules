@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
@@ -1120,5 +1121,68 @@ class PassbookMultiStateLedgerTest {
         assertEquals(TransactionDirection.CREDIT, reversalTxn.direction)
         assertEquals(75_000L, reversalTxn.amountPaise)
         assertFalse(reversalTxn.countsTowardMonthlySpend)
+    }
+
+    @Test
+    fun `ledger keeps credit card refunds eligible for refund linking while pairing genuine card bill receipts`() {
+        val baseTime = SamplePassbookCorpus.istEpochMillis(2026, 12, 12, 10, 0)
+        val messages =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "CC-AMAZON-DEBIT",
+                    senderAddress = "AX-HDFCBK-T",
+                    body =
+                        "INR 2,500.00 spent on HDFC Credit Card XX1234 at Amazon. " +
+                            "Avl Limit: INR 1,47,500.00.",
+                    timestampEpochMillis = baseTime,
+                ),
+                PassbookSmsRecord(
+                    smsId = "CC-AMAZON-REFUND",
+                    senderAddress = "AX-HDFCBK-T",
+                    body =
+                        "Refund of Rs. 2,500.00 has been credited to your Credit Card XX1234 from Amazon. " +
+                            "Avl Limit: INR 1,50,000.00.",
+                    timestampEpochMillis = baseTime + 24 * 60 * 60_000L,
+                ),
+                PassbookSmsRecord(
+                    smsId = "CC-BILL-DEBIT",
+                    senderAddress = "AD-ICICIB-T",
+                    body =
+                        "INR 6,000.00 debited from ICICI Bank A/c XX5678 to hdfccard@hdfcbank " +
+                            "towards HDFC Credit Card XX1234 bill payment. UPI Ref 641299887766.",
+                    timestampEpochMillis = baseTime + 48 * 60 * 60_000L,
+                ),
+                PassbookSmsRecord(
+                    smsId = "CC-BILL-RECEIPT",
+                    senderAddress = "AX-HDFCBK-T",
+                    body =
+                        "Payment of INR 6,000.00 received towards HDFC Credit Card XX1234. " +
+                            "UPI Ref 641299887766. Avl Limit: INR 1,56,000.00.",
+                    timestampEpochMillis = baseTime + 48 * 60 * 60_000L + 60_000L,
+                ),
+            )
+
+        val summary =
+            engine.processCorpus(
+                messages = messages,
+                referenceTimeEpochMillis = baseTime + 72 * 60 * 60_000L,
+                monthLabelOverride = "Dec 2026",
+            )
+
+        val amazonRefund = summary.allTransactions.first { it.sourceSmsId == "CC-AMAZON-REFUND" }
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, amazonRefund.state)
+        assertEquals(TransactionDirection.CREDIT, amazonRefund.direction)
+        assertEquals(PaymentRail.CARD, amazonRefund.paymentRail)
+        assertEquals(AccountKind.CREDIT_CARD, amazonRefund.accountKind)
+        assertEquals("Amazon Refund", amazonRefund.merchantDisplayName)
+        assertTrue(amazonRefund.state.countsTowardNetSpend)
+        assertFalse(amazonRefund.countsTowardMonthlyIncome)
+        assertFalse(amazonRefund.countsTowardMonthlySpend)
+
+        val billDebit = summary.allTransactions.first { it.sourceSmsId == "CC-BILL-DEBIT" }
+        assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, billDebit.state)
+        assertEquals("CC-BILL-RECEIPT", billDebit.pairedSourceSmsId)
+        assertEquals(600_000L, summary.excludedInternalTransferPaise)
+        assertEquals(250_000L, summary.netSpendPaise)
     }
 }
