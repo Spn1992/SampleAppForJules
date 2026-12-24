@@ -1872,6 +1872,15 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         recipientDisplayName: String?,
     ) {
+        if (!isFailedMessageNotificationPermittedSuspend(
+                threadId = threadId,
+                recipient = recipient,
+                messageUri = messageUri,
+            )
+        ) {
+            cancelFailedMessageNotification(messageUri)
+            return
+        }
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
 
@@ -1885,6 +1894,12 @@ class AndroidSmsNotificationDispatcher private constructor(
             recipientDisplayName = recipientDisplayName,
             isRedacted = isRedacted,
         )
+    }
+
+    private fun cancelFailedMessageNotification(messageUri: Uri?) {
+        if (messageUri == null) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancel(notificationIdFor(messageUri, "failed")) }
     }
 
     private fun postFailedMessageNotification(
@@ -2970,6 +2985,23 @@ class AndroidSmsNotificationDispatcher private constructor(
                 senderAddress = sender,
                 providerMessageUri = messageUri?.toString(),
                 messageBody = messageBody,
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrDefault(false)
+    }
+
+    private suspend fun isFailedMessageNotificationPermittedSuspend(
+        threadId: Long?,
+        recipient: String?,
+        messageUri: Uri?,
+    ): Boolean {
+        val filter = privacyFilterProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return false
+        return runCatching {
+            filter.shouldPostFailedMessageNotification(
+                threadId = threadId,
+                recipientAddress = recipient,
+                providerMessageUri = messageUri?.toString(),
             )
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable

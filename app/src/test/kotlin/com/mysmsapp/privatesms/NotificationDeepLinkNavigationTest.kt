@@ -25,9 +25,12 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.room.Room
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -321,19 +324,30 @@ class NotificationDeepLinkNavigationTest {
     fun `tapping failed-message notification routes MainActivity directly to recipient conversation`() {
         prepareStartupState(onboardingCompleted = true)
         registerLauncherActivity()
-        val dispatcher = AndroidSmsNotificationDispatcher(context)
-        dispatcher.notifyFailedMessage(
-            messageUri = Uri.parse("content://sms/failed/555"),
-            recipient = "+919822334455",
-            threadId = 55L,
-        )
-        val manager = context.getSystemService(NotificationManager::class.java)!!
-        val failedNotif = manager.activeNotifications.single { it.notification.channelId == "failed_messages" }.notification
-        val launchIntent = shadowOf(failedNotif.contentIntent).savedIntent
+        val db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+        try {
+            val dispatcher = AndroidSmsNotificationDispatcher(context, MessageNotificationPrivacyFilter(db.vaultTrashDao()))
+            dispatcher.notifyFailedMessage(
+                messageUri = Uri.parse("content://sms/failed/555"),
+                recipient = "+919822334455",
+                threadId = 55L,
+            )
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val failedNotif = manager.activeNotifications.single { it.notification.channelId == "failed_messages" }.notification
+            val launchIntent = shadowOf(failedNotif.contentIntent).savedIntent
 
-        ActivityScenario.launch<MainActivity>(launchIntent).use {
-            waitForText("+919822334455")
-            composeRule.onNodeWithText("+919822334455").assertIsDisplayed()
+            ActivityScenario.launch<MainActivity>(launchIntent).use {
+                waitForText("+919822334455")
+                composeRule.onNodeWithText("+919822334455").assertIsDisplayed()
+            }
+        } finally {
+            db.close()
         }
     }
 
