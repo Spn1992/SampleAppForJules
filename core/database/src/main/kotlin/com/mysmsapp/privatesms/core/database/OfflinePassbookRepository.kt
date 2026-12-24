@@ -237,6 +237,15 @@ class OfflinePassbookRepository
                 .map { it.toDomain() }
         }
 
+        suspend fun getAccountsByIds(accountIds: Collection<String>): List<FinancialAccountRef> {
+            val distinctAccountIds = accountIds.filter { it.isNotBlank() }.distinct()
+            if (distinctAccountIds.isEmpty()) return emptyList()
+            return distinctAccountIds
+                .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getAccountsByIds(chunk) }
+                .map { it.toDomain() }
+        }
+
         suspend fun getUserOverridesSnapshot(): Map<String, UserTransactionOverride> =
             dao.getOverridesSnapshot().associate { entity -> entity.transactionId to entity.toDomain() }
 

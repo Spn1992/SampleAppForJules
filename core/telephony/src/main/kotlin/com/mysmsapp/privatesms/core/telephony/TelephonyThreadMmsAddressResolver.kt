@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.Cursor
 import android.provider.BaseColumns
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 
 private const val MMS_MILLIS_PER_SECOND = 1_000L
 
@@ -55,9 +56,9 @@ internal fun buildMmsHeaderSelection(
             "${Telephony.Mms.MESSAGE_BOX} = ? AND " +
             "(${Telephony.Mms.MESSAGE_TYPE} = ? OR ${Telephony.Mms.STATUS} IN (?, ?))"
         args += Telephony.Mms.MESSAGE_BOX_INBOX.toString()
-        args += MMS_MESSAGE_TYPE_NOTIFICATION_IND.toString()
-        args += MMS_STATUS_TRANSIENT_FAILURE.toString()
-        args += MMS_STATUS_PERMANENT_FAILURE.toString()
+        args += TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND.toString()
+        args += TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE.toString()
+        args += TelephonyCustodyContract.MMS_STATUS_PERMANENT_FAILURE.toString()
     }
     appendMmsKeysetClause(
         clauses = clauses,

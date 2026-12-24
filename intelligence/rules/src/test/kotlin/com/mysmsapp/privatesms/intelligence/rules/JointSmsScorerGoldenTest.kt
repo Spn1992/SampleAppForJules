@@ -370,4 +370,96 @@ class JointSmsScorerGoldenTest {
             assertFalse("OTP $id must not be passbookEligible", decision.passbookEligible)
         }
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `completed refund and reversal credits after failed payments stay passbook eligible while failures are rejected`() {
+        val validReversals =
+            listOf(
+                "rev-failed-upi" to
+                    "Rs. 500.00 credited to A/c XX1234 as reversal for failed UPI txn Ref 634011223344.",
+                "rev-declined-card" to
+                    "INR 1,200.00 has been refunded to your Card XX4821 towards declined transaction at SWIGGY.",
+                "rev-unsuccessful-upi" to
+                    "Refund of Rs. 899.00 for unsuccessful UPI payment Ref 634011223345 has been credited to A/c XX1234.",
+                "rev-failed-reversal-of" to
+                    "Reversal of INR 2,500.00 for failed UPI txn credited to your Bank A/c XX5678. Avl Bal: INR 42,500.00.",
+                "rev-timed-out" to
+                    "Rs. 650.00 reversed to A/c XX1234 against timed out UPI payment to ZOMATO. UPI Ref 634011223346.",
+                "rev-debited-then-reversed" to
+                    "Amount of INR 750.00 debited for failed UPI txn has been reversed to A/c XX1234.",
+                "rev-rejected-purchase" to
+                    "INR 499.00 for rejected UPI purchase has been credited back to your A/c XX1234.",
+                "rev-auto-reversed" to
+                    "Your failed UPI transaction of Rs. 350.00 has been auto-reversed to A/c XX1234. Avl Bal: INR 12,000.00.",
+                "rev-not-processed" to
+                    "UPI txn of Rs. 500.00 was not processed; Rs. 500.00 refunded to A/c XX1234.",
+                "rev-could-not-be-processed" to
+                    "Txn of Rs. 1,200.00 could not be processed. Amount of Rs. 1,200.00 has been reversed to A/c XX1234.",
+                "rev-debited-credited-to" to
+                    "Amount of Rs. 500.00 debited for failed UPI txn is credited to your A/c XX1234.",
+            )
+
+        for ((id, body) in validReversals) {
+            val decision = scorer.classify(IncomingSms(messageId = id, sender = "AX-HDFCBK-T", body = body))
+            assertEquals("Expected TRANSACTIONS for $id", SmsCategory.TRANSACTIONS, decision.category)
+            assertTrue(
+                "Expected REFUND or CREDIT anchor for $id, got ${decision.verifiedAnchor}",
+                decision.verifiedAnchor == VerifiedAnchorType.REFUND ||
+                    decision.verifiedAnchor == VerifiedAnchorType.CREDIT,
+            )
+            assertTrue("Expected passbookEligible=true for $id", decision.passbookEligible)
+            assertFalse(
+                "Did not expect SECURITY_ALERT label on $id: ${decision.labels}",
+                MessageLabel.SECURITY_ALERT in decision.labels,
+            )
+        }
+
+        val blockedFailures =
+            listOf(
+                "fail-debit-declined" to
+                    "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to incorrect PIN.",
+                "fail-debit-timed-out" to
+                    "INR 650.00 debited attempt from A/c XX4321 could not be processed and timed out.",
+                "fail-debit-rejected" to
+                    "Card XX4821 used for INR 3,000.00 at AMAZON was rejected due to expired card.",
+                "fail-future-refund-promise" to
+                    "INR 500.00 debited from A/c XX1234 for UPI txn failed. Amount will be refunded in 3 working days.",
+                "fail-future-reversal-promise" to
+                    "Payment of Rs. 500.00 debited from A/c XX1234 was unsuccessful. Amount will be reversed in 3-5 days.",
+                "fail-refund-failed" to
+                    "Refund of Rs. 1,499.00 from MYNTRA to Card XX4821 has failed.",
+                "fail-refund-not-processed" to
+                    "Your refund of INR 500.00 could not be processed due to invalid account.",
+                "fail-reversal-unsuccessful" to
+                    "Reversal of Rs. 750.00 to A/c XX1234 was unsuccessful.",
+                "fail-auto-reversal-declined" to
+                    "Auto-reversal of INR 1,200.00 to A/c XX1234 was declined.",
+                "fail-failed-refund-prefix" to
+                    "Failed refund of Rs. 1,000.00 to A/c XX1234. Please retry.",
+                "fail-could-not-be-credited" to
+                    "Refund of Rs. 500.00 could not be credited to A/c XX1234.",
+            )
+
+        for ((id, body) in blockedFailures) {
+            val decision = scorer.classify(IncomingSms(messageId = id, sender = "AX-HDFCBK-T", body = body))
+            assertEquals("Expected SECURITY_ALERT anchor for $id", VerifiedAnchorType.SECURITY_ALERT, decision.verifiedAnchor)
+            assertFalse("Expected passbookEligible=false for $id", decision.passbookEligible)
+            assertTrue("Expected SECURITY_ALERT label for $id", MessageLabel.SECURITY_ALERT in decision.labels)
+        }
+
+        val unanchoredFailedCredit =
+            scorer.classify(
+                IncomingSms(
+                    messageId = "fail-credit-rejected",
+                    sender = "AX-HDFCBK-T",
+                    body = "Credit of Rs. 2,000.00 to A/c XX1234 was rejected due to technical error.",
+                ),
+            )
+        assertFalse(unanchoredFailedCredit.passbookEligible)
+        assertTrue(
+            unanchoredFailedCredit.verifiedAnchor == null ||
+                unanchoredFailedCredit.verifiedAnchor == VerifiedAnchorType.SECURITY_ALERT,
+        )
+    }
 }

@@ -340,4 +340,139 @@ class PassbookExtractorTest {
             )
         assertNull("Pure OTP must not be extracted as a transaction", directExtractor.extract(pureOtpWithAmount))
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `extracts completed refund and reversal credits after failed payments as CREDIT and preserves rules-extractor parity`() {
+        val directExtractor = IndianFinancialSmsExtractor()
+        val validReversalCases =
+            listOf(
+                Triple(
+                    "rev-failed-upi",
+                    "Rs. 500.00 credited to HDFC Bank A/c XX1234 as reversal for failed UPI txn Ref 634011223344.",
+                    50_000L,
+                ),
+                Triple(
+                    "rev-declined-paid",
+                    "Rs. 2,000.00 paid for order #123 was declined and has been refunded to HDFC Credit Card XX4821.",
+                    200_000L,
+                ),
+                Triple(
+                    "rev-debited-reversed",
+                    "Amount of INR 750.00 debited for failed UPI txn has been reversed to HDFC Bank A/c XX1234.",
+                    75_000L,
+                ),
+                Triple(
+                    "rev-rejected-purchase",
+                    "INR 499.00 for rejected UPI purchase has been credited back to your HDFC Bank A/c XX1234.",
+                    49_900L,
+                ),
+                Triple(
+                    "rev-timed-out",
+                    "Rs. 650.00 reversed to SBI A/c XX5678 against timed out UPI payment to Zomato. UPI Ref 634011223346.",
+                    65_000L,
+                ),
+                Triple(
+                    "rev-unsuccessful-debited",
+                    "Rs. 1,100.00 debited from ICICI Bank A/c XX4410 for unsuccessful UPI payment is credited back to your account.",
+                    110_000L,
+                ),
+                Triple(
+                    "rev-not-processed",
+                    "UPI txn of Rs. 500.00 was not processed; Rs. 500.00 refunded to Axis Bank A/c XX4321.",
+                    50_000L,
+                ),
+                Triple(
+                    "rev-purchase-refund-no-fail",
+                    "Refund of Rs. 1,499.00 for your MYNTRA purchase has been credited to HDFC Credit Card XX4821.",
+                    149_900L,
+                ),
+            )
+
+        for ((id, body, expectedPaise) in validReversalCases) {
+            val sms =
+                IncomingSms(
+                    messageId = id,
+                    sender = "AX-HDFCBK-T",
+                    body = body,
+                    timestampEpochMs = 1_764_970_000_000L,
+                )
+            val decision = scorer.classify(sms, includeTemplateHash = false)
+            assertEquals("Expected TRANSACTIONS for $id", SmsCategory.TRANSACTIONS, decision.category)
+            assertEquals("Expected passbookEligible=true for $id", true, decision.passbookEligible)
+
+            val gated = engine.extractGated(sms, decision)
+            assertNotNull("Expected extractGated to recover $id", gated)
+            assertEquals("Expected CREDIT direction for $id", TransactionDirection.CREDIT, gated!!.direction)
+            assertEquals("Expected amount $expectedPaise for $id", expectedPaise, gated.amountPaise)
+
+            val direct =
+                directExtractor.extract(
+                    PassbookSmsRecord(
+                        smsId = id,
+                        senderAddress = sms.sender,
+                        body = sms.body,
+                        timestampEpochMillis = sms.timestampEpochMs,
+                    ),
+                )
+            assertNotNull("Expected direct extract parity for $id", direct)
+            assertEquals(TransactionDirection.CREDIT, direct!!.direction)
+        }
+
+        val rejectedCases =
+            listOf(
+                "rej-declined-card" to
+                    "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to incorrect PIN.",
+                "rej-timed-out-upi" to
+                    "UPI payment of INR 650.00 from Axis A/c XX4321 could not be processed and timed out.",
+                "rej-rejected-debit" to
+                    "Card XX4821 used for INR 3,000.00 at AMAZON was rejected due to expired card.",
+                "rej-future-refund" to
+                    "INR 500.00 debited from HDFC Bank A/c XX1234 for UPI txn failed. Amount will be refunded in 3 working days.",
+                "rej-failed-refund" to
+                    "Refund of Rs. 1,499.00 from MYNTRA to Credit Card XX4821 has failed.",
+                "rej-unsuccessful-reversal" to
+                    "Reversal of Rs. 750.00 to HDFC Bank A/c XX1234 was unsuccessful.",
+                "rej-refund-not-processed" to
+                    "Your refund of INR 500.00 to A/c XX1234 could not be processed.",
+                "rej-credit-rejected" to
+                    "Credit of Rs. 2,000.00 to HDFC Bank A/c XX1234 was rejected.",
+            )
+
+        for ((id, body) in rejectedCases) {
+            val sms =
+                IncomingSms(
+                    messageId = id,
+                    sender = "AX-HDFCBK-T",
+                    body = body,
+                    timestampEpochMs = 1_764_971_000_000L,
+                )
+            val decision = scorer.classify(sms, includeTemplateHash = false)
+            assertEquals("Expected passbookEligible=false for $id", false, decision.passbookEligible)
+            assertNull("Expected extractGated to reject $id", engine.extractGated(sms, decision))
+            assertNull(
+                "Expected direct extractor parity rejection for $id",
+                directExtractor.extract(
+                    PassbookSmsRecord(
+                        smsId = id,
+                        senderAddress = sms.sender,
+                        body = sms.body,
+                        timestampEpochMillis = sms.timestampEpochMs,
+                    ),
+                ),
+            )
+        }
+
+        // Normal UPI debit mentioning recipient being credited must stay DEBIT
+        val normalDebitWithCreditedRecipient =
+            PassbookSmsRecord(
+                smsId = "normal-debit-recipient-credited",
+                senderAddress = "AD-HDFCBK-T",
+                body = "INR 500.00 debited from HDFC Bank A/c XX1234 and credited to swiggy@okaxis via UPI Ref 634011223399.",
+                timestampEpochMillis = 1_764_972_000_000L,
+            )
+        val debitTxn = directExtractor.extract(normalDebitWithCreditedRecipient)
+        assertNotNull(debitTxn)
+        assertEquals(TransactionDirection.DEBIT, debitTxn!!.direction)
+    }
 }

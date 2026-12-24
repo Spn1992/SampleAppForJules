@@ -237,6 +237,7 @@ import com.mysmsapp.privatesms.feature.compose.resolveSmsSegmentWarningLevel
 import com.mysmsapp.privatesms.feature.compose.sanitizeMmsSubjectInput
 import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
+import com.mysmsapp.privatesms.intelligence.extractors.ReferenceCodeKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -2156,7 +2157,7 @@ fun ConversationMoveRuleScreen(
             )
         }
     val rowCallbacks =
-        remember(context, quotedOriginalMessageIdByMessageId) {
+        remember(context, resources, quotedOriginalMessageIdByMessageId) {
             ConversationRowCallbacks(
                 onSelectMessage = { id ->
                     if (currentEffectiveMultiSelectActive) {
@@ -2205,6 +2206,20 @@ fun ConversationMoveRuleScreen(
                 onEmailClick = { email, isOtp -> currentHandleBubbleEmailClick(email, isOtp) },
                 onAddToCalendar = { event -> currentHandleAddToCalendar(event) },
                 onOpenInMaps = { addressQuery -> currentHandleOpenInMaps(addressQuery) },
+                onCopyReferenceCode = { referenceCode ->
+                    val clipLabel =
+                        when (referenceCode.kind) {
+                            ReferenceCodeKind.PNR -> resources.getString(R.string.inbox_clip_label_pnr)
+                            ReferenceCodeKind.TRACKING -> resources.getString(R.string.inbox_clip_label_tracking)
+                            ReferenceCodeKind.UPI_RRN -> resources.getString(R.string.inbox_clip_label_upi_ref)
+                        }
+                    copyTextToClipboard(
+                        context = context,
+                        label = clipLabel,
+                        text = referenceCode.code,
+                        isSensitive = referenceCode.isSensitive,
+                    )
+                },
                 onReactionClick = { id -> localReactionDetailMessageId = id },
             )
         }
@@ -3965,6 +3980,7 @@ private data class ConversationRowCallbacks(
     val onEmailClick: (String, Boolean) -> Unit,
     val onAddToCalendar: (ExtractedCalendarEvent) -> Unit = {},
     val onOpenInMaps: (String) -> Unit = {},
+    val onCopyReferenceCode: (ExtractedReferenceCode) -> Unit = {},
     val onReactionClick: (String) -> Unit,
 )
 
@@ -5194,6 +5210,7 @@ private fun IncomingSmsBubble(
                             isOutbound = false,
                             onAddToCalendarClick = callbacks.onAddToCalendar,
                             onOpenInMapsClick = callbacks.onOpenInMaps,
+                            onCopyReferenceCodeClick = callbacks.onCopyReferenceCode,
                         )
                     }
                 }
@@ -5416,6 +5433,7 @@ private fun OutboundSmsBubble(
                             isOutbound = true,
                             onAddToCalendarClick = callbacks.onAddToCalendar,
                             onOpenInMapsClick = callbacks.onOpenInMaps,
+                            onCopyReferenceCodeClick = callbacks.onCopyReferenceCode,
                         )
                     }
                 }

@@ -19,7 +19,7 @@ internal object TravelAndEventSmartCardRules {
         if (!ctx.entityCode.contains("IRCTC") && !TRAIN_KEYWORD_REGEX.containsMatchIn(ctx.lower)) return null
         val eventMillis =
             SmartCardParsingSupport.parseEventEpochMillis(ctx.body, ctx.anchorMillis, 8, 0, ctx.zoneId) ?: return null
-        val pnr = PNR_10_DIGIT_REGEX.find(ctx.body)?.groupValues?.get(1)
+        val pnr = ReferenceCodeExtractor.extractTenDigitPnr(ctx.body)
         val trainNumber = TRAIN_NUMBER_REGEX.find(ctx.body)?.groupValues?.get(1)
         val trainName = TRAIN_NAME_REGEX.find(ctx.body)?.value?.trim()
         val coach =
@@ -70,12 +70,7 @@ internal object TravelAndEventSmartCardRules {
             AIRPORT_ROUTE_REGEX.find(ctx.body)?.let {
                 "${it.groupValues[1].uppercase(Locale.ROOT)} to ${it.groupValues[2].uppercase(Locale.ROOT)}"
             }
-        val pnr =
-            ALPHANUM_PNR_REGEX
-                .find(ctx.body)
-                ?.groupValues
-                ?.get(1)
-                ?.uppercase(Locale.ROOT)
+        val pnr = ReferenceCodeExtractor.extractAlphanumericPnr(ctx.body)
         val provider = airline ?: "Airline"
         val title = listOfNotNull(listOfNotNull(provider, flightCode).joinToString(" "), route).joinToString(" · ")
         val ref = listOfNotNull(pnr?.let { "PNR $it" }, flightCode?.let { "Flight $it" }).joinToString(" · ").ifBlank { null }
@@ -241,12 +236,7 @@ internal object TravelAndEventSmartCardRules {
         val provider =
             SmartCardParsingSupport.matchProvider(DELIVERY_MATCHERS, ctx.lower, ctx.entityCode)
                 ?: ctx.entityCode.ifBlank { "Courier" }
-        val tracking =
-            TRACKING_REF_REGEX
-                .find(ctx.body)
-                ?.groupValues
-                ?.get(1)
-                ?.uppercase(Locale.ROOT)
+        val tracking = ReferenceCodeExtractor.extractTrackingRef(ctx.body)
         val confidence =
             if (ctx.lower.contains("out for delivery") || tracking != null) {
                 ExtractionConfidence.HIGH
@@ -269,7 +259,6 @@ internal object TravelAndEventSmartCardRules {
 
     private val TRAIN_KEYWORD_REGEX =
         Regex("\\b(irctc|train\\s*no|train\\s*\\d{5}|shatabdi|rajdhani|vande\\s+bharat|duronto|express)\\b")
-    private val PNR_10_DIGIT_REGEX = Regex("(?i)\\bpnr(?:\\s*(?:no|number|#|:|-))?\\s*(\\d{10})\\b")
     private val TRAIN_NUMBER_REGEX = Regex("(?i)\\b(?:train(?:\\s*(?:no|number|#|:|-))?|trn\\s*[:\\-]?)\\s*(\\d{5})\\b")
     private val TRAIN_NAME_REGEX =
         Regex("(?i)\\b([A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?\\s+(?:Express|Shatabdi|Rajdhani|Duronto|Superfast|Mail))\\b")
@@ -277,10 +266,7 @@ internal object TravelAndEventSmartCardRules {
     private val SEAT_REGEX = Regex("(?i)\\b(?:seat|berth)\\s*[:\\-]?\\s*(\\d{1,3}[A-Z]?)\\b")
     private val FLIGHT_CODE_REGEX = Regex("\\b((?:6E|AI|UK|SG|QP|IX)[-\\s]?\\d{2,4})\\b")
     private val AIRPORT_ROUTE_REGEX = Regex("\\b([A-Z]{3})\\s*(?:to|-)\\s*([A-Z]{3})\\b")
-    private val ALPHANUM_PNR_REGEX = Regex("(?i)\\b(?:pnr|booking\\s*ref|confirmation)\\s*[:\\-#]?\\s*([A-Z0-9]{6})\\b")
     private val MOVIE_SEAT_REGEX = Regex("(?i)\\bseats?\\s*[:\\-]?\\s*([A-Z]\\d{1,2}(?:\\s*,\\s*[A-Z]\\d{1,2})*)\\b")
-    private val TRACKING_REF_REGEX =
-        Regex("(?i)\\b(?:awb|tracking|order|shipment)(?:\\s*(?:no|id|#|:|-))?\\s*([A-Z0-9\\-]{6,18})\\b")
 
     private val FLIGHT_CONFIRM_WORDS = listOf("confirmed", "e-ticket", "boarding pass")
     private val BUS_KEYWORDS = listOf("bus ticket", "bus booking", "boarding point")

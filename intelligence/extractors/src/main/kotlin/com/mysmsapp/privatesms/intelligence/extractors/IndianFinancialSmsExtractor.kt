@@ -12,6 +12,9 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.intelligence.rules.CompiledRulePack
+import com.mysmsapp.privatesms.intelligence.rules.FailedTransactionGuardPolicy
+import com.mysmsapp.privatesms.intelligence.rules.RulePackLoader
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -32,7 +35,9 @@ data class TraiSenderHeader(
  * RBI Press Release 2022-2023/334 classification rules per SPEC.md Sections 4.3, 4.5, 4.6, and 6.
  */
 @Suppress("TooManyFunctions", "LargeClass")
-class IndianFinancialSmsExtractor {
+class IndianFinancialSmsExtractor(
+    private val rulePack: CompiledRulePack = RulePackLoader.loadDefault(),
+) {
     private val normalizedMerchantCache = ConcurrentHashMap<String, String>()
     private val displayTitleCache = ConcurrentHashMap<String, String>()
     private val institutionSlugCache = ConcurrentHashMap<String, String>()
@@ -112,21 +117,34 @@ class IndianFinancialSmsExtractor {
         if (isPureOtpMessage(body, lower, hasDebitVerb)) return null
         if (isPromotionalCopy(lower, hasDebitVerb)) return null
 
-        // Reject failed, declined, reversed, or timed-out transactions (SPEC.md Section 4.6)
-        if (isFailedTransaction(lower)) return null
+        // Reject failed, declined, unsuccessful, rejected, or timed-out attempts (SPEC.md Section 4.6)
+        // while allowing completed refund, reversal, and account credit alerts through.
+        val failedGuardVerdict = FailedTransactionGuardPolicy.evaluateLower(lower, rulePack)
+        if (failedGuardVerdict.shouldBlockAsFailed) return null
+
+        val isCompletedRefundOrReversal =
+            failedGuardVerdict.isReversalAfterFailure ||
+                FailedTransactionGuardPolicy.hasCompletedRefundOrReversalSignal(lower, rulePack)
 
         val isMandateRegistration = isMandateRegistrationAlert(lower)
         val isUpcomingMandate = !isMandateRegistration && isUpcomingMandateAlert(lower)
         val isCardBillReceipt = !isMandateRegistration && !isUpcomingMandate && isCreditCardBillReceipt(lower)
         val isCardBillDebit =
-            !isMandateRegistration &&
+            !isCompletedRefundOrReversal &&
+                !isMandateRegistration &&
                 !isUpcomingMandate &&
                 !isCardBillReceipt &&
                 isCreditCardBillDebit(lower, hasDebitVerb)
         val isWalletLoad =
-            !isMandateRegistration && !isUpcomingMandate && !isCardBillReceipt && !isCardBillDebit && isBankToWalletLoad(lower)
+            !isCompletedRefundOrReversal &&
+                !isMandateRegistration &&
+                !isUpcomingMandate &&
+                !isCardBillReceipt &&
+                !isCardBillDebit &&
+                isBankToWalletLoad(lower)
         val isRuPayCardUpi =
-            !isMandateRegistration &&
+            !isCompletedRefundOrReversal &&
+                !isMandateRegistration &&
                 !isUpcomingMandate &&
                 !isCardBillReceipt &&
                 !isCardBillDebit &&
@@ -140,7 +158,8 @@ class IndianFinancialSmsExtractor {
                 isCardBillDebit ||
                 isWalletLoad ||
                 isRuPayCardUpi
-        val hasCreditOnly = if (!isSpecializedState) hasCreditOnlyVerb(lower) else false
+        val hasCreditOnly =
+            if (!isSpecializedState) isCompletedRefundOrReversal || hasCreditOnlyVerb(lower) else false
         // Reject non-financial informational messages that lack any debit/credit/mandate signal early
         if (!isSpecializedState && !hasDebitVerb && !hasCreditOnly) return null
 
@@ -275,7 +294,7 @@ class IndianFinancialSmsExtractor {
                 paymentRail = PaymentRail.WALLET
             }
             else -> {
-                val isCreditOnly = hasCreditOnly && !hasDebitVerb
+                val isCreditOnly = isCompletedRefundOrReversal || (hasCreditOnly && !hasDebitVerb)
                 state = FinancialTransactionState.POSTED_EXPENSE
                 mandateStatus = MandateLifecycleStatus.NONE
                 direction = if (isCreditOnly) TransactionDirection.CREDIT else TransactionDirection.DEBIT
@@ -365,15 +384,10 @@ class IndianFinancialSmsExtractor {
     private fun hasCreditOnlyVerb(lower: String): Boolean =
         SmsFastTextScanners.containsAsciiWord(lower, "credited") ||
             SmsFastTextScanners.containsAsciiWord(lower, "refund") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "refunded") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "reversal") ||
             SmsFastTextScanners.containsAsciiWord(lower, "reversed") ||
             SmsFastTextScanners.containsAsciiWord(lower, "cashback")
-
-    private fun isFailedTransaction(lower: String): Boolean =
-        SmsFastTextScanners.containsAsciiWord(lower, "failed") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "declined") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "unsuccessful") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "could not be processed") ||
-            SmsFastTextScanners.containsAsciiWord(lower, "timed out")
 
     private fun isPureOtpMessage(
         body: String,
@@ -713,20 +727,7 @@ class IndianFinancialSmsExtractor {
             }
         }
 
-    private fun extractTwelveDigitRrn(lower: String): String? {
-        val minIdx =
-            SmsFastTextScanners.minPositiveIndex(
-                SmsFastTextScanners.minPositiveIndex(lower.indexOf("ref"), lower.indexOf("rrn")),
-                lower.indexOf("utr"),
-            )
-        if (minIdx < 0) return null
-        val start = SmsFastTextScanners.findTokenWindowStart(lower, minIdx, 5)
-        return LABELED_RRN_REGEX
-            .find(lower, start)
-            ?.groups
-            ?.get(1)
-            ?.value
-    }
+    private fun extractTwelveDigitRrn(lower: String): String? = ReferenceCodeExtractor.extractTwelveDigitRrnFromLower(lower)
 
     private fun extractUmnOrMandateRef(
         body: String,
@@ -1012,8 +1013,6 @@ class IndianFinancialSmsExtractor {
         private val CURRENCY_AMOUNT_REGEX =
             Regex("$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
 
-        private val LABELED_RRN_REGEX =
-            Regex("(?:upi\\s*ref(?:\\s*no\\.?)?|rrn|ref(?:\\s*no\\.?)?|utr)\\s*[:#-]?\\s*(\\d{12})\\b")
         private val UMN_LOWER_REGEX =
             Regex(
                 "(?:mandate\\s*ref(?:\\s*no\\.?)?|mandate\\s*id|mandate|umn)\\s*[:#-]\\s*([a-z0-9@.]{4,40})|(?:mandate\\s+)(umn[a-z0-9@.]{3,40})",
