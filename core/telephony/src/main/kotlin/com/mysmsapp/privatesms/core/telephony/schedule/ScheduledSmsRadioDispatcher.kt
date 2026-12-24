@@ -2674,7 +2674,7 @@ class ScheduledSmsRadioDispatcher(
                 normalizedAddressKeys = normalizedRecipientKeys,
             )
         } else {
-            dao.isThreadOrNormalizedAddressesVaultedForDispatch(
+            dao.isThreadOrNormalizedAddressesVaulted(
                 threadId = threadId,
                 normalizedAddressKeys = normalizedRecipientKeys,
             )
