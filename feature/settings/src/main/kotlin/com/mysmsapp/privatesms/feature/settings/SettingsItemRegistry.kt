@@ -28,6 +28,7 @@ internal object SettingsItemKeys {
     const val NP_CONTACTS = "np_contacts"
     const val NP_ROOT_WARNING = "np_root_warning"
     const val NP_FLAG_SECURE = "np_flag_secure"
+    const val NP_INCOGNITO_KEYBOARD = "np_incognito_keyboard"
     const val NP_OTP_CLIPBOARD = "np_otp_clipboard"
     const val NP_APP_LOCK = "np_app_lock"
     const val NP_VAULT_BIN = "np_vault_bin"
@@ -442,6 +443,18 @@ private val PrivacyAndSecurityEntries: List<SettingsRegistryEntry> =
                 listOf(
                     R.string.settings_otp_clipboard_title,
                     R.string.settings_otp_clipboard_body,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_INCOGNITO_KEYBOARD,
+            searchKey = "incognito_keyboard",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+            titleRes = R.string.settings_incognito_keyboard_title,
+            keywords = "incognito keyboard private typing ime personalized learning privacy",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_incognito_keyboard_title,
+                    R.string.settings_incognito_keyboard_body,
                 ),
         ),
     )

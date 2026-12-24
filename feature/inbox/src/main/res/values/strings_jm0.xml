@@ -3,6 +3,15 @@
     <string name="inbox_action_chip_add_to_calendar_cd">Add to calendar for %1$s</string>
     <string name="inbox_action_chip_open_in_maps">Open in Maps</string>
     <string name="inbox_action_chip_open_in_maps_cd">%1$s</string>
+    <string name="inbox_action_chip_copy_pnr">Copy PNR</string>
+    <string name="inbox_action_chip_copied_pnr">Copied PNR</string>
+    <string name="inbox_action_chip_copy_tracking">Copy tracking</string>
+    <string name="inbox_action_chip_copied_tracking">Copied tracking</string>
+    <string name="inbox_action_chip_copy_upi_ref">Copy UPI ref</string>
+    <string name="inbox_action_chip_copied_upi_ref">Copied UPI ref</string>
+    <string name="inbox_clip_label_pnr">PNR</string>
+    <string name="inbox_clip_label_tracking">Tracking ID</string>
+    <string name="inbox_clip_label_upi_ref">UPI reference</string>
     <string name="inbox_calendar_event_default_title">Message event</string>
     <string name="inbox_intent_error_no_calendar">No calendar app available on this device.</string>
     <string name="inbox_intent_error_no_maps">No maps app available on this device.</string>

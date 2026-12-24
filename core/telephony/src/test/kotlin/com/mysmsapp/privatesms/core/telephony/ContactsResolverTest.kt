@@ -247,6 +247,30 @@ class ContactsResolverTest {
     }
 
     @Test
+    fun `ContactSummary formatAsPlainText formats display name and number and handles blank names`() {
+        assertEquals(
+            "Ananya Sharma: +91 98201 44510",
+            ContactSummary(displayName = "Ananya Sharma", phoneNumber = "+91 98201 44510").formatAsPlainText(),
+        )
+        assertEquals(
+            "+91 98201 44510",
+            ContactSummary(displayName = "", phoneNumber = "+91 98201 44510").formatAsPlainText(),
+        )
+        assertEquals(
+            "+91 98201 44510",
+            ContactSummary(displayName = "   ", phoneNumber = "  +91 98201 44510  ").formatAsPlainText(),
+        )
+        assertEquals(
+            "+91 98201 44510",
+            ContactSummary(displayName = "+91 98201 44510", phoneNumber = "+91 98201 44510").formatAsPlainText(),
+        )
+        assertEquals(
+            "",
+            ContactSummary(displayName = "No Phone", phoneNumber = "   ").formatAsPlainText(),
+        )
+    }
+
+    @Test
     fun `ContentResolverTelephonyInboxThreadLoader resolves saved contact names and preserves DLT senders`() =
         runTest {
             val smsProvider = Robolectric.setupContentProvider(FakeSmsProvider::class.java, "sms")

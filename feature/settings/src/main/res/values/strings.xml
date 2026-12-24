@@ -51,14 +51,18 @@
 
     <string name="recycle_bin_title">Recycle Bin</string>
     <plurals name="recycle_bin_counts_format">
-        <item quantity="one">%1$d message · Auto-purges in 30 days</item>
-        <item quantity="other">%1$d messages · Auto-purges in 30 days</item>
+        <item quantity="one">%1$d message · Auto-purges in %2$d days</item>
+        <item quantity="other">%1$d messages · Auto-purges in %2$d days</item>
     </plurals>
     <string name="recycle_bin_badge_encrypted">Encrypted locally</string>
     <string name="recycle_bin_loading_status">Loading Recycle Bin status</string>
     <string name="recycle_bin_lead_and_others_format">%1$s and %2$d others can be restored anytime</string>
     <string name="recycle_bin_single_item_format">%1$s can be restored anytime</string>
-    <string name="recycle_bin_empty_description">Deleted chats stay encrypted here for 30 days before permanent purge</string>
+    <string name="recycle_bin_empty_description">Deleted chats stay encrypted here for %1$d days before permanent purge</string>
+    <string name="recycle_bin_retention_label">Auto-purge after</string>
+    <string name="recycle_bin_retention_days_option">%1$d days</string>
+    <string name="recycle_bin_retention_updated_status_format">Recycle Bin retention set to %1$d days for newly deleted messages.</string>
+    <string name="recycle_bin_retention_save_error">Could not update Recycle Bin retention window.</string>
     <string name="recycle_bin_review_cta">Review</string>
     <string name="recycle_bin_empty_cta">Empty bin</string>
 
@@ -220,7 +224,7 @@
     <string name="settings_notifications_channel_row_cd">%1$s. Status: %2$s</string>
 
     <string name="settings_auto_delete_title">Auto-Delete &amp; Cleanup</string>
-    <string name="settings_auto_delete_subtitle">Automatically move older messages to the 30-day Recycle Bin. Unread (when enabled), Starred, and Private Vault messages are never auto-deleted.</string>
+    <string name="settings_auto_delete_subtitle">Automatically move older messages to the %1$d-day Recycle Bin. Unread (when enabled), Starred, and Private Vault messages are never auto-deleted.</string>
     <string name="settings_auto_delete_keep_unread_label">Keep unread messages</string>
     <string name="settings_auto_delete_keep_unread_subtitle">Skip unread messages during automatic cleanup so you don\'t miss anything important.</string>
     <string name="settings_auto_delete_otp_label">One-Time Passwords (OTP)</string>
@@ -254,7 +258,7 @@
     <string name="vault_detail_empty_title">No private messages in Vault</string>
     <string name="vault_detail_empty_body">Conversations you move to Private Vault are stored encrypted on this device and hidden from the main inbox.</string>
     <string name="bin_detail_empty_title">Recycle Bin is empty</string>
-    <string name="bin_detail_empty_body">Deleted messages stay in the Recycle Bin for 30 days so you can restore them before permanent removal.</string>
+    <string name="bin_detail_empty_body">Deleted messages stay in the Recycle Bin for %1$d days so you can restore them before permanent removal.</string>
 
     <string name="settings_screen_title">Settings &amp; Permissions</string>
     <string name="settings_lost_default_sms_title">%1$s is no longer your default SMS app</string>
@@ -278,7 +282,7 @@
     <string name="settings_app_lock_cta">Configure App Lock</string>
 
     <string name="settings_vault_bin_card_title">Private Vault &amp; 30-Day Recycle Bin</string>
-    <string name="settings_vault_bin_card_subtitle">Manage encrypted Private Conversations, review 30-day Recycle Bin items, or restore hidden messages before switching default SMS apps.</string>
+    <string name="settings_vault_bin_card_subtitle">Manage encrypted Private Conversations, review %1$d-day Recycle Bin items, or restore hidden messages before switching default SMS apps.</string>
     <string name="settings_vault_bin_card_cta">Open Vault &amp; Recycle Bin</string>
 
     <string name="settings_summary_title">Install &amp; Privacy Summary</string>
@@ -346,6 +350,7 @@
     <string name="settings_erase_all_auth_failed">Authentication failed. App-managed data was not erased.</string>
     <string name="settings_erase_all_auth_unavailable">Biometrics unavailable. Enter your Vault PIN to confirm data erasure.</string>
     <string name="settings_whole_app_flag_secure_switch_cd">Block screenshots app-wide</string>
+    <string name="settings_incognito_keyboard_switch_cd">Incognito keyboard</string>
     <string name="settings_export_diagnostics_file_cta">Export redacted diagnostics (.txt)</string>
 
     <string name="offboarding_inventory_summary_format">Hidden inventory: %1$s (%2$s) · %3$s</string>
@@ -406,6 +411,8 @@
 
     <string name="settings_whole_app_flag_secure_title">Block screenshots app-wide</string>
     <string name="settings_whole_app_flag_secure_body">Blocks screenshots, screen recording, and Recents app previews across all screens. Private Vault, Finance, and Backup recovery screens are always protected.</string>
+    <string name="settings_incognito_keyboard_title">Incognito keyboard</string>
+    <string name="settings_incognito_keyboard_body">Asks your keyboard not to learn or save words you type in messages, recipients, and Private Vault search. Enforcement depends on the active keyboard.</string>
 
     <string name="settings_data_management_title">Data management &amp; maintenance</string>
     <string name="settings_data_management_refresh_cta">Refresh</string>
@@ -637,6 +644,8 @@
     <string name="settings_status_diagnostics_export_failed">Could not export diagnostics file.</string>
     <string name="settings_status_screenshot_protection_enabled">Whole-app screenshot protection enabled.</string>
     <string name="settings_status_screenshot_protection_disabled">Whole-app screenshot protection disabled. Sensitive screens remain protected.</string>
+    <string name="settings_status_incognito_keyboard_enabled">Incognito keyboard enabled. Enforcement depends on your active keyboard.</string>
+    <string name="settings_status_incognito_keyboard_disabled">Incognito keyboard disabled.</string>
     <string name="settings_status_root_notice_dismissed">Rooted-device security notice dismissed.</string>
     <string name="settings_status_erase_pin_storage_error">Unable to verify Vault or Finance Passbook PIN storage. App-managed data was not erased.</string>
     <string name="settings_status_erase_verify_identity">Verify your identity to confirm erasing all app-managed data.</string>
@@ -678,7 +687,7 @@
     <string name="settings_status_spam_auto_delete_set_format">Spam auto-delete set to %1$s.</string>
     <string name="settings_status_retention_keep_unread_enabled">Unread messages will be kept during auto-delete cleanup.</string>
     <string name="settings_status_retention_keep_unread_disabled">Unread messages can now be included in auto-delete cleanup.</string>
-    <string name="settings_status_retention_cleanup_scheduled">Cleanup scheduled. Expired messages will move to the 30-day Recycle Bin.</string>
+    <string name="settings_status_retention_cleanup_scheduled">Cleanup scheduled. Expired messages will move to the %1$d-day Recycle Bin.</string>
     <string name="settings_status_move_rule_deleted">Saved move rule deleted.</string>
     <string name="settings_status_move_rule_updated">Saved move rule updated.</string>
     <string name="settings_status_keyword_min_length">Keyword must be at least 2 characters.</string>
@@ -957,6 +966,27 @@
         <item quantity="one">Unread alerts will repeat up to %1$d time.</item>
         <item quantity="other">Unread alerts will repeat up to %1$d times.</item>
     </plurals>
+
+    <!-- Configurable three-slot notification actions and shade mute duration -->
+    <string name="settings_notification_actions_title">Notification action buttons</string>
+    <string name="settings_notification_actions_subtitle">Customize up to three buttons for non-OTP message notifications. OTP alerts keep Copy OTP, Copy &amp; Delete, and Mark as read.</string>
+    <string name="settings_notification_actions_slot_label_format">Button %1$d</string>
+    <string name="settings_notification_actions_option_reply">Reply</string>
+    <string name="settings_notification_actions_option_mark_as_read">Mark as read</string>
+    <string name="settings_notification_actions_option_mute">Mute</string>
+    <string name="settings_notification_actions_option_archive">Archive</string>
+    <string name="settings_notification_actions_option_delete">Delete</string>
+    <string name="settings_notification_actions_option_block_sender">Block sender</string>
+    <string name="settings_notification_actions_option_none">None</string>
+    <string name="settings_notification_actions_mute_duration_label">Default shade mute duration</string>
+    <string name="settings_notification_actions_mute_duration_1h">1 hour</string>
+    <string name="settings_notification_actions_mute_duration_2h">2 hours</string>
+    <string name="settings_notification_actions_mute_duration_8h">8 hours</string>
+    <string name="settings_notification_actions_mute_duration_24h">24 hours</string>
+    <string name="settings_notification_actions_reset_cta">Reset to defaults</string>
+    <string name="settings_status_notification_action_slot_set_format">Notification button %1$d set to %2$s.</string>
+    <string name="settings_status_notification_mute_duration_set_format">Default shade mute duration set to %1$s.</string>
+    <string name="settings_status_notification_actions_reset">Notification action buttons reset to defaults.</string>
 
     <string name="vault_discreet_alerts_toggle_title">Discreet Vault alerts</string>
     <string name="vault_discreet_alerts_toggle_subtitle">Silent, lock-screen-hidden alert with generic text when a Vault message arrives. Never shows sender, message text, or Vault references.</string>

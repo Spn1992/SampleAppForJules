@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
+import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.first
@@ -132,12 +133,14 @@ class WaveBDatabaseAndStoresTest {
                 assertEquals(FolderRetentionWindow.OFF, initial.blocked)
                 assertEquals(FolderRetentionWindow.OFF, initial.spam)
                 assertTrue("keepUnread must default to true", initial.keepUnread)
+                assertEquals(RecycleBinRetentionWindow.DAYS_30, initial.recycleBin)
 
                 retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_3)
                 retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_30)
                 retentionStore.setBlockedRetention(FolderRetentionWindow.DAYS_7)
                 retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_365)
                 retentionStore.setKeepUnread(false)
+                retentionStore.setRecycleBinRetention(RecycleBinRetentionWindow.DAYS_90)
 
                 val updated = retentionStore.observePreferences().first()
                 assertTrue(updated.hasAnyEnabled)
@@ -146,14 +149,22 @@ class WaveBDatabaseAndStoresTest {
                 assertEquals(FolderRetentionWindow.DAYS_7, updated.blocked)
                 assertEquals(FolderRetentionWindow.DAYS_365, updated.spam)
                 assertFalse(updated.keepUnread)
+                assertEquals(RecycleBinRetentionWindow.DAYS_90, updated.recycleBin)
 
-                // Corrupted value must safely fall back to true so unread SMS are never swept silently
+                // Corrupted values must safely fall back to defaults
                 db.appMetadataDao().upsertValue(
                     key = RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD,
                     value = "corrupted-boolean",
                     nowMillis = 5_000L,
                 )
-                assertTrue(retentionStore.getPreferences().keepUnread)
+                db.appMetadataDao().upsertValue(
+                    key = RetentionPreferencesStore.KEY_RETENTION_RECYCLE_BIN,
+                    value = "corrupted-window",
+                    nowMillis = 5_001L,
+                )
+                val recovered = retentionStore.getPreferences()
+                assertTrue(recovered.keepUnread)
+                assertEquals(RecycleBinRetentionWindow.DAYS_30, recovered.recycleBin)
             } finally {
                 db.close()
             }

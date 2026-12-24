@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ContactPage
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -24,6 +25,7 @@ data class AttachmentPickerMenuTestTags(
     val media: String = "attachment_picker_menu_media",
     val contact: String = "attachment_picker_menu_contact",
     val files: String = "attachment_picker_menu_files",
+    val contactText: String = "attachment_picker_menu_contact_text",
 ) {
     companion object {
         val Default = AttachmentPickerMenuTestTags()
@@ -34,7 +36,9 @@ data class AttachmentPickerMenuTestTags(
  * Shared Material 3 attachment picker dropdown menu used across Compose and Conversation
  * reply flows.
  *
- * Renders `Photos & videos`, an optional `Contact` entry when [onAttachContactClick] is wired,
+ * Renders `Photos & videos`, an optional `Contact as text (SMS)` entry when
+ * [onInsertContactTextClick] is wired, an optional `Contact card (MMS)` (or `Contact` when
+ * plain-text contact insertion is not wired) entry when [onAttachContactClick] is wired,
  * and `Audio & files` (or `Audio & contact card` when contact picking is not separately wired).
  * Each menu item enforces a `48.dp` minimum touch target height, uses decorative leading icons
  * (`contentDescription = null`), allows text wrapping at 200% font scale, dismisses the menu
@@ -51,6 +55,7 @@ fun AttachmentPickerMenu(
     onAttachDocumentClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     testTags: AttachmentPickerMenuTestTags = AttachmentPickerMenuTestTags.Default,
+    onInsertContactTextClick: (() -> Unit)? = null,
 ) {
     DropdownMenu(
         expanded = expanded,
@@ -74,9 +79,36 @@ fun AttachmentPickerMenu(
                     .heightIn(min = 48.dp)
                     .testTag(testTags.media),
         )
+        if (onInsertContactTextClick != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.attachment_picker_menu_contact_text)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Person,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onInsertContactTextClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(testTags.contactText),
+            )
+        }
         if (onAttachContactClick != null) {
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.attachment_picker_menu_contact)) },
+                text = {
+                    Text(
+                        if (onInsertContactTextClick != null) {
+                            stringResource(R.string.attachment_picker_menu_contact_card)
+                        } else {
+                            stringResource(R.string.attachment_picker_menu_contact)
+                        },
+                    )
+                },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Outlined.ContactPage,

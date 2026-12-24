@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
@@ -414,6 +415,108 @@ class PassbookCopyContrastAndReflowTest {
         composeRule.waitForIdle()
 
         assertEquals("HDFC · UPI Ref 412345678901", resolvedSubtitle)
+    }
+
+    @Test
+    fun financeLockActiveBanner_reflowsWithoutClippingAt200PercentFontScaleOn320dpWidth() {
+        var openLogClicks = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(320.dp)
+                                .testTag("lock_banner_reflow_container"),
+                    ) {
+                        FinanceLockActiveBanner(
+                            intrusionAuditCount = 999,
+                            onOpenIntrusionLog = { openLogClicks++ },
+                        )
+                    }
+                }
+            }
+        }
+
+        val containerBounds = composeRule.onNodeWithTag("lock_banner_reflow_container").getBoundsInRoot()
+        val statusTextNode =
+            composeRule.onNodeWithText(
+                "Finance lock active · Biometrics or PIN on exit",
+                useUnmergedTree = true,
+            )
+        val logTriggerNode = composeRule.onNodeWithTag(FinanceIntrusionTestTags.LOG_TRIGGER_BUTTON)
+        val logChipTextNode = composeRule.onNodeWithText("Log (999)", useUnmergedTree = true)
+
+        statusTextNode.assertIsDisplayed()
+        logTriggerNode.assertIsDisplayed()
+        logChipTextNode.assertIsDisplayed()
+
+        val statusBounds = statusTextNode.getBoundsInRoot()
+        val triggerBounds = logTriggerNode.getBoundsInRoot()
+        assertFalse(
+            "Expected banner text ($statusBounds) and log trigger ($triggerBounds) not to overlap",
+            statusBounds.overlaps(triggerBounds),
+        )
+        assertTrue(
+            "Expected banner text right (${statusBounds.right}) to fit within container (${containerBounds.right})",
+            statusBounds.right <= containerBounds.right + 1.dp,
+        )
+        assertTrue(
+            "Expected log trigger right (${triggerBounds.right}) to fit within container (${containerBounds.right})",
+            triggerBounds.right <= containerBounds.right + 1.dp,
+        )
+        assertTrue(
+            "Expected log trigger touch target >= 48dp, got ${triggerBounds.width}x${triggerBounds.height}",
+            triggerBounds.width >= 48.dp && triggerBounds.height >= 48.dp,
+        )
+
+        logTriggerNode.performClick()
+        assertEquals(1, openLogClicks)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h1180dp-xxhdpi", fontScale = 2.0f)
+    fun passbookBulkTagSheet_reflowsFooterButtonsWithoutOverlapAt200PercentFontScaleOn320dpWidth() {
+        var appliedTags: List<String> = emptyList()
+        var dismissClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBulkTagSheet(
+                    selectedCount = 3,
+                    availableTags = listOf("goa-trip", "reimbursable"),
+                    onApplyTags = { appliedTags = it },
+                    onDismiss = { dismissClicks++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.quickTagChipTag("goa-trip")).performScrollTo().performClick()
+        val applyNode = composeRule.onNodeWithTag(PassbookBulkSelectionTestTags.TAG_APPLY_BUTTON)
+        val cancelNode = composeRule.onNodeWithText("Cancel")
+
+        applyNode.performScrollTo().assertIsDisplayed()
+        cancelNode.performScrollTo().assertIsDisplayed()
+
+        val applyBounds = applyNode.getBoundsInRoot()
+        val cancelBounds = cancelNode.getBoundsInRoot()
+        assertTrue("Expected Apply button height >= 48.dp, got ${applyBounds.height}", applyBounds.height >= 48.dp)
+        assertTrue("Expected Cancel button height >= 48.dp, got ${cancelBounds.height}", cancelBounds.height >= 48.dp)
+        assertFalse(
+            "Expected Apply ($applyBounds) and Cancel ($cancelBounds) buttons not to overlap",
+            applyBounds.overlaps(cancelBounds),
+        )
+        assertTrue(
+            "Expected stacked Apply (${applyBounds.bottom}) above Cancel (${cancelBounds.top}) at 200% font scale",
+            applyBounds.bottom <= cancelBounds.top + 1.dp,
+        )
+
+        applyNode.performClick()
+        assertEquals(listOf("goa-trip"), appliedTags)
+        cancelNode.performClick()
+        assertEquals(1, dismissClicks)
     }
 
     private fun DpRect.overlaps(other: DpRect): Boolean =

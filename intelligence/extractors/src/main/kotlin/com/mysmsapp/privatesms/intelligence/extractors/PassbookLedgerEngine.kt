@@ -763,6 +763,39 @@ open class PassbookLedgerEngine(
         )
     }
 
+    /**
+     * Recomputes surviving [FinancialAccountRef] snapshots strictly from persisted [transactions]
+     * while preserving user-configured card settings (`totalCreditLimitPaise`, `billingCycleDay`)
+     * from [persistedAccounts] and applying [userOverrides].
+     *
+     * Intentionally skips [mergePersistedAccounts] so pruned transactions cannot retain stale
+     * anchors or cycle spend via `maxOf`.
+     */
+    open fun recomputeAccountsFromPersistedRows(
+        transactions: List<FinancialTransaction>,
+        persistedAccounts: List<FinancialAccountRef> = emptyList(),
+        userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+        referenceTimeEpochMillis: Long? = null,
+    ): List<FinancialAccountRef> {
+        if (transactions.isEmpty()) return emptyList()
+        val (_, maxOccurredAt) = inspectRowTimeOrderAndMax(transactions)
+        val effectiveReferenceTime = referenceTimeEpochMillis ?: maxOccurredAt
+        val targetReferenceTime =
+            if (effectiveReferenceTime > 0L) {
+                effectiveReferenceTime
+            } else {
+                System.currentTimeMillis()
+            }
+        val expiryAppliedRows = applyMandateExpiry(transactions, effectiveReferenceTime)
+        val overriddenRows = applyUserOverrides(expiryAppliedRows, userOverrides)
+        val persistedAccountsById = persistedAccounts.associateBy { it.accountId }
+        return deriveAccountSnapshots(
+            rows = overriddenRows,
+            referenceTimeEpochMillis = targetReferenceTime,
+            persistedAccountsById = persistedAccountsById,
+        )
+    }
+
     private fun applyMandateExpiry(
         rows: List<FinancialTransaction>,
         effectiveReferenceTime: Long,

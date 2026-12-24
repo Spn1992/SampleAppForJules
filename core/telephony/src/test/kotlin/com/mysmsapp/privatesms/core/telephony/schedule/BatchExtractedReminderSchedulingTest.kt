@@ -13,6 +13,8 @@ import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.model.DirectBootItemType
+import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
@@ -552,6 +554,151 @@ class BatchExtractedReminderSchedulingTest {
                     .reminder.status,
             )
         }
+
+    @Test
+    fun `dismissCompletedReminders removes multiple completed schedules in one encrypted Direct Boot write`() =
+        runTest {
+            val fallbackScheduler = RecordingBatchFallbackWorkScheduler()
+            val coordinator =
+                createCoordinator(
+                    testScheduler = testScheduler,
+                    exactAlarmCapability = CountingExactAlarmCapability(allowed = true, count = AtomicInteger(0)),
+                    userUnlockedChecker = CountingUserUnlockedChecker(unlocked = true, count = AtomicInteger(0)),
+                    fallbackWorkScheduler = fallbackScheduler,
+                )
+            val now = 1_766_750_000_000L
+            val activeId = deterministicUuid("dismiss-batch-active")
+            val activeScheduleId = deterministicUuid("dismiss-batch-active-sched")
+            val completedIds = (0 until 4).map { deterministicUuid("dismiss-batch-completed-$it") }
+            val completedSchedules = buildCompletedSchedulesForDismissTest(completedIds, now)
+            seedActiveAndCompletedRemindersForDismiss(activeId, activeScheduleId, completedIds, completedSchedules, now)
+            seedDirectBootIndexForDismiss(activeScheduleId, completedSchedules, now)
+            assertEquals(13, directBootIndexStore.readEntries().size)
+
+            directBootIndexStore.resetIndexWriteCountForTesting()
+            val dismissedCount = coordinator.dismissCompletedReminders(nowEpochMillis = now + 1_000L)
+
+            assertEquals(4, dismissedCount)
+            assertEquals(
+                "dismissCompletedReminders must remove all 12 completed schedules in strictly 1 Direct Boot index write",
+                1L,
+                directBootIndexStore.indexWriteCountForTesting(),
+            )
+            assertEquals(listOf(activeScheduleId), directBootIndexStore.readEntries().map { it.scheduleUuid })
+            assertTrue(
+                "Expected fallback work cancellation for all 12 completed schedules",
+                completedSchedules.all { schedule ->
+                    fallbackScheduler.cancelledKeys.any { it.endsWith(":${schedule.scheduleId}") }
+                },
+            )
+            for (completedId in completedIds) {
+                val bundle = database.reminderScheduleDao().getReminderWithSchedules(completedId)!!
+                assertEquals(ReminderStatus.DISMISSED.name, bundle.reminder.status)
+                assertTrue(bundle.schedules.isEmpty())
+            }
+        }
+
+    @Test
+    fun `dismissCompletedReminders performs zero Direct Boot writes when no matching entries exist`() =
+        runTest {
+            val coordinator = createDefaultUnlockedCoordinator(testScheduler)
+            val now = 1_766_760_000_000L
+            val unarmedCompletedId = deterministicUuid("dismiss-unarmed-completed")
+            database.reminderScheduleDao().upsertReminderWithSchedule(
+                reminder = seedReminderEntity(unarmedCompletedId, "Already Unarmed Bill", ReminderStatus.COMPLETED, now),
+                schedule =
+                    ReminderScheduleEntity(
+                        scheduleId = deterministicUuid("dismiss-unarmed-sched"),
+                        reminderId = unarmedCompletedId,
+                        triggerEpochMillis = now + 1_800_000L,
+                        exactAlarmGranted = true,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+            )
+            directBootIndexStore.resetIndexWriteCountForTesting()
+
+            val dismissedCount = coordinator.dismissCompletedReminders(nowEpochMillis = now + 2_000L)
+
+            assertEquals(1, dismissedCount)
+            assertEquals(
+                "dismissCompletedReminders must perform 0 Direct Boot index writes when no matching entries exist",
+                0L,
+                directBootIndexStore.indexWriteCountForTesting(),
+            )
+            assertEquals(
+                ReminderStatus.DISMISSED.name,
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules(unarmedCompletedId)!!
+                    .reminder.status,
+            )
+        }
+
+    private fun buildCompletedSchedulesForDismissTest(
+        completedIds: List<String>,
+        now: Long,
+    ): List<ReminderScheduleEntity> =
+        completedIds.flatMapIndexed { remIdx, reminderId ->
+            (0 until 3).map { schedIdx ->
+                ReminderScheduleEntity(
+                    scheduleId = deterministicUuid("dismiss-batch-sched-$remIdx-$schedIdx"),
+                    reminderId = reminderId,
+                    triggerEpochMillis = now + (remIdx * 3 + schedIdx + 1) * 600_000L,
+                    exactAlarmGranted = true,
+                    createdAtEpochMillis = now - 10_000L,
+                    updatedAtEpochMillis = now - 10_000L,
+                )
+            }
+        }
+
+    private suspend fun seedActiveAndCompletedRemindersForDismiss(
+        activeId: String,
+        activeScheduleId: String,
+        completedIds: List<String>,
+        completedSchedules: List<ReminderScheduleEntity>,
+        now: Long,
+    ) {
+        database.reminderScheduleDao().upsertRemindersWithSchedulesBatch(
+            reminders =
+                listOf(seedReminderEntity(activeId, "Active Bill", ReminderStatus.ACTIVE, now)) +
+                    completedIds.mapIndexed { idx, id ->
+                        seedReminderEntity(id, "Completed Bill #$idx", ReminderStatus.COMPLETED, now)
+                    },
+            schedules =
+                listOf(
+                    ReminderScheduleEntity(
+                        scheduleId = activeScheduleId,
+                        reminderId = activeId,
+                        triggerEpochMillis = now + 7_200_000L,
+                        exactAlarmGranted = true,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                ) + completedSchedules,
+        )
+    }
+
+    private fun seedDirectBootIndexForDismiss(
+        activeScheduleId: String,
+        completedSchedules: List<ReminderScheduleEntity>,
+        now: Long,
+    ) {
+        directBootIndexStore.replaceEntries(
+            entries =
+                listOf(
+                    DirectBootTriggerEntry(activeScheduleId, now + 7_200_000L, DirectBootItemType.BILL_REMINDER),
+                ) +
+                    completedSchedules.map { schedule ->
+                        DirectBootTriggerEntry(
+                            scheduleUuid = schedule.scheduleId,
+                            triggerEpochMillis = schedule.triggerEpochMillis,
+                            itemType = DirectBootItemType.BILL_REMINDER,
+                        )
+                    },
+            nowEpochMillis = now,
+        )
+    }
 
     @Test
     fun `empty batch and locked state perform zero DAO reads, writes, or alarm arming`() =

@@ -47,6 +47,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Locale
 
@@ -87,7 +89,13 @@ internal fun ConversationFilterSummaryRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
+                    .mergedSemanticGroup(),
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
@@ -107,7 +115,10 @@ internal fun ConversationFilterSummaryRow(
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
-                    .testTag(buttonTestTag),
+                    .accessibleLabelWithContext(
+                        visibleLabel = buttonLabel,
+                        supplementalContext = title,
+                    ).testTag(buttonTestTag),
         ) {
             Text(text = buttonLabel)
         }

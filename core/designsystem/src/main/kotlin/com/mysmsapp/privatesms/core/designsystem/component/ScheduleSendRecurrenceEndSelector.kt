@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -10,16 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,13 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
 import java.time.ZoneId
 
@@ -146,10 +139,17 @@ fun ScheduleSendRecurrenceEndSelector(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ScheduleSendRecurrenceEndMode.entries.forEach { mode ->
-                RecurrenceEndModeChip(
-                    mode = mode,
-                    isSelected = mode == selectedMode,
-                    selectedSuffix = selectedSuffix,
+                val isSelected = mode == selectedMode
+                val label = stringResource(mode.labelRes)
+                ScheduleSendRadioOptionChip(
+                    label = label,
+                    isSelected = isSelected,
+                    contentDescription =
+                        recurrenceEndOptionContentDescription(
+                            label = label,
+                            isSelected = isSelected,
+                            selectedSuffix = selectedSuffix,
+                        ),
                     testTag = testTags.repeatEndTagFor(mode),
                     onClick = {
                         when (mode) {
@@ -202,58 +202,13 @@ fun ScheduleSendRecurrenceEndSelector(
 }
 
 @Composable
-private fun RecurrenceEndModeChip(
-    mode: ScheduleSendRecurrenceEndMode,
+private fun recurrenceEndOptionContentDescription(
+    label: String,
     isSelected: Boolean,
     selectedSuffix: String,
-    testTag: String,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val label = stringResource(mode.labelRes)
+): String {
     val baseCd = stringResource(R.string.schedule_send_ends_option_cd_format, label)
-    val fullCd = if (isSelected) "$baseCd$selectedSuffix" else baseCd
-    Surface(
-        shape = CircleShape,
-        color = if (isSelected) colors.primaryContainer else colors.surfaceContainerLow,
-        border =
-            BorderStroke(
-                width = 1.dp,
-                color = if (isSelected) colors.primary else extendedColors.controlBorder,
-            ),
-        modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .testTag(testTag)
-                .selectable(
-                    selected = isSelected,
-                    onClick = onClick,
-                    role = Role.RadioButton,
-                ).semantics(mergeDescendants = true) {
-                    contentDescription = fullCd
-                },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isSelected) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = colors.onPrimaryContainer,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isSelected) colors.onPrimaryContainer else colors.onSurface,
-            )
-        }
-    }
+    return if (isSelected) "$baseCd$selectedSuffix" else baseCd
 }
 
 @Composable
@@ -317,7 +272,7 @@ private fun RecurrenceEndCountStepper(
                 style = MaterialTheme.typography.labelLarge,
             )
         }
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.schedule_send_ends_count_summary_format, count),
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurface,

@@ -92,6 +92,35 @@ class MessageEnrichmentPipelineTest {
     }
 
     @Test
+    fun `enrichDecision preserves passbookEligible and OTP label for legitimate 160-series and legacy DLT bank alerts`() {
+        val service160Sms =
+            IncomingSms(
+                messageId = "sms:160-otp-1",
+                sender = "1600123456",
+                body = "Dear HDFC Bank customer, your OTP is 651204 to update your KYC today and avoid suspension.",
+                timestampEpochMs = anchorMillis,
+                formattedTime = "10:32 AM",
+            )
+        val service160Result = pipeline.enrichDecision(service160Sms, baseDecision(service160Sms.messageId))
+        assertNull("Expected no phishing banner for 160-series bank alert", service160Result.phishingBanner)
+        assertTrue("Expected passbookEligible to remain true for 160-series bank alert", service160Result.passbookEligible)
+        assertTrue("Expected OTP label for 160-series bank alert", MessageLabel.OTP in service160Result.labels)
+
+        val legacyDltSms =
+            IncomingSms(
+                messageId = "sms:legacy-dlt-otp-1",
+                sender = "AX-HDFCBK",
+                body = "Urgent action required: use OTP 904182 to verify your HDFC Bank KYC now to avoid account suspension.",
+                timestampEpochMs = anchorMillis + 1_000L,
+                formattedTime = "10:33 AM",
+            )
+        val legacyDltResult = pipeline.enrichDecision(legacyDltSms, baseDecision(legacyDltSms.messageId))
+        assertNull("Expected no phishing banner for legacy DLT bank alert", legacyDltResult.phishingBanner)
+        assertTrue("Expected passbookEligible to remain true for legacy DLT bank alert", legacyDltResult.passbookEligible)
+        assertTrue("Expected OTP label for legacy DLT bank alert", MessageLabel.OTP in legacyDltResult.labels)
+    }
+
+    @Test
     fun `sanitizeOutboundDecision strips phishing banner and OTP label from outbound messages`() {
         val original =
             baseDecision("sms:out-1").copy(
