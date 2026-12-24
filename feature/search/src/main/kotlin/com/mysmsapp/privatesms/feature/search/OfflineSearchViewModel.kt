@@ -224,7 +224,7 @@ class OfflineSearchViewModel(
 
     fun setSearchHistoryEnabled(enabled: Boolean) {
         val previousEnabled = _uiState.value.isSearchHistoryEnabled
-        _uiState.update { it.copy(isSearchHistoryEnabled = enabled, errorMessage = null, errorMessageRes = null) }
+        _uiState.update { it.copy(isSearchHistoryEnabled = enabled) }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -232,22 +232,13 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess {
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                pendingRetryAction = { setSearchHistoryEnabled(enabled) }
-                _uiState.update {
-                    it.copy(
-                        isSearchHistoryEnabled = previousEnabled,
-                        errorMessage = HISTORY_TOGGLE_ERROR_MESSAGE,
-                        errorMessageRes = R.string.offline_search_error_history_toggle,
-                    )
-                }
-                _uiEvents.send(
-                    OfflineSearchUiEvent.PersistenceError(
-                        messageRes = R.string.offline_search_error_history_toggle,
-                        fallbackMessage = HISTORY_TOGGLE_ERROR_MESSAGE,
-                    ),
+                _uiState.update { it.copy(isSearchHistoryEnabled = previousEnabled) }
+                emitPersistenceError(
+                    messageRes = R.string.offline_search_error_history_toggle,
+                    fallbackMessage = HISTORY_TOGGLE_ERROR_MESSAGE,
+                    retryAction = { setSearchHistoryEnabled(enabled) },
                 )
             }
         }
@@ -276,24 +267,15 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess { savedPreset ->
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
                 if (savedPreset != null) {
                     _uiEvents.send(OfflineSearchUiEvent.PresetSaved(savedPreset.name))
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                pendingRetryAction = { persistSavedSearch(name, trimmedQuery, filters) }
-                _uiState.update {
-                    it.copy(
-                        errorMessage = SAVE_PRESET_ERROR_MESSAGE,
-                        errorMessageRes = R.string.offline_search_error_save_preset,
-                    )
-                }
-                _uiEvents.send(
-                    OfflineSearchUiEvent.PersistenceError(
-                        messageRes = R.string.offline_search_error_save_preset,
-                        fallbackMessage = SAVE_PRESET_ERROR_MESSAGE,
-                    ),
+                emitPersistenceError(
+                    messageRes = R.string.offline_search_error_save_preset,
+                    fallbackMessage = SAVE_PRESET_ERROR_MESSAGE,
+                    retryAction = { persistSavedSearch(name, trimmedQuery, filters) },
                 )
             }
         }
@@ -324,24 +306,15 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess {
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
                 if (deletedPreset != null) {
                     _uiEvents.send(OfflineSearchUiEvent.PresetDeleted(deletedPreset))
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                pendingRetryAction = { deleteSavedSearch(presetId) }
-                _uiState.update {
-                    it.copy(
-                        errorMessage = DELETE_PRESET_ERROR_MESSAGE,
-                        errorMessageRes = R.string.offline_search_error_delete_preset,
-                    )
-                }
-                _uiEvents.send(
-                    OfflineSearchUiEvent.PersistenceError(
-                        messageRes = R.string.offline_search_error_delete_preset,
-                        fallbackMessage = DELETE_PRESET_ERROR_MESSAGE,
-                    ),
+                emitPersistenceError(
+                    messageRes = R.string.offline_search_error_delete_preset,
+                    fallbackMessage = DELETE_PRESET_ERROR_MESSAGE,
+                    retryAction = { deleteSavedSearch(presetId) },
                 )
             }
         }
@@ -355,21 +328,12 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess {
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                pendingRetryAction = { restoreSavedSearch(preset) }
-                _uiState.update {
-                    it.copy(
-                        errorMessage = RESTORE_PRESET_ERROR_MESSAGE,
-                        errorMessageRes = R.string.offline_search_error_restore_preset,
-                    )
-                }
-                _uiEvents.send(
-                    OfflineSearchUiEvent.PersistenceError(
-                        messageRes = R.string.offline_search_error_restore_preset,
-                        fallbackMessage = RESTORE_PRESET_ERROR_MESSAGE,
-                    ),
+                emitPersistenceError(
+                    messageRes = R.string.offline_search_error_restore_preset,
+                    fallbackMessage = RESTORE_PRESET_ERROR_MESSAGE,
+                    retryAction = { restoreSavedSearch(preset) },
                 )
             }
         }
@@ -415,16 +379,13 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess {
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                pendingRetryAction = { deleteRecentQuery(recentQuery) }
-                _uiState.update {
-                    it.copy(
-                        errorMessage = DELETE_RECENT_ERROR_MESSAGE,
-                        errorMessageRes = R.string.offline_search_error_delete_recent,
-                    )
-                }
+                emitPersistenceError(
+                    messageRes = R.string.offline_search_error_delete_recent,
+                    fallbackMessage = DELETE_RECENT_ERROR_MESSAGE,
+                    retryAction = { deleteRecentQuery(recentQuery) },
+                )
             }
         }
     }
@@ -438,24 +399,15 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess {
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
                 if (clearedSnapshot.isNotEmpty()) {
                     _uiEvents.send(OfflineSearchUiEvent.RecentQueriesCleared(clearedSnapshot))
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                pendingRetryAction = { clearAllRecentQueries() }
-                _uiState.update {
-                    it.copy(
-                        errorMessage = CLEAR_RECENTS_ERROR_MESSAGE,
-                        errorMessageRes = R.string.offline_search_error_clear_recents,
-                    )
-                }
-                _uiEvents.send(
-                    OfflineSearchUiEvent.PersistenceError(
-                        messageRes = R.string.offline_search_error_clear_recents,
-                        fallbackMessage = CLEAR_RECENTS_ERROR_MESSAGE,
-                    ),
+                emitPersistenceError(
+                    messageRes = R.string.offline_search_error_clear_recents,
+                    fallbackMessage = CLEAR_RECENTS_ERROR_MESSAGE,
+                    retryAction = { clearAllRecentQueries() },
                 )
             }
         }
@@ -470,24 +422,29 @@ class OfflineSearchViewModel(
                 }
             }.onSuccess {
                 pendingRetryAction = null
-                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                pendingRetryAction = { restoreRecentQueries(queries) }
-                _uiState.update {
-                    it.copy(
-                        errorMessage = RESTORE_RECENTS_ERROR_MESSAGE,
-                        errorMessageRes = R.string.offline_search_error_restore_recents,
-                    )
-                }
-                _uiEvents.send(
-                    OfflineSearchUiEvent.PersistenceError(
-                        messageRes = R.string.offline_search_error_restore_recents,
-                        fallbackMessage = RESTORE_RECENTS_ERROR_MESSAGE,
-                    ),
+                emitPersistenceError(
+                    messageRes = R.string.offline_search_error_restore_recents,
+                    fallbackMessage = RESTORE_RECENTS_ERROR_MESSAGE,
+                    retryAction = { restoreRecentQueries(queries) },
                 )
             }
         }
+    }
+
+    private suspend fun emitPersistenceError(
+        @StringRes messageRes: Int,
+        fallbackMessage: String,
+        retryAction: () -> Unit,
+    ) {
+        pendingRetryAction = retryAction
+        _uiEvents.send(
+            OfflineSearchUiEvent.PersistenceError(
+                messageRes = messageRes,
+                fallbackMessage = fallbackMessage,
+            ),
+        )
     }
 
     fun toggleCategoryFilter(category: SmsCategory) {
