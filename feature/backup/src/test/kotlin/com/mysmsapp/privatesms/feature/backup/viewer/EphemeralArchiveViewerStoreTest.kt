@@ -1,11 +1,14 @@
 package com.mysmsapp.privatesms.feature.backup.viewer
 
 import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -14,6 +17,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -297,5 +306,135 @@ class EphemeralArchiveViewerStoreTest {
             listOf(0..5),
             EphemeralArchiveViewerStore.findMatchRanges("abcdef", listOf("abc", "bcd", "ef")),
         )
+    }
+
+    @Test
+    fun close_waitsForInFlightReadAndRejectsNewReadsImmediately() {
+        val cacheRoot = tempFolder.newFolder("viewer_lock_race_cache")
+        val gateArmed = AtomicBoolean(false)
+        val readEntered = CountDownLatch(1)
+        val allowReadFinish = CountDownLatch(1)
+        val gatedFactory = createGatedStoreFactoryProvider(gateArmed, readEntered, allowReadFinish)
+        val store = EphemeralArchiveViewerStore.open(context, cacheRoot, gatedFactory)
+        store.insertMessageBatch(sampleConversationRows("Body for lock race test"))
+
+        val readResult = AtomicReference<ArchiveViewerPage<ArchiveViewerConversation>>()
+        val readError = AtomicReference<Throwable>()
+        gateArmed.set(true)
+        val readerThread =
+            thread(start = true) {
+                runCatching { store.getConversationsPage(includeProtected = false) }
+                    .onSuccess { readResult.set(it) }
+                    .onFailure { readError.set(it) }
+            }
+        assertTrue("Reader must enter locked read path", readEntered.await(5, TimeUnit.SECONDS))
+
+        val closeFinished = CountDownLatch(1)
+        val closerThread =
+            thread(start = true) {
+                store.close()
+                closeFinished.countDown()
+            }
+        assertTrue("close() must mark store closed before waiting on write lock", awaitCondition { store.isClosed })
+        assertEquals("close() must wait for active reader", 1L, closeFinished.count)
+
+        assertThrowsIllegalState { store.getStats(includeProtected = false) }
+        assertThrowsIllegalState { store.getMessagesPage("+15551234567", includeProtected = false) }
+        assertThrowsIllegalState { store.searchMessages("First", includeProtected = false) }
+        store.close()
+
+        allowReadFinish.countDown()
+        readerThread.join(5_000L)
+        closerThread.join(5_000L)
+
+        assertEquals(null, readError.get())
+        assertEquals(2, readResult.get()?.totalCount)
+        assertTrue("close() must finish once active reader completes", closeFinished.await(5, TimeUnit.SECONDS))
+        assertFalse("Main DB file must be deleted on close", store.dbFile.exists())
+        assertTrue("In-memory key must be zeroized on close", store.isKeyZeroizedForTesting())
+    }
+
+    @Test
+    fun concurrentReadersAndClose_neverThrowUnexpectedSqliteErrorsAndLeaveStoreClean() {
+        val cacheRoot = tempFolder.newFolder("viewer_concurrent_close_cache")
+        val store = EphemeralArchiveViewerStore.open(context, cacheRoot, testFactoryProvider)
+        store.insertMessageBatch(sampleConversationRows("Concurrent close test body"))
+
+        val readersStarted = CountDownLatch(4)
+        val unexpectedErrors = CopyOnWriteArrayList<Throwable>()
+        val readers =
+            (0 until 4).map { workerIdx ->
+                thread(start = true) {
+                    readersStarted.countDown()
+                    while (!store.isClosed) {
+                        try {
+                            when (workerIdx % 4) {
+                                0 -> store.getConversationsPage(includeProtected = false)
+                                1 -> store.getMessagesPage("+15551234567", includeProtected = false)
+                                2 -> store.searchMessages("First", includeProtected = false)
+                                else -> store.getStats(includeProtected = false)
+                            }
+                        } catch (_: IllegalStateException) {
+                            break
+                        } catch (t: Throwable) {
+                            unexpectedErrors += t
+                            break
+                        }
+                    }
+                }
+            }
+        assertTrue(readersStarted.await(5, TimeUnit.SECONDS))
+
+        val closers = (0 until 2).map { thread(start = true) { store.close() } }
+        closers.forEach { it.join(5_000L) }
+        readers.forEach { it.join(5_000L) }
+
+        assertTrue("Unexpected errors during concurrent close: $unexpectedErrors", unexpectedErrors.isEmpty())
+        assertTrue(store.isClosed)
+        assertFalse(store.dbFile.exists())
+        assertTrue(store.isKeyZeroizedForTesting())
+    }
+}
+
+private fun createGatedStoreFactoryProvider(
+    gateArmed: AtomicBoolean,
+    readEntered: CountDownLatch,
+    allowReadFinish: CountDownLatch,
+): ArchiveViewerOpenHelperFactoryProvider =
+    ArchiveViewerOpenHelperFactoryProvider {
+        val delegateFactory = FrameworkSQLiteOpenHelperFactory()
+        SupportSQLiteOpenHelper.Factory { config ->
+            val delegateHelper = delegateFactory.create(config)
+            object : SupportSQLiteOpenHelper by delegateHelper {
+                override val readableDatabase: SupportSQLiteDatabase
+                    get() {
+                        if (gateArmed.compareAndSet(true, false)) {
+                            readEntered.countDown()
+                            allowReadFinish.await(5, TimeUnit.SECONDS)
+                        }
+                        return delegateHelper.readableDatabase
+                    }
+            }
+        }
+    }
+
+private fun awaitCondition(
+    timeoutMs: Long = 5_000L,
+    predicate: () -> Boolean,
+): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    while (System.nanoTime() < deadline) {
+        if (predicate()) return true
+        Thread.sleep(5L)
+    }
+    return predicate()
+}
+
+private fun assertThrowsIllegalState(block: () -> Unit) {
+    try {
+        block()
+        fail("Expected IllegalStateException on closed store")
+    } catch (_: IllegalStateException) {
+        // Expected
     }
 }

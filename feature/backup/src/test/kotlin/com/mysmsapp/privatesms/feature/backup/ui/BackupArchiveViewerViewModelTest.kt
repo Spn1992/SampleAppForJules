@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
@@ -31,6 +33,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -56,6 +59,11 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -93,6 +101,8 @@ class BackupArchiveViewerViewModelTest {
         archiveStreamOpener: BackupArchiveStreamOpener =
             BackupArchiveStreamOpener { throw UnsupportedOperationException() },
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
+        ioDispatcher: CoroutineDispatcher = testDispatcher,
+        factoryProvider: ArchiveViewerOpenHelperFactoryProvider = testFactoryProvider,
     ): BackupSettingsViewModel {
         val configRepo = FakeBackupConfigRepository()
         val logger = PrivacySafeLogger()
@@ -117,13 +127,13 @@ class BackupArchiveViewerViewModelTest {
             restoreManager = restoreManager,
             archiveStreamOpener = archiveStreamOpener,
             dispatcherProvider = testDispatcherProvider,
-            options = BackupSettingsViewModelOptions(ioDispatcher = testDispatcher),
+            options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
             vaultAuthSessionManager = vaultAuthSessionManager,
             archiveViewerEnvironment =
                 ArchiveViewerEnvironment(
                     context = context,
                     cacheRoot = cacheRoot,
-                    factoryProvider = testFactoryProvider,
+                    factoryProvider = factoryProvider,
                 ),
         )
     }
@@ -591,6 +601,88 @@ class BackupArchiveViewerViewModelTest {
                 !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
             )
         }
+
+    @Test
+    fun closeDuringPendingPaginationThreadOpenSearchAndVaultRefresh_cancelsSafelyWithoutStaleUi() =
+        runTest(testDispatcher) {
+            val recoveryKey = RecoveryKey.generate()
+            val primaryKey = "+15550000000"
+            val archiveBytes = buildLargePaginatedArchiveBytes(recoveryKey, primaryKey)
+            val viewModel =
+                createViewModel(
+                    restoreStore = InMemorySmsRestoreStore(),
+                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                )
+            advanceUntilIdle()
+
+            openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "paginated-race.psmsbak")
+            advanceUntilIdle()
+            viewModel.onArchiveViewerSearchQueryChange("Invoice")
+            viewModel.onArchiveViewerOpenConversation(primaryKey, "Invoice")
+            advanceUntilIdle()
+
+            val viewer = checkNotNull(viewModel.uiState.value.archiveViewer)
+            assertTrue(viewer.hasMoreConversations)
+            assertTrue(viewer.hasMoreSearchHits)
+            assertTrue(viewer.hasMoreThreadMessages)
+
+            viewModel.onArchiveViewerLoadMoreConversations()
+            viewModel.onArchiveViewerLoadMoreSearchHits()
+            viewModel.onArchiveViewerLoadMoreMessages()
+            viewModel.onArchiveViewerOpenConversation("+15550000001")
+            viewModel.onArchiveViewerSearchQueryChange("Invoice")
+            viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+            viewModel.onCloseArchiveViewer()
+
+            assertNull(viewModel.uiState.value.archiveViewer)
+            assertNoViewerDbFilesRemain(cacheRoot)
+            advanceUntilIdle()
+            assertNull(viewModel.uiState.value.archiveViewer)
+        }
+
+    @Test
+    fun restoreHandoffDuringInFlightBackgroundQuery_completesCleanlyWithoutStaleUiUpdates() =
+        runTest(testDispatcher) {
+            val passphrase = "vm-viewer-bg-race-passphrase"
+            val archiveBytes = buildTwoThreadArchiveBytes(passphrase)
+            val gateArmed = AtomicBoolean(false)
+            val readEntered = CountDownLatch(1)
+            val allowReadFinish = CountDownLatch(1)
+            val bgExecutor = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+            try {
+                val viewModel =
+                    createViewModel(
+                        restoreStore = InMemorySmsRestoreStore(),
+                        archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+                        ioDispatcher = bgExecutor,
+                        factoryProvider = createGatedVmFactoryProvider(gateArmed, readEntered, allowReadFinish),
+                    )
+                advanceUntilIdle()
+                viewModel.onViewSafArchive(
+                    SafArchiveEntry("content://docs/bg-race.psmsbak", "bg-race.psmsbak", 1_700_000_000_000L, archiveBytes.size.toLong()),
+                )
+                viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase.toCharArray()))
+                assertTrue(awaitViewerReady(viewModel) { advanceUntilIdle() })
+
+                gateArmed.set(true)
+                viewModel.onArchiveViewerOpenConversation("+15551112222")
+                assertTrue(awaitLatchWithIdle(readEntered) { advanceUntilIdle() })
+
+                val releaser =
+                    thread(start = true) {
+                        Thread.sleep(25L)
+                        allowReadFinish.countDown()
+                    }
+                viewModel.onArchiveViewerRestoreConversation("+15551112222")
+                releaser.join(5_000L)
+                advanceUntilIdle()
+
+                assertSingleConversationHandoffAndCleanup(viewModel, "+15551112222")
+            } finally {
+                allowReadFinish.countDown()
+                bgExecutor.close()
+            }
+        }
 }
 
 private fun createLockedVaultAuthManager(
@@ -770,3 +862,91 @@ private fun viewerVaultSmsRecord(
         updatedAtMillis = timestampMillis,
         body = body,
     )
+
+private fun buildLargePaginatedArchiveBytes(
+    recoveryKey: RecoveryKey,
+    primaryKey: String,
+): ByteArray =
+    buildStreamingPsmsbk01Bytes(recoveryKey) { writeRecord ->
+        for (idx in 0 until 65) {
+            writeRecord(
+                NdjsonArchiveRecord.Sms(
+                    SmsMessageRecord(
+                        address = primaryKey,
+                        body = "Invoice message #$idx",
+                        timestampEpochMs = 1_765_000_000_000L + idx * 1_000L,
+                        isIncoming = true,
+                    ),
+                ),
+            )
+        }
+        for (convIdx in 1..32) {
+            val address = "+1555000%04d".format(convIdx)
+            writeRecord(
+                NdjsonArchiveRecord.Sms(
+                    SmsMessageRecord(
+                        address = address,
+                        body = "Conversation #$convIdx",
+                        timestampEpochMs = 1_765_000_100_000L + convIdx * 1_000L,
+                        isIncoming = true,
+                    ),
+                ),
+            )
+        }
+    }
+
+private fun createGatedVmFactoryProvider(
+    gateArmed: AtomicBoolean,
+    readEntered: CountDownLatch,
+    allowReadFinish: CountDownLatch,
+): ArchiveViewerOpenHelperFactoryProvider =
+    ArchiveViewerOpenHelperFactoryProvider {
+        val delegateFactory = FrameworkSQLiteOpenHelperFactory()
+        SupportSQLiteOpenHelper.Factory { config ->
+            val delegateHelper = delegateFactory.create(config)
+            object : SupportSQLiteOpenHelper by delegateHelper {
+                override val readableDatabase: SupportSQLiteDatabase
+                    get() {
+                        if (gateArmed.compareAndSet(true, false)) {
+                            readEntered.countDown()
+                            allowReadFinish.await(5, TimeUnit.SECONDS)
+                        }
+                        return delegateHelper.readableDatabase
+                    }
+            }
+        }
+    }
+
+private fun assertNoViewerDbFilesRemain(cacheRoot: File) {
+    val viewerDir = File(cacheRoot, "archive_viewer")
+    assertTrue(
+        "No ephemeral viewer DB files may remain after closing viewer",
+        !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
+    )
+}
+
+private fun awaitViewerReady(
+    viewModel: BackupSettingsViewModel,
+    pump: () -> Unit,
+): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L)
+    while (System.nanoTime() < deadline) {
+        pump()
+        val viewer = viewModel.uiState.value.archiveViewer
+        if (viewer != null && !viewer.isIndexing) return true
+        Thread.sleep(10L)
+    }
+    return false
+}
+
+private fun awaitLatchWithIdle(
+    latch: CountDownLatch,
+    pump: () -> Unit,
+): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L)
+    while (System.nanoTime() < deadline) {
+        pump()
+        if (latch.await(10L, TimeUnit.MILLISECONDS)) return true
+    }
+    return false
+}

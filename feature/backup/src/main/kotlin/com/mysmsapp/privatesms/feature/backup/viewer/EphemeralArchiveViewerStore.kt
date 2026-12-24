@@ -17,6 +17,8 @@ import java.io.File
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.withLock
 
 fun interface ArchiveViewerOpenHelperFactoryProvider {
     fun createFactory(rawKeyBytes: ByteArray): SupportSQLiteOpenHelper.Factory
@@ -49,6 +51,7 @@ class EphemeralArchiveViewerStore private constructor(
     private val ftsEnabled: Boolean,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
+    private val lifecycleLock = ReentrantReadWriteLock()
 
     val isClosed: Boolean
         get() = closed.get()
@@ -60,21 +63,22 @@ class EphemeralArchiveViewerStore private constructor(
 
     internal fun insertMessageBatch(rows: List<ArchiveMessageInsertRow>) {
         if (rows.isEmpty()) return
-        checkNotClosed()
-        val db = helper.writableDatabase
-        db.beginTransaction()
-        try {
-            val messageStmt = db.compileStatement(INSERT_MESSAGE_SQL)
-            val ftsStmt = if (ftsEnabled) db.compileStatement(INSERT_FTS_SQL) else null
+        withOpenReadLock {
+            val db = helper.writableDatabase
+            db.beginTransaction()
             try {
-                rows.forEach { row -> insertSingleMessageRow(messageStmt, ftsStmt, row) }
+                val messageStmt = db.compileStatement(INSERT_MESSAGE_SQL)
+                val ftsStmt = if (ftsEnabled) db.compileStatement(INSERT_FTS_SQL) else null
+                try {
+                    rows.forEach { row -> insertSingleMessageRow(messageStmt, ftsStmt, row) }
+                } finally {
+                    messageStmt.close()
+                    ftsStmt?.close()
+                }
+                db.setTransactionSuccessful()
             } finally {
-                messageStmt.close()
-                ftsStmt?.close()
+                db.endTransaction()
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 
@@ -109,63 +113,64 @@ class EphemeralArchiveViewerStore private constructor(
 
     internal fun markConversationsAsVault(conversationKeys: Set<String>) {
         if (conversationKeys.isEmpty()) return
-        checkNotClosed()
-        val db = helper.writableDatabase
-        db.beginTransaction()
-        try {
-            val stmt = db.compileStatement(MARK_CONV_VAULT_SQL)
+        withOpenReadLock {
+            val db = helper.writableDatabase
+            db.beginTransaction()
             try {
-                for (key in conversationKeys) {
-                    stmt.clearBindings()
-                    stmt.bindString(1, key)
-                    stmt.executeUpdateDelete()
+                val stmt = db.compileStatement(MARK_CONV_VAULT_SQL)
+                try {
+                    for (key in conversationKeys) {
+                        stmt.clearBindings()
+                        stmt.bindString(1, key)
+                        stmt.executeUpdateDelete()
+                    }
+                } finally {
+                    stmt.close()
                 }
+                db.setTransactionSuccessful()
             } finally {
-                stmt.close()
+                db.endTransaction()
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 
-    fun getStats(includeProtected: Boolean): ArchiveViewerStats {
-        checkNotClosed()
-        val db = helper.readableDatabase
-        val scopeClause = scopeWhereClause(includeProtected)
-        val totalMessages = queryScalarInt(db, "SELECT COUNT(*) FROM viewer_messages WHERE $scopeClause")
-        val totalConversations =
-            queryScalarInt(db, "SELECT COUNT(DISTINCT conversation_key) FROM viewer_messages WHERE $scopeClause")
-        val protectedCount =
-            queryScalarInt(
-                db,
-                "SELECT COUNT(*) FROM viewer_messages WHERE storage_scope != '${ArchiveMessageScope.INBOX.dbValue}'",
+    fun getStats(includeProtected: Boolean): ArchiveViewerStats =
+        withOpenReadLock {
+            val db = helper.readableDatabase
+            val scopeClause = scopeWhereClause(includeProtected)
+            val totalMessages = queryScalarInt(db, "SELECT COUNT(*) FROM viewer_messages WHERE $scopeClause")
+            val totalConversations =
+                queryScalarInt(db, "SELECT COUNT(DISTINCT conversation_key) FROM viewer_messages WHERE $scopeClause")
+            val protectedCount =
+                queryScalarInt(
+                    db,
+                    "SELECT COUNT(*) FROM viewer_messages WHERE storage_scope != '${ArchiveMessageScope.INBOX.dbValue}'",
+                )
+            ArchiveViewerStats(
+                totalConversations = totalConversations,
+                totalMessages = totalMessages,
+                protectedMessageCount = protectedCount,
             )
-        return ArchiveViewerStats(
-            totalConversations = totalConversations,
-            totalMessages = totalMessages,
-            protectedMessageCount = protectedCount,
-        )
-    }
+        }
 
-    fun buildUnlockedRestorePreview(basePreview: RestoreArchivePreview): RestoreArchivePreview {
-        checkNotClosed()
-        val db = helper.readableDatabase
-        val messageAggregates = queryUnlockedMessageAggregates(db)
-        val attachmentCount = queryTotalAttachmentCount(db)
-        val conversations = queryUnlockedConversationSummaries(db)
-        return basePreview.copy(
-            smsCount = messageAggregates.smsCount,
-            mmsCount = messageAggregates.mmsCount,
-            attachmentCount = attachmentCount,
-            vaultAndTrashCount = messageAggregates.protectedCount,
-            protectedVaultCount = messageAggregates.protectedCount,
-            includesProtectedVault = messageAggregates.protectedCount > 0,
-            conversations = conversations,
-            earliestTimestampEpochMs = messageAggregates.earliestTimestampEpochMs,
-            latestTimestampEpochMs = messageAggregates.latestTimestampEpochMs,
-        )
-    }
+    fun buildUnlockedRestorePreview(basePreview: RestoreArchivePreview): RestoreArchivePreview =
+        withOpenReadLock {
+            val db = helper.readableDatabase
+            val messageAggregates = queryUnlockedMessageAggregates(db)
+            val attachmentCount = queryTotalAttachmentCount(db)
+            val conversations = queryUnlockedConversationSummaries(db)
+            basePreview.copy(
+                smsCount = messageAggregates.smsCount,
+                mmsCount = messageAggregates.mmsCount,
+                attachmentCount = attachmentCount,
+                vaultAndTrashCount = messageAggregates.protectedCount,
+                protectedVaultCount = messageAggregates.protectedCount,
+                includesProtectedVault = messageAggregates.protectedCount > 0,
+                conversations = conversations,
+                earliestTimestampEpochMs = messageAggregates.earliestTimestampEpochMs,
+                latestTimestampEpochMs = messageAggregates.latestTimestampEpochMs,
+            )
+        }
 
     private data class UnlockedMessageAggregates(
         val smsCount: Int,
@@ -240,31 +245,31 @@ class EphemeralArchiveViewerStore private constructor(
         includeProtected: Boolean,
         offset: Int = 0,
         limit: Int = DEFAULT_CONVERSATION_PAGE_SIZE,
-    ): ArchiveViewerPage<ArchiveViewerConversation> {
-        checkNotClosed()
-        val safeOffset = offset.coerceAtLeast(0)
-        val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
-        val db = helper.readableDatabase
-        val scopeClause = scopeWhereClause(includeProtected)
-        val totalCount =
-            queryScalarInt(db, "SELECT COUNT(DISTINCT conversation_key) FROM viewer_messages WHERE $scopeClause")
+    ): ArchiveViewerPage<ArchiveViewerConversation> =
+        withOpenReadLock {
+            val safeOffset = offset.coerceAtLeast(0)
+            val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
+            val db = helper.readableDatabase
+            val scopeClause = scopeWhereClause(includeProtected)
+            val totalCount =
+                queryScalarInt(db, "SELECT COUNT(DISTINCT conversation_key) FROM viewer_messages WHERE $scopeClause")
 
-        val sql = buildConversationsPageSql(scopeClause)
-        val items = mutableListOf<ArchiveViewerConversation>()
-        db.query(sql, arrayOf(safeLimit + 1, safeOffset)).use { cursor ->
-            while (cursor.moveToNext()) {
-                items += readConversationRow(cursor)
+            val sql = buildConversationsPageSql(scopeClause)
+            val items = mutableListOf<ArchiveViewerConversation>()
+            db.query(sql, arrayOf(safeLimit + 1, safeOffset)).use { cursor ->
+                while (cursor.moveToNext()) {
+                    items += readConversationRow(cursor)
+                }
             }
+            val hasMore = items.size > safeLimit
+            val pageItems = if (hasMore) items.take(safeLimit) else items
+            ArchiveViewerPage(
+                items = pageItems,
+                hasMore = hasMore,
+                nextOffset = safeOffset + pageItems.size,
+                totalCount = totalCount,
+            )
         }
-        val hasMore = items.size > safeLimit
-        val pageItems = if (hasMore) items.take(safeLimit) else items
-        return ArchiveViewerPage(
-            items = pageItems,
-            hasMore = hasMore,
-            nextOffset = safeOffset + pageItems.size,
-            totalCount = totalCount,
-        )
-    }
 
     private fun buildConversationsPageSql(scopeClause: String): String =
         """
@@ -326,97 +331,107 @@ class EphemeralArchiveViewerStore private constructor(
         includeProtected: Boolean,
         offset: Int = 0,
         limit: Int = DEFAULT_MESSAGE_PAGE_SIZE,
-    ): ArchiveViewerPage<ArchiveViewerMessage> {
-        checkNotClosed()
-        val safeOffset = offset.coerceAtLeast(0)
-        val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
-        val db = helper.readableDatabase
-        val scopeClause = scopeWhereClause(includeProtected)
+    ): ArchiveViewerPage<ArchiveViewerMessage> =
+        withOpenReadLock {
+            val safeOffset = offset.coerceAtLeast(0)
+            val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
+            val db = helper.readableDatabase
+            val scopeClause = scopeWhereClause(includeProtected)
 
-        val totalCount =
-            db
-                .query(
-                    "SELECT COUNT(*) FROM viewer_messages WHERE conversation_key = ? AND $scopeClause",
-                    arrayOf(conversationKey),
-                ).use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getInt(0) else 0
+            val totalCount =
+                db
+                    .query(
+                        "SELECT COUNT(*) FROM viewer_messages WHERE conversation_key = ? AND $scopeClause",
+                        arrayOf(conversationKey),
+                    ).use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getInt(0) else 0
+                    }
+
+            val sql =
+                """
+                SELECT
+                    id,
+                    conversation_key,
+                    sender_label,
+                    sender_address,
+                    timestamp_ms,
+                    is_incoming,
+                    protocol,
+                    body,
+                    subject,
+                    sim_slot,
+                    sim_label,
+                    storage_scope,
+                    attachments_json
+                FROM viewer_messages
+                WHERE conversation_key = ?
+                  AND $scopeClause
+                ORDER BY timestamp_ms ASC, id ASC
+                LIMIT ? OFFSET ?
+                """.trimIndent()
+
+            val items = mutableListOf<ArchiveViewerMessage>()
+            db.query(sql, arrayOf<Any>(conversationKey, safeLimit + 1, safeOffset)).use { cursor ->
+                while (cursor.moveToNext()) {
+                    items += readMessageRow(cursor)
                 }
-
-        val sql =
-            """
-            SELECT
-                id,
-                conversation_key,
-                sender_label,
-                sender_address,
-                timestamp_ms,
-                is_incoming,
-                protocol,
-                body,
-                subject,
-                sim_slot,
-                sim_label,
-                storage_scope,
-                attachments_json
-            FROM viewer_messages
-            WHERE conversation_key = ?
-              AND $scopeClause
-            ORDER BY timestamp_ms ASC, id ASC
-            LIMIT ? OFFSET ?
-            """.trimIndent()
-
-        val items = mutableListOf<ArchiveViewerMessage>()
-        db.query(sql, arrayOf<Any>(conversationKey, safeLimit + 1, safeOffset)).use { cursor ->
-            while (cursor.moveToNext()) {
-                items += readMessageRow(cursor)
             }
+            val hasMore = items.size > safeLimit
+            val pageItems = if (hasMore) items.take(safeLimit) else items
+            ArchiveViewerPage(
+                items = pageItems,
+                hasMore = hasMore,
+                nextOffset = safeOffset + pageItems.size,
+                totalCount = totalCount,
+            )
         }
-        val hasMore = items.size > safeLimit
-        val pageItems = if (hasMore) items.take(safeLimit) else items
-        return ArchiveViewerPage(
-            items = pageItems,
-            hasMore = hasMore,
-            nextOffset = safeOffset + pageItems.size,
-            totalCount = totalCount,
-        )
-    }
 
     fun searchMessages(
         query: String,
         includeProtected: Boolean,
         offset: Int = 0,
         limit: Int = DEFAULT_SEARCH_PAGE_SIZE,
-    ): ArchiveViewerPage<ArchiveViewerSearchHit> {
-        checkNotClosed()
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) {
-            return ArchiveViewerPage(items = emptyList(), hasMore = false, nextOffset = 0, totalCount = 0)
-        }
-        val safeOffset = offset.coerceAtLeast(0)
-        val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
-        val db = helper.readableDatabase
-        val scopeClause = scopeWhereClause(includeProtected, tableAlias = "m.")
-        val terms = extractSearchTerms(trimmed)
-        if (terms.isEmpty()) {
-            return ArchiveViewerPage(items = emptyList(), hasMore = false, nextOffset = 0, totalCount = 0)
-        }
+    ): ArchiveViewerPage<ArchiveViewerSearchHit> =
+        withOpenReadLock {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                return@withOpenReadLock ArchiveViewerPage(
+                    items = emptyList(),
+                    hasMore = false,
+                    nextOffset = 0,
+                    totalCount = 0,
+                )
+            }
+            val safeOffset = offset.coerceAtLeast(0)
+            val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
+            val db = helper.readableDatabase
+            val scopeClause = scopeWhereClause(includeProtected, tableAlias = "m.")
+            val terms = extractSearchTerms(trimmed)
+            if (terms.isEmpty()) {
+                return@withOpenReadLock ArchiveViewerPage(
+                    items = emptyList(),
+                    hasMore = false,
+                    nextOffset = 0,
+                    totalCount = 0,
+                )
+            }
 
-        val ftsQuery = buildFts5MatchQuery(terms)
-        val request =
-            SearchPageRequest(
-                rawQuery = trimmed,
-                ftsQuery = ftsQuery,
-                terms = terms,
-                scopeClause = scopeClause,
-                offset = safeOffset,
-                limit = safeLimit,
-            )
-        return if (ftsEnabled && ftsQuery.isNotEmpty()) {
-            executeFtsSearch(db, request)
-        } else {
-            executeLikeFallbackSearch(db, request)
+            val ftsQuery = buildFts5MatchQuery(terms)
+            val request =
+                SearchPageRequest(
+                    rawQuery = trimmed,
+                    ftsQuery = ftsQuery,
+                    terms = terms,
+                    scopeClause = scopeClause,
+                    offset = safeOffset,
+                    limit = safeLimit,
+                )
+            if (ftsEnabled && ftsQuery.isNotEmpty()) {
+                executeFtsSearch(db, request)
+            } else {
+                executeLikeFallbackSearch(db, request)
+            }
         }
-    }
 
     private data class SearchPageRequest(
         val rawQuery: String,
@@ -539,11 +554,21 @@ class EphemeralArchiveViewerStore private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        try {
-            helper.close()
-        } finally {
-            SecretMemory.zeroize(sessionKeyBytes)
-            BackupArchiveViewerCacheCleaner.deleteDatabaseFiles(databaseFile)
+        lifecycleLock.writeLock().withLock {
+            try {
+                helper.close()
+            } finally {
+                SecretMemory.zeroize(sessionKeyBytes)
+                BackupArchiveViewerCacheCleaner.deleteDatabaseFiles(databaseFile)
+            }
+        }
+    }
+
+    private inline fun <T> withOpenReadLock(block: () -> T): T {
+        checkNotClosed()
+        return lifecycleLock.readLock().withLock {
+            checkNotClosed()
+            block()
         }
     }
 
