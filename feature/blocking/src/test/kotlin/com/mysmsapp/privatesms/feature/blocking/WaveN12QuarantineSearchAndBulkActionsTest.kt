@@ -15,10 +15,14 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -637,18 +641,16 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 composeRule.waitForIdle()
 
                 // Verify selectableGroup() on reason filter row and 48dp touch targets
-                composeRule
-                    .onNodeWithTag("blocking_quarantine_reason_filter_row")
-                    .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+                composeRule.assertEmptyQuarantineActionVisibleOutsideFilterGroup()
                 composeRule.onNodeWithTag("blocking_quarantine_filter_all").assertHeightIsAtLeast(48.dp)
                 composeRule.onNodeWithTag("blocking_quarantine_filter_spam").assertHeightIsAtLeast(48.dp)
-                composeRule.onNodeWithTag("blocking_empty_quarantine_button").assertHeightIsAtLeast(48.dp)
 
                 // Search for zero matches -> filtered-empty placeholder keeps search bar & chips visible
                 composeRule.onNodeWithTag("blocking_quarantine_search_input").performTextInput("nomatch999")
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("blocking_quarantine_search_input").assertIsDisplayed()
                 composeRule.onNodeWithTag("blocking_quarantine_filter_all").assertIsDisplayed()
+                composeRule.onNodeWithTag("blocking_quarantine_action_row").assertDoesNotExist()
                 composeRule.onNodeWithTag("blocking_quarantined_filtered_empty_state").assertIsDisplayed()
 
                 // Tap Clear filters
@@ -819,4 +821,25 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 Dispatchers.resetMain()
             }
         }
+}
+
+private fun ComposeContentTestRule.assertEmptyQuarantineActionVisibleOutsideFilterGroup() {
+    val rootRight =
+        onRoot()
+            .fetchSemanticsNode()
+            .boundsInRoot.right
+    onNodeWithTag("blocking_quarantine_reason_filter_row")
+        .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+    onNodeWithTag("blocking_empty_quarantine_button")
+        .assertIsDisplayed()
+        .assertHeightIsAtLeast(48.dp)
+    assertTrue(
+        onNodeWithTag("blocking_empty_quarantine_button")
+            .fetchSemanticsNode()
+            .boundsInRoot.right <= rootRight,
+    )
+    onNode(
+        hasTestTag("blocking_empty_quarantine_button") and
+            hasAnyAncestor(hasTestTag("blocking_quarantine_reason_filter_row")),
+    ).assertDoesNotExist()
 }
