@@ -22,11 +22,11 @@ class SmsDateParserTest {
 
     @Test
     fun `parses numeric DMY with slashes hyphens and 2-digit or 4-digit years`() {
-        assertEquals(LocalDate.of(2026, 12, 25), SmsDateParser.parseNumericDmy("Expires 25/12/2026."))
-        assertEquals(LocalDate.of(2027, 1, 5), SmsDateParser.parseNumericDmy("Due by 05-01-27"))
-        assertEquals(LocalDate.of(2026, 3, 9), SmsDateParser.parseNumericDmy("Date: 9/3/26"))
-        assertNull(SmsDateParser.parseNumericDmy("Invalid 31/02/2026"))
-        assertNull(SmsDateParser.parseNumericDmy("Out of range 99/99/2026"))
+        assertEquals(LocalDate.of(2026, 12, 25), SmsDateParser.parseNumericDmyMatch("Expires 25/12/2026.")?.date)
+        assertEquals(LocalDate.of(2027, 1, 5), SmsDateParser.parseNumericDmyMatch("Due by 05-01-27")?.date)
+        assertEquals(LocalDate.of(2026, 3, 9), SmsDateParser.parseNumericDmyMatch("Date: 9/3/26")?.date)
+        assertNull(SmsDateParser.parseNumericDmyMatch("Invalid 31/02/2026")?.date)
+        assertNull(SmsDateParser.parseNumericDmyMatch("Out of range 99/99/2026")?.date)
     }
 
     @Test
@@ -48,18 +48,18 @@ class SmsDateParserTest {
                 "31st December 2026" to LocalDate.of(2026, Month.DECEMBER, 31),
             )
         monthSamples.forEach { (text, expected) ->
-            assertEquals(expected, SmsDateParser.parseAlphaDmy(text, anchorDate), "DMY failed for '$text'")
+            assertEquals(expected, SmsDateParser.parseAlphaDmyMatch(text, anchorDate)?.date, "DMY failed for '$text'")
         }
 
         assertEquals(
             LocalDate.of(2027, Month.JANUARY, 5),
-            SmsDateParser.parseAlphaMdy("Valid until Jan 5th, 2027", anchorDate),
+            SmsDateParser.parseAlphaMdyMatch("Valid until Jan 5th, 2027", anchorDate)?.date,
         )
         assertEquals(
             LocalDate.of(2027, Month.SEPTEMBER, 9),
-            SmsDateParser.parseAlphaMdy("Due Sept-9-27", anchorDate),
+            SmsDateParser.parseAlphaMdyMatch("Due Sept-9-27", anchorDate)?.date,
         )
-        assertNull(SmsDateParser.parseAlphaDmy("Meeting at 10 Marchant Road", anchorDate))
+        assertNull(SmsDateParser.parseAlphaDmyMatch("Meeting at 10 Marchant Road", anchorDate)?.date)
     }
 
     @Test
@@ -67,28 +67,28 @@ class SmsDateParserTest {
         // Anchor is 2026-12-20; grace cutoff is 2026-12-06.
         assertEquals(
             LocalDate.of(2027, Month.JANUARY, 5),
-            SmsDateParser.parseAlphaDmy("Offer valid till 5 Jan", anchorDate),
+            SmsDateParser.parseAlphaDmyMatch("Offer valid till 5 Jan", anchorDate)?.date,
         )
         assertEquals(
             LocalDate.of(2027, Month.JANUARY, 5),
-            SmsDateParser.parseAlphaMdy("Valid until Jan 5", anchorDate),
+            SmsDateParser.parseAlphaMdyMatch("Valid until Jan 5", anchorDate)?.date,
         )
         // 2026-12-10 is 10 days before 2026-12-20 -> within 14-day grace window -> stays 2026.
         assertEquals(
             LocalDate.of(2026, Month.DECEMBER, 10),
-            SmsDateParser.parseAlphaDmy("Statement date 10 Dec", anchorDate),
+            SmsDateParser.parseAlphaDmyMatch("Statement date 10 Dec", anchorDate)?.date,
         )
         // 2026-12-05 is 15 days before 2026-12-20 -> before 14-day grace window -> rolls to 2027.
         assertEquals(
             LocalDate.of(2027, Month.DECEMBER, 5),
-            SmsDateParser.parseAlphaDmy("Renewal on 5 Dec", anchorDate),
+            SmsDateParser.parseAlphaDmyMatch("Renewal on 5 Dec", anchorDate)?.date,
         )
     }
 
     @Test
     fun `parses ISO dates and rejects invalid calendar dates`() {
-        assertEquals(LocalDate.of(2026, 12, 28), SmsDateParser.parseIsoDate("Journey on 2026-12-28 confirmed"))
-        assertNull(SmsDateParser.parseIsoDate("Invalid 2026-02-30"))
+        assertEquals(LocalDate.of(2026, 12, 28), SmsDateParser.parseIsoDateMatch("Journey on 2026-12-28 confirmed")?.date)
+        assertNull(SmsDateParser.parseIsoDateMatch("Invalid 2026-02-30")?.date)
     }
 
     @Test

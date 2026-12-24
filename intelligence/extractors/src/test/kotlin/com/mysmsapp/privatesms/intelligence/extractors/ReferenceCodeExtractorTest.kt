@@ -20,7 +20,7 @@ class ReferenceCodeExtractorTest {
         val expected = listOf("8421904412", "2415678901", "6512349870", "4109823456")
 
         samples.zip(expected).forEach { (body, code) ->
-            val match = ReferenceCodeExtractor.extractFirst(body)
+            val match = ReferenceCodeExtractor.findReferenceCodeMatches(body).firstOrNull()
             assertNotNull(match, "Expected PNR match for: $body")
             assertEquals(ReferenceCodeKind.PNR, match!!.kind)
             assertEquals(code, match.code)
@@ -32,26 +32,29 @@ class ReferenceCodeExtractorTest {
     @Test
     fun `extracts 6-character alphanumeric and all-caps flight booking references`() {
         val indigo =
-            ReferenceCodeExtractor.extractFirst(
-                "Your IndiGo flight 6E-204 BLR to DEL on 18 Dec 2026 is confirmed. PNR AB12CD.",
-            )
+            ReferenceCodeExtractor
+                .findReferenceCodeMatches(
+                    "Your IndiGo flight 6E-204 BLR to DEL on 18 Dec 2026 is confirmed. PNR AB12CD.",
+                ).firstOrNull()
         assertNotNull(indigo)
         assertEquals(ReferenceCodeKind.PNR, indigo!!.kind)
         assertEquals("AB12CD", indigo.code)
         assertFalse(indigo.isSensitive)
 
         val airIndia =
-            ReferenceCodeExtractor.extractFirst(
-                "Air India booking confirmed. Booking Ref: K9M2PX for BOM-DEL.",
-            )
+            ReferenceCodeExtractor
+                .findReferenceCodeMatches(
+                    "Air India booking confirmed. Booking Ref: K9M2PX for BOM-DEL.",
+                ).firstOrNull()
         assertNotNull(airIndia)
         assertEquals(ReferenceCodeKind.PNR, airIndia!!.kind)
         assertEquals("K9M2PX", airIndia.code)
 
         val allCapsAlpha =
-            ReferenceCodeExtractor.extractFirst(
-                "Vistara e-ticket issued. Confirmation: XWQZTR.",
-            )
+            ReferenceCodeExtractor
+                .findReferenceCodeMatches(
+                    "Vistara e-ticket issued. Confirmation: XWQZTR.",
+                ).firstOrNull()
         assertNotNull(allCapsAlpha)
         assertEquals(ReferenceCodeKind.PNR, allCapsAlpha!!.kind)
         assertEquals("XWQZTR", allCapsAlpha.code)
@@ -69,7 +72,7 @@ class ReferenceCodeExtractorTest {
             )
 
         samples.forEach { (body, expectedCode) ->
-            val match = ReferenceCodeExtractor.extractFirst(body)
+            val match = ReferenceCodeExtractor.findReferenceCodeMatches(body).firstOrNull()
             assertNotNull(match, "Expected tracking match for: $body")
             assertEquals(ReferenceCodeKind.TRACKING, match!!.kind)
             assertEquals(expectedCode, match.code)
@@ -89,7 +92,7 @@ class ReferenceCodeExtractorTest {
             )
 
         samples.forEach { (body, expectedRrn) ->
-            val match = ReferenceCodeExtractor.extractFirst(body)
+            val match = ReferenceCodeExtractor.findReferenceCodeMatches(body).firstOrNull()
             assertNotNull(match, "Expected UPI RRN match for: $body")
             assertEquals(ReferenceCodeKind.UPI_RRN, match!!.kind)
             assertEquals(expectedRrn, match.code)
@@ -118,7 +121,7 @@ class ReferenceCodeExtractorTest {
             )
 
         negatives.forEach { body ->
-            assertNull(ReferenceCodeExtractor.extractFirst(body), "Expected no match for: $body")
+            assertNull(ReferenceCodeExtractor.findReferenceCodeMatches(body).firstOrNull(), "Expected no match for: $body")
         }
     }
 }
