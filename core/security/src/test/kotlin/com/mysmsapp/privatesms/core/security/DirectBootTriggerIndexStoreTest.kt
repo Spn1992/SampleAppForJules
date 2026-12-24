@@ -266,4 +266,89 @@ class DirectBootTriggerIndexStoreTest {
         val secondKey = provider.getOrCreateWrappingKey()
         assertTrue("Expected identical cached SecretKey reference", firstKey === secondKey)
     }
+
+    @Test
+    fun `removeEntries deletes multiple keys in one encrypted file write and respects itemType`() {
+        val store = DirectBootTriggerIndexStore(appContext, fixedWrappingKeyProvider)
+        val billUuid1 = "11111111-aaaa-4111-8111-111111111111"
+        val billUuid2 = "22222222-bbbb-4222-8222-222222222222"
+        val billUuid3 = "33333333-cccc-4333-8333-333333333333"
+        val smsUuidSameAsBill1 = billUuid1
+        val keptTravelUuid = "44444444-dddd-4444-8444-444444444444"
+
+        store.replaceEntries(
+            entries =
+                listOf(
+                    DirectBootTriggerEntry(billUuid1, 1_765_000_100_000L, DirectBootItemType.BILL_REMINDER),
+                    DirectBootTriggerEntry(billUuid2, 1_765_000_200_000L, DirectBootItemType.BILL_REMINDER),
+                    DirectBootTriggerEntry(billUuid3, 1_765_000_300_000L, DirectBootItemType.BILL_REMINDER),
+                    DirectBootTriggerEntry(smsUuidSameAsBill1, 1_765_000_400_000L, DirectBootItemType.SCHEDULED_SMS),
+                    DirectBootTriggerEntry(keptTravelUuid, 1_765_000_500_000L, DirectBootItemType.TRAVEL_REMINDER),
+                ),
+            nowEpochMillis = 1_765_000_000_000L,
+        )
+        store.resetIndexWriteCountForTesting()
+
+        val remainingCount =
+            store.removeEntries(
+                keys =
+                    listOf(
+                        DirectBootItemType.BILL_REMINDER to billUuid1.uppercase(),
+                        DirectBootItemType.BILL_REMINDER to billUuid2,
+                        DirectBootItemType.BILL_REMINDER to billUuid3,
+                        DirectBootItemType.BILL_REMINDER to "99999999-9999-4999-8999-999999999999",
+                    ),
+                nowEpochMillis = 1_765_000_050_000L,
+            )
+
+        assertEquals(2, remainingCount)
+        assertEquals(
+            "Batch removal of multiple schedules must rewrite the encrypted index file strictly once",
+            1L,
+            store.indexWriteCountForTesting(),
+        )
+        val remaining = store.readEntries()
+        assertEquals(2, remaining.size)
+        assertEquals(
+            setOf(
+                DirectBootItemType.SCHEDULED_SMS to smsUuidSameAsBill1,
+                DirectBootItemType.TRAVEL_REMINDER to keptTravelUuid,
+            ),
+            remaining.map { it.itemType to it.scheduleUuid }.toSet(),
+        )
+    }
+
+    @Test
+    fun `removeEntries skips rewriting encrypted index file when keys are empty or absent`() {
+        val store = DirectBootTriggerIndexStore(appContext, fixedWrappingKeyProvider)
+        val billUuid = "55555555-aaaa-4555-8555-555555555555"
+
+        // Empty store: zero writes
+        assertEquals(0, store.removeEntries(listOf(DirectBootItemType.BILL_REMINDER to billUuid)))
+        assertEquals(0L, store.indexWriteCountForTesting())
+
+        store.replaceEntries(
+            entries = listOf(DirectBootTriggerEntry(billUuid, 1_765_000_100_000L, DirectBootItemType.BILL_REMINDER)),
+            nowEpochMillis = 1_765_000_000_000L,
+        )
+        val ciphertextBefore = store.indexFile().readBytes()
+        store.resetIndexWriteCountForTesting()
+
+        assertEquals(1, store.removeEntries(emptyList()))
+        assertEquals(
+            1,
+            store.removeEntries(
+                listOf(
+                    DirectBootItemType.TRAVEL_REMINDER to billUuid,
+                    DirectBootItemType.BILL_REMINDER to "66666666-bbbb-4666-8666-666666666666",
+                ),
+            ),
+        )
+        assertEquals(
+            "No-op batch removal must not rewrite the encrypted index file",
+            0L,
+            store.indexWriteCountForTesting(),
+        )
+        assertTrue(ciphertextBefore.contentEquals(store.indexFile().readBytes()))
+    }
 }
