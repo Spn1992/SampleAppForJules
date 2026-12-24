@@ -14,13 +14,21 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,19 +65,17 @@ internal fun ConversationOptionsSheet(
     canSelectMessages: Boolean,
     triageActions: ConversationTopBarTriageActions,
     onDismiss: () -> Unit,
+    onOpenThreadGallery: () -> Unit,
     onRenameGroup: () -> Unit,
     onOpenOrAddContact: () -> Unit,
     onSelectMessages: () -> Unit,
+    onLockConversationToVault: () -> Unit,
+    onBlockSender: () -> Unit,
+    onReportSpam1909: () -> Unit,
+    onMoveConversationToTrash: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
-    val hasThreadActions =
-        isGroupMmsThread ||
-            canOpenOrAddContact ||
-            canSelectMessages ||
-            triageActions.onOpenAutoDeleteTimerSheet != null ||
-            triageActions.onOpenJumpToDate != null ||
-            triageActions.onExportChat != null
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -101,25 +107,24 @@ internal fun ConversationOptionsSheet(
                 )
             }
 
-            if (hasThreadActions) {
-                ConversationOptionsThreadActionsSection(
-                    isGroupMmsThread = isGroupMmsThread,
-                    canOpenOrAddContact = canOpenOrAddContact,
-                    isSavedContact = isSavedContact,
-                    contactActionLabel = contactActionLabel,
-                    canSelectMessages = canSelectMessages,
-                    triageActions = triageActions,
-                    onDismiss = onDismiss,
-                    onRenameGroup = onRenameGroup,
-                    onOpenOrAddContact = onOpenOrAddContact,
-                    onSelectMessages = onSelectMessages,
-                )
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = extended.cardBorder,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                )
-            }
+            ConversationOptionsThreadActionsSection(
+                isGroupMmsThread = isGroupMmsThread,
+                canOpenOrAddContact = canOpenOrAddContact,
+                isSavedContact = isSavedContact,
+                contactActionLabel = contactActionLabel,
+                canSelectMessages = canSelectMessages,
+                triageActions = triageActions,
+                onDismiss = onDismiss,
+                onOpenThreadGallery = onOpenThreadGallery,
+                onRenameGroup = onRenameGroup,
+                onOpenOrAddContact = onOpenOrAddContact,
+                onSelectMessages = onSelectMessages,
+            )
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = extended.cardBorder,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
 
             ConversationOptionsSectionHeader(
                 title = stringResource(R.string.inbox_options_section_appearance),
@@ -160,11 +165,26 @@ internal fun ConversationOptionsSheet(
                     },
                 )
             }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = extended.cardBorder,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
+
+            ConversationOptionsPrivacyActionsSection(
+                isGroupMmsThread = isGroupMmsThread,
+                triageActions = triageActions,
+                onDismiss = onDismiss,
+                onLockConversationToVault = onLockConversationToVault,
+                onBlockSender = onBlockSender,
+                onReportSpam1909 = onReportSpam1909,
+                onMoveConversationToTrash = onMoveConversationToTrash,
+            )
         }
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 private fun ConversationOptionsThreadActionsSection(
     isGroupMmsThread: Boolean,
@@ -174,12 +194,50 @@ private fun ConversationOptionsThreadActionsSection(
     canSelectMessages: Boolean,
     triageActions: ConversationTopBarTriageActions,
     onDismiss: () -> Unit,
+    onOpenThreadGallery: () -> Unit,
     onRenameGroup: () -> Unit,
     onOpenOrAddContact: () -> Unit,
     onSelectMessages: () -> Unit,
 ) {
     ConversationOptionsSectionHeader(
         title = stringResource(R.string.inbox_options_section_thread),
+    )
+    ConversationOptionsActionRow(
+        label =
+            if (triageActions.isMuted) {
+                stringResource(R.string.inbox_menu_notification_settings_muted)
+            } else {
+                stringResource(R.string.inbox_menu_notification_settings)
+            },
+        icon =
+            if (triageActions.isMuted) {
+                Icons.Outlined.NotificationsOff
+            } else {
+                Icons.Outlined.NotificationsActive
+            },
+        testTag = "conversation_menu_notification_settings",
+        onClick = {
+            onDismiss()
+            triageActions.onOpenNotificationSettings()
+        },
+    )
+    ConversationOptionsActionRow(
+        label = stringResource(R.string.inbox_menu_remind_me),
+        icon = Icons.Outlined.NotificationsActive,
+        testTag = "conversation_menu_remind_me",
+        onClick = {
+            onDismiss()
+            triageActions.onOpenRemindMeSheet()
+        },
+    )
+    ConversationOptionsActionRow(
+        label = stringResource(R.string.inbox_menu_media_links_starred),
+        icon = Icons.Outlined.Folder,
+        testTag = "conversation_menu_media_links_files",
+        onClick = {
+            onDismiss()
+            onOpenThreadGallery()
+        },
     )
     if (isGroupMmsThread) {
         ConversationOptionsActionRow(
@@ -253,6 +311,75 @@ private fun ConversationOptionsThreadActionsSection(
     }
 }
 
+@Suppress("LongParameterList")
+@Composable
+private fun ConversationOptionsPrivacyActionsSection(
+    isGroupMmsThread: Boolean,
+    triageActions: ConversationTopBarTriageActions,
+    onDismiss: () -> Unit,
+    onLockConversationToVault: () -> Unit,
+    onBlockSender: () -> Unit,
+    onReportSpam1909: () -> Unit,
+    onMoveConversationToTrash: () -> Unit,
+) {
+    ConversationOptionsSectionHeader(
+        title = stringResource(R.string.inbox_options_section_privacy),
+    )
+    ConversationOptionsActionRow(
+        label = stringResource(R.string.inbox_menu_lock_to_vault),
+        icon = Icons.Outlined.Lock,
+        testTag = "conversation_menu_lock_to_vault",
+        onClick = {
+            onDismiss()
+            onLockConversationToVault()
+        },
+    )
+    if (triageActions.showEmptySpam) {
+        ConversationOptionsActionRow(
+            label = stringResource(R.string.inbox_menu_empty_spam),
+            icon = Icons.Outlined.DeleteSweep,
+            testTag = "conversation_menu_empty_spam",
+            isDestructive = true,
+            onClick = {
+                onDismiss()
+                triageActions.onRequestEmptySpam()
+            },
+        )
+    }
+    if (!isGroupMmsThread) {
+        ConversationOptionsActionRow(
+            label = stringResource(R.string.inbox_menu_block_sender),
+            icon = Icons.Outlined.Block,
+            testTag = "conversation_menu_block_sender",
+            isDestructive = true,
+            onClick = {
+                onDismiss()
+                onBlockSender()
+            },
+        )
+        ConversationOptionsActionRow(
+            label = stringResource(R.string.inbox_menu_report_spam),
+            icon = Icons.Outlined.Report,
+            testTag = "conversation_menu_report_1909",
+            isDestructive = true,
+            onClick = {
+                onDismiss()
+                onReportSpam1909()
+            },
+        )
+    }
+    ConversationOptionsActionRow(
+        label = stringResource(R.string.inbox_message_actions_move_to_trash),
+        icon = Icons.Outlined.Delete,
+        testTag = "conversation_menu_move_to_trash",
+        isDestructive = true,
+        onClick = {
+            onDismiss()
+            onMoveConversationToTrash()
+        },
+    )
+}
+
 @Composable
 private fun ConversationOptionsSectionHeader(title: String) {
     Text(
@@ -266,6 +393,7 @@ private fun ConversationOptionsSectionHeader(title: String) {
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun ConversationOptionsActionRow(
     label: String,
@@ -274,7 +402,11 @@ private fun ConversationOptionsActionRow(
     onClick: () -> Unit,
     trailingLabel: String? = null,
     contentDescriptionOverride: String? = null,
+    isDestructive: Boolean = false,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val iconTint = if (isDestructive) colors.error else colors.onSurfaceVariant
+    val labelColor = if (isDestructive) colors.error else colors.onSurface
     Row(
         modifier =
             Modifier
@@ -297,19 +429,19 @@ private fun ConversationOptionsActionRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = iconTint,
         )
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = labelColor,
         )
         if (trailingLabel != null) {
             Spacer(modifier = Modifier.weight(1f))
             Text(
                 text = trailingLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.onSurfaceVariant,
             )
         }
     }

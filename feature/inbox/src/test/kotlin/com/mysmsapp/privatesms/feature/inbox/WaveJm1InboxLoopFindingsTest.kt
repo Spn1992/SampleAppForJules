@@ -221,7 +221,6 @@ class WaveJm1InboxLoopFindingsTest {
             }
         }
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
         composeRule.onNodeWithTag("conversation_menu_text_size").performClick()
         composeRule.onNodeWithTag("conversation_text_size_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_text_size_increase_btn").performClick()

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -205,9 +206,7 @@ class WaveS1InboxImprovementsTest {
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_menu_text_size").performClick()
+        composeRule.onNodeWithTag("conversation_menu_text_size").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_text_size_bar").assertIsDisplayed()
 

@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
@@ -195,9 +196,7 @@ class InboxActiveInsightsRegressionTest {
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation_menu_chat_theme").performClick()
+        composeRule.onNodeWithTag("conversation_menu_chat_theme").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_theme_color_OCEAN").performClick()
         composeRule.waitForIdle()
