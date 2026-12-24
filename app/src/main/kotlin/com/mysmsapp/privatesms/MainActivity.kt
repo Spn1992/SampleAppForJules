@@ -786,6 +786,12 @@ class MainActivity : FragmentActivity() {
                                         ?.let(securityPreferencesStore::setWholeAppFlagSecureEnabled)
                                 }
                                 runCatchingNonCancellation {
+                                    wholeAppFlagSecurePreferencesStore
+                                        .get()
+                                        .getExplicitIncognitoKeyboardEnabled()
+                                        ?.let(securityPreferencesStore::setIncognitoKeyboardEnabled)
+                                }
+                                runCatchingNonCancellation {
                                     otpClipboardAutoClearPreferencesStore
                                         .get()
                                         .getExplicitDelaySeconds()
@@ -2641,6 +2647,9 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onWholeAppFlagSecureChanged = { enabled ->
                                             securityPreferencesStore.setWholeAppFlagSecureEnabled(enabled)
+                                        },
+                                        onIncognitoKeyboardChanged = { enabled ->
+                                            securityPreferencesStore.setIncognitoKeyboardEnabled(enabled)
                                         },
                                         onOtpClipboardAutoClearSecondsChanged = { seconds ->
                                             securityPreferencesStore.setOtpClipboardAutoClearSeconds(seconds)
