@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -41,6 +42,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -981,6 +983,230 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
             assertEquals(15, remainingHdfc.billingCycleDay)
             assertEquals(800_000L, remainingHdfc.cycleTotalSpendPaise)
         }
+
+    @Test
+    fun `hasPairedBankTransferConflict detects matching different-account paired transfer and ignores same-account`() {
+        val incoming =
+            listOf(
+                sampleBankTransferTxn(
+                    id = "incoming_1",
+                    accountId = "bank_hdfc_4821",
+                    amountPaise = 250_000L,
+                    currencyCode = "INR",
+                    pairedSourceSmsId = null,
+                ),
+            )
+        val differentAccountPaired =
+            listOf(
+                sampleBankTransferTxn(
+                    id = "existing_diff",
+                    accountId = "bank_icici_2290",
+                    amountPaise = 250_000L,
+                    currencyCode = "INR",
+                    pairedSourceSmsId = "sms:paired-1",
+                ),
+            )
+        val sameAccountPaired =
+            listOf(
+                sampleBankTransferTxn(
+                    id = "existing_same",
+                    accountId = "bank_hdfc_4821",
+                    amountPaise = 250_000L,
+                    currencyCode = "INR",
+                    pairedSourceSmsId = "sms:paired-2",
+                ),
+            )
+
+        assertTrue(hasPairedBankTransferConflict(incoming, differentAccountPaired))
+        assertFalse(hasPairedBankTransferConflict(incoming, sameAccountPaired))
+    }
+
+    @Test
+    fun `hasPairedBankTransferConflict normalizes mixed-case currency codes with Locale ROOT`() {
+        val previousLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val incoming =
+                listOf(
+                    sampleBankTransferTxn(
+                        id = "incoming_inr",
+                        accountId = "bank_hdfc_4821",
+                        amountPaise = 100_000L,
+                        currencyCode = "inr",
+                    ),
+                )
+            val existing =
+                listOf(
+                    sampleBankTransferTxn(
+                        id = "existing_inr",
+                        accountId = "bank_sbi_9012",
+                        amountPaise = 100_000L,
+                        currencyCode = "INR",
+                        pairedSourceSmsId = "sms:paired-tr",
+                    ),
+                )
+
+            assertTrue(hasPairedBankTransferConflict(incoming, existing))
+
+            val incomingUsd =
+                listOf(
+                    sampleBankTransferTxn(
+                        id = "incoming_usd",
+                        accountId = "bank_hdfc_4821",
+                        amountPaise = 100_000L,
+                        currencyCode = "uSd",
+                    ),
+                )
+            assertFalse(hasPairedBankTransferConflict(incomingUsd, existing))
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
+    }
+
+    @Test
+    fun `hasPairedBankTransferConflict ignores existing transfers with null pairedSourceSmsId`() {
+        val incoming =
+            listOf(
+                sampleBankTransferTxn(
+                    id = "incoming_1",
+                    accountId = "bank_hdfc_4821",
+                    amountPaise = 500_000L,
+                    currencyCode = "INR",
+                ),
+            )
+        val unpairedExisting =
+            listOf(
+                sampleBankTransferTxn(
+                    id = "existing_unpaired",
+                    accountId = "bank_icici_2290",
+                    amountPaise = 500_000L,
+                    currencyCode = "INR",
+                    pairedSourceSmsId = null,
+                ),
+            )
+
+        assertFalse(hasPairedBankTransferConflict(incoming, unpairedExisting))
+    }
+
+    @Test
+    fun `hasPairedBankTransferConflict handles multiple distinct accounts per key and distinguishes missing keys`() {
+        val existingMultiAccount =
+            listOf(
+                sampleBankTransferTxn(
+                    id = "existing_a",
+                    accountId = "bank_hdfc_4821",
+                    amountPaise = 300_000L,
+                    currencyCode = "INR",
+                    pairedSourceSmsId = "sms:paired-a",
+                ),
+                sampleBankTransferTxn(
+                    id = "existing_b",
+                    accountId = "bank_icici_2290",
+                    amountPaise = 300_000L,
+                    currencyCode = "inr",
+                    pairedSourceSmsId = "sms:paired-b",
+                ),
+            )
+
+        // Incoming matching either existing account or a third account must report conflict via null sentinel
+        for (accountId in listOf("bank_hdfc_4821", "bank_icici_2290", "bank_sbi_9012")) {
+            val incoming =
+                listOf(
+                    sampleBankTransferTxn(
+                        id = "incoming_$accountId",
+                        accountId = accountId,
+                        amountPaise = 300_000L,
+                        currencyCode = "INR",
+                    ),
+                )
+            assertTrue(hasPairedBankTransferConflict(incoming, existingMultiAccount))
+        }
+
+        // Missing key must not be confused with the null multi-account sentinel
+        val missingKeyIncoming =
+            listOf(
+                sampleBankTransferTxn(
+                    id = "incoming_missing",
+                    accountId = "bank_sbi_9012",
+                    amountPaise = 999_999L,
+                    currencyCode = "INR",
+                ),
+            )
+        assertFalse(hasPairedBankTransferConflict(missingKeyIncoming, existingMultiAccount))
+    }
+
+    @Test
+    fun `hasPairedBankTransferConflict scales linearly on large non-conflict inputs`() {
+        val count = 5_000
+        val existing =
+            (0 until count).map { idx ->
+                sampleBankTransferTxn(
+                    id = "existing_$idx",
+                    accountId = "bank_hdfc_4821",
+                    amountPaise = 100_000L + idx,
+                    currencyCode = if (idx % 2 == 0) "INR" else "inr",
+                    pairedSourceSmsId = "sms:paired-$idx",
+                )
+            }
+        val unpairedNonConflict =
+            (0 until count).map { idx ->
+                sampleBankTransferTxn(
+                    id = "incoming_$idx",
+                    accountId = "bank_hdfc_4821",
+                    amountPaise = 100_000L + idx,
+                    currencyCode = "INR",
+                )
+            }
+
+        val startNanos = System.nanoTime()
+        val conflict = hasPairedBankTransferConflict(unpairedNonConflict, existing)
+        val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+
+        assertFalse(conflict)
+        assertTrue("Expected linear-time conflict check, took ${elapsedMs}ms", elapsedMs < 2_000L)
+
+        // Verify conflict at the very end of a large list is still detected
+        val unpairedWithTailConflict =
+            unpairedNonConflict +
+                sampleBankTransferTxn(
+                    id = "incoming_tail_conflict",
+                    accountId = "bank_icici_2290",
+                    amountPaise = 100_000L + (count - 1),
+                    currencyCode = "Inr",
+                )
+        assertTrue(hasPairedBankTransferConflict(unpairedWithTailConflict, existing))
+    }
+
+    private fun sampleBankTransferTxn(
+        id: String,
+        accountId: String,
+        amountPaise: Long,
+        currencyCode: String = "INR",
+        pairedSourceSmsId: String? = null,
+    ): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = "sms:$id",
+            pairedSourceSmsId = pairedSourceSmsId,
+            accountId = accountId,
+            institution = "Test Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4821",
+            state =
+                if (pairedSourceSmsId != null) {
+                    FinancialTransactionState.INTERNAL_TRANSFER
+                } else {
+                    FinancialTransactionState.POSTED_EXPENSE
+                },
+            merchantRaw = "Transfer",
+            merchantNormalized = "transfer",
+            merchantDisplayName = "Transfer",
+            amountPaise = amountPaise,
+            occurredAtEpochMillis = 1_794_000_000_000L,
+            paymentRail = PaymentRail.UPI,
+            direction = TransactionDirection.DEBIT,
+            currencyCode = currencyCode,
+        )
 
     private suspend fun assertDerivedParityWithFullCorpus() {
         val persistedTransactions = passbookDb.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
