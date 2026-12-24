@@ -782,8 +782,9 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "build-offline-release-apk must gate on non-PR events and upload offline release APK and checksum artifact",
         )
         assertTrue(
-            buildAndVerifyJob.contains("if: \${{ !cancelled() }}"),
-            "build-and-verify must skip on cancelled CI runs via if: \${{ !cancelled() }}",
+            buildAndVerifyJob.contains("if: \${{ !cancelled() && github.event.action != 'closed' }}"),
+            "build-and-verify must skip on cancelled and closed-PR CI runs via " +
+                "if: \${{ !cancelled() && github.event.action != 'closed' }}",
         )
         assertFalse(
             buildAndVerifyJob.contains("if: always()"),

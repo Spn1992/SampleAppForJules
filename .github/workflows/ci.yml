@@ -2,6 +2,7 @@ name: Android CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   push:
     branches:
       - main
@@ -20,6 +21,7 @@ permissions:
 
 jobs:
   quick-checks:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -74,6 +76,7 @@ jobs:
           ./scripts/ci/prune_stale_caches.sh --self-test
 
   build-debug-apks:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -135,6 +138,7 @@ jobs:
           retention-days: 14
 
   build-standard-release-apk:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -311,6 +315,7 @@ jobs:
 
   unit-tests:
     name: Unit Tests (${{ matrix.shard }})
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -353,6 +358,7 @@ jobs:
           retention-days: 14
 
   roborazzi-tests:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -394,6 +400,7 @@ jobs:
           retention-days: 14
 
   static-analysis-and-sbom:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -457,7 +464,7 @@ jobs:
           retention-days: 14
 
   build-and-verify:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     needs:
       - quick-checks
       - build-debug-apks
