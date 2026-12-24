@@ -815,12 +815,144 @@ class ScheduledMessageVaultIsolationTelephonyTest {
             assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
         }
 
+    @Test
+    fun cancelScheduledMessagesForVaultedConversations_cancelsAllNonSentStatesAndGroupMmsWhilePreservingManyHistoricalSentRows() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val dao = database.scheduledMessageLedgerDao()
+            val vaultedThreadId = 42L
+            val vaultedAddress = "+15550100123"
+
+            // Seed 500 historical SENT rows (including vaulted and public threads) with parts
+            val sentHistoryUuids = ArrayList<String>(500)
+            for (index in 1..500) {
+                val isVaultedHistory = index % 10 == 0
+                val uuid = UUID.randomUUID().toString()
+                sentHistoryUuids += uuid
+                seedScheduledMessage(
+                    scheduleUuid = uuid,
+                    conversationId = if (isVaultedHistory) vaultedThreadId else 1_000L + index,
+                    recipientAddress = if (isVaultedHistory) vaultedAddress else "+1555020${index.toString().padStart(4, '0')}",
+                    groupRecipientsJson = null,
+                    state = ScheduledMessageState.SENT,
+                    scheduledForEpochMillis = now - 86_400_000L - index * 1_000L,
+                    now = now - 86_400_000L - index * 1_000L,
+                )
+            }
+
+            // Seed one vaulted message in every non-sent state (matched by both thread ID and address -> must deduplicate)
+            val nonSentStates = ScheduledMessageState.entries.filter { it != ScheduledMessageState.SENT }
+            val nonSentUuids =
+                nonSentStates.mapIndexed { index, state ->
+                    val uuid = UUID.randomUUID().toString()
+                    seedScheduledMessage(
+                        scheduleUuid = uuid,
+                        conversationId = vaultedThreadId,
+                        recipientAddress = vaultedAddress,
+                        groupRecipientsJson = null,
+                        state = state,
+                        scheduledForEpochMillis = now + 60_000L + index * 1_000L,
+                        now = now,
+                    )
+                    uuid
+                }
+
+            // Seed a Group MMS whose conversation_id and primary recipient are public, but a group member is vaulted
+            val vaultedGroupMmsUuid = UUID.randomUUID().toString()
+            seedScheduledMessage(
+                scheduleUuid = vaultedGroupMmsUuid,
+                conversationId = 77L,
+                recipientAddress = "+15550199999",
+                groupRecipientsJson =
+                    ScheduledMessageRecipientsCodec.encode(
+                        listOf("+15550199999", "+1 (555) 010-0123"),
+                    ),
+                isMms = true,
+                state = ScheduledMessageState.SCHEDULED,
+                scheduledForEpochMillis = now + 120_000L,
+                now = now,
+            )
+
+            // Seed a public control SCHEDULED message that must remain untouched
+            val publicControlUuid = UUID.randomUUID().toString()
+            seedScheduledMessage(
+                scheduleUuid = publicControlUuid,
+                conversationId = 99L,
+                recipientAddress = "+15550199999",
+                groupRecipientsJson = null,
+                state = ScheduledMessageState.SCHEDULED,
+                scheduledForEpochMillis = now + 180_000L,
+                now = now,
+            )
+
+            // Guard that cancelScheduledMessagesForVaultedConversations never falls back to getAllWithParts()
+            val guardedDao =
+                object : com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao by dao {
+                    override suspend fun getAllWithParts(): List<com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts> =
+                        error("cancelScheduledMessagesForVaultedConversations must not call getAllWithParts()")
+                }
+            val guardedDispatcher =
+                ScheduledSmsRadioDispatcher(
+                    context = context,
+                    ledgerDaoProvider = Provider { guardedDao },
+                    directBootIndexStore = directBootIndexStore,
+                    notificationHelper = ScheduleNotificationHelper(context),
+                    exactAlarmCapability =
+                        object : ExactAlarmCapability {
+                            override fun canScheduleExactAlarms(): Boolean = true
+
+                            override fun createRequestExactAlarmIntent(): Intent = Intent("android.settings.TEST")
+                        },
+                    smsRadioTransport = createCountingSmsTransport(),
+                    providerStore = TelephonySmsProviderStore(context, createNoOpInboxSorter()),
+                    smsRoleController = createGrantedRoleController(),
+                    coordinatorProvider = Provider { coordinator },
+                    ioDispatcher = Dispatchers.Unconfined,
+                    mmsTransportCoordinatorProvider = Provider { createCountingMmsTransport() },
+                    scheduledMmsAttachmentStore = attachmentStore,
+                    vaultTrashDaoProvider = Provider { database.vaultTrashDao() },
+                )
+
+            val expectedCancelledUuids = nonSentUuids + vaultedGroupMmsUuid
+            val cancelledCount =
+                guardedDispatcher.cancelScheduledMessagesForVaultedConversations(
+                    threadIds = listOf(vaultedThreadId),
+                    normalizedAddresses = listOf("+1 (555) 010-0123"),
+                    nowEpochMillis = now + 5_000L,
+                )
+
+            assertEquals(
+                "All non-sent states and vaulted group MMS should cancel once each",
+                expectedCancelledUuids.size,
+                cancelledCount,
+            )
+            for (uuid in expectedCancelledUuids) {
+                assertNull("Cancelled vaulted message $uuid must be deleted", dao.getWithParts(uuid))
+            }
+            assertEquals(
+                "Public control message must remain SCHEDULED",
+                ScheduledMessageState.SCHEDULED.name,
+                dao.getWithParts(publicControlUuid)!!.message.state,
+            )
+            // Verify historical SENT rows (including vaulted ones) were preserved
+            assertEquals(
+                ScheduledMessageState.SENT.name,
+                dao.getWithParts(sentHistoryUuids[9])!!.message.state,
+            )
+            assertEquals(
+                ScheduledMessageState.SENT.name,
+                dao.getWithParts(sentHistoryUuids.last())!!.message.state,
+            )
+            assertEquals(501, dao.getAllWithParts().size)
+        }
+
     private suspend fun seedScheduledMessage(
         scheduleUuid: String,
         conversationId: Long,
         recipientAddress: String,
         groupRecipientsJson: String?,
         isMms: Boolean = false,
+        state: ScheduledMessageState = ScheduledMessageState.SCHEDULED,
         scheduledForEpochMillis: Long,
         now: Long,
     ) {
@@ -837,7 +969,7 @@ class ScheduledMessageVaultIsolationTelephonyTest {
                     bodyText = body,
                     scheduledForEpochMillis = scheduledForEpochMillis,
                     exactAlarmGranted = true,
-                    state = ScheduledMessageState.SCHEDULED.name,
+                    state = state.name,
                     attemptCount = 0,
                     createdAtEpochMillis = now,
                     updatedAtEpochMillis = now,
